@@ -6,6 +6,8 @@
     "company",
     "sku",
     "item",
+    "unit_code",
+    "approved_rate",
     "active"
   ],
   "fields": [
@@ -33,6 +35,21 @@
       "reqd": 1,
       "unique": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "unit_code",
+      "fieldtype": "Data",
+      "label": "Unit",
+      "length": 16,
+      "default": "pcs",
+      "reqd": 1
+    },
+    {
+      "fieldname": "approved_rate",
+      "fieldtype": "Currency",
+      "label": "Approved basic rate",
+      "precision": "2",
+      "description": "Company currency per stock unit. Set by Finance."
     },
     {
       "fieldname": "active",
