@@ -4,12 +4,12 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 RUNTIME = Path(__file__).resolve().parent
 ROOT = RUNTIME.parent
@@ -57,7 +57,7 @@ def wait_https(site, port):
             ["curl", "--noproxy", "*", "--silent", "--fail", "--max-time", str(min(5, remaining)),
              "--cacert", RUNTIME / ".local/tls/ca.crt", "--resolve", f"{site}:{port}:127.0.0.1",
              f"https://{site}:{port}/api/method/smartstock.runtime.ready"],
-            text=True, capture_output=True,
+            check=False, text=True, capture_output=True,
         )
         if result.returncode == 0 and json.loads(result.stdout).get("message") == site:
             print(f"PASS HTTPS site={site} port={port}", flush=True)
@@ -78,7 +78,9 @@ def schema_digest(site):
 
 def check_install(site, revision):
     versions = output(COMPOSE, "exec", "-T", "backend", "bench", "--site", site, "list-apps")
-    expected = {"frappe": "16.63.1", "erpnext": "16.62.0", "smartstock": None}
+    manifest = json.loads((RUNTIME / "image/apps.json").read_text())
+    expected = {app["url"].rsplit("/", 1)[1]: app["branch"].removeprefix("v") for app in manifest}
+    expected["smartstock"] = None
     installed = {fields[0]: fields[1] for line in versions.splitlines() if len(fields := line.split()) >= 2}
     for app, version in expected.items():
         require(app in installed and (version is None or installed[app] == version),
@@ -86,9 +88,8 @@ def check_install(site, revision):
     print(f"PASS installed apps site={site} {installed}", flush=True)
     metadata = output(COMPOSE, "exec", "-T", "backend", "cat", "/home/frappe/frappe-bench/revisions.txt")
     revisions = dict(line.split("=", 1) for line in metadata.splitlines())
-    require(revisions.get("smartstock") == revision, "SmartStock revision differs from checkout")
-    for app in expected:
-        require(re.fullmatch(r"[0-9a-f]{40}", revisions.get(app, "")), f"Missing revision for {app}")
+    pinned = {app["url"].rsplit("/", 1)[1]: app["revision"] for app in manifest}
+    require(revisions == {**pinned, "smartstock": revision}, "Image revisions differ from checkout")
     print(metadata)
     print("MariaDB", execute(site, "frappe.db.sql", ["SELECT VERSION()"]))
     for service in ("redis-cache", "redis-queue"):
@@ -147,8 +148,8 @@ def main():
     require(output("docker", "inspect", "--format", "{{.Image}}", container) == image,
             "Backend is running a different image")
     print(f"PASS running backend revision={revision} image_config_id={image}", flush=True)
-    bench_service = [COMPOSE, "run", "--rm", "--no-deps", "-T", "bench"]
-    dev = output(*bench_service, "printenv", "DEV_SITE")
+    bench_run = [COMPOSE, "run", "--rm", "--no-deps", "-T"]
+    dev = output(*bench_run, "--entrypoint", "printenv", "bench", "DEV_SITE")
     port = int(output(COMPOSE, "port", "gateway", "443").rsplit(":", 1)[1])
     backend = [COMPOSE, "exec", "-T", "backend"]
     # An existing development site is only read during qualification.
@@ -166,7 +167,7 @@ def main():
     try:
         check_site(site, port, revision)
     finally:
-        run(*bench_service, "sh", "-ec",
+        run(*bench_run, "bench", "sh", "-ec",
             'if test -d "sites/$1"; then bench drop-site "$1" --no-backup --archived-sites-path /tmp/smoke-archive '
             '--db-root-password "$DB_ROOT_PASSWORD"; fi', "smoke", site)
     require(execute(dev, "frappe.db.get_value", dev_record) == dev_created,
