@@ -74,10 +74,6 @@ jobs:
         run: |
           runtime/setup-tenant-fixtures "$RUN_ID"
           runtime/verify-tenant-fixtures "$RUN_ID"
-      - name: Frappe tests (phase 02 to 03, includes test_receipts)
-        run: |
-          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
-            run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
       - name: Show where assets are served from
         run: |
           runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets | head -20; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
@@ -86,6 +82,11 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             clear-cache
           python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
+      - name: Frappe tests (phase 02 to 03, includes test_receipts)
+        if: always()
+        run: |
+          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
       - name: Collect logs on failure
         if: failure()
         run: |
