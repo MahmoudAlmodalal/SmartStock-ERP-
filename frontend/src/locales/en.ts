@@ -61,4 +61,4 @@ export default {
     shelf: "Choose a shelf.",
     quantity: "Enter a whole number greater than zero.",
   },
-} as const;
+};

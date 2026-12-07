@@ -1,0 +1,324 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import {
+  api, ApiError, type Balance, type Context, type Location, type Movement,
+  type Product, type ReceiptRequest, type ReceiptResult,
+} from "./api";
+import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
+
+const ctx = ref<Context | null>(null);
+const companyId = ref("");
+const booting = ref(true);
+const authError = ref(false);
+const products = ref<Product[]>([]);
+const locations = ref<Location[]>([]);
+const balances = ref<Balance[]>([]);
+const movements = ref<Movement[]>([]);
+
+const productId = ref("");
+const locationId = ref("");
+const shelfSearch = ref("");
+const quantity = ref("");
+const step = ref<"form" | "review" | "done">("form");
+const busy = ref(false);
+const error = ref<ApiError | null>(null);
+const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean }>({});
+const result = ref<ReceiptResult | null>(null);
+const replayed = ref(false);
+const pending = ref<ReceiptRequest | null>(null);
+
+const caps = computed(() => ctx.value?.capabilities ?? []);
+const canReceive = computed(() => caps.value.includes("receive_stock"));
+const product = computed(() => products.value.find((p) => p.product_id === productId.value));
+const selectedShelf = computed(() => locations.value.find((l) => l.location_id === locationId.value));
+const shelves = computed(() => {
+  const needle = shelfSearch.value.trim().toLowerCase();
+  return locations.value.filter(
+    (l) => l.active && (!needle || l.location_code.toLowerCase().includes(needle) || l.warehouse_name.toLowerCase().includes(needle)),
+  );
+});
+const key = computed(() =>
+  ctx.value ? pendingKey(location.origin, companyId.value, ctx.value.user.login) : "",
+);
+const totalFor = (b: Balance) => numberFormat.value.format(Number(b.total_quantity));
+const fmt = (q: string) => numberFormat.value.format(Number(q));
+const when = (iso: string) => dateFormat.value.format(new Date(iso));
+const shelfName = (id: string) => {
+  const l = locations.value.find((x) => x.location_id === id);
+  return l ? { code: l.location_code, warehouse: l.warehouse_name } : { code: id, warehouse: "" };
+};
+
+async function boot() {
+  try {
+    ctx.value = await api.context();
+    const stored = localStorage.getItem("smartstock:company");
+    const wanted = new URLSearchParams(location.search).get("company") ?? stored;
+    companyId.value =
+      ctx.value.companies.find((c) => c.company_id === wanted)?.company_id ??
+      ctx.value.companies[0]?.company_id ?? "";
+    if (companyId.value) await loadCompany();
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "authentication_required") authError.value = true;
+    else error.value = e as ApiError;
+  } finally {
+    booting.value = false;
+  }
+}
+
+async function loadCompany() {
+  const selected = await api.context(companyId.value);
+  ctx.value = { ...ctx.value!, ...selected };
+  localStorage.setItem("smartstock:company", companyId.value);
+  productId.value = locationId.value = quantity.value = shelfSearch.value = "";
+  step.value = "form";
+  result.value = null;
+  error.value = null;
+  fieldErrors.value = {};
+  pending.value = loadPending(localStorage, key.value);
+  await refresh();
+}
+
+async function refresh() {
+  const id = companyId.value;
+  const [p, l, b, m] = await Promise.all([
+    canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
+    api.locations(id),
+    api.balances(id),
+    api.movements(id),
+  ]).catch((e) => {
+    error.value = e as ApiError;
+    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value }, { movements: movements.value }] as const;
+  });
+  if (id !== companyId.value) return; // the user switched company meanwhile
+  products.value = p.products;
+  locations.value = l.locations;
+  balances.value = b.balances;
+  movements.value = m.movements;
+  if (products.value.length === 1 && !productId.value) productId.value = products.value[0].product_id;
+}
+
+function validate(): boolean {
+  fieldErrors.value = {
+    product: !product.value,
+    shelf: !selectedShelf.value,
+    quantity: !/^[1-9]\d{0,8}$/.test(quantity.value.trim()),
+  };
+  return !Object.values(fieldErrors.value).some(Boolean);
+}
+
+function toReview() {
+  error.value = null;
+  if (validate()) step.value = "review";
+}
+
+async function send(request: ReceiptRequest) {
+  busy.value = true;
+  error.value = null;
+  try {
+    const { status, data } = await api.postReceipt(request);
+    clearPending(localStorage, key.value);
+    pending.value = null;
+    result.value = data;
+    replayed.value = status === 200;
+    step.value = "done";
+    await refresh();
+  } catch (e) {
+    const failure = e as ApiError;
+    error.value = failure;
+    if (failure.uncertain) {
+      step.value = "form";
+    } else {
+      clearPending(localStorage, key.value);
+      pending.value = null;
+      step.value = failure.code === "unit_mismatch" ? "form" : "review";
+      if (failure.code === "unit_mismatch") await refresh();
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+function confirm() {
+  const request: ReceiptRequest = {
+    company_id: companyId.value,
+    product_id: productId.value,
+    warehouse_id: selectedShelf.value!.warehouse_id,
+    location_id: locationId.value,
+    operation_ref: newOperationRef(),
+    quantity: quantity.value.trim(),
+    expected_unit_code: product.value!.unit_code,
+  };
+  // Keep the reference before sending so a reload can retry the same one.
+  savePending(localStorage, key.value, request);
+  pending.value = request;
+  return send(request);
+}
+
+const retryPending = () => pending.value && send(pending.value);
+function discardPending() {
+  clearPending(localStorage, key.value);
+  pending.value = null;
+  error.value = null;
+}
+function again() {
+  step.value = "form";
+  result.value = null;
+  quantity.value = "";
+  locationId.value = "";
+  error.value = null;
+}
+
+watch(companyId, (next, previous) => previous && next && ctx.value && loadCompany());
+onMounted(boot);
+const setLocale = (e: Event) => applyLocale((e.target as HTMLSelectElement).value as Locale, document, localStorage);
+const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
+const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 disabled:opacity-50";
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+    <header class="flex flex-wrap items-center gap-4 border-b border-slate-300 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
+      <h1 class="text-lg font-semibold">{{ t("appName") }}</h1>
+      <label v-if="ctx && ctx.companies.length" class="flex items-center gap-2 text-sm">
+        {{ t("company") }}
+        <select v-model="companyId" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="company">
+          <option v-for="c in ctx.companies" :key="c.company_id" :value="c.company_id">{{ c.name }}</option>
+        </select>
+      </label>
+      <span v-if="ctx" class="text-sm text-slate-600 dark:text-slate-300">{{ t("signedInAs", { name: ctx.user.name }) }}</span>
+      <label class="ms-auto flex items-center gap-2 text-sm">
+        {{ t("language") }}
+        <select :value="locale" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="locale" @change="setLocale">
+          <option v-for="l in LOCALES" :key="l.code" :value="l.code">{{ l.label }}</option>
+        </select>
+      </label>
+    </header>
+
+    <main class="mx-auto max-w-3xl space-y-6 p-4">
+      <p v-if="booting" role="status">{{ t("loading") }}</p>
+
+      <div v-else-if="authError" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900">
+        <p>{{ t("signInRequired") }}</p>
+        <a class="mt-2 inline-block underline" href="/login?redirect-to=/smartstock">{{ t("signIn") }}</a>
+      </div>
+
+      <p v-else-if="ctx && !ctx.companies.length" role="alert">{{ t("noCompanies") }}</p>
+
+      <template v-else-if="ctx">
+        <section v-if="pending" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
+          <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
+          <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
+          <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
+          <div class="mt-3 flex gap-3">
+            <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
+            <button :class="[button, 'border border-slate-500']" :disabled="busy" @click="discardPending">{{ t("pendingDiscard") }}</button>
+          </div>
+        </section>
+
+        <section class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+          <h2 class="mb-3 text-xl font-semibold">{{ t("title") }}</h2>
+
+          <p v-if="!canReceive" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="denied">{{ t("noReceive") }}</p>
+
+          <div v-else-if="step === 'done' && result" role="status" class="space-y-3" data-test="done">
+            <p class="font-semibold text-green-800 dark:text-green-300">✓ {{ t("receiptSaved") }}</p>
+            <p v-if="replayed" class="text-sm">{{ t("receiptReplayed") }}</p>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              <dt>{{ t("receiptRef") }}</dt><dd class="code">{{ result.movement_id }}</dd>
+              <dt>{{ t("colShelf") }}</dt><dd>{{ shelfName(result.location_id).warehouse }} <span class="code">{{ shelfName(result.location_id).code }}</span></dd>
+              <dt>{{ t("colQty") }}</dt><dd class="num">{{ fmt(result.quantity) }} {{ result.unit }}</dd>
+            </dl>
+            <button :class="[button, 'bg-blue-700 text-white']" data-test="again" @click="again">{{ t("newReceipt") }}</button>
+          </div>
+
+          <form v-else novalidate class="space-y-4" @submit.prevent="step === 'form' ? toReview() : confirm()">
+            <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="error">
+              ✕ {{ t("errors." + error.code) }}
+            </div>
+
+            <template v-if="step === 'form'">
+              <label class="block">
+                <span class="font-medium">{{ t("product") }}</span>
+                <select v-model="productId" :class="input" :aria-invalid="!!fieldErrors.product" aria-describedby="e-product" data-test="product">
+                  <option value="">{{ t("productPlaceholder") }}</option>
+                  <option v-for="p in products" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
+                </select>
+                <span v-if="fieldErrors.product" id="e-product" class="text-sm text-red-700">✕ {{ t("fieldErrors.product") }}</span>
+              </label>
+
+              <p v-if="product" class="text-sm">{{ t("unit") }}: <span class="code" data-test="unit">{{ product.unit_code }}</span></p>
+
+              <fieldset>
+                <legend class="font-medium">{{ t("shelf") }}</legend>
+                <input v-model="shelfSearch" type="search" :class="input" :placeholder="t('shelfSearch')" :aria-label="t('shelfSearch')" data-test="shelf-search" />
+                <p v-if="!locations.length" class="mt-2 text-sm" data-test="no-shelves">{{ t("noShelves") }}</p>
+                <p v-else-if="!shelves.length" class="mt-2 text-sm">{{ t("noMatches") }}</p>
+                <div class="mt-2 space-y-1" role="radiogroup" aria-describedby="e-shelf">
+                  <label v-for="l in shelves" :key="l.location_id" class="flex min-h-11 cursor-pointer items-center gap-3 rounded border border-slate-300 px-3 dark:border-slate-600" :class="{ 'ring-2 ring-blue-600': l.location_id === locationId }">
+                    <input v-model="locationId" type="radio" name="shelf" :value="l.location_id" />
+                    <span>{{ l.warehouse_name }}</span><span class="code font-semibold">{{ l.location_code }}</span>
+                  </label>
+                </div>
+                <span v-if="fieldErrors.shelf" id="e-shelf" class="text-sm text-red-700">✕ {{ t("fieldErrors.shelf") }}</span>
+              </fieldset>
+
+              <label class="block">
+                <span class="font-medium">{{ t("quantity") }}</span>
+                <input v-model="quantity" inputmode="numeric" autocomplete="off" :class="[input, 'num']" :aria-invalid="!!fieldErrors.quantity" aria-describedby="e-qty" data-test="quantity" />
+                <span v-if="fieldErrors.quantity" id="e-qty" class="text-sm text-red-700">✕ {{ t("fieldErrors.quantity") }}</span>
+              </label>
+
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" data-test="review">{{ t("review") }}</button>
+            </template>
+
+            <template v-else>
+              <p class="rounded bg-slate-100 p-3 dark:bg-slate-700" data-test="review-line">
+                {{ t("reviewLine", { quantity: fmt(quantity), unit: product?.unit_code ?? "", sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
+              </p>
+              <div class="flex gap-3">
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
+              </div>
+            </template>
+          </form>
+        </section>
+
+        <section class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+          <h2 class="mb-2 text-lg font-semibold">{{ t("balances") }}</h2>
+          <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
+          <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
+            <p class="font-medium"><span class="code">{{ b.sku }}</span> · {{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</p>
+            <table class="mt-1 w-full text-sm">
+              <thead><tr class="text-start text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th></tr></thead>
+              <tbody>
+                <tr v-for="l in b.locations" :key="l.location_id" class="border-t border-slate-200 dark:border-slate-700">
+                  <td class="py-1">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></td>
+                  <td class="num text-end">{{ fmt(l.quantity) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+          <h2 class="mb-2 text-lg font-semibold">{{ t("movements") }}</h2>
+          <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
+          <table v-else class="w-full text-sm">
+            <thead><tr class="text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colWhen") }}</th><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th><th class="text-start ps-4">{{ t("colActor") }}</th></tr></thead>
+            <tbody>
+              <tr v-for="m in movements" :key="m.movement_id" class="border-t border-slate-200 dark:border-slate-700" data-test="movement">
+                <td class="py-1">{{ when(m.posted_at) }}</td>
+                <td><span class="code">{{ shelfName(m.location_id).code }}</span></td>
+                <td class="num text-end">+{{ fmt(m.quantity) }}</td>
+                <td class="ps-4">{{ m.actor }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+      </template>
+
+      <div v-else-if="error" role="alert">{{ t("errors." + error.code) }}</div>
+    </main>
+  </div>
+</template>
