@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/frappe/frappe/042b58972f7c9292cbf62
 
 `runtime/init` uses `runtime/.env.example` to generate private credentials in `runtime/.env` and creates the development TLS files. It selects port 8443 when available and otherwise chooses a free loopback port. Read `HTTPS_PORT` in the generated file for the port selected. The default site is `dev.smartstock.localhost`. The Compose wrapper selects the `smartstock-erp002a` project and its volumes. ERP-001 has its own project and listens on `127.0.0.1:18081`.
 
-If a previous checkout already created this project's database volume, copy its `runtime/.env` into the new checkout with mode `0600` before running `runtime/init`. To keep browser trust, also copy its private `runtime/.local/tls` directory. The initializer stops if it finds the database volume without matching local credentials.
+If a previous checkout already created this project's database volume, copy its `runtime/.env` into the new checkout with mode `0600` before running `runtime/init`. To keep browser trust, also copy its private `runtime/.local/tls` directory. The initializer stops when the database volume exists and `runtime/.env` is missing. An existing file must contain the credentials used to create that volume.
 
 ```sh
 runtime/compose config --quiet
