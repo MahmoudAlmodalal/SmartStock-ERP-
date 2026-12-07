@@ -148,3 +148,48 @@ def update_member(payload: dict[str, Any]) -> dict[str, Any]:
     ).insert(ignore_permissions=True)
     target.update(after)
     return _row(target)
+
+
+def transfer_ownership(payload: dict[str, Any]) -> dict[str, Any]:
+    """Make another active member the owner and demote the caller, in one locked step."""
+    unknown = sorted(set(payload) - {"company_id", "user"})
+    if unknown:
+        raise AccessError("validation_error", 400, "Invalid request.", {unknown[0]: "Not accepted."})
+    company_id = public_uuid(payload.get("company_id"), "company_id")
+    user = payload.get("user")
+    if not isinstance(user, str) or not user:
+        raise AccessError("validation_error", 400, "Invalid request.", {"user": "Required."})
+    initial, full = _manager(company_id)
+    if not full:
+        raise AccessError("permission_denied", 403, "Only an owner can transfer ownership.")
+    frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
+    rows = _members(company_id, for_update=True)
+    me = next((r for r in rows if r.user == initial.actor and r.active and r.role == "Owner"), None)
+    if me is None:
+        raise AccessError("permission_denied", 403, "Only an owner can transfer ownership.")
+    target = next((r for r in rows if r.user == user), None)
+    if target is None:
+        raise AccessError("member_not_found", 404, "The member was not found in this company.")
+    if target.user == me.user or not target.active or not target.enabled:
+        raise AccessError("member_not_active", 409, "Choose another active member.")
+    for row, role in ((target, "Owner"), (me, "Administrator")):
+        before = {k: row[k] for k in ("role", "active", "can_receive")}
+        after = {**before, "role": role}
+        frappe.db.set_value(MEMBERSHIP, row.name, after, update_modified=True)
+        _record_audit(company_id, row.name, row.user, me.user, "transfer_ownership", before, after)
+    return {"company_id": company_id, "owner": target.user, "previous_owner": me.user}
+
+
+def _record_audit(company, membership, target, actor, action, before, after) -> None:
+    frappe.get_doc(
+        {
+            "doctype": AUDIT,
+            "company": company,
+            "membership": membership,
+            "target_user": target,
+            "actor": actor,
+            "action": action,
+            "before": json.dumps(before, sort_keys=True),
+            "after": json.dumps(after, sort_keys=True),
+        }
+    ).insert(ignore_permissions=True)
