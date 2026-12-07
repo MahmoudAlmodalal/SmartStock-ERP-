@@ -1,0 +1,133 @@
+export type ApiErrorCode =
+  | "authentication_required"
+  | "permission_denied"
+  | "company_inactive"
+  | "validation_error"
+  | "product_not_found"
+  | "location_not_found"
+  | "receipt_rate_missing"
+  | "unit_mismatch"
+  | "idempotency_conflict"
+  | "network"
+  | "server"
+  | "unknown";
+
+export class ApiError extends Error {
+  constructor(
+    public code: ApiErrorCode,
+    public status: number,
+    message: string,
+    public fields?: Record<string, string>,
+  ) {
+    super(message);
+  }
+  /** After these the server state is unknown, so the submission stays pending. */
+  get uncertain(): boolean {
+    return this.code === "network" || this.code === "server";
+  }
+}
+
+const KNOWN: ApiErrorCode[] = [
+  "authentication_required",
+  "permission_denied",
+  "company_inactive",
+  "validation_error",
+  "product_not_found",
+  "location_not_found",
+  "receipt_rate_missing",
+  "unit_mismatch",
+  "idempotency_conflict",
+];
+
+const BASE = "/api/method/smartstock.api.v1.";
+
+function csrfToken(): string {
+  const win = window as unknown as { csrf_token?: string };
+  return win.csrf_token && win.csrf_token !== "{{ csrf_token }}" ? win.csrf_token : "";
+}
+
+/** Normalize Frappe's envelope and framework-originated auth and CSRF errors. */
+export function toApiError(status: number, body: any): ApiError {
+  const error = body?.error;
+  if (error?.code) {
+    const code = KNOWN.includes(error.code) ? (error.code as ApiErrorCode) : "unknown";
+    return new ApiError(code, status, error.message ?? "", error.fields);
+  }
+  if (status === 401 || status === 403) {
+    return new ApiError("authentication_required", status, "Sign in to continue.");
+  }
+  if (status >= 500) return new ApiError("server", status, "Server error.");
+  return new ApiError("unknown", status, "Request failed.");
+}
+
+async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>): Promise<{ status: number; data: T }> {
+  const clean = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""),
+  );
+  const query = method === "GET" ? "?" + new URLSearchParams(clean as Record<string, string>) : "";
+  let response: Response;
+  try {
+    response = await fetch(BASE + name + query, {
+      method,
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        ...(method === "POST"
+          ? { "Content-Type": "application/json", "X-Frappe-CSRF-Token": csrfToken() }
+          : {}),
+      },
+      body: method === "POST" ? JSON.stringify(clean) : undefined,
+    });
+  } catch {
+    throw new ApiError("network", 0, "Network error.");
+  }
+  let body: any = null;
+  try {
+    body = await response.json();
+  } catch {
+    // A non-JSON body falls through to the status mapping.
+  }
+  if (!response.ok || body?.error) throw toApiError(response.status, body);
+  return { status: response.status, data: body.message as T };
+}
+
+export interface Capabilities { company_id: string; capabilities: string[] }
+export interface Context {
+  user: { login: string; name: string };
+  companies: { company_id: string; name: string; role: string }[];
+  company_id?: string;
+  capabilities?: string[];
+}
+export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean }
+export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
+export interface Balance {
+  product_id: string; sku: string; unit_code: string; total_quantity: string;
+  locations: { location_id: string; warehouse_id: string; location_code: string; quantity: string }[];
+}
+export interface Movement {
+  movement_id: string; posted_at: string; type: string; operation_ref: string | null;
+  actor: string | null; product_id: string; warehouse_id: string; location_id: string; unit: string; quantity: string;
+}
+export interface Page<K extends string, T> { page: number; page_size: number; total: number; items?: T; [key: string]: unknown }
+export interface ReceiptRequest {
+  company_id: string; product_id: string; warehouse_id: string; location_id: string;
+  operation_ref: string; quantity: string; expected_unit_code: string;
+}
+export interface ReceiptResult {
+  movement_id: string; operation_ref: string; product_id: string; warehouse_id: string;
+  location_id: string; quantity: string; unit: string; posted_at: string;
+}
+
+export const api = {
+  context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
+  products: (company_id: string, search?: string) =>
+    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active: 1, page_size: 100 }).then((r) => r.data),
+  locations: (company_id: string, search?: string) =>
+    call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page_size: 100 }).then((r) => r.data),
+  balances: (company_id: string) =>
+    call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, page_size: 100 }).then((r) => r.data),
+  movements: (company_id: string) =>
+    call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
+  postReceipt: (request: ReceiptRequest) =>
+    call<ReceiptResult>("POST", "post_receipt", request as unknown as Record<string, unknown>),
+};

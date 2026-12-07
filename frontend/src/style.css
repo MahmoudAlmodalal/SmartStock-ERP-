@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { font-family: system-ui, "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif; }
+.num { font-variant-numeric: tabular-nums; }
+/* SKUs, location codes and references keep their direction inside Arabic text. */
+.code { direction: ltr; unicode-bidi: isolate; font-family: ui-monospace, monospace; }
