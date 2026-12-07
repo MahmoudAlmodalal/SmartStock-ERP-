@@ -19,3 +19,6 @@ p { font-size: 1.2rem; line-height: 1.6; }
 .auth button:disabled { opacity: .7; cursor: wait; }
 .auth :focus-visible { outline: 3px solid #146aa5; outline-offset: 3px; }
 .auth [role=alert] { color: #86291e; }
+.auth select { padding: .65rem; font: inherit; }
+.auth article { border-top: 1px solid #bac8be; margin-top: 2rem; overflow-wrap: anywhere; }
+.auth li { margin-block: .6rem; }

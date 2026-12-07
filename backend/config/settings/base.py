@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "rest_framework",
     "accounts",
+    "companies",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

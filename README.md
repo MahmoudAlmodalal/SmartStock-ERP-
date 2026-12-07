@@ -61,8 +61,30 @@ This runs Ruff lint and format checks, Django system and migration-drift checks,
 
 ## Foundation decisions
 
-- Email is the global login identifier. Normal writes trim, lowercase and validate the address. PostgreSQL requires a nonempty canonical email and enforces uniqueness on that column, including writes that bypass the manager. Passwords use Django hashing. Membership belongs to TEN-001. No default accounts are created.
+- Email is the global login identifier. Normal writes trim, lowercase and validate the address. PostgreSQL requires a nonempty canonical email and enforces uniqueness on that column, including writes that bypass the manager. Passwords use Django hashing. CompanyMembership holds the tenant-specific role. No default accounts are created.
 - Development, test and production have separate Django settings. Production requires explicit allowed hosts, secret and database settings, disables debug, and redirects HTTP to HTTPS. The test configuration restricts database host and name to the Compose development conventions. Use a fresh isolated Compose project for verification.
 - Backend installs use uv 0.13.10 and `backend/uv.lock`; frontend installs use `npm ci` and `frontend/package-lock.json`. The Docker build contexts exclude local environments, credentials and TLS material. Core versions and support evidence are in the [compatibility matrix](docs/phase0/compatibility-matrix.md).
 
 If startup fails, first check `docker info` and `docker compose version`. Validate configuration with `docker compose config --quiet`. A registry or download error happens before application startup. For container failures, use `docker compose ps -a` and the affected service's logs. An unhealthy database can delay migrations and gateway startup. Choose a free loopback port for address conflicts. Keep local secrets and private keys out of diagnostic reports.
+
+## Company setup and use
+
+Start the stack using the local startup commands above. Create the first Owner's ordinary global account using the prompt under **Browser sessions**, or use an existing active account. From the repository root, generate and retain one UUID per new company. Substitute the account email, company name and your operator identity.
+
+```sh
+company_id=$(python3 -c 'import uuid; print(uuid.uuid4())')
+echo "$company_id"
+docker compose exec backend python manage.py bootstrap_company \
+  --id "$company_id" --name "Example Electronics" \
+  --owner-email "owner@example.com" --operator "your-operator-id"
+```
+
+The command prints the company UUID. Retry with the same UUID. An occupied UUID returns `company_id_in_use` without changing the company or its owners. A new UUID deliberately creates another company, even with the same name. Both bootstrap events identify the command and operator. Browser mutations record the signed-in user.
+
+Sign in at [the local login](https://smartstock.localhost:8443/login), choose a company and bookmark its route. Language links switch between German and English. Each tab keeps its company in the URL. An Owner or Admin can rename the company and manage members by exact account email. Only an Owner can assign or modify an Owner. Warehouse Employee and Viewer can read the company profile. Users without memberships see an administrator-contact message.
+
+Removing access deactivates the membership. Repeating an authorized deactivate, reactivate or same-role change succeeds without another audit record. Demote or deactivate a user's active Owner memberships before deactivating the global account. Each company must retain at least one active Owner. Referenced accounts are protected from deletion. The Django admin is disabled.
+
+The API root is `/api/v1/companies/`. Write JSON to the company or its membership action URL using the session and CSRF token. Unknown and inaccessible company UUIDs both return `403 permission_denied`. A missing or foreign membership under an authorized company returns `404 membership_not_found`. Adding a duplicate returns `409 duplicate_membership`. Removing the last active Owner returns `409 last_owner_required`.
+
+For browser verification, start a dedicated stack with `COMPOSE_PROJECT_NAME=smartstock-ten-check` and `SMARTSTOCK_PORT=20443` exported. Run `NODE_PATH=/tmp/smartstock-browser/node_modules node infrastructure/verify-companies.cjs` with the Playwright setup above. It retains random fixture accounts and their audit history in that project's volume. Run the session browser check afterwards because it deliberately exercises the login limiter.

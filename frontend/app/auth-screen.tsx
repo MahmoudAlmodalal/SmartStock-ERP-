@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AuthError, session, type User } from "./auth-api";
 
+import Companies from "./companies";
+
 const messages = {
   de: {
     login: "Anmelden", logout: "Abmelden", account: "Mein Konto", email: "E-Mail",
@@ -24,7 +26,7 @@ const messages = {
   },
 };
 
-export default function AuthScreen({ protectedPage }: { protectedPage: boolean }) {
+export default function AuthScreen({ protectedPage, companyId }: { protectedPage: boolean; companyId?: string }) {
   const [language, setLanguage] = useState<"de" | "en">("de");
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [error, setError] = useState<AuthError>();
@@ -129,5 +131,6 @@ export default function AuthScreen({ protectedPage }: { protectedPage: boolean }
       </>}
       <button disabled={busy}>{busy ? t.loading : protectedPage ? t.logout : t.login}</button>
     </form>}
+    {protectedPage && user && <Companies key={user.id + "/" + (companyId ?? "")} language={language} companyId={companyId} />}
   </main>;
 }

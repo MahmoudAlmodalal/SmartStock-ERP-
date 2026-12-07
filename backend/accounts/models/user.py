@@ -1,9 +1,11 @@
 from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractUser
-from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models
 from django.db.models.functions import Lower
+
+from ..services.user import create_user
+from ..validators.password import validate_password_input
 
 # PostgreSQL btrim needs the explicit set of characters removed by Python str.strip().
 EMAIL_WHITESPACE = (
@@ -11,15 +13,6 @@ EMAIL_WHITESPACE = (
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u2028\u2029\u202f\u205f\u3000"
 )
-
-
-def validate_password_input(password):
-    if not isinstance(password, str) or not 1 <= len(password) <= 4096:
-        raise ValidationError("Password must contain between 1 and 4096 characters.")
-    try:
-        password.encode("utf-8")
-    except UnicodeError as exc:
-        raise ValidationError("Password must be valid Unicode.") from exc
 
 
 class UserManager(BaseUserManager):
@@ -34,12 +27,9 @@ class UserManager(BaseUserManager):
         return await super().aget_by_natural_key(self.normalize_email(username))
 
     def create_user(self, email, password=None, **fields):
-        email = self.normalize_email(email)
-        validate_email(email)
-        user = self.model(email=email, **fields)
-        user.set_password(password)
-        user.save(using=self._db)
-        return user
+        return create_user(
+            self.model, self.normalize_email(email), password, fields, using=self._db
+        )
 
     def create_superuser(self, email, password=None, **fields):
         for flag in ("is_staff", "is_superuser"):

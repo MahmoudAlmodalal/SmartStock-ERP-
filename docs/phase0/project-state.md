@@ -58,3 +58,13 @@ The pinned Node image passed a clean strict-peer install and `npm ls --all`. Eff
 **APPROVED on 7 December 2026.** German and English login, protected identity, refresh and logout use the existing Django user and PostgreSQL session tables. The initial session lifetime is eight hours. The gateway enforces a configurable per-IP login limit. [Local setup and verification](../../README.md#browser-sessions)
 
 The isolated Compose project `smartstock-auth-check` passed all 13 backend tests, Ruff, Django system and migration checks, the database privilege check, ESLint, strict TypeScript, the production build and HTTPS page and health checks. Chromium exercised both languages on port 19443, including validation, login, refresh, logout, browser Back and denied protected access. The gateway returned JSON 429 with retry guidance. The next planned task is TEN-001 for company isolation and authorization.
+
+## TEN-001 company isolation and authorization
+
+The protected application discovers active memberships and uses an explicit company UUID in each tab. Owner and Admin can edit the company name and manage existing users' memberships. Only Owner can manage owners. Warehouse Employee and Viewer can view the profile. Global staff flags grant no company capabilities. Isolation currently covers company profiles and memberships.
+
+Company mutations acquire the company row lock before rechecking authority. Owner removal counts other active owners under that lock. Changes and their audit events commit together. PostgreSQL protects membership identity, role values, uniqueness, active Owner accounts and append-only audit history. The bootstrap command records the operator separately from the first Owner. [Setup and command semantics](../../README.md#company-setup-and-use)
+
+The local verification project is `smartstock-ten-check` on port 20443 with a separate PostgreSQL volume. The concurrency test uses two connections to demote two owners simultaneously. The expected outcomes are one success, one `last_owner_required`, and one remaining active Owner. Chromium verifies German membership management, English Viewer access, switching, independent tabs, and continued global login after revocation. Remote CI was not run.
+
+**APPROVED on 7 December 2026.** All 19 PostgreSQL tests passed, including the concurrent demotions and rollback checks. Ruff lint and formatting, Django system and migration-drift checks, the runtime database privilege check, ESLint, strict TypeScript and the production build passed. Certificate-verified HTTPS page and health requests passed. Both Chromium scripts passed, including session refresh/logout, the gateway limiter, both UI languages and company revocation. The next task is PRD-001 — Product Catalog.

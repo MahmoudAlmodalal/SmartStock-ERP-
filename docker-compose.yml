@@ -61,6 +61,7 @@ services:
     volumes:
       - backend_socket:/run/smartstock
       - ./backend/accounts:/app/accounts:ro
+      - ./backend/companies:/app/companies:ro
       - ./backend/config:/app/config:ro
     depends_on:
       migrate:

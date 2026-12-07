@@ -20,4 +20,4 @@ ARC-002 · Dependency order for owner review. The [foundation design](foundation
 - **Orders and logistics.** Establish manual/imported orders, then confirm picking, PDF, barcode and shipping steps. Agree when reservation ends and issuance occurs. Order creation and printing must leave physical stock unchanged.
 - **Amazon.** Retain the commercial objective. After marketplace scope, access and order mapping are known, connect through the internal order workflow and verify duplicate imports cannot create duplicate orders or stock effects.
 
-FND-001 is verified. **AUTH-001 is the next planned task.** Pilot answers that affect receipt semantics must be resolved before adopting the workflow for live stock.
+FND-001, AUTH-001 and TEN-001 are approved locally. TEN-001 covers company profiles, membership administration and audited bootstrap. **PRD-001 — Product Catalog is the next planned task.** Pilot answers that affect receipt semantics must be resolved before adopting the workflow for live stock.

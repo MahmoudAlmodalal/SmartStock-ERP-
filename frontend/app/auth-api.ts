@@ -8,8 +8,8 @@ export class AuthError extends Error {
   }
 }
 
-async function request(endpoint: string, options?: RequestInit): Promise<Response> {
-  const response = await fetch(`/api/v1/auth/${endpoint}/`, {
+export async function request(endpoint: string, options?: RequestInit): Promise<Response> {
+  const response = await fetch(`/api/v1/${endpoint}/`, {
     credentials: "same-origin", cache: "no-store", ...options,
   });
   if (!response.ok) {
@@ -19,17 +19,17 @@ async function request(endpoint: string, options?: RequestInit): Promise<Respons
   return response;
 }
 
-async function post(endpoint: string, body?: string) {
-  const { csrfToken }: { csrfToken: string } = await (await request("csrf")).json();
+export async function write(endpoint: string, body?: string, method = "POST") {
+  const { csrfToken }: { csrfToken: string } = await (await request("auth/csrf")).json();
   return request(endpoint, {
-    method: "POST", body,
+    method, body,
     headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
   });
 }
 
 export const session = {
-  me: async (signal: AbortSignal): Promise<{ user: User }> => (await request("me", { signal })).json(),
+  me: async (signal: AbortSignal): Promise<{ user: User }> => (await request("auth/me", { signal })).json(),
   login: (email: string, password: string) =>
-    post("login", JSON.stringify({ email, password })),
-  logout: () => post("logout"),
+    write("auth/login", JSON.stringify({ email, password })),
+  logout: () => write("auth/logout"),
 };
