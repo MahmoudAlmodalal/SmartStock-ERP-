@@ -27,6 +27,5 @@ for app in manifest:
 assert revisions.keys() == {"frappe", "erpnext"}
 revisions["smartstock"] = os.environ["SMARTSTOCK_REVISION"]
 Path("revisions.txt").write_text("".join(f"{name}={sha}\n" for name, sha in revisions.items()))
-with Path("sites/apps.txt").open("a") as apps:
-    apps.write("smartstock\n")
+Path("sites/apps.txt").write_text("\n".join(revisions) + "\n")
 PY

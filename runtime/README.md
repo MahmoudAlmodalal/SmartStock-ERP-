@@ -1,6 +1,6 @@
 # SmartStock development runtime
 
-Run the following commands from the repository root on a host with Git, Docker Engine, Compose v2, Buildx, Bash, Python 3, OpenSSL and curl. The build downloads from GitHub, Docker Hub and package registries. Keep the checkout and its generated credentials for as long as you use the development site.
+Run the following commands from the repository root on Linux with Git, Docker Engine and its Compose and Buildx plugins, Bash, Python 3, OpenSSL and curl. The build needs access to the container and Python package registries. Keep the checkout and its generated credentials for as long as you use the development site.
 
 ## Build an unpublished commit
 
@@ -13,7 +13,7 @@ runtime/build
 runtime/init
 ```
 
-The build pins Frappe 16.63.1 and ERPNext 16.62.0, supplies the upstream app manifest as a BuildKit secret, and installs SmartStock from the local commit. Record the image tag, manifest digest and image config ID from the build output. The tag includes the full local commit ID. To read the revisions from the running image, use `runtime/compose exec -T backend cat /home/frappe/frappe-bench/revisions.txt`.
+The build extends the digest-pinned production image from the official Frappe Docker recipe with Frappe 16.63.1 and ERPNext 16.62.0. It checks the upstream app manifest supplied as a BuildKit secret and installs SmartStock from the local commit. Record the image tag, manifest digest and local image ID from the build output. The tag includes the full local commit ID. To read the three revisions from the running image, use `runtime/compose exec -T backend cat /home/frappe/frappe-bench/revisions.txt`.
 
 ## Start and use the development site
 
@@ -31,7 +31,7 @@ Fresh setup installs ERPNext before SmartStock. Rerun `runtime/setup-site dev.sm
 ```sh
 (
   . ./runtime/.env
-  curl --fail --silent --show-error --cacert runtime/.local/tls/ca.crt \
+  curl --noproxy '*' --fail --silent --show-error --cacert runtime/.local/tls/ca.crt \
     --resolve "$DEV_SITE:$HTTPS_PORT:127.0.0.1" \
     "https://$DEV_SITE:$HTTPS_PORT/api/method/smartstock.runtime.ready"
 )

@@ -25,5 +25,5 @@ from pathlib import Path
 metadata = json.loads(Path(sys.argv[2]).read_text())
 print(f"image={sys.argv[1]}")
 print(f"manifest_digest={metadata['containerimage.digest']}")
-print(f"config_digest={metadata['containerimage.config.digest']}")
 PY
+docker image inspect --format 'local_image_id={{.Id}}' "$image"

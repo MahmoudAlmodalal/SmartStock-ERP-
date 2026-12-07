@@ -55,9 +55,10 @@ def initialize():
             template = Path(".env.example").read_text()
             for name in ("DB_ROOT_PASSWORD", "ADMIN_PASSWORD"):
                 template = template.replace(f"@{name}@", secrets.token_hex(32))
-            with tempfile.NamedTemporaryFile(dir=local, mode="w", delete=False) as settings:
-                settings.write(template.replace("@HTTPS_PORT@", str(https_port())))
-            os.replace(settings.name, ".env")
+            with tempfile.TemporaryDirectory(dir=local) as temp:
+                settings = Path(temp) / ".env"
+                settings.write_text(template.replace("@HTTPS_PORT@", str(https_port())))
+                settings.replace(".env")
     print("Local settings in runtime/.env and certificates in runtime/.local/tls")
 
 
