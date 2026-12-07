@@ -217,6 +217,24 @@ def verify_memberships(site, port, cookies, password):
             post={**company, "user": d.OWNER, "active": 0}), 409, "last_owner")
     print("PASS member list and changes are scoped, administrators cannot touch owners, last owner protected", flush=True)
 
+    # Invitation: create, accept as the invited user, refuse reuse and refuse another user.
+    invite = ok(api(site, port, "create_invitation", owner_jar, csrf=csrf_owner,
+                    post={**company, "email": d.REVOKED, "role": "Viewer"}))
+    token = invite["accept_path"].rsplit("/", 1)[1]
+    pending = ok(api(site, port, "list_invitations", owner_jar, company))["invitations"]
+    require([i["email"] for i in pending] == [d.REVOKED], "The invitation should be pending")
+    err(api(site, port, "create_invitation", viewer_jar, csrf=csrf_viewer,
+            post={**company, "email": "x@example.com", "role": "Viewer"}), 403, "permission_denied")
+    err(api(site, port, "accept_invitation", viewer_jar, csrf=csrf_viewer, post={"token": token}), 404, "invitation_invalid")
+    revoked_jar = cookies / "m-revoked"
+    csrf_revoked = sign_in(site, port, revoked_jar, d.REVOKED, password)
+    err(api(site, port, "list_members", revoked_jar, company), 403, "permission_denied")
+    require(ok(api(site, port, "accept_invitation", revoked_jar, csrf=csrf_revoked, post={"token": token}))["role"] == "Viewer",
+            "Accepting should grant the invited role")
+    ok(api(site, port, "list_locations", revoked_jar, company))
+    err(api(site, port, "accept_invitation", revoked_jar, csrf=csrf_revoked, post={"token": token}), 404, "invitation_invalid")
+    print("PASS invitation created, accepted once by the invited user only, access follows", flush=True)
+
     # Two active owners, then each removes the other from separate sessions at the same time.
     ok(api(site, port, "update_member", owner_jar, csrf=csrf_owner,
            post={**company, "user": d.ADMINISTRATOR, "role": "Owner"}))
