@@ -15,8 +15,20 @@ sys.modules["frappe"].DuplicateEntryError = type(
 )
 sys.modules["frappe"].get_doc = None
 sys.modules["frappe"].db = None
-sys.modules["frappe"].session = NS(user="staff@example.com")
-sys.modules["frappe"].set_user = lambda user: None
+sys.modules["frappe"].session = NS(user="staff@example.com", sid="real-sid", data={"k": 1})
+sys.modules["frappe"].local = NS(form_dict={"company_id": "x"})
+
+
+def _set_user(user):
+    """Mimic frappe.set_user, which swaps the session ID and empties form_dict."""
+    frappe = sys.modules["frappe"]
+    frappe.session.user = user
+    frappe.session.sid = user
+    frappe.session.data = {}
+    frappe.local.form_dict = {}
+
+
+sys.modules["frappe"].set_user = _set_user
 
 from smartstock import receipts
 from smartstock.access import AccessError

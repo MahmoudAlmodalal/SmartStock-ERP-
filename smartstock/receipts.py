@@ -153,7 +153,15 @@ def _saved_receipt(company_id: str, operation_ref: str):
 
 
 def _submit_material_receipt(access, location, request, rate):
-    previous = frappe.session.user
+    # frappe.set_user also replaces the session ID and clears form_dict. Restore both so
+    # the browser session check still passes for the rest of the request.
+    previous = (
+        frappe.session.user,
+        frappe.session.sid,
+        frappe.session.data,
+        frappe.local.form_dict,
+    )
+    stock_uom = frappe.db.get_value("Item", access.product.erpnext_item, "stock_uom")
     frappe.set_user(POSTING_USER)
     try:
         entry = frappe.get_doc(
@@ -167,8 +175,14 @@ def _submit_material_receipt(access, location, request, rate):
                     {
                         "item_code": access.product.erpnext_item,
                         "qty": float(request["quantity"]),
+                        "uom": stock_uom,
+                        "stock_uom": stock_uom,
+                        "conversion_factor": 1,
+                        "transfer_qty": float(request["quantity"]),
                         "t_warehouse": location.erpnext_warehouse,
                         "basic_rate": float(rate),
+                        # Without this flag ERPNext replaces the rate with its own valuation.
+                        "set_basic_rate_manually": 1,
                     }
                 ],
             }
@@ -177,4 +191,8 @@ def _submit_material_receipt(access, location, request, rate):
         entry.submit()
         return entry
     finally:
-        frappe.set_user(previous)
+        user, sid, data, form_dict = previous
+        frappe.set_user(user)
+        frappe.session.sid = sid
+        frappe.session.data = data
+        frappe.local.form_dict = form_dict
