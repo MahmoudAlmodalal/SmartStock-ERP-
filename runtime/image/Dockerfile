@@ -22,7 +22,7 @@ COPY --chown=frappe:0 smartstock/ apps/smartstock/smartstock/
 RUN env/bin/pip install --disable-pip-version-check --no-deps -e apps/smartstock
 COPY --from=frontend --chown=frappe:0 /src/smartstock/public/frontend apps/smartstock/smartstock/public/frontend
 # Frappe serves app assets from sites/assets/<app>.
-RUN ln -sfn ../../apps/smartstock/smartstock/public sites/assets/smartstock
+RUN mkdir -p sites/assets && ln -sfn ../../apps/smartstock/smartstock/public sites/assets/smartstock
 
 ARG SMARTSTOCK_REVISION
 LABEL org.opencontainers.image.revision=${SMARTSTOCK_REVISION}

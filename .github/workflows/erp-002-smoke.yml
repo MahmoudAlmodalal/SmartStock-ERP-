@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: erp-002-smoke-${{ github.ref }}
   cancel-in-progress: true
@@ -74,6 +78,9 @@ jobs:
         run: |
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
+      - name: Show where assets are served from
+        run: |
+          runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets | head -20; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
       - name: Receiving API and /smartstock over HTTPS
         run: |
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
