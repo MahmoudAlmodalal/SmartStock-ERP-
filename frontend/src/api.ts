@@ -9,6 +9,11 @@ export type ApiErrorCode =
   | "unit_mismatch"
   | "idempotency_conflict"
   | "invalid_login"
+  | "last_owner"
+  | "member_not_found"
+  | "already_member"
+  | "invitation_invalid"
+  | "invitation_not_found"
   | "network"
   | "server"
   | "unknown";
@@ -38,6 +43,11 @@ const KNOWN: ApiErrorCode[] = [
   "receipt_rate_missing",
   "unit_mismatch",
   "idempotency_conflict",
+  "last_owner",
+  "member_not_found",
+  "already_member",
+  "invitation_invalid",
+  "invitation_not_found",
 ];
 
 const BASE = "/api/method/smartstock.api.v1.";
@@ -99,6 +109,8 @@ export interface Context {
   company_id?: string;
   capabilities?: string[];
 }
+export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
+export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
 export interface Balance {
@@ -174,6 +186,18 @@ export const api = {
     call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, page_size: 100 }).then((r) => r.data),
   movements: (company_id: string) =>
     call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
+  members: (company_id: string) =>
+    call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
+  updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number }) =>
+    call<Member>("POST", "update_member", body).then((r) => r.data),
+  invitations: (company_id: string) =>
+    call<{ invitations: Invitation[] }>("GET", "list_invitations", { company_id }).then((r) => r.data),
+  invite: (body: { company_id: string; email: string; role: string; can_receive?: number }) =>
+    call<Invitation & { accept_path: string }>("POST", "create_invitation", body).then((r) => r.data),
+  revokeInvitation: (body: { company_id: string; invitation_id: string }) =>
+    call<{ invitation_id: string; status: string }>("POST", "revoke_invitation", body).then((r) => r.data),
+  acceptInvitation: (token: string) =>
+    call<{ company_id: string; role: string }>("POST", "accept_invitation", { token }).then((r) => r.data),
   postReceipt: (request: ReceiptRequest) =>
     call<ReceiptResult>("POST", "post_receipt", request as unknown as Record<string, unknown>),
 };

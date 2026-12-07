@@ -34,12 +34,19 @@ const PRODUCTS = {
 const USERS = {
   both: { login: "both-receiver@smartstock.example.com", name: "Both Receiver", role: "Warehouse Employee", receive: true, warehouses: [W1, W2] },
   single: { login: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", receive: true, warehouses: [W1] },
+  owner: { login: "owner@smartstock.example.com", name: "Owner", role: "Owner", receive: false, warehouses: [W1] },
+  admin: { login: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", receive: false, warehouses: [] },
   viewer: { login: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", receive: false, warehouses: [] },
 };
 
 let state;
 const reset = () => {
-  state = { expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  state = { members: [
+    { user: "owner@smartstock.example.com", name: "Owner", role: "Owner", active: true, can_receive: false, enabled: true },
+    { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
+    { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
+    { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
+  ], invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -106,9 +113,54 @@ createServer(async (req, res) => {
       if (companyId) {
         if (company(companyId) !== true) return;
         out.company_id = companyId;
-        out.capabilities = ["view_catalog", "view_stock", ...(u.receive && companyId === A ? ["receive_stock"] : [])];
+        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
       }
       return send(res, 200, { message: out });
+    }
+    case "list_members": {
+      if (company(companyId) !== true) return;
+      if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Membership changes are not allowed.");
+      return send(res, 200, { message: { members: state.members, total: state.members.length } });
+    }
+    case "update_member": {
+      if (company(body.company_id) !== true) return;
+      if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Membership changes are not allowed.");
+      const m2 = state.members.find((x) => x.user === body.user);
+      if (!m2) return fail(res, 404, "member_not_found", "The member was not found in this company.");
+      const next = { ...m2, ...Object.fromEntries(["role", "active", "can_receive"].filter((k) => k in body).map((k) => [k, k === "role" ? body[k] : !!Number(body[k])])) };
+      if (u.role !== "Owner" && (m2.role === "Owner" || next.role === "Owner")) return fail(res, 403, "permission_denied", "Only an owner can change owner assignments.");
+      const others = state.members.filter((x) => x.user !== m2.user && x.role === "Owner" && x.active && x.enabled);
+      if (m2.role === "Owner" && m2.active && !(next.role === "Owner" && next.active) && !others.length) return fail(res, 409, "last_owner", "A company must keep at least one active owner.");
+      Object.assign(m2, next);
+      return send(res, 200, { message: m2 });
+    }
+    case "list_invitations": {
+      if (company(companyId) !== true) return;
+      if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Membership changes are not allowed.");
+      return send(res, 200, { message: { invitations: state.invites.filter((i) => i.status === "pending") } });
+    }
+    case "create_invitation": {
+      if (company(body.company_id) !== true) return;
+      if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Invitations are not allowed.");
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.email ?? "")) return fail(res, 400, "validation_error", "Invalid request.", { email: "Enter an email address." });
+      if (state.members.some((x) => x.user === body.email.toLowerCase() && x.active)) return fail(res, 409, "already_member", "This person is already a member.");
+      if (body.role === "Owner" && u.role !== "Owner") return fail(res, 403, "permission_denied", "Only an owner can invite an owner.");
+      const inv = { invitation_id: randomUUID(), email: body.email.toLowerCase(), role: body.role, can_receive: !!body.can_receive, expires_at: "2026-12-15 12:00:00", status: "pending" };
+      state.invites.push(inv);
+      return send(res, 200, { message: { ...inv, accept_path: `/smartstock#/invite/${"t".repeat(43)}` } });
+    }
+    case "revoke_invitation": {
+      if (company(body.company_id) !== true) return;
+      const inv = state.invites.find((i) => i.invitation_id === body.invitation_id);
+      if (!inv) return fail(res, 404, "invitation_not_found", "The invitation was not found.");
+      inv.status = "revoked";
+      return send(res, 200, { message: { invitation_id: inv.invitation_id, status: "revoked" } });
+    }
+    case "accept_invitation": {
+      const inv = state.invites.find((i) => i.status === "pending" && "t".repeat(43) === body.token);
+      if (!inv) return fail(res, 404, "invitation_invalid", "This invitation is not valid.");
+      inv.status = "accepted";
+      return send(res, 200, { message: { company_id: A, role: inv.role } });
     }
     case "list_products": {
       if (company(companyId) !== true) return;
