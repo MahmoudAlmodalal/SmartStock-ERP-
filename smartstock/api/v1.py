@@ -1,5 +1,6 @@
 import frappe
 
+from smartstock import receipts, stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
 
@@ -12,3 +13,59 @@ def context(company_id: str | None = None) -> CompanyContext | None:
         frappe.response["error"] = {"code": error.code, "message": str(error)}
         if error.fields is not None:
             frappe.response["error"]["fields"] = error.fields
+
+
+def _guard(action):
+    try:
+        return action()
+    except AccessError as error:
+        frappe.db.rollback()
+        frappe.response["http_status_code"] = error.status
+        frappe.response["error"] = {"code": error.code, "message": str(error)}
+        if error.fields is not None:
+            frappe.response["error"]["fields"] = error.fields
+        return None
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_products(company_id: str, search=None, active=None, page=None, page_size=None):
+    return _guard(lambda: reads.list_products(company_id, search, active, page, page_size))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_locations(company_id: str, warehouse_id=None, search=None, page=None, page_size=None):
+    return _guard(
+        lambda: reads.list_locations(company_id, warehouse_id, search, page, page_size)
+    )
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_balances(company_id: str, product_id=None, warehouse_id=None, location_id=None,
+                  page=None, page_size=None):
+    return _guard(
+        lambda: reads.list_balances(
+            company_id, product_id, warehouse_id, location_id, page, page_size
+        )
+    )
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_movements(company_id: str, product_id=None, warehouse_id=None, location_id=None,
+                   page=None, page_size=None):
+    return _guard(
+        lambda: reads.list_movements(
+            company_id, product_id, warehouse_id, location_id, page, page_size
+        )
+    )
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def post_receipt():
+    def run():
+        status, body = receipts.post_receipt(
+            {k: v for k, v in frappe.form_dict.items() if k != "cmd"}
+        )
+        frappe.response["http_status_code"] = status
+        return body
+
+    return _guard(run)
