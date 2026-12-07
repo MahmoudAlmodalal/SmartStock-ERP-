@@ -4,7 +4,10 @@
   "engine": "InnoDB",
   "field_order": [
     "company",
-    "active"
+    "active",
+    "legal_name",
+    "contact_email",
+    "address"
   ],
   "fields": [
     {
@@ -21,6 +24,23 @@
       "fieldtype": "Check",
       "label": "Active",
       "default": "1"
+    },
+    {
+      "fieldname": "legal_name",
+      "fieldtype": "Data",
+      "label": "Legal name",
+      "length": 140
+    },
+    {
+      "fieldname": "contact_email",
+      "fieldtype": "Data",
+      "label": "Contact email",
+      "length": 140
+    },
+    {
+      "fieldname": "address",
+      "fieldtype": "Small Text",
+      "label": "Address"
     }
   ],
   "module": "SmartStock",
