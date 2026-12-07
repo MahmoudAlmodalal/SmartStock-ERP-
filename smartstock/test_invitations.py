@@ -22,6 +22,31 @@ from smartstock.invitations import (
 )
 from smartstock.test_receiving import signed_in_as
 
+from contextlib import contextmanager
+
+from frappe.sessions import Session, delete_session
+from werkzeug.wrappers import Request
+
+
+@contextmanager
+def acting_as(actor):
+    """Switch user inside one test transaction. Unlike signed_in_as it does not roll back."""
+    keys = ("session", "session_obj", "request", "request_ip", "form_dict")
+    previous = {key: getattr(frappe.local, key, None) for key in keys}
+    frappe.local.form_dict = frappe._dict()
+    frappe.local.request_ip = "127.0.0.1"
+    session = Session(actor)
+    try:
+        frappe.local.session_obj = session
+        frappe.local.request = Request.from_values(
+            base_url=f"https://{frappe.local.site}", headers={"Cookie": f"sid={session.sid}"}
+        )
+        yield
+    finally:
+        delete_session(session.sid, reason="Invitation test complete")
+        for key, value in previous.items():
+            setattr(frappe.local, key, value)
+
 
 def code(test, call):
     with test.assertRaises(AccessError) as caught:
@@ -45,24 +70,27 @@ class TestInvitations(IntegrationTestCase):
             self.assertEqual(len(list_invitations(COMPANY_A)["invitations"]), 1)
             # Only the hash is stored.
             self.assertNotIn(token(result), str(frappe.get_all(INVITATION, fields=["*"])))
-        with signed_in_as(REVOKED):
-            self.assertEqual(accept_invitation({"token": token(result)})["role"], "Viewer")
-            row = frappe.db.get_value(MEMBERSHIP, {"company": COMPANY_A, "user": REVOKED}, ["role", "active"], as_dict=True)
-            self.assertEqual((row.role, row.active), ("Viewer", 1))
-            self.assertEqual(code(self, lambda: accept_invitation({"token": token(result)})), "invitation_invalid")
+            with acting_as(REVOKED):
+                self.assertEqual(accept_invitation({"token": token(result)})["role"], "Viewer")
+                row = frappe.db.get_value(MEMBERSHIP, {"company": COMPANY_A, "user": REVOKED}, ["role", "active"], as_dict=True)
+                self.assertEqual((row.role, row.active), ("Viewer", 1))
+                self.assertEqual(code(self, lambda: accept_invitation({"token": token(result)})), "invitation_invalid")
 
     def test_another_user_expired_revoked_and_unknown_tokens_all_look_the_same(self):
         with signed_in_as(OWNER):
-            result = invite()
-            other = invite(SINGLE_RECEIVER)
-            revoked = invite("someone@example.com")
+            mine = invite()
+            expired = invite("expired.person@example.com")
+            revoked = invite("revoked.person@example.com")
             revoke_invitation({"company_id": COMPANY_A, "invitation_id": revoked["invitation_id"]})
-            frappe.db.set_value(INVITATION, other["invitation_id"], "expires_at", add_to_date(now_datetime(), days=-1))
-        with signed_in_as(VIEWER):
-            self.assertEqual(code(self, lambda: accept_invitation({"token": token(result)})), "invitation_invalid")
-            self.assertEqual(code(self, lambda: accept_invitation({"token": "x" * 43})), "invitation_invalid")
-        with signed_in_as(SINGLE_RECEIVER):
-            self.assertEqual(code(self, lambda: accept_invitation({"token": token(other)})), "invitation_invalid")
+            frappe.db.set_value(INVITATION, expired["invitation_id"], "expires_at", add_to_date(now_datetime(), days=-1))
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: accept_invitation({"token": token(mine)})), "invitation_invalid")
+                self.assertEqual(code(self, lambda: accept_invitation({"token": "x" * 43})), "invitation_invalid")
+            with acting_as(SINGLE_RECEIVER):
+                for other in (expired, revoked):
+                    self.assertEqual(code(self, lambda: accept_invitation({"token": token(other)})), "invitation_invalid")
+            with acting_as(REVOKED):
+                self.assertEqual(code(self, lambda: accept_invitation({"token": token(revoked)})), "invitation_invalid")
 
     def test_only_owners_invite_owners_and_viewers_cannot_invite(self):
         with signed_in_as(ADMINISTRATOR):
@@ -81,5 +109,5 @@ class TestInvitations(IntegrationTestCase):
             second = invite()
             pending = [i["invitation_id"] for i in list_invitations(COMPANY_A)["invitations"]]
             self.assertEqual(pending, [second["invitation_id"]])
-        with signed_in_as(REVOKED):
-            self.assertEqual(code(self, lambda: accept_invitation({"token": token(first)})), "invitation_invalid")
+            with acting_as(REVOKED):
+                self.assertEqual(code(self, lambda: accept_invitation({"token": token(first)})), "invitation_invalid")
