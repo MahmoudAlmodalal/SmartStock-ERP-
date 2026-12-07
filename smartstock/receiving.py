@@ -133,7 +133,7 @@ def _resolve_product(company_id: str, reference: dict[str, str]) -> CompanyProdu
             "validation_error",
             400,
             "The product is unavailable.",
-            {"product_id": "unavailable"},
+            {"sku" if sku is not None else "product_id": "unavailable"},
         )
     return CompanyProduct(
         product_id=product.name, sku=product.sku, erpnext_item=product.item
@@ -143,7 +143,7 @@ def _resolve_product(company_id: str, reference: dict[str, str]) -> CompanyProdu
 def restrict_posting_identity(doc: Document, _method: str) -> None:
     if frappe.session.user == POSTING_USER and (
         doc.get("stock_entry_type") != POSTING_ENTRY_TYPE
-        or doc.get("purpose") != POSTING_ENTRY_TYPE
+        or doc.get("purpose") not in (None, "", POSTING_ENTRY_TYPE)
     ):
         frappe.throw(
             "The SmartStock posting identity can only create Material Receipts.",

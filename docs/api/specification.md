@@ -15,7 +15,7 @@ This contract governs the future SmartStock browser client. The former Django ro
 
 Use UUIDs for public entity IDs and operation references. Send exact decimal strings for quantities and ISO 8601 UTC timestamps. The initial `context` request may omit `company_id` to discover memberships, and company operations require it. Paginated operations accept `page` and `page_size` with defaults 1 and 25 and a maximum page size of 100. Apply filters and authorization before counts and pagination. Product search orders by canonical SKU and ID. Movement search orders by posting time and ID newest first. Scope location, balance and movement reads to assigned warehouses, including rows, counts and totals. Aggregate the full authorized product balance before paginating the results at product level.
 
-`GET context` requires a live Frappe session cookie on the verified tenant site. Its `message` contains `user` with `id` and `name`, and `companies` with the active membership choices. Each choice contains `company_id`, `name` and `role`. Supplying an allowed `company_id` adds that UUID and its `capabilities` array to `message`. The selection applies to the individual request so that each tab can use its own company.
+`GET context` requires a live Frappe session cookie on the verified tenant site. Its `message` contains `user` with the site-local `login` and display `name`, and `companies` with the active membership choices. Each choice contains `company_id`, `name` and `role`. Supplying an allowed `company_id` adds that UUID and its `capabilities` array to `message`. The selection applies to the individual request so that each tab can use its own company.
 
 | Membership role | Capabilities |
 |---|---|

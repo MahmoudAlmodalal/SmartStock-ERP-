@@ -140,6 +140,15 @@ class TestReceiving(IntegrationTestCase):
         self.assertNotEqual(first.product_id, second.product_id)
         self.assertNotEqual(first.erpnext_item, second.erpnext_item)
 
+    def test_inactive_product_error_identifies_the_requested_reference(self):
+        with signed_in_as(OWNER):
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", 0)
+            for key, value in (("sku", "RAM-001"), ("product_id", PRODUCT_A)):
+                with self.subTest(field=key), self.assertRaises(AccessError) as denied:
+                    resolve_company_product(COMPANY_A, **{key: value})
+                self.assertEqual(denied.exception.code, "validation_error")
+                self.assertEqual(denied.exception.fields, {key: "unavailable"})
+
     def test_posting_identity_has_only_receipt_permissions(self):
         account = frappe.get_doc("User", POSTING_USER)
         self.assertFalse(account.get("enabled"))
@@ -170,4 +179,19 @@ class TestReceiving(IntegrationTestCase):
         with self.assertRaisesRegex(
             frappe.PermissionError, "can only create Material Receipts"
         ):
+            # Link validation would replace the conflicting purpose before the guard.
+            stock_entry.insert(ignore_links=True)
+
+    def test_posting_identity_accepts_receipt_type_without_explicit_purpose(self):
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        stock_entry = frappe.new_doc(
+            "Stock Entry", company=company, stock_entry_type=POSTING_ENTRY_TYPE
+        )
+        self.addCleanup(frappe.set_user, frappe.session.user or "Guest")
+        frappe.set_user(POSTING_USER)
+
+        self.assertFalse(stock_entry.get("purpose"))
+        stock_entry.run_method("before_validate")
+        with self.assertRaisesRegex(frappe.MandatoryError, "items"):
             stock_entry.insert()
+        self.assertEqual(stock_entry.get("purpose"), POSTING_ENTRY_TYPE)

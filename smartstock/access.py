@@ -40,7 +40,7 @@ class AccessError(Exception):
 
 
 class ContextUser(TypedDict):
-    id: str
+    login: str
     name: str
 
 
@@ -99,7 +99,7 @@ def _active_actor() -> ContextUser:
     )
     if user is None:
         raise AccessError("authentication_required", 401, "Sign in to continue.")
-    return {"id": user.name, "name": user.full_name or user.name}
+    return {"login": user.name, "name": user.full_name or user.name}
 
 
 def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
@@ -132,13 +132,13 @@ def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
 
 
 def require_company_access(company_id: str) -> CompanyAccess:
-    return _require_company_access(_active_actor()["id"], company_id)
+    return _require_company_access(_active_actor()["login"], company_id)
 
 
 def get_context(company_id: str | None) -> CompanyContext:
     user = _active_actor()
     selection = (
-        _require_company_access(user["id"], company_id)
+        _require_company_access(user["login"], company_id)
         if company_id is not None
         else None
     )
@@ -152,7 +152,7 @@ def get_context(company_id: str | None) -> CompanyContext:
             company.name.as_("company_id"), company.company.as_("name"), membership.role
         )
         .where(
-            (membership.user == user["id"])
+            (membership.user == user["login"])
             & (membership.active == 1)
             & (company.active == 1)
         )

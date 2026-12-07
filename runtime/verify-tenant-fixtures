@@ -84,7 +84,7 @@ def context(site, port, session, company_id=None):
 
 
 def check_memberships(result, user, expected):
-    require(result["user"]["id"] == user, "Context returned a different user")
+    require(result["user"]["login"] == user, "Context returned a different user")
     actual = {entry["company_id"]: entry["role"] for entry in result["companies"]}
     require(len(result["companies"]) == len(expected) and actual == expected,
             "Context returned unexpected active memberships")
