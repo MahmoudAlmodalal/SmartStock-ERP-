@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import members, receipts
+from smartstock import invitations, members, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -100,3 +100,27 @@ def update_member():
             {k: v for k, v in frappe.form_dict.items() if k != "cmd"}
         )
     )
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_invitations(company_id: str):
+    return _guard(lambda: invitations.list_invitations(company_id))
+
+
+def _body():
+    return {k: v for k, v in frappe.form_dict.items() if k != "cmd"}
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_invitation():
+    return _guard(lambda: invitations.create_invitation(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def revoke_invitation():
+    return _guard(lambda: invitations.revoke_invitation(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def accept_invitation():
+    return _guard(lambda: invitations.accept_invitation(_body()))
