@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
 from smartstock.fixture_data import (
+    APPROVED_RATE,
     BOTH_RECEIVER,
     COMPANY_A,
     ITEM_A,
@@ -26,6 +27,7 @@ from smartstock.stock_reads import (
 )
 from smartstock.test_receiving import signed_in_as
 
+RECEIPT = "SmartStock Receipt"
 OP1 = "c0000000-0000-4000-8000-000000000001"
 OP2 = "c0000000-0000-4000-8000-000000000002"
 OP3 = "c0000000-0000-4000-8000-000000000003"
@@ -54,13 +56,30 @@ def denied_code(test, call):
 
 
 class TestReceiptApi(IntegrationTestCase):
+    def setUp(self):
+        # Start every test from the seeded product state and no leftover receipts.
+        frappe.db.rollback()
+        frappe.db.delete(RECEIPT)
+        frappe.db.set_value(
+            "SmartStock Company Product",
+            PRODUCT_A,
+            {"approved_rate": APPROVED_RATE, "unit_code": "pcs", "active": 1},
+        )
+        frappe.db.commit()
+
+    def tearDown(self):
+        frappe.db.rollback()
+
     def test_two_locations_total_fifteen_with_the_approved_rate(self):
         with signed_in_as(BOTH_RECEIVER):
             status, first = post_receipt(receipt(OP1))
             self.assertEqual(status, 201)
             post_receipt(receipt(OP2, LOCATION_A1_B03, quantity="5"))
             balances = list_balances(COMPANY_A, product_id=PRODUCT_A)
+            self.assertEqual(first["quantity"], "10")
+            self._check_total_and_rate(balances)
 
+    def _check_total_and_rate(self, balances):
         self.assertEqual(balances["balances"][0]["total_quantity"], "15")
         entry = frappe.db.get_value(
             "SmartStock Receipt", {"operation_ref": OP1}, "stock_entry"
@@ -75,11 +94,10 @@ class TestReceiptApi(IntegrationTestCase):
             ),
             2,
         )
-        self.assertEqual(first["quantity"], "10")
 
     def test_missing_rate_writes_nothing(self):
-        frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 0)
         with signed_in_as(SINGLE_RECEIVER):
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 0)
             self.assertEqual(
                 denied_code(self, lambda: post_receipt(receipt(OP3))),
                 "receipt_rate_missing",
@@ -101,10 +119,10 @@ class TestReceiptApi(IntegrationTestCase):
                 "SmartStock Company Product", PRODUCT_A, "approved_rate", 99
             )
             status, replay = post_receipt(receipt(OP1))
-        self.assertEqual((status, replay), (200, original))
-        self.assertEqual(
-            frappe.db.count("SmartStock Receipt", {"operation_ref": OP1}), 1
-        )
+            self.assertEqual((status, replay), (200, original))
+            self.assertEqual(
+                frappe.db.count("SmartStock Receipt", {"operation_ref": OP1}), 1
+            )
 
     def test_different_input_under_the_same_reference_conflicts(self):
         with signed_in_as(SINGLE_RECEIVER):
@@ -129,8 +147,8 @@ class TestReceiptApi(IntegrationTestCase):
             )
 
     def test_stale_unit_is_denied(self):
-        frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "unit_code", "box")
         with signed_in_as(SINGLE_RECEIVER):
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "unit_code", "box")
             self.assertEqual(
                 denied_code(self, lambda: post_receipt(receipt(OP1))), "unit_mismatch"
             )
@@ -138,10 +156,10 @@ class TestReceiptApi(IntegrationTestCase):
     def test_unit_is_locked_after_the_first_movement(self):
         with signed_in_as(SINGLE_RECEIVER):
             post_receipt(receipt(OP1))
-        product = frappe.get_doc("SmartStock Company Product", PRODUCT_A)
-        product.unit_code = "box"
-        with self.assertRaisesRegex(frappe.ValidationError, "cannot change"):
-            product.save()
+            product = frappe.get_doc("SmartStock Company Product", PRODUCT_A)
+            product.unit_code = "box"
+            with self.assertRaisesRegex(frappe.ValidationError, "cannot change"):
+                product.save(ignore_permissions=True)
 
     def test_viewer_and_foreign_location_are_denied(self):
         with signed_in_as(VIEWER):
