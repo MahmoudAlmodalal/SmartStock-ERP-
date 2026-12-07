@@ -1,0 +1,20 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "membership", "target_user", "actor", "action", "before", "after"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "membership", "fieldtype": "Data", "label": "Membership", "length": 140, "reqd": 1},
+    {"fieldname": "target_user", "fieldtype": "Data", "label": "Target user", "length": 140, "reqd": 1, "in_list_view": 1},
+    {"fieldname": "actor", "fieldtype": "Data", "label": "Changed by", "length": 140, "reqd": 1, "in_list_view": 1},
+    {"fieldname": "action", "fieldtype": "Data", "label": "Action", "length": 32, "reqd": 1},
+    {"fieldname": "before", "fieldtype": "Long Text", "label": "Before"},
+    {"fieldname": "after", "fieldtype": "Long Text", "label": "After"}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Membership Audit",
+  "permissions": [{"role": "System Manager", "read": 1}],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}
