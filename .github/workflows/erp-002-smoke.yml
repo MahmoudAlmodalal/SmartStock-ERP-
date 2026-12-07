@@ -5,7 +5,7 @@ name: ERP-002 smoke
 on:
   workflow_dispatch:
   push:
-    branches: [ci-smoke-erp-002]
+    branches: [ci-smoke-erp-002, phase-05-app-foundation]
 
 permissions:
   contents: read
