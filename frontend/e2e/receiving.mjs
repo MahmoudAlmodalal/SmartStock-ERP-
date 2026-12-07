@@ -168,6 +168,75 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await scenario({ expired: false });
 }
 
+// 7. Sign-in, password reset, contrast, keyboard, tablet and Arabic shell.
+const contrast = (page, selectors) => page.evaluate((sels) => {
+  const parse = (c) => c.match(/[\d.]+/g).map(Number);
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const bg = (el) => { for (; el; el = el.parentElement) { const c = parse(getComputedStyle(el).backgroundColor); if (c.length < 4 || c[3] > 0.99) return c.slice(0, 3); } return [255, 255, 255]; };
+  return sels.map((sel) => {
+    const el = document.querySelector(sel);
+    const fg = parse(getComputedStyle(el).color).slice(0, 3);
+    const [a, b] = [lum(fg), lum(bg(el))].sort((x, y) => y - x);
+    return [sel, (a + 0.05) / (b + 0.05)];
+  });
+}, selectors);
+{
+  await scenario({ reset: true });
+  await scenario({ expired: true });
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 }, locale: "en" });
+  const page = await context.newPage();
+  await page.goto(BASE);
+  await page.waitForSelector('[data-test="signin"]');
+  check("signed-out visitors get the sign-in form", (await page.locator('[data-test="pwd"]').count()) === 1);
+  await page.click('[data-test="signin-submit"]');
+  check("empty sign-in shows a message", (await page.locator('[data-test="signin-error"]').count()) === 1);
+  await page.fill('[data-test="usr"]', "single-receiver@smartstock.example.com");
+  await page.fill('[data-test="pwd"]', "wrong");
+  await page.click('[data-test="signin-submit"]');
+  await page.waitForSelector('[data-test="signin-error"]:has-text("wrong")');
+  check("wrong password says so", true);
+  await shot(page, "erp-signin-error");
+  await page.click('[data-test="forgot"]');
+  await page.fill('[data-test="usr"]', "nobody@example.com");
+  await page.click('[data-test="signin-submit"]');
+  await page.waitForSelector('[data-test="reset-sent"]');
+  check("reset gives the same neutral message and sends the request", (await scenario({})).resets.includes("nobody@example.com"));
+  await shot(page, "erp-password-reset");
+  await page.click('[data-test="back"]');
+  await page.fill('[data-test="usr"]', "single-receiver@smartstock.example.com");
+  await page.fill('[data-test="pwd"]', "good");
+  await page.click('[data-test="signin-submit"]');
+  await page.waitForSelector('[data-test="user"]');
+  check("correct sign-in reloads into the app", (await page.locator('[data-test="nav-receiving"]').count()) === 1);
+
+  // Contrast in both themes, text vs effective background, WCAG AA 4.5.
+  const sels = ['h1', '[data-test="nav-stock"]', '[data-test="user"]', 'h2', '[data-test="review"]'];
+  for (const mode of ["light", "dark"]) {
+    await page.selectOption('[data-test="theme"]', mode);
+    const rows = await contrast(page, sels);
+    const low = rows.filter(([, r]) => r < 4.5);
+    check(`contrast AA in ${mode} theme` + (low.length ? " " + JSON.stringify(low) : ""), low.length === 0);
+  }
+  // Keyboard: skip link is first, then reaches Stock nav with Tab only.
+  await page.selectOption('[data-test="theme"]', "light");
+  await page.reload();
+  await page.waitForSelector('[data-test="user"]');
+  await page.keyboard.press("Tab");
+  check("first Tab stop is the skip link", await page.evaluate(() => document.activeElement?.getAttribute("data-test") === "skip"));
+  await page.keyboard.press("Enter");
+  check("skip link moves focus to main", await page.evaluate(() => document.activeElement?.id === "main"));
+  // Tablet Arabic shell.
+  await page.setViewportSize({ width: 820, height: 1100 });
+  await page.selectOption('[data-test="locale"]', "ar");
+  await page.click('[data-test="nav-stock"]');
+  await page.waitForTimeout(300);
+  check("Arabic stock view is rtl", (await page.locator("html").getAttribute("dir")) === "rtl");
+  await shot(page, "erp-shell-arabic-tablet");
+  await page.selectOption('[data-test="locale"]', "de");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await shot(page, "erp-shell-german-desktop");
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

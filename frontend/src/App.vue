@@ -5,12 +5,14 @@ import {
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
 import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import SignIn from "./SignIn.vue";
 import { formatRoute, parseRoute, VIEWS, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
 const ctx = ref<Context | null>(null);
 const companyId = ref("");
+const logo = import.meta.env.BASE_URL + "logo.svg";
 const view = ref<View>("receiving");
 const expired = ref(false);
 const booting = ref(true);
@@ -103,7 +105,7 @@ function onHashChange() {
 }
 
 async function signOut() {
-  try { await api.logout(); } finally { location.href = "/login?redirect-to=/smartstock"; }
+  try { await api.logout(); } finally { location.href = "/smartstock"; }
 }
 
 async function refresh() {
@@ -222,9 +224,10 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 </script>
 
 <template>
+  <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-3" data-test="skip">{{ t("skipToContent") }}</a>
   <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
     <header class="flex flex-wrap items-center gap-4 border-b border-slate-300 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
-      <h1 class="text-lg font-semibold">{{ t("appName") }}</h1>
+      <h1 class="flex items-center gap-2 text-lg font-semibold"><img :src="logo" alt="" class="h-8 w-8" />{{ t("appName") }}</h1>
       <label v-if="ctx && ctx.companies.length" class="flex items-center gap-2 text-sm">
         {{ t("company") }}
         <select v-model="companyId" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="company">
@@ -258,19 +261,16 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
       </div>
     </header>
 
-    <main class="mx-auto max-w-3xl space-y-6 p-4">
+    <main id="main" tabindex="-1" class="mx-auto max-w-3xl space-y-6 p-4">
       <p v-if="booting" role="status">{{ t("loading") }}</p>
 
       <div v-if="expired && ctx" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="expired">
         <p class="font-semibold">{{ t("sessionExpiredTitle") }}</p>
         <p class="mt-1 text-sm">{{ t("sessionExpiredBody") }}</p>
-        <a class="mt-2 inline-block underline" href="/login?redirect-to=/smartstock">{{ t("signIn") }}</a>
+        <a class="mt-2 inline-block underline" href="/smartstock">{{ t("signIn") }}</a>
       </div>
 
-      <div v-if="authError" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900">
-        <p>{{ t("signInRequired") }}</p>
-        <a class="mt-2 inline-block underline" href="/login?redirect-to=/smartstock">{{ t("signIn") }}</a>
-      </div>
+      <SignIn v-if="authError" />
 
       <p v-else-if="ctx && !ctx.companies.length" role="alert">{{ t("noCompanies") }}</p>
 
