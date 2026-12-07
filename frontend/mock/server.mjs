@@ -1,0 +1,178 @@
+// Development mock of the smartstock.api.v1 contract. It is NOT ERPNext and proves nothing about it.
+// Scenarios: POST /mock/scenario {user: "both"|"single"|"viewer", dropNext: true, reset: true}
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+
+const A = "a0000000-0000-4000-8000-000000000001";
+const B = "a0000000-0000-4000-8000-000000000002";
+const W1 = "a0000000-0000-4000-8001-000000000001";
+const W2 = "a0000000-0000-4000-8001-000000000002";
+const WB = "a0000000-0000-4000-8001-000000000003";
+const P_A = "a0000000-0000-4000-8002-000000000001";
+const P_B = "a0000000-0000-4000-8002-000000000002";
+const L = {
+  a1: "a0000000-0000-4000-8003-000000000001",
+  b3: "a0000000-0000-4000-8003-000000000002",
+  s1: "a0000000-0000-4000-8003-000000000003",
+  c1: "a0000000-0000-4000-8003-000000000004",
+};
+const WAREHOUSES = {
+  [W1]: { name: "North Receiving", company: A },
+  [W2]: { name: "South Receiving", company: A },
+  [WB]: { name: "Central Receiving", company: B },
+};
+const LOCATIONS = [
+  { id: L.a1, wh: W1, code: "A-01" },
+  { id: L.b3, wh: W1, code: "B-03" },
+  { id: L.s1, wh: W2, code: "A-01" },
+  { id: L.c1, wh: WB, code: "A-01" },
+];
+const PRODUCTS = {
+  [P_A]: { company: A, sku: "RAM-001", name: "Fixture memory module", unit: "pcs" },
+  [P_B]: { company: B, sku: "RAM-001", name: "Fixture memory module", unit: "pcs" },
+};
+const USERS = {
+  both: { login: "both-receiver@smartstock.example.com", name: "Both Receiver", role: "Warehouse Employee", receive: true, warehouses: [W1, W2] },
+  single: { login: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", receive: true, warehouses: [W1] },
+  viewer: { login: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", receive: false, warehouses: [] },
+};
+
+let state;
+const reset = () => {
+  state = { user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+};
+reset();
+
+const send = (res, status, body) => {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+};
+const fail = (res, status, code, message, fields) =>
+  send(res, status, { error: { code, message, ...(fields ? { fields } : {}) } });
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function scope(user) {
+  const u = USERS[user];
+  return LOCATIONS.filter((l) => u.warehouses.includes(l.wh));
+}
+function page(items, q) {
+  const size = Math.min(Number(q.get("page_size") ?? 25), 100);
+  const p = Number(q.get("page") ?? 1);
+  return { page: p, page_size: size, total: items.length, slice: items.slice((p - 1) * size, p * size) };
+}
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  const q = url.searchParams;
+  let body = {};
+  if (req.method === "POST") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    try { body = JSON.parse(raw || "{}"); } catch { body = {}; }
+  }
+  if (url.pathname === "/mock/scenario") {
+    if (body.reset) reset();
+    if (body.user) state.user = body.user;
+    if (typeof body.dropNext === "boolean") state.dropNext = body.dropNext;
+    return send(res, 200, { user: state.user, dropNext: state.dropNext, receipts: state.receipts.size });
+  }
+  const m = url.pathname.match(/^\/api\/method\/smartstock\.api\.v1\.(\w+)$/);
+  if (!m) return send(res, 404, {});
+  const u = USERS[state.user];
+  const companyId = q.get("company_id") ?? body.company_id;
+  const memberOf = [A, B];
+  const company = (id) => {
+    if (!uuid.test(id ?? "")) return fail(res, 400, "validation_error", "Invalid request.", { company_id: "Expected a UUID." });
+    if (!memberOf.includes(id) || (id === B && state.user !== "both")) return fail(res, 403, "permission_denied", "Company access denied.");
+    return true;
+  };
+  switch (m[1]) {
+    case "context": {
+      const out = {
+        user: { login: u.login, name: u.name },
+        companies: [
+          { company_id: A, name: "Fixture Company A", role: u.role },
+          ...(state.user === "both" ? [{ company_id: B, name: "Fixture Company B", role: "Viewer" }] : []),
+        ],
+      };
+      if (companyId) {
+        if (company(companyId) !== true) return;
+        out.company_id = companyId;
+        out.capabilities = ["view_catalog", "view_stock", ...(u.receive && companyId === A ? ["receive_stock"] : [])];
+      }
+      return send(res, 200, { message: out });
+    }
+    case "list_products": {
+      if (company(companyId) !== true) return;
+      const items = Object.entries(PRODUCTS).filter(([, p]) => p.company === companyId)
+        .map(([id, p]) => ({ product_id: id, sku: p.sku, name: p.name, unit_code: p.unit, active: true }));
+      const r = page(items, q);
+      return send(res, 200, { message: { products: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
+    }
+    case "list_locations": {
+      if (company(companyId) !== true) return;
+      const needle = (q.get("search") ?? "").toUpperCase();
+      const items = scope(state.user).filter((l) => WAREHOUSES[l.wh].company === companyId && l.code.includes(needle))
+        .map((l) => ({ location_id: l.id, warehouse_id: l.wh, warehouse_name: WAREHOUSES[l.wh].name, location_code: l.code, label: "", active: true }));
+      const r = page(items, q);
+      return send(res, 200, { message: { locations: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
+    }
+    case "list_balances": {
+      if (company(companyId) !== true) return;
+      const rows = [];
+      for (const [pid, p] of Object.entries(PRODUCTS)) {
+        if (p.company !== companyId) continue;
+        const locs = scope(state.user).filter((l) => state.stock.get(`${pid}|${l.id}`));
+        if (!locs.length) continue;
+        rows.push({
+          product_id: pid, sku: p.sku, unit_code: p.unit,
+          total_quantity: String(locs.reduce((s, l) => s + state.stock.get(`${pid}|${l.id}`), 0)),
+          locations: locs.map((l) => ({ location_id: l.id, warehouse_id: l.wh, location_code: l.code, quantity: String(state.stock.get(`${pid}|${l.id}`)) })),
+        });
+      }
+      const r = page(rows, q);
+      return send(res, 200, { message: { balances: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
+    }
+    case "list_movements": {
+      if (company(companyId) !== true) return;
+      const ids = scope(state.user).map((l) => l.id);
+      const items = state.movements.filter((x) => ids.includes(x.location_id) && PRODUCTS[x.product_id].company === companyId).slice().reverse();
+      const r = page(items, q);
+      return send(res, 200, { message: { movements: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
+    }
+    case "post_receipt": {
+      if (req.method !== "POST") return send(res, 405, {});
+      const allowed = ["company_id", "product_id", "warehouse_id", "location_id", "operation_ref", "quantity", "expected_unit_code"];
+      for (const k of Object.keys(body)) if (!allowed.includes(k)) return fail(res, 400, "validation_error", "Invalid request.", { [k]: "Not accepted. The server sets the rate." });
+      if (company(body.company_id) !== true) return;
+      if (!u.receive || body.company_id !== A) return fail(res, 403, "permission_denied", "Receiving is forbidden for this company.");
+      const loc = LOCATIONS.find((l) => l.id === body.location_id);
+      if (!u.warehouses.includes(body.warehouse_id)) return fail(res, 403, "permission_denied", "Receiving is forbidden for this warehouse.");
+      if (!loc || loc.wh !== body.warehouse_id) return fail(res, 404, "location_not_found", "The location was not found in the selected warehouse.");
+      const product = PRODUCTS[body.product_id];
+      if (!product || product.company !== body.company_id) return fail(res, 404, "product_not_found", "The product was not found in the selected company.");
+      const key = JSON.stringify([body.product_id, body.warehouse_id, body.location_id, body.quantity, body.expected_unit_code]);
+      const saved = state.receipts.get(body.operation_ref);
+      if (saved) {
+        if (saved.key !== key) return fail(res, 409, "idempotency_conflict", "This operation reference was used with different input.");
+        return send(res, 200, { message: saved.body });
+      }
+      if (body.expected_unit_code !== product.unit) return fail(res, 409, "unit_mismatch", "The product unit changed.");
+      if (!/^[1-9]\d{0,8}$/.test(String(body.quantity))) return fail(res, 400, "validation_error", "Invalid request.", { quantity: "Send an exact decimal string." });
+      const qty = Number(body.quantity);
+      const out = {
+        movement_id: `MOCK-SLE-${String(++state.seq).padStart(4, "0")}`, operation_ref: body.operation_ref, product_id: body.product_id,
+        warehouse_id: body.warehouse_id, location_id: body.location_id, quantity: body.quantity, unit: product.unit,
+        posted_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+      };
+      state.receipts.set(body.operation_ref, { key, body: out });
+      const sk = `${body.product_id}|${body.location_id}`;
+      state.stock.set(sk, (state.stock.get(sk) ?? 0) + qty);
+      state.movements.push({ movement_id: out.movement_id, posted_at: out.posted_at, type: "receipt", operation_ref: body.operation_ref, actor: u.login, product_id: body.product_id, warehouse_id: body.warehouse_id, location_id: body.location_id, unit: product.unit, quantity: body.quantity });
+      if (state.dropNext) { state.dropNext = false; return req.socket.destroy(); }
+      res.writeHead(201, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ message: out }));
+    }
+  }
+  send(res, 404, {});
+}).listen(8787, "127.0.0.1", () => console.log("smartstock mock API on 8787"));
