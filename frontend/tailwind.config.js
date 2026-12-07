@@ -1,5 +1,5 @@
 export default {
   content: ["./index.html", "./src/**/*.{vue,ts}"],
-  darkMode: "media",
+  darkMode: "class",
   theme: { extend: {} },
 };
