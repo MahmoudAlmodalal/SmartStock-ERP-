@@ -1,0 +1,22 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "email", "role", "can_receive", "status", "expires_at", "token_hash", "invited_by", "accepted_by"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "email", "fieldtype": "Data", "label": "Email", "length": 140, "reqd": 1, "in_list_view": 1},
+    {"fieldname": "role", "fieldtype": "Select", "label": "Role", "options": "Owner\nAdministrator\nWarehouse Employee\nViewer", "reqd": 1},
+    {"fieldname": "can_receive", "fieldtype": "Check", "label": "Can Receive", "default": "0"},
+    {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "pending\naccepted\nrevoked", "default": "pending", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "expires_at", "fieldtype": "Datetime", "label": "Expires at", "reqd": 1},
+    {"fieldname": "token_hash", "fieldtype": "Data", "label": "Token hash", "length": 64, "reqd": 1},
+    {"fieldname": "invited_by", "fieldtype": "Data", "label": "Invited by", "length": 140, "reqd": 1},
+    {"fieldname": "accepted_by", "fieldtype": "Data", "label": "Accepted by", "length": 140}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Invitation",
+  "permissions": [{"role": "System Manager", "read": 1}],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}
