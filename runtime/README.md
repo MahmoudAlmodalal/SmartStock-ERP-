@@ -1,0 +1,61 @@
+# SmartStock development runtime
+
+Run the following commands from the repository root on a host with Git, Docker Engine, Compose v2, Buildx, Bash, Python 3, OpenSSL and curl. The build downloads from GitHub, Docker Hub and package registries. Keep the checkout and its generated credentials for as long as you use the development site.
+
+## Build an unpublished commit
+
+Commit the SmartStock changes you want to test. To build that exact revision alongside a dirty working tree, create a sibling checkout. This uses the local Git object database and works before you push.
+
+```sh
+git worktree add --detach ../smartstock-erp002a-run HEAD
+cd ../smartstock-erp002a-run
+runtime/build
+runtime/init
+```
+
+The build pins Frappe 16.63.1 and ERPNext 16.62.0, supplies the upstream app manifest as a BuildKit secret, and installs SmartStock from the local commit. Record the image tag, manifest digest and image config ID from the build output. The tag includes the full local commit ID. To read the revisions from the running image, use `runtime/compose exec -T backend cat /home/frappe/frappe-bench/revisions.txt`.
+
+## Start and use the development site
+
+`runtime/init` uses `runtime/.env.example` to generate private credentials in `runtime/.env` and creates the development TLS files. It selects port 8443 when available and otherwise chooses a free loopback port. Read `HTTPS_PORT` in the generated file for the port selected. The default site is `dev.smartstock.localhost`. The Compose wrapper selects the `smartstock-erp002a` project and its volumes. ERP-001 has its own project and listens on `127.0.0.1:18081`.
+
+```sh
+runtime/compose config --quiet
+runtime/compose up -d --wait
+runtime/setup-site dev.smartstock.localhost
+runtime/compose exec -T backend bench --site dev.smartstock.localhost list-apps
+```
+
+Fresh setup installs ERPNext before SmartStock. Rerun `runtime/setup-site dev.smartstock.localhost` to migrate an existing site. To check HTTPS routing with the configured hostname and port, run the following in the checkout.
+
+```sh
+(
+  . ./runtime/.env
+  curl --fail --silent --show-error --cacert runtime/.local/tls/ca.crt \
+    --resolve "$DEV_SITE:$HTTPS_PORT:127.0.0.1" \
+    "https://$DEV_SITE:$HTTPS_PORT/api/method/smartstock.runtime.ready"
+)
+```
+
+The response should identify the development site. Open its HTTPS URL in a browser that trusts `runtime/.local/tls/ca.crt`, then sign in as `Administrator` with the locally generated `ADMIN_PASSWORD`.
+
+## Qualify the runtime
+
+Run `runtime/smoke` from a clean local checkout. It builds the current commit, starts the project, prepares the persistent development site and exercises a separate disposable site. The existing ERP-001 demo must be running at `127.0.0.1:18081` for its before-and-after HTTP ping and anonymous stock-access checks. For the full historical stock check, set `ERP001_HTTP_CHECK` to the existing verifier's absolute path as shown below. It reads its adjacent credential file to verify both posted receipt rows and the 15-piece balance. In Bash, `pipefail` preserves the smoke command's exit status when saving its output.
+
+```bash
+set -o pipefail
+export ERP001_HTTP_CHECK='/absolute/path/to/original/checkout/.local/erp-001/verify-http.py'
+runtime/smoke 2>&1 | tee /tmp/smartstock-erp002a-smoke.log
+```
+
+Allow time for the image build and first installation. Once the site is started, the HTTPS readiness budget is 120 seconds. Once the scheduled probe is armed, a worker has 300 seconds to complete its job. A passing run verifies the routed site, installed apps, repeat provisioning with a preserved record, schema state, worker job ID and result, development data and the ERP-001 demo. Copy the redacted observations, tested revision and digest into the [qualification record](../docs/testing/erp-002a.md) before handing off to phase 02. Keep passwords, session cookies, private keys and the generated environment file out of shared evidence.
+
+## Stop and resume
+
+```sh
+runtime/compose down
+runtime/compose up -d --wait
+```
+
+`down` retains the development database and site files in named volumes. Keep using the same checkout and generated credentials when testing a later commit against these volumes. A fresh `.env` contains different database credentials. Phase 02 can use this persistent development site after a passing qualification run.

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 || ! $1 =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.smartstock\.localhost$ ]]; then
+    echo 'Usage: runtime/setup-site NAME.smartstock.localhost' >&2
+    exit 2
+fi
+
+cd -- "$(dirname -- "$0")"
+exec ./compose run --rm -T bench bash -se -- "$1" <<'BENCH'
+set -u
+site=$1
+exec 9<sites
+flock -x 9
+if [[ ! -d sites/$site ]]; then
+    bench new-site "$site" --db-root-password "${DB_ROOT_PASSWORD:?}" \
+        --admin-password "${ADMIN_PASSWORD:?}" --mariadb-user-host-login-scope='%' </dev/null
+fi
+bench --site "$site" install-app smartstock
+bench --site "$site" migrate
+bench --site "$site" enable-scheduler
+BENCH

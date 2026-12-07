@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+export SMARTSTOCK_IMAGE="smartstock-erp002a:$(git rev-parse --verify HEAD)"
+exec docker compose --env-file .env --project-name smartstock-erp002a --file compose.yaml "$@"

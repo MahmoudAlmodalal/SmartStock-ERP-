@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Qualify the local ERP-002A image against a fresh disposable site."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+RUNTIME = Path(__file__).resolve().parent
+ROOT = RUNTIME.parent
+COMPOSE = RUNTIME / "compose"
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, cwd=ROOT, check=True, text=True, **kwargs)
+
+
+def output(*args, **kwargs):
+    return run(*args, stdout=subprocess.PIPE, **kwargs).stdout.strip()
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def check_demo():
+    origin = "http://127.0.0.1:18081"
+    curl = ["curl", "--noproxy", "*", "--silent", "--show-error", "--max-time", "15"]
+    ping = output(*curl, "--fail", origin + "/api/method/ping")
+    require(json.loads(ping).get("message") == "pong", "ERP-001 ping failed")
+    status = output(*curl, "--output", "/dev/null", "--write-out", "%{http_code}",
+                    origin + "/api/resource/Bin")
+    require(status in ("401", "403"), "ERP-001 anonymous stock access check failed")
+    verifier = os.environ.get("ERP001_HTTP_CHECK")
+    if verifier:
+        run(sys.executable, verifier)
+    print("PASS ERP-001 HTTP ping and anonymous stock access check", flush=True)
+
+
+def execute(site, method, args=None, **kwargs):
+    command = [COMPOSE, "exec", "-T", "backend", "bench", "--site", site, "execute", method]
+    if args is not None:
+        command.extend(["--args", repr(args)])
+    return output(*command, **kwargs)
+
+
+def wait_https(site, port):
+    deadline = time.monotonic() + 120
+    while (remaining := deadline - time.monotonic()) > 0:
+        result = subprocess.run(
+            ["curl", "--noproxy", "*", "--silent", "--fail", "--max-time", str(min(5, remaining)),
+             "--cacert", RUNTIME / ".local/tls/ca.crt", "--resolve", f"{site}:{port}:127.0.0.1",
+             f"https://{site}:{port}/api/method/smartstock.runtime.ready"],
+            text=True, capture_output=True,
+        )
+        if result.returncode == 0 and json.loads(result.stdout).get("message") == site:
+            print(f"PASS HTTPS site={site} port={port}", flush=True)
+            return
+        time.sleep(min(2, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"HTTPS readiness timed out after 120 seconds for {site}")
+
+
+def schema_digest(site):
+    database = execute(site, "frappe.conf.db_name")
+    ddl = output(COMPOSE, "exec", "-T", "db", "sh", "-ec",
+                 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump --user=root '
+                 '--skip-comments --no-data "$1"', "smoke", database)
+    require("CREATE TABLE `tabDocType`" in ddl, "Disposable Frappe schema is missing")
+    stable_ddl = re.sub(r" AUTO_INCREMENT=\d+", "", ddl)
+    return hashlib.sha256(stable_ddl.encode()).hexdigest()
+
+
+def check_install(site, revision):
+    versions = output(COMPOSE, "exec", "-T", "backend", "bench", "--site", site, "list-apps")
+    expected = {"frappe": "16.63.1", "erpnext": "16.62.0", "smartstock": None}
+    installed = {fields[0]: fields[1] for line in versions.splitlines() if len(fields := line.split()) >= 2}
+    for app, version in expected.items():
+        require(app in installed and (version is None or installed[app] == version),
+                f"Unexpected installed version for {app}: {installed.get(app)}")
+    print(f"PASS installed apps site={site} {installed}", flush=True)
+    metadata = output(COMPOSE, "exec", "-T", "backend", "cat", "/home/frappe/frappe-bench/revisions.txt")
+    revisions = dict(line.split("=", 1) for line in metadata.splitlines())
+    require(revisions.get("smartstock") == revision, "SmartStock revision differs from checkout")
+    for app in expected:
+        require(re.fullmatch(r"[0-9a-f]{40}", revisions.get(app, "")), f"Missing revision for {app}")
+    print(metadata)
+    print("MariaDB", execute(site, "frappe.db.sql", ["SELECT VERSION()"]))
+    for service in ("redis-cache", "redis-queue"):
+        info = output(COMPOSE, "exec", "-T", service, "redis-cli", "INFO", "server")
+        version = next(line for line in info.splitlines() if line.startswith("redis_version:"))
+        print(service, version)
+
+
+def check_worker(site):
+    job_id = execute(site, "smartstock.runtime.request_probe")
+    require(job_id, "Scheduler probe returned no job ID")
+    print(f"Waiting for worker site={site} job_id={job_id} timeout=300s", flush=True)
+    deadline = time.monotonic() + 300
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            result = execute(site, "smartstock.runtime.read_probe", timeout=remaining)
+        except subprocess.TimeoutExpired:
+            break
+        if result:
+            row = json.loads(result)
+            require(row.get("site") == site and row.get("job_id") == job_id and row.get("result") == "complete",
+                    f"Unexpected scheduler completion for site={site} job_id={job_id}")
+            print(f"PASS worker site={site} job_id={job_id} result=complete", flush=True)
+            return
+        time.sleep(min(3, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"Worker timed out after 300 seconds for site={site} job_id={job_id}")
+
+
+def check_site(site, port, revision):
+    run(RUNTIME / "setup-site", site)
+    check_install(site, revision)
+    title = f"ERP-002A repeat provisioning {site}"
+    note = json.loads(execute(site, "frappe.client.insert", [{"doctype": "Note", "title": title}]))
+    before = schema_digest(site)
+    run(RUNTIME / "setup-site", site)
+    require(execute(site, "frappe.db.get_value", ["Note", note["name"], "title"]) == title,
+            "Repeat setup lost the disposable Note")
+    require(schema_digest(site) == before, "Repeat setup changed the schema")
+    patches = json.loads(execute(site, "frappe.modules.patch_handler.get_all_patches") or "[]")
+    applied = execute(site, "frappe.get_all('Patch Log', filters={'skipped': 0}, pluck='patch')")
+    pending = {patch.removeprefix("finally:") for patch in patches if patch} - set(json.loads(applied or "[]"))
+    require(not pending, f"{len(pending)} patches still pending")
+    print(f"PASS preserved Note={note['name']} schema_sha256={before} pending_patches=0", flush=True)
+    wait_https(site, port)
+    check_worker(site)
+
+
+def main():
+    check_demo()
+    run(RUNTIME / "build")
+    run(RUNTIME / "init")
+    run(COMPOSE, "up", "-d", "--wait", "--wait-timeout", "180")
+    revision = output("git", "rev-parse", "HEAD")
+    image = output("docker", "image", "inspect", "--format", "{{.Id}}", f"smartstock-erp002a:{revision}")
+    container = output(COMPOSE, "ps", "-q", "backend")
+    require(output("docker", "inspect", "--format", "{{.Image}}", container) == image,
+            "Backend is running a different image")
+    print(f"PASS running backend revision={revision} image_config_id={image}", flush=True)
+    bench_service = [COMPOSE, "run", "--rm", "--no-deps", "-T", "bench"]
+    dev = output(*bench_service, "printenv", "DEV_SITE")
+    port = int(output(COMPOSE, "port", "gateway", "443").rsplit(":", 1)[1])
+    backend = [COMPOSE, "exec", "-T", "backend"]
+    # An existing development site is only read during qualification.
+    if output(*backend, "sh", "-c", 'if test -d "sites/$1"; then echo exists; fi', "smoke", dev) != "exists":
+        run(RUNTIME / "setup-site", dev)
+    wait_https(dev, port)
+    dev_record = ["User", "Administrator", "creation"]
+    dev_created = execute(dev, "frappe.db.get_value", dev_record)
+    require(dev_created, "No persistent development record found")
+
+    site = f"smoke-{uuid.uuid4().hex}.smartstock.localhost"
+    require(site != dev, "Development site and disposable site coincide")
+    run(*backend, "test", "!", "-e", f"sites/{site}")
+    print(f"Disposable site={site}", flush=True)
+    try:
+        check_site(site, port, revision)
+    finally:
+        run(*bench_service, "sh", "-ec",
+            'if test -d "sites/$1"; then bench drop-site "$1" --no-backup --archived-sites-path /tmp/smoke-archive '
+            '--db-root-password "$DB_ROOT_PASSWORD"; fi', "smoke", site)
+    require(execute(dev, "frappe.db.get_value", dev_record) == dev_created,
+            "Development site record changed during smoke")
+    wait_https(dev, port)
+    print(f"PASS preserved development record site={dev}", flush=True)
+    check_demo()
+    print("PASS ERP-002A runtime smoke", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"FAIL {error}")

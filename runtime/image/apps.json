@@ -1,0 +1,12 @@
+[
+  {
+    "url": "https://github.com/frappe/frappe",
+    "branch": "v16.63.1",
+    "revision": "042b58972f7c9292cbf629e4fbac336d29391195"
+  },
+  {
+    "url": "https://github.com/frappe/erpnext",
+    "branch": "v16.62.0",
+    "revision": "76df2a3f07707d8741862b28f2dfa18078763580"
+  }
+]

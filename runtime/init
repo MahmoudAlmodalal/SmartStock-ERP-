@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Generate private local settings and HTTPS certificates once per checkout."""
+
+import fcntl
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+
+
+def https_port():
+    with socket.socket() as listener:
+        try:
+            listener.bind(("127.0.0.1", 8443))
+        except OSError:
+            listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def openssl(*args, directory):
+    subprocess.run(["openssl", *args], cwd=directory, check=True)
+
+
+def initialize():
+    os.chdir(Path(__file__).resolve().parent)
+    os.umask(0o077)
+    local = Path(".local")
+    local.mkdir(exist_ok=True)
+    with (local / "init.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (local / "tls").exists():
+            with tempfile.TemporaryDirectory(dir=local) as temp:
+                temporary = Path(temp)
+                tls = temporary / "tls"
+                tls.mkdir()
+                openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-keyout", "ca.key", "-out", "tls/ca.crt", "-days", "3650",
+                        "-subj", "/CN=SmartStock local development CA", "-addext",
+                        "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext",
+                        "keyUsage=critical,keyCertSign", directory=temporary)
+                openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                        "-nodes", "-keyout", "tls/server.key", "-out", "server.csr", "-subj",
+                        "/CN=*.smartstock.localhost", directory=temporary)
+                (temporary / "extensions").write_text(
+                    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                    "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:*.smartstock.localhost\n"
+                )
+                openssl("x509", "-req", "-in", "server.csr", "-CA", "tls/ca.crt", "-CAkey",
+                        "ca.key", "-CAcreateserial", "-out", "tls/server.crt", "-days", "365",
+                        "-extfile", "extensions", directory=temporary)
+                tls.rename(local / "tls")
+        if not Path(".env").exists():
+            template = Path(".env.example").read_text()
+            for name in ("DB_ROOT_PASSWORD", "ADMIN_PASSWORD"):
+                template = template.replace(f"@{name}@", secrets.token_hex(32))
+            with tempfile.NamedTemporaryFile(dir=local, mode="w", delete=False) as settings:
+                settings.write(template.replace("@HTTPS_PORT@", str(https_port())))
+            os.replace(settings.name, ".env")
+    print("Local settings in runtime/.env and certificates in runtime/.local/tls")
+
+
+if __name__ == "__main__":
+    initialize()

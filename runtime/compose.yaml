@@ -1,0 +1,130 @@
+name: smartstock-erp002a
+
+x-image: &image
+  image: ${SMARTSTOCK_IMAGE:?Use runtime/compose}
+  pull_policy: never
+  volumes:
+    - sites:/home/frappe/frappe-bench/sites
+  networks: [private]
+
+x-app: &app
+  <<: *image
+  restart: unless-stopped
+  depends_on:
+    configurator:
+      condition: service_completed_successfully
+
+x-redis: &redis
+  image: redis:6.2-alpine@sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881
+  restart: unless-stopped
+  networks: [private]
+  healthcheck:
+    test: [CMD, redis-cli, ping]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+
+services:
+  db:
+    image: mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+    restart: unless-stopped
+    networks: [private]
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Run runtime/init}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --innodb-snapshot-isolation=OFF
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 5s
+      start_period: 20s
+      timeout: 5s
+      retries: 20
+  redis-cache:
+    <<: *redis
+  redis-queue:
+    <<: *redis
+    command: redis-server --appendonly yes
+    volumes:
+      - queue:/data
+  configurator:
+    <<: *image
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    entrypoint: [bash, -ec]
+    command:
+      - |
+        ls -1 apps > sites/apps.txt
+        bench set-config -g db_host db
+        bench set-config -gp db_port 3306
+        bench set-config -g redis_cache redis://redis-cache:6379
+        bench set-config -g redis_queue redis://redis-queue:6379
+        bench set-config -g redis_socketio redis://redis-queue:6379
+        bench set-config -gp socketio_port 9000
+  bench:
+    <<: *app
+    profiles: [tools]
+    restart: "no"
+    environment:
+      DEV_SITE: ${DEV_SITE:?Run runtime/init}
+      DB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Run runtime/init}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Run runtime/init}
+  backend:
+    <<: *app
+  websocket:
+    <<: *app
+    command: [node, apps/frappe/socketio.js]
+  worker-short:
+    <<: *app
+    command: bench worker --queue short,default
+  worker-long:
+    <<: *app
+    command: bench worker --queue long,default,short
+  scheduler:
+    <<: *app
+    command: bench schedule
+  frontend:
+    <<: *app
+    command: nginx-entrypoint.sh
+    depends_on:
+      - backend
+      - websocket
+    networks: [edge, private]
+    environment:
+      BACKEND: backend:8000
+      SOCKETIO: websocket:9000
+      FRAPPE_SITE_NAME_HEADER: $$host
+      TRUST_UPSTREAM_FORWARDED_PROTO: "on"
+  gateway:
+    image: nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    restart: unless-stopped
+    depends_on: [frontend]
+    networks: [edge]
+    ports:
+      - "127.0.0.1:${HTTPS_PORT:?Run runtime/init}:443"
+    volumes:
+      - ./gateway/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.local/tls:/etc/smartstock/tls:ro
+    healthcheck:
+      test: [CMD, wget, -q, --no-check-certificate, "--header=Host: dev.smartstock.localhost", -O, /dev/null, https://127.0.0.1/_runtime/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+networks:
+  private:
+    internal: true
+  edge:
+volumes:
+  sites:
+  database:
+  queue:

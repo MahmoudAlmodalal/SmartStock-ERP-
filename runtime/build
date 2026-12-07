@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "$0")/.."
+if [[ -n $(git status --porcelain) ]]; then
+    echo "Commit your changes or run runtime/build in a clean local worktree." >&2
+    exit 1
+fi
+revision=$(git rev-parse HEAD)
+image=smartstock-erp002a:$revision
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+# Archive only the app and recipe from the commit. Ignored credentials never enter the context.
+git archive --output="$work/source.tar" "$revision" pyproject.toml smartstock runtime/image/Dockerfile
+git show "$revision:runtime/image/apps.json" > "$work/apps.json"
+docker buildx build --load --tag "$image" --file runtime/image/Dockerfile \
+    --build-arg "SMARTSTOCK_REVISION=$revision" --secret "id=apps_json,src=$work/apps.json" \
+    --metadata-file "$work/build.json" - < "$work/source.tar"
+python3 - "$image" "$work/build.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+metadata = json.loads(Path(sys.argv[2]).read_text())
+print(f"image={sys.argv[1]}")
+print(f"manifest_digest={metadata['containerimage.digest']}")
+print(f"config_digest={metadata['containerimage.config.digest']}")
+PY
