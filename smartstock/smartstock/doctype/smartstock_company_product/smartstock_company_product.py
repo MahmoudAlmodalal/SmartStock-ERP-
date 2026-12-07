@@ -10,6 +10,14 @@ class SmartStockCompanyProduct(Document):
                 "SKU must contain 1 to 64 characters after trimming and uppercasing."
             )
         self.set("sku", sku)
+        unit = (self.get("unit_code") or "").strip()
+        if not 1 <= len(unit) <= 16:
+            frappe.throw("Unit must contain 1 to 16 characters.")
+        self.set("unit_code", unit)
+        # The stock unit is fixed once a movement exists for the product.
+        if not self.is_new() and self.has_value_changed("unit_code"):
+            if frappe.db.exists("SmartStock Receipt", {"product": self.name}):
+                frappe.throw("The unit cannot change after the first stock movement.")
 
 
 def on_doctype_update() -> None:
