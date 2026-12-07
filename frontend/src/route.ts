@@ -1,5 +1,5 @@
-export type View = "receiving" | "stock";
-export const VIEWS: View[] = ["receiving", "stock"];
+export type View = "receiving" | "stock" | "members";
+export const VIEWS: View[] = ["receiving", "stock", "members"];
 export interface Route { companyId: string; view: View }
 
 /** Hash routes look like #/<company-id>/<view>. Unknown or missing parts fall back to defaults. */

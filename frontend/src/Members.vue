@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { api, ApiError, type Invitation, type Member } from "./api";
+import { dateFormat, t } from "./i18n";
+
+const props = defineProps<{ companyId: string; selfLogin: string; canManageOwners: boolean }>();
+const members = ref<Member[]>([]);
+const invitations = ref<Invitation[]>([]);
+const error = ref<ApiError | null>(null);
+const busy = ref(false);
+const loaded = ref(false);
+const email = ref("");
+const role = ref("Warehouse Employee");
+const shownLink = ref<{ path: string; expires: string } | null>(null);
+
+const ROLES = computed(() =>
+  ["Owner", "Administrator", "Warehouse Employee", "Viewer"].filter((r) => r !== "Owner" || props.canManageOwners),
+);
+const roleLabel = (r: string) => t("role" + r.replace(/ /g, ""));
+const locked = (m: Member) => m.role === "Owner" && !props.canManageOwners;
+const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
+const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
+
+async function load() {
+  try {
+    const [m, i] = await Promise.all([api.members(props.companyId), api.invitations(props.companyId)]);
+    members.value = m.members;
+    invitations.value = i.invitations;
+  } catch (e) {
+    error.value = e as ApiError;
+  } finally {
+    loaded.value = true;
+  }
+}
+
+async function run(action: () => Promise<unknown>) {
+  busy.value = true;
+  error.value = null;
+  try {
+    await action();
+  } catch (e) {
+    error.value = e as ApiError;
+  } finally {
+    busy.value = false;
+    await load(); // always show what the server holds now
+  }
+}
+
+const change = (m: Member, body: { role?: string; active?: number; can_receive?: number }) =>
+  run(() => api.updateMember({ company_id: props.companyId, user: m.user, ...body }));
+
+async function sendInvite() {
+  shownLink.value = null;
+  await run(async () => {
+    const result = await api.invite({ company_id: props.companyId, email: email.value.trim(), role: role.value, can_receive: role.value === "Warehouse Employee" ? 1 : 0 });
+    shownLink.value = { path: location.origin + result.accept_path, expires: result.expires_at };
+    email.value = "";
+  });
+}
+
+const revoke = (i: Invitation) => run(() => api.revokeInvitation({ company_id: props.companyId, invitation_id: i.invitation_id }));
+const day = (value: string) => dateFormat.value.format(new Date(value.replace(" ", "T") + "Z"));
+onMounted(load);
+</script>
+
+<template>
+  <section class="space-y-6" data-test="members">
+    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="members-error">✕ {{ t("errors." + error.code) }}</div>
+
+    <p v-if="error?.code === 'permission_denied' && !members.length" data-test="members-denied">{{ t("noMembersAccess") }}</p>
+
+    <div v-else-if="loaded" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+      <h2 class="mb-3 text-xl font-semibold">{{ t("membersTitle") }}</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="text-start text-slate-700 dark:text-slate-300">
+              <th class="text-start">{{ t("memberUser") }}</th><th class="text-start">{{ t("memberRole") }}</th>
+              <th class="text-start">{{ t("memberCanReceive") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="m in members" :key="m.user" class="border-t border-slate-200 dark:border-slate-700" data-test="member" :data-user="m.user">
+              <td class="py-2 pe-2"><span class="code inline-block max-w-full break-all">{{ m.user }}</span><span v-if="m.user === selfLogin" class="ms-1 text-slate-600 dark:text-slate-300">({{ t("signedInAs", { name: m.name }) }})</span></td>
+              <td>
+                <select :value="m.role" :disabled="busy || locked(m)" :aria-label="t('memberRole') + ' ' + m.user" class="min-h-11 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="role" @change="change(m, { role: ($event.target as HTMLSelectElement).value })">
+                  <option v-for="r in ROLES.includes(m.role) ? ROLES : [m.role, ...ROLES]" :key="r" :value="r">{{ roleLabel(r) }}</option>
+                </select>
+              </td>
+              <td><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="busy || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></td>
+              <td><span :class="m.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ m.active ? "✓ " + t("memberActive") : "– " + t("memberInactive") }}</span></td>
+              <td class="text-end">
+                <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || locked(m)" data-test="toggle-active" @click="change(m, { active: m.active ? 0 : 1 })">{{ m.active ? t("deactivate") : t("reactivate") }}</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <form v-if="loaded && members.length" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" @submit.prevent="sendInvite">
+      <h2 class="text-lg font-semibold">{{ t("inviteTitle") }}</h2>
+      <label class="block"><span class="font-medium">{{ t("inviteEmail") }}</span><input v-model="email" type="email" autocomplete="off" :class="input" data-test="invite-email" /></label>
+      <label class="block"><span class="font-medium">{{ t("memberRole") }}</span>
+        <select v-model="role" :class="input" data-test="invite-role"><option v-for="r in ROLES" :key="r" :value="r">{{ roleLabel(r) }}</option></select>
+      </label>
+      <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invite-send">{{ t("inviteSend") }}</button>
+      <p v-if="shownLink" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-sm text-green-900" data-test="invite-link">
+        ✓ {{ t("inviteLink", { date: day(shownLink.expires) }) }}<br /><span class="code break-all">{{ shownLink.path }}</span>
+      </p>
+    </form>
+
+    <div v-if="loaded && members.length" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+      <h2 class="mb-2 text-lg font-semibold">{{ t("invitePending") }}</h2>
+      <p v-if="!invitations.length" class="text-sm">{{ t("inviteNone") }}</p>
+      <ul v-else class="space-y-2">
+        <li v-for="i in invitations" :key="i.invitation_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="invitation">
+          <span class="code">{{ i.email }}</span><span>{{ roleLabel(i.role) }}</span><span>{{ t("inviteExpires") }} {{ day(i.expires_at) }}</span>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="revoke" @click="revoke(i)">{{ t("inviteRevoke") }}</button>
+        </li>
+      </ul>
+    </div>
+  </section>
+</template>
