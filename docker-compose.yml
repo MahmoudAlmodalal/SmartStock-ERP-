@@ -1,0 +1,91 @@
+services:
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: smartstock_dev
+      POSTGRES_USER: smartstock
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run infrastructure/setup.py}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "smartstock", "-d", "smartstock_dev"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  provision:
+    image: postgres:18.7
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: smartstock_dev
+      PGUSER: smartstock
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Run infrastructure/setup.py}
+      APP_PASSWORD: ${APP_PASSWORD:?Run infrastructure/setup.py}
+      MIGRATION_PASSWORD: ${MIGRATION_PASSWORD:?Run infrastructure/setup.py}
+      TEST_PASSWORD: ${TEST_PASSWORD:?Run infrastructure/setup.py}
+    volumes:
+      - ./infrastructure/roles.sql:/roles.sql:ro
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/roles.sql"]
+  migrate:
+    build: ./backend
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    environment: &django
+      DJANGO_SETTINGS_MODULE: config.settings.development
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set explicit hosts}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Run infrastructure/setup.py}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      POSTGRES_HOST: db
+      POSTGRES_DB: smartstock_dev
+      POSTGRES_USER: smartstock_migrate
+      POSTGRES_PASSWORD: ${MIGRATION_PASSWORD:?Run infrastructure/setup.py}
+    command: ["python", "manage.py", "migrate", "--noinput"]
+  test:
+    profiles: ["verify"]
+    build: ./backend
+    environment:
+      <<: *django
+      POSTGRES_USER: smartstock_test
+      POSTGRES_PASSWORD: ${TEST_PASSWORD:?Run infrastructure/setup.py}
+    command: ["pytest", "-q"]
+  backend:
+    build: ./backend
+    environment:
+      <<: *django
+      POSTGRES_USER: smartstock_app
+      POSTGRES_PASSWORD: ${APP_PASSWORD:?Run infrastructure/setup.py}
+    volumes:
+      - backend_socket:/run/smartstock
+      - ./backend/accounts:/app/accounts:ro
+      - ./backend/config:/app/config:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "infrastructure_probe"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  frontend:
+    build: ./frontend
+    volumes:
+      - ./frontend/app:/app/app:ro
+  gateway:
+    image: nginx:1.30.8-alpine
+    ports:
+      - "127.0.0.1:${SMARTSTOCK_PORT:-8443}:443"
+    volumes:
+      - ./infrastructure/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.local/tls:/etc/nginx/tls:ro
+      - backend_socket:/run/smartstock:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+volumes:
+  pgdata:
+  backend_socket:
