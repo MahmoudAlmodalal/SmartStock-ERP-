@@ -37,16 +37,18 @@ def _row(row) -> dict[str, Any]:
 
 
 def _members(company_id: str, user: str | None = None, for_update: bool = False):
-    filters: dict[str, Any] = {"company": company_id}
-    if user:
-        filters["user"] = user
-    rows = frappe.get_all(
-        MEMBERSHIP,
-        filters,
-        ["name", "user", "role", "active", "can_receive"],
-        order_by="user asc",
-        for_update=for_update,
+    table = frappe.qb.DocType(MEMBERSHIP)
+    query = (
+        frappe.qb.from_(table)
+        .select(table.name, table.user, table.role, table.active, table.can_receive)
+        .where(table.company == company_id)
+        .orderby(table.user)
     )
+    if user:
+        query = query.where(table.user == user)
+    if for_update:
+        query = query.for_update()  # a locking read sees the latest committed rows
+    rows = query.run(as_dict=True)
     names = {
         u.name: u.full_name
         for u in frappe.get_all(
