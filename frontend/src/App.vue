@@ -91,6 +91,14 @@ async function loadCompany() {
   await refresh();
 }
 
+async function refreshCapabilities() {
+  try {
+    ctx.value = { ...ctx.value!, ...(await api.context(companyId.value)) };
+  } catch (e) {
+    noteSession(e);
+  }
+}
+
 async function acceptInvite() {
   busy.value = true;
   error.value = null;
@@ -307,7 +315,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <template v-else-if="ctx">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
-        <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" />
+        <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>

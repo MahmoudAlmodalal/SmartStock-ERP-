@@ -39,14 +39,16 @@ const USERS = {
   viewer: { login: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", receive: false, warehouses: [] },
 };
 
+const BASE_ROLES = Object.fromEntries(Object.entries(USERS).map(([k, v]) => [k, v.role]));
 let state;
 const reset = () => {
+  for (const k of Object.keys(USERS)) USERS[k].role = BASE_ROLES[k];
   state = { members: [
     { user: "owner@smartstock.example.com", name: "Owner", role: "Owner", active: true, can_receive: false, enabled: true },
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], profile: { legal_name: "", contact_email: "", address: "" }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -133,6 +135,30 @@ createServer(async (req, res) => {
       if (m2.role === "Owner" && m2.active && !(next.role === "Owner" && next.active) && !others.length) return fail(res, 409, "last_owner", "A company must keep at least one active owner.");
       Object.assign(m2, next);
       return send(res, 200, { message: m2 });
+    }
+    case "get_company_profile": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Owner" && u.role !== "Administrator") return fail(res, 403, "permission_denied", "Profile changes are not allowed.");
+      return send(res, 200, { message: { company_id: companyId, name: "Fixture Company A", ...state.profile } });
+    }
+    case "update_company_profile": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Owner" && u.role !== "Administrator") return fail(res, 403, "permission_denied", "Profile changes are not allowed.");
+      if (body.contact_email && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.contact_email)) return fail(res, 400, "validation_error", "Invalid request.", { contact_email: "Enter an email address." });
+      for (const k of ["legal_name", "contact_email", "address"]) if (k in body) state.profile[k] = body[k];
+      return send(res, 200, { message: { company_id: body.company_id, name: "Fixture Company A", ...state.profile } });
+    }
+    case "transfer_ownership": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Owner") return fail(res, 403, "permission_denied", "Only an owner can transfer ownership.");
+      const target = state.members.find((x) => x.user === body.user);
+      if (!target || target.user === u.login) return fail(res, 404, "member_not_found", "The member was not found in this company.");
+      if (!target.active || !target.enabled) return fail(res, 409, "validation_error", "Invalid request.", { user: "Choose an active member." });
+      const me = state.members.find((x) => x.user === u.login);
+      target.role = "Owner"; me.role = "Administrator"; u.role = "Administrator";
+      const tk = Object.keys(USERS).find((k) => USERS[k].login === target.user);
+      if (tk) USERS[tk].role = "Owner";
+      return send(res, 200, { message: { company_id: body.company_id, owner: target.user, previous_owner: me.user } });
     }
     case "list_invitations": {
       if (company(companyId) !== true) return;

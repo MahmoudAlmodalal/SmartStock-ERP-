@@ -110,6 +110,7 @@ export interface Context {
   capabilities?: string[];
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
+export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -190,6 +191,12 @@ export const api = {
     call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
   updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number }) =>
     call<Member>("POST", "update_member", body).then((r) => r.data),
+  profile: (company_id: string) =>
+    call<CompanyProfile>("GET", "get_company_profile", { company_id }).then((r) => r.data),
+  saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string }) =>
+    call<CompanyProfile>("POST", "update_company_profile", body).then((r) => r.data),
+  transferOwnership: (body: { company_id: string; user: string }) =>
+    call<{ company_id: string; owner: string; previous_owner: string }>("POST", "transfer_ownership", body).then((r) => r.data),
   invitations: (company_id: string) =>
     call<{ invitations: Invitation[] }>("GET", "list_invitations", { company_id }).then((r) => r.data),
   invite: (body: { company_id: string; email: string; role: string; can_receive?: number }) =>

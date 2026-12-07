@@ -3,7 +3,8 @@ import { computed, onMounted, ref } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; selfLogin: string; canManageOwners: boolean }>();
+const props = defineProps<{ companyId: string; selfLogin: string; canManageOwners: boolean; canEditProfile: boolean }>();
+const emit = defineEmits<{ (e: "ownership-changed"): void }>();
 const members = ref<Member[]>([]);
 const invitations = ref<Invitation[]>([]);
 const error = ref<ApiError | null>(null);
@@ -11,6 +12,10 @@ const busy = ref(false);
 const loaded = ref(false);
 const email = ref("");
 const role = ref("Warehouse Employee");
+const profile = ref({ legal_name: "", contact_email: "", address: "" });
+const profileSaved = ref(false);
+const newOwner = ref("");
+const transferred = ref(false);
 const shownLink = ref<{ path: string; expires: string } | null>(null);
 
 const ROLES = computed(() =>
@@ -26,6 +31,10 @@ async function load() {
     const [m, i] = await Promise.all([api.members(props.companyId), api.invitations(props.companyId)]);
     members.value = m.members;
     invitations.value = i.invitations;
+    if (props.canEditProfile) {
+      const p = await api.profile(props.companyId);
+      profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
+    }
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -58,6 +67,25 @@ async function sendInvite() {
   });
 }
 
+async function saveProfile() {
+  profileSaved.value = false;
+  await run(async () => {
+    await api.saveProfile({ company_id: props.companyId, ...profile.value });
+    profileSaved.value = true;
+  });
+}
+
+async function transfer() {
+  transferred.value = false;
+  await run(async () => {
+    await api.transferOwnership({ company_id: props.companyId, user: newOwner.value });
+    transferred.value = true;
+    emit("ownership-changed");
+    newOwner.value = "";
+  });
+}
+const candidates = computed(() => members.value.filter((m) => m.active && m.enabled && m.user !== props.selfLogin));
+
 const revoke = (i: Invitation) => run(() => api.revokeInvitation({ company_id: props.companyId, invitation_id: i.invitation_id }));
 const day = (value: string) => dateFormat.value.format(new Date(value.replace(" ", "T") + "Z"));
 onMounted(load);
@@ -66,6 +94,8 @@ onMounted(load);
 <template>
   <section class="space-y-6" data-test="members">
     <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="members-error">✕ {{ t("errors." + error.code) }}</div>
+
+    <p v-if="transferred && !error" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="transfer-done">✓ {{ t("transferDone") }}</p>
 
     <p v-if="error?.code === 'permission_denied' && !members.length" data-test="members-denied">{{ t("noMembersAccess") }}</p>
 
@@ -108,6 +138,24 @@ onMounted(load);
       <p v-if="shownLink" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-sm text-green-900" data-test="invite-link">
         ✓ {{ t("inviteLink", { date: day(shownLink.expires) }) }}<br /><span class="code break-all">{{ shownLink.path }}</span>
       </p>
+    </form>
+
+    <form v-if="loaded && members.length && canEditProfile" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="profile" @submit.prevent="saveProfile">
+      <h2 class="text-lg font-semibold">{{ t("profileTitle") }}</h2>
+      <label class="block"><span class="font-medium">{{ t("profileLegalName") }}</span><input v-model="profile.legal_name" maxlength="140" :class="input" data-test="profile-legal-name" /></label>
+      <label class="block"><span class="font-medium">{{ t("profileEmail") }}</span><input v-model="profile.contact_email" type="email" :class="input" data-test="profile-email" /></label>
+      <label class="block"><span class="font-medium">{{ t("profileAddress") }}</span><textarea v-model="profile.address" rows="3" :class="input" data-test="profile-address"></textarea></label>
+      <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="profile-save">{{ t("profileSave") }}</button>
+      <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
+    </form>
+
+    <form v-if="loaded && members.length && canManageOwners" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="transfer" @submit.prevent="transfer">
+      <h2 class="text-lg font-semibold">{{ t("transferTitle") }}</h2>
+      <p class="text-sm">{{ t("transferHelp") }}</p>
+      <label class="block"><span class="font-medium">{{ t("transferTarget") }}</span>
+        <select v-model="newOwner" :class="input" data-test="transfer-target"><option value="" disabled></option><option v-for="m in candidates" :key="m.user" :value="m.user">{{ m.user }}</option></select>
+      </label>
+      <button type="submit" :class="[button, 'border border-red-700 text-red-900 dark:text-red-200']" :disabled="busy || !newOwner" data-test="transfer-submit">{{ t("transferSubmit") }}</button>
     </form>
 
     <div v-if="loaded && members.length" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
