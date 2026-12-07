@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 # Archive only the app and recipe from the commit. Ignored credentials never enter the context.
-git archive --output="$work/source.tar" "$revision" pyproject.toml smartstock runtime/image/Dockerfile
+git archive --output="$work/source.tar" "$revision" pyproject.toml smartstock frontend runtime/image/Dockerfile
 git show "$revision:runtime/image/apps.json" > "$work/apps.json"
 docker buildx build --load --tag "$image" --file runtime/image/Dockerfile \
     --build-arg "SMARTSTOCK_REVISION=$revision" --secret "id=apps_json,src=$work/apps.json" \

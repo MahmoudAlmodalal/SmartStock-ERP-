@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Verify the phase 03 receipt API and the phase 04 /smartstock page through the HTTPS gateway.
+
+Run after runtime/setup-tenant-fixtures RUN. Synthetic fixture data only.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+
+RUNTIME = Path(__file__).resolve().parent
+API = "/api/method/smartstock.api.v1."
+LOGIN = "/api/method/login"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def curl(site, port, path, *, jar=None, method="GET", body=None, csrf=None, login=None):
+    options = []
+    if jar is not None:
+        options += ["--cookie", str(jar), "--cookie-jar", str(jar)]
+    headers = ["Accept: application/json"]
+    data = None
+    if login is not None:
+        data = urlencode(login)
+    elif body is not None:
+        headers.append("Content-Type: application/json")
+        data = json.dumps(body)
+    if csrf:
+        headers.append(f"X-Frappe-CSRF-Token: {csrf}")
+    if data is not None:
+        options += ["--data", "@-"]
+    if method != "GET" and data is None:
+        options += ["--request", method]
+    for header in headers:
+        options += ["--header", header]
+    result = subprocess.run(
+        ["curl", "-q", "--noproxy", "*", "--silent", "--max-time", "30",
+         "--cacert", str(RUNTIME / ".local/tls/ca.crt"), "--resolve", f"{site}:{port}:127.0.0.1",
+         *options, "--write-out", "\n%{http_code}", f"https://{site}:{port}{path}"],
+        input=data, capture_output=True, text=True, check=False,
+    )
+    require(result.returncode == 0, f"curl failed for {path} (exit {result.returncode})")
+    text, _, status = result.stdout.rpartition("\n")
+    return int(status), text
+
+
+def api(site, port, name, jar, params=None, *, csrf=None, post=None):
+    if post is not None:
+        return curl(site, port, API + name, jar=jar, method="POST", body=post, csrf=csrf)
+    query = "?" + urlencode(params) if params else ""
+    return curl(site, port, API + name + query, jar=jar)
+
+
+def ok(response, status=200):
+    code, text = response
+    require(code == status, f"Expected HTTP {status}, got {code}: {text[:300]}")
+    return json.loads(text)["message"]
+
+
+def err(response, status, code):
+    got, text = response
+    require(got == status, f"Expected HTTP {status} {code}, got {got}: {text[:300]}")
+    error = json.loads(text)["error"]
+    require(error["code"] == code, f"Expected {code}, got {error['code']}")
+    return error
+
+
+def sign_in(site, port, jar, user, password):
+    code, _ = curl(site, port, LOGIN, jar=jar, login={"usr": user, "pwd": password})
+    require(code == 200, f"Sign-in failed for {user} (HTTP {code})")
+    page, html = curl(site, port, "/smartstock", jar=jar)
+    require(page == 200, f"/smartstock returned HTTP {page}")
+    token = re.search(r'window\.csrf_token = "([^"]*)"', html)
+    require(token is not None and token.group(1) not in ("", "{{ csrf_token }}"),
+            "The signed-in /smartstock page did not carry a CSRF token")
+    return token.group(1)
+
+
+def bench_value(site, doctype, filters, field):
+    out = subprocess.run(
+        [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
+         "frappe.db.get_value", "--args", repr([doctype, filters, field])],
+        capture_output=True, text=True, timeout=120, check=True,
+    ).stdout.strip().splitlines()
+    return out[-1]
+
+
+def verify(site, port, cookies, password):
+    from smartstock import fixture_data as d
+
+    # Phase 04: the page and its built assets are served.
+    status, html = curl(site, port, "/smartstock")
+    require(status == 200 and 'id="app"' in html, f"Guest /smartstock failed (HTTP {status})")
+    for asset, kind in (("app.js", "javascript"), ("app.css", "css")):
+        status, body = curl(site, port, f"/assets/smartstock/frontend/{asset}")
+        require(status == 200 and len(body) > 1000, f"{asset} not served (HTTP {status})")
+    print("PASS /smartstock page and built assets are served", flush=True)
+
+    single, both, viewer = (cookies / n for n in ("single", "both", "viewer"))
+    csrf_single = sign_in(site, port, single, d.SINGLE_RECEIVER, password)
+    csrf_both = sign_in(site, port, both, d.BOTH_RECEIVER, password)
+    csrf_viewer = sign_in(site, port, viewer, d.VIEWER, password)
+    print("PASS sign-in and CSRF token on the page", flush=True)
+
+    company = {"company_id": d.COMPANY_A}
+    locations = ok(api(site, port, "list_locations", single, company))["locations"]
+    codes = sorted((row["warehouse_id"], row["location_code"]) for row in locations)
+    require(codes == sorted([(d.WAREHOUSE_A1, "A-01"), (d.WAREHOUSE_A1, "B-03")]),
+            f"Single receiver should see only North A-01 and B-03, got {codes}")
+    products = ok(api(site, port, "list_products", single, company))["products"]
+    require([p["sku"] for p in products] == ["RAM-001"], "Expected the RAM-001 product")
+    print("PASS scoped locations and products", flush=True)
+
+    def receipt(location, quantity, ref=None, **extra):
+        return {"company_id": d.COMPANY_A, "product_id": d.PRODUCT_A, "warehouse_id": d.WAREHOUSE_A1,
+                "location_id": location, "operation_ref": ref or str(uuid.uuid4()),
+                "quantity": quantity, "expected_unit_code": "pcs", **extra}
+
+    first_request = receipt(d.LOCATION_A1_A01, "10")
+    first = ok(api(site, port, "post_receipt", single, csrf=csrf_single, post=first_request), 201)
+    second = ok(api(site, port, "post_receipt", single, csrf=csrf_single,
+                    post=receipt(d.LOCATION_A1_B03, "5")), 201)
+    for body, quantity in ((first, "10"), (second, "5")):
+        require(body["quantity"] == quantity and body["unit"] == "pcs" and body["movement_id"],
+                f"Unexpected receipt body {body}")
+    replay = ok(api(site, port, "post_receipt", single, csrf=csrf_single, post=first_request), 200)
+    require(replay == first, "A replay must return the original body")
+    err(api(site, port, "post_receipt", single, csrf=csrf_single,
+            post={**first_request, "quantity": "11"}), 409, "idempotency_conflict")
+    err(api(site, port, "post_receipt", single, csrf=csrf_single,
+            post=receipt(d.LOCATION_A1_A01, "1", rate="1")), 400, "validation_error")
+    print("PASS post 10 and 5, exact replay, conflict, caller rate rejected", flush=True)
+
+    balances = ok(api(site, port, "list_balances", single, company))["balances"]
+    require(len(balances) == 1 and balances[0]["total_quantity"] == "15"
+            and sorted(l["quantity"] for l in balances[0]["locations"]) == ["10", "5"],
+            f"Expected total 15 over two shelves, got {balances}")
+    movements = ok(api(site, port, "list_movements", single, company))
+    require(movements["total"] == 2, f"Expected two movements, got {movements['total']}")
+    rate = bench_value(site, "Stock Entry Detail", {"item_code": d.ITEM_A}, "basic_rate")
+    require(float(rate) == 10.0, f"Expected the approved rate 10, got {rate}")
+    print("PASS balances total 15, two ledger rows, approved rate 10 in ERPNext", flush=True)
+
+    south = receipt(d.LOCATION_A2_A01, "7")
+    south["warehouse_id"] = d.WAREHOUSE_A2
+    both_locations = ok(api(site, port, "list_locations", both, {**company, "search": "A-01"}))["locations"]
+    require(sorted(r["warehouse_name"] for r in both_locations) == ["North Receiving", "South Receiving"],
+            "A both-warehouse user should be offered both A-01 shelves by warehouse name")
+    ok(api(site, port, "post_receipt", both, csrf=csrf_both, post=south), 201)
+    err(api(site, port, "post_receipt", single, csrf=csrf_single, post=south), 403, "permission_denied")
+    after = ok(api(site, port, "list_balances", single, company))["balances"]
+    require(after[0]["total_quantity"] == "15", "Restricted stock leaked into a scoped total")
+    require(ok(api(site, port, "list_movements", single, company))["total"] == 2,
+            "Restricted movement leaked into a scoped list")
+    print("PASS restricted warehouse stays hidden and unwritable", flush=True)
+
+    err(api(site, port, "post_receipt", viewer, csrf=csrf_viewer,
+            post=receipt(d.LOCATION_A1_A01, "1")), 403, "permission_denied")
+    code, _ = api(site, port, "post_receipt", single, csrf="wrong", post=receipt(d.LOCATION_A1_A01, "1"))
+    require(code in (400, 403), f"A wrong CSRF token must be refused, got HTTP {code}")
+    print("PASS viewer denied and wrong CSRF refused", flush=True)
+
+
+def main():
+    if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?", sys.argv[1]):
+        sys.exit("Usage: runtime/verify-receiving <fixture-run>")
+    run = sys.argv[1]
+    sys.path.insert(0, str(RUNTIME.parent))
+    password = (RUNTIME / ".local/tenant-fixtures" / run / "password").read_text().strip()
+    published = subprocess.check_output([RUNTIME / "compose", "port", "gateway", "443"], text=True).strip()
+    port = int(published.rsplit(":", 1)[1])
+    with TemporaryDirectory(prefix="smartstock-receiving-") as temp:
+        verify(f"fixture-{run}-a.smartstock.localhost", port, Path(temp), password)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as error:
+        sys.exit(f"FAIL {error}")

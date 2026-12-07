@@ -1,3 +1,12 @@
+# Frontend build stage. Node 22.23.5 on Debian bookworm, pinned by digest.
+FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS frontend
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+# vite writes ../smartstock/public/frontend, so /src/smartstock/public/frontend
+RUN npm run build
+
 # Official frappe_docker images/production target, recipe d2593e8384f725f615e70d0ba236112512c181bb.
 FROM frappe/erpnext:v16.62.0@sha256:9126e46a87c021049d1a2db50c4725e22318861806fa02b8a9efc0567e37abf6
 
@@ -11,6 +20,9 @@ WORKDIR /home/frappe/frappe-bench
 COPY --chown=frappe:0 pyproject.toml apps/smartstock/
 COPY --chown=frappe:0 smartstock/ apps/smartstock/smartstock/
 RUN env/bin/pip install --disable-pip-version-check --no-deps -e apps/smartstock
+COPY --from=frontend --chown=frappe:0 /src/smartstock/public/frontend apps/smartstock/smartstock/public/frontend
+# Frappe serves app assets from sites/assets/<app>.
+RUN ln -sfn ../../apps/smartstock/smartstock/public sites/assets/smartstock
 
 ARG SMARTSTOCK_REVISION
 LABEL org.opencontainers.image.revision=${SMARTSTOCK_REVISION}

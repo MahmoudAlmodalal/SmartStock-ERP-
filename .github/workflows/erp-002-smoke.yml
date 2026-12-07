@@ -1,0 +1,97 @@
+name: ERP-002 smoke
+
+# Isolated, synthetic-data check of phases 03 and 04 on the pinned Frappe and ERPNext image.
+# No secrets, no registry publish, no deploy. Runs on this branch and on demand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci-smoke-erp-002]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: erp-002-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-and-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Frontend install, type-check, unit tests, build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Python unit tests (mocked ERPNext)
+        run: python -m unittest discover -s tests_unit -v
+      - name: Browser checks against the mock API
+        working-directory: frontend
+        env:
+          CHROME: /usr/bin/google-chrome
+          SHOTS: ${{ runner.temp }}/shots
+        run: |
+          mkdir -p "$SHOTS"
+          ./e2e/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mock-browser-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+
+  erpnext-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      RUN_ID: ci
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build the pinned image with the frontend
+        run: |
+          runtime/build | tee /tmp/build.log
+      - name: Initialize local settings and certificates (generated, not stored)
+        run: runtime/init
+      - name: Start the stack
+        run: |
+          runtime/compose config --quiet
+          runtime/compose up -d --wait
+      - name: Provision the fixture sites
+        run: |
+          runtime/setup-tenant-fixtures "$RUN_ID"
+          runtime/verify-tenant-fixtures "$RUN_ID"
+      - name: Frappe tests (phase 02 to 03, includes test_receipts)
+        run: |
+          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
+      - name: Receiving API and /smartstock over HTTPS
+        run: |
+          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            clear-cache
+          python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
+      - name: Collect logs on failure
+        if: failure()
+        run: |
+          runtime/compose ps -a > /tmp/compose-ps.log 2>&1 || true
+          runtime/compose logs --no-color --tail 300 > /tmp/compose-logs.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: erpnext-smoke-logs
+          path: |
+            /tmp/build.log
+            /tmp/frappe-tests.log
+            /tmp/verify-receiving.log
+            /tmp/compose-ps.log
+            /tmp/compose-logs.log
+          if-no-files-found: ignore
