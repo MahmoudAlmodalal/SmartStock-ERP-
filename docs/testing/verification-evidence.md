@@ -55,13 +55,17 @@ The owner directed removal of the Django and Next.js source before ERP-002. The 
 
 `docker compose stop` stopped the two legacy verification projects. Their database volumes remain present. The separate `smartstock-erp001` project remained running, and `python3 .local/erp-001/verify-http.py` confirmed two posted receipt rows and a stock total of 15 in a fresh authenticated session. An anonymous stock request was denied.
 
-## ERP-002C receipt and inventory API (phase 03), work in progress
+## ERP-002 phases 03 to 06, 8 December 2026
 
-Status: **implemented on branch `phase-03-receipt-api`, not yet verified against ERPNext.** The authoring environment had no Docker, so the Frappe integration tests in `smartstock/test_receipts.py` have not been run.
+Status: implemented on stacked branches, **not merged to `main`**. Each branch has a green GitHub Actions run on a real ERPNext 16.62.0 site (workflow `erp-002-smoke.yml`). Earlier local notes that said "not verified against ERPNext" applied before these runs.
 
-| Check | Result |
-|---|---|
-| Receipt rules and `post_receipt` flow with a mocked ERPNext (`python -m unittest discover -s tests_unit`) | 14 tests pass. They cover caller-rate rejection, exact decimal quantities, canonical request hash, replay, conflict, missing rate and stale unit. |
-| Ruff lint and format | Run on the new files. |
-| Frappe integration tests (`bench run-tests --app smartstock`) | **Not run.** Run the phase 03 acceptance steps from the [plan](../plans/03-receipt-and-inventory-api.md) on a fixture site before accepting. |
-| Concurrent retries and the unit-change race | **Not run.** Needs a real database. |
+| Phase and branch | Green run | What the run proved |
+|---|---|---|
+| 03 receipt API, `phase-03-receipt-api` | covered by the phase 04 run below | Frappe tests in `smartstock/test_receipts.py` ran on ERPNext as part of the later runs. The branch itself has its own test fix commit. |
+| 04 receiving screen, `phase-04-receiving-screen` | [47914830166](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47914830166) | Frappe tests and the receiving API and `/smartstock` checks over HTTPS. |
+| 05 application foundation, `phase-05-app-foundation` | [47938227100](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47938227100) | Same job set with the app shell served over HTTPS. |
+| 06 organizations and memberships, `phase-06-memberships` | [47948126621](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47948126621) | 39 Frappe tests, HTTPS checks for member scoping, the invitation flow, a two-owner removal race, company profile edits, ownership transfer, direct `/api/resource` read denial for company doctypes, and a repeated bench onboarding of a company. |
+
+Mock-only evidence, not proven against ERPNext: the browser checks in `frontend/e2e/receiving.mjs` (45 checks) run against `frontend/mock/server.mjs`. This includes the company profile and ownership transfer screens added after the last green run, which have API tests in CI but no browser run on ERPNext.
+
+Not built yet in phase 06: host registration and verified host onboarding (only bench-level company onboarding exists), invitation emails (the link is shown once to the inviter), and file or export read denial (no such endpoints exist).
