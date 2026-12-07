@@ -237,6 +237,64 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shot(page, "erp-shell-german-desktop");
 }
 
+// 8. Members and invitations (mock only; the server rules are proven in CI on ERPNext).
+{
+  const page = await open("owner");
+  await page.click('[data-test="nav-members"]');
+  await page.waitForSelector('[data-test="member"]');
+  check("owner sees four members", (await page.locator('[data-test="member"]').count()) === 4);
+  await page.locator('[data-test="member"][data-user^="owner@"] [data-test="toggle-active"]').click();
+  await page.waitForSelector('[data-test="members-error"]');
+  check("the last owner cannot be deactivated", (await page.locator('[data-test="members-error"]').innerText()).includes("at least one active owner"));
+  await shot(page, "erp-members-last-owner");
+  await page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]').selectOption("Owner");
+  await page.waitForTimeout(300);
+  check("a second owner can be granted", (await page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]').inputValue()) === "Owner");
+  await page.fill('[data-test="invite-email"]', "new.person@example.com");
+  await page.selectOption('[data-test="invite-role"]', "Viewer");
+  await page.click('[data-test="invite-send"]');
+  await page.waitForSelector('[data-test="invite-link"]');
+  check("invitation link shown once with the pending entry", (await page.locator('[data-test="invitation"]').count()) === 1);
+  await shot(page, "erp-members-invite");
+  await page.click('[data-test="revoke"]');
+  await page.waitForTimeout(300);
+  check("revoked invitation disappears", (await page.locator('[data-test="invitation"]').count()) === 0);
+  await page.fill('[data-test="invite-email"]', "bad");
+  await page.click('[data-test="invite-send"]');
+  await page.waitForSelector('[data-test="members-error"]');
+  check("bad invitation email is refused", true);
+  await page.setViewportSize({ width: 820, height: 1100 });
+  await page.selectOption('[data-test="locale"]', "ar");
+  await page.waitForTimeout(200);
+  await shot(page, "erp-members-arabic-tablet");
+
+  const admin = await open("admin");
+  await admin.click('[data-test="nav-members"]');
+  await admin.waitForSelector('[data-test="member"]');
+  check("administrator cannot edit owners or invite owners",
+    (await admin.locator('[data-test="member"][data-user^="owner@"] [data-test="role"]').isDisabled()) &&
+    (await admin.locator('[data-test="invite-role"] option[value="Owner"]').count()) === 0);
+
+  const viewer = await open("viewer");
+  check("viewer has no members navigation", (await viewer.locator('[data-test="nav-members"]').count()) === 0);
+
+  await scenario({ reset: true });
+  await scenario({ user: "owner" });
+  await fetch("http://127.0.0.1:8787/api/method/smartstock.api.v1.create_invitation", {
+    method: "POST", body: JSON.stringify({ company_id: "a0000000-0000-4000-8000-000000000001", email: "new.hire@example.com", role: "Viewer" }),
+  });
+  await scenario({ user: "single" });
+  const joiner = await (await browser.newContext({ viewport: { width: 900, height: 900 }, locale: "en" })).newPage();
+  await joiner.goto(BASE);
+  await joiner.waitForSelector("h2");
+  await joiner.goto(BASE + "#/invite/" + "t".repeat(43));
+  await joiner.waitForSelector('[data-test="join"]');
+  await shot(joiner, "erp-join-invitation");
+  await joiner.click('[data-test="join-accept"]');
+  await joiner.waitForSelector('[data-test="joined"]');
+  check("accepting an invitation shows the joined notice", true);
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);
