@@ -154,7 +154,7 @@ def accept_invitation(payload: dict[str, Any]) -> dict[str, Any]:
     row = frappe.db.get_value(
         INVITATION,
         {"token_hash": _hash(token)},
-        ["name", "company", "email", "role", "can_receive", "status", "expires_at"],
+        ["name", "company", "email", "role", "can_receive", "status", "expires_at", "invited_by"],
         as_dict=True,
         for_update=True,
     )
@@ -171,6 +171,12 @@ def accept_invitation(payload: dict[str, Any]) -> dict[str, Any]:
     if company != 1:
         raise AccessError("company_inactive", 403, "The selected company is inactive.")
     members = _members(row.company, for_update=True)
+    # The inviter must still hold the right to invite for this role, or the invitation is void.
+    inviter = next((m for m in members if m.user == row.invited_by and m.active and m.enabled), None)
+    if inviter is None or inviter.role not in ("Owner", "Administrator") or (
+        row.role == "Owner" and inviter.role != "Owner"
+    ):
+        raise INVALID
     existing = next((m for m in members if m.user == user), None)
     after = {"role": row.role, "active": 1, "can_receive": int(row.can_receive)}
     if existing is not None and existing.active:
