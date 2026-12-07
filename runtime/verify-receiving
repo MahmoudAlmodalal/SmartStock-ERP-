@@ -169,6 +169,14 @@ def verify(site, port, cookies, password):
     require(code in (400, 403), f"A wrong CSRF token must be refused, got HTTP {code}")
     print("PASS viewer denied and wrong CSRF refused", flush=True)
 
+    # Phase 05: sign-out ends the site session the shell relies on.
+    ok(api(site, port, "context", viewer))
+    code, _ = curl(site, port, "/api/method/logout", jar=viewer, method="POST", csrf=csrf_viewer, body={})
+    require(code == 200, f"Logout failed (HTTP {code})")
+    code, _ = api(site, port, "context", viewer)
+    require(code in (401, 403), f"The session must end after logout, got HTTP {code}")
+    print("PASS sign-out ends the session", flush=True)
+
 
 def main():
     if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?", sys.argv[1]):

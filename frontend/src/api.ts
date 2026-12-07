@@ -118,7 +118,17 @@ export interface ReceiptResult {
   location_id: string; quantity: string; unit: string; posted_at: string;
 }
 
+/** Frappe's logout method ends the site session. Unverified against a live site until CI runs it. */
+async function logout(): Promise<void> {
+  await fetch("/api/method/logout", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "X-Frappe-CSRF-Token": csrfToken() },
+  });
+}
+
 export const api = {
+  logout,
   context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
   products: (company_id: string, search?: string) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active: 1, page_size: 100 }).then((r) => r.data),
