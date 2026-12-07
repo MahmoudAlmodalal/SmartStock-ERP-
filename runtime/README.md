@@ -74,6 +74,8 @@ runtime/compose exec -T backend bench --site fixture-erp002b-a.smartstock.localh
 
 The setup command prepares `fixture-erp002b-a.smartstock.localhost` and `fixture-erp002b-b.smartstock.localhost`. It checks that the sites have separate databases and the expected record counts and enables Bench tests on Site A. Reusing the run ID in the same checkout migrates and reseeds the same pair. Use a different run ID for an independent pair. The command stores the generated staff login password in `runtime/.local/tenant-fixtures/erp002b/password` with mode `0600`. The HTTPS verifier reads that file and trusts the runtime CA.
 
+The verification record includes the tested revision and the fixture and authorization contracts for Phase 03. [ERP-002B verification record](../docs/testing/erp-002b.md)
+
 ## Stop and resume
 
 ```sh
