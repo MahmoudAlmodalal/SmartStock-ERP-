@@ -1,5 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-export SMARTSTOCK_IMAGE="smartstock-erp002a:$(git rev-parse --verify HEAD)"
+SMARTSTOCK_IMAGE="smartstock-erp002a:$(git rev-parse --verify HEAD)"
+# Compose can reuse a tagged container when only the image index changes.
+if image_id=$(docker image inspect --format '{{.Id}}' "$SMARTSTOCK_IMAGE" 2>/dev/null); then
+    SMARTSTOCK_IMAGE=$image_id
+fi
+export SMARTSTOCK_IMAGE
 exec docker compose --env-file .env --project-name smartstock-erp002a --file compose.yaml "$@"
