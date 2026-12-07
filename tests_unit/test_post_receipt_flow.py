@@ -8,25 +8,39 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import conftest  # noqa: E402,F401
+import conftest  # noqa: F401
 
-sys.modules["frappe"].DuplicateEntryError = type("DuplicateEntryError", (Exception,), {})
+sys.modules["frappe"].DuplicateEntryError = type(
+    "DuplicateEntryError", (Exception,), {}
+)
 sys.modules["frappe"].get_doc = None
 sys.modules["frappe"].db = None
 sys.modules["frappe"].session = NS(user="staff@example.com")
 sys.modules["frappe"].set_user = lambda user: None
 
-from smartstock import receipts  # noqa: E402
-from smartstock.access import AccessError  # noqa: E402
+from smartstock import receipts
+from smartstock.access import AccessError
 
 ID = "a0000000-0000-4000-8000-000000000001"
-PAYLOAD = dict(company_id=ID, product_id=ID, warehouse_id=ID, location_id=ID,
-               operation_ref=ID, quantity="10", expected_unit_code="pcs")
+PAYLOAD = dict(
+    company_id=ID,
+    product_id=ID,
+    warehouse_id=ID,
+    location_id=ID,
+    operation_ref=ID,
+    quantity="10",
+    expected_unit_code="pcs",
+)
 
 
 def make(product_rate="10.00", unit="pcs", saved=None):
-    access = NS(company_id=ID, warehouse_id=ID, actor="staff@example.com",
-                erpnext_company="Co", product=NS(product_id=ID, erpnext_item="ITEM"))
+    access = NS(
+        company_id=ID,
+        warehouse_id=ID,
+        actor="staff@example.com",
+        erpnext_company="Co",
+        product=NS(product_id=ID, erpnext_item="ITEM"),
+    )
     location = NS(name=ID, erpnext_warehouse="WH", active=1)
     product = NS(unit_code=unit, approved_rate=product_rate)
     entry = mock.Mock()
@@ -71,7 +85,9 @@ class PostReceiptFlow(unittest.TestCase):
         entry = [d for d in docs if d["doctype"] == "Stock Entry"]
         self.assertEqual(len(entry), 1)
         row = entry[0]["items"][0]
-        self.assertEqual((row["basic_rate"], row["qty"], row["t_warehouse"]), (10.0, 10.0, "WH"))
+        self.assertEqual(
+            (row["basic_rate"], row["qty"], row["t_warehouse"]), (10.0, 10.0, "WH")
+        )
 
     def test_missing_rate_aborts_before_any_write(self):
         for rate in (None, 0, "0", -1):
@@ -94,8 +110,12 @@ class PostReceiptFlow(unittest.TestCase):
 
         digest = request_hash(canonical_request(dict(PAYLOAD)))
         saved = NS(request_hash=digest, response=json.dumps({"movement_id": "OLD"}))
-        docs = make(product_rate=None, unit="box", saved=saved)  # changed config is ignored
-        self.assertEqual(receipts.post_receipt(dict(PAYLOAD)), (200, {"movement_id": "OLD"}))
+        docs = make(
+            product_rate=None, unit="box", saved=saved
+        )  # changed config is ignored
+        self.assertEqual(
+            receipts.post_receipt(dict(PAYLOAD)), (200, {"movement_id": "OLD"})
+        )
         self.assertEqual(docs, [])
 
     def test_same_reference_with_other_input_conflicts(self):
@@ -103,7 +123,9 @@ class PostReceiptFlow(unittest.TestCase):
         docs = make(saved=saved)
         with self.assertRaises(AccessError) as e:
             receipts.post_receipt(dict(PAYLOAD))
-        self.assertEqual((e.exception.code, e.exception.status), ("idempotency_conflict", 409))
+        self.assertEqual(
+            (e.exception.code, e.exception.status), ("idempotency_conflict", 409)
+        )
         self.assertEqual(docs, [])
 
     def test_caller_rate_is_rejected_before_access_is_checked(self):

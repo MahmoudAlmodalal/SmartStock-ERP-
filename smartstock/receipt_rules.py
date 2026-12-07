@@ -17,7 +17,7 @@ RECEIPT_FIELDS = (
     "expected_unit_code",
 )
 WHOLE_UNITS = ("pcs",)
-MAX_QUANTITY = Decimal("999999")
+MAX_QUANTITY = Decimal(999999)
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 

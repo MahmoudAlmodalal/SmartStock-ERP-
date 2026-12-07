@@ -23,7 +23,9 @@ def _require(company_id: str, capability: str):
 
 def _assigned_warehouses(company) -> dict[str, dict[str, str]]:
     """Warehouses this membership is assigned to, keyed by public ID."""
-    ids = frappe.get_all(ASSIGNMENT, {"membership": company.membership}, pluck="warehouse")
+    ids = frappe.get_all(
+        ASSIGNMENT, {"membership": company.membership}, pluck="warehouse"
+    )
     if not ids:
         return {}
     rows = frappe.get_all(
@@ -57,7 +59,11 @@ def _locations(company, assigned, warehouse_ids, *, search=None, location_id=Non
     )
     if search:
         needle = search.strip().upper()
-        rows = [r for r in rows if needle in r.location_code or needle in (r.label or "").upper()]
+        rows = [
+            r
+            for r in rows
+            if needle in r.location_code or needle in (r.label or "").upper()
+        ]
     return rows
 
 
@@ -67,7 +73,9 @@ def list_products(company_id, search=None, active=None, page=None, page_size=Non
     filters: dict[str, Any] = {"company": company.company_id}
     if active not in (None, ""):
         if str(active) not in ("0", "1"):
-            raise AccessError("validation_error", 400, "Invalid request.", {"active": "Use 0 or 1."})
+            raise AccessError(
+                "validation_error", 400, "Invalid request.", {"active": "Use 0 or 1."}
+            )
         filters["active"] = int(active)
     if search:
         filters["sku"] = ["like", f"%{search.strip().upper()}%"]
@@ -98,14 +106,18 @@ def list_products(company_id, search=None, active=None, page=None, page_size=Non
     }
 
 
-def list_locations(company_id, warehouse_id=None, search=None, page=None, page_size=None):
+def list_locations(
+    company_id, warehouse_id=None, search=None, page=None, page_size=None
+):
     company = _require(company_id, "view_stock")
     page, size, offset = page_window(page, page_size)
     assigned = _assigned_warehouses(company)
     scope = _scope_warehouse(assigned, warehouse_id)
     rows = _locations(company, assigned, scope, search=search)
     names = {
-        wid: frappe.db.get_value("Warehouse", assigned[wid]["erpnext"], "warehouse_name")
+        wid: frappe.db.get_value(
+            "Warehouse", assigned[wid]["erpnext"], "warehouse_name"
+        )
         for wid in scope
     }
     return {
@@ -126,16 +138,28 @@ def list_locations(company_id, warehouse_id=None, search=None, page=None, page_s
     }
 
 
-def list_balances(company_id, product_id=None, warehouse_id=None, location_id=None,
-                  page=None, page_size=None):
+def list_balances(
+    company_id,
+    product_id=None,
+    warehouse_id=None,
+    location_id=None,
+    page=None,
+    page_size=None,
+):
     company = _require(company_id, "view_stock")
     page, size, offset = page_window(page, page_size)
     assigned = _assigned_warehouses(company)
     scope = _scope_warehouse(assigned, warehouse_id)
-    locations = {r.erpnext_warehouse: r for r in _locations(company, assigned, scope, location_id=location_id)}
+    locations = {
+        r.erpnext_warehouse: r
+        for r in _locations(company, assigned, scope, location_id=location_id)
+    }
     products = frappe.get_all(
         PRODUCT,
-        {"company": company.company_id, **({"name": public_uuid(product_id, "product_id")} if product_id else {})},
+        {
+            "company": company.company_id,
+            **({"name": public_uuid(product_id, "product_id")} if product_id else {}),
+        },
         ["name", "sku", "item", "unit_code"],
         order_by="sku asc, name asc",
     )
@@ -172,23 +196,42 @@ def list_balances(company_id, product_id=None, warehouse_id=None, location_id=No
                         "location_code": locations[e.warehouse].location_code,
                         "quantity": format_quantity(Decimal(str(e.actual_qty))),
                     }
-                    for e in sorted(entries, key=lambda e: locations[e.warehouse].location_code)
+                    for e in sorted(
+                        entries, key=lambda e: locations[e.warehouse].location_code
+                    )
                 ],
             }
         )
-    return {"balances": rows[offset : offset + size], "page": page, "page_size": size, "total": len(rows)}
+    return {
+        "balances": rows[offset : offset + size],
+        "page": page,
+        "page_size": size,
+        "total": len(rows),
+    }
 
 
-def list_movements(company_id, product_id=None, warehouse_id=None, location_id=None,
-                   page=None, page_size=None):
+def list_movements(
+    company_id,
+    product_id=None,
+    warehouse_id=None,
+    location_id=None,
+    page=None,
+    page_size=None,
+):
     company = _require(company_id, "view_stock")
     page, size, offset = page_window(page, page_size)
     assigned = _assigned_warehouses(company)
     scope = _scope_warehouse(assigned, warehouse_id)
-    locations = {r.erpnext_warehouse: r for r in _locations(company, assigned, scope, location_id=location_id)}
+    locations = {
+        r.erpnext_warehouse: r
+        for r in _locations(company, assigned, scope, location_id=location_id)
+    }
     products = frappe.get_all(
         PRODUCT,
-        {"company": company.company_id, **({"name": public_uuid(product_id, "product_id")} if product_id else {})},
+        {
+            "company": company.company_id,
+            **({"name": public_uuid(product_id, "product_id")} if product_id else {}),
+        },
         ["name", "sku", "item", "unit_code"],
     )
     by_item = {p.item: p for p in products}
@@ -203,20 +246,31 @@ def list_movements(company_id, product_id=None, warehouse_id=None, location_id=N
     rows = frappe.get_all(
         "Stock Ledger Entry",
         filters,
-        ["name", "posting_datetime", "item_code", "warehouse", "actual_qty",
-         "voucher_type", "voucher_no"],
+        [
+            "name",
+            "posting_datetime",
+            "item_code",
+            "warehouse",
+            "actual_qty",
+            "voucher_type",
+            "voucher_no",
+        ],
         order_by="posting_datetime desc, name desc",
         limit_start=offset,
         limit_page_length=size,
     )
-    receipts = {
-        r.stock_entry: r
-        for r in frappe.get_all(
-            "SmartStock Receipt",
-            {"stock_entry": ["in", [r.voucher_no for r in rows]]},
-            ["stock_entry", "operation_ref", "actor"],
-        )
-    } if rows else {}
+    receipts = (
+        {
+            r.stock_entry: r
+            for r in frappe.get_all(
+                "SmartStock Receipt",
+                {"stock_entry": ["in", [r.voucher_no for r in rows]]},
+                ["stock_entry", "operation_ref", "actor"],
+            )
+        }
+        if rows
+        else {}
+    )
     out = []
     for r in rows:
         receipt = receipts.get(r.voucher_no)

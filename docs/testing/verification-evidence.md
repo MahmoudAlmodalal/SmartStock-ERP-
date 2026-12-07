@@ -54,3 +54,14 @@ After the phase plans and review corrections, all 173 local links and heading re
 The owner directed removal of the Django and Next.js source before ERP-002. The recovery bundle's checksum was verified, and 131 targeted files matched a fresh checkout byte for byte before removal. The deleted scope was `backend/`, `frontend/`, the legacy `infrastructure/`, `docker-compose.yml`, `.env.example` and the Foundation GitHub workflow.
 
 `docker compose stop` stopped the two legacy verification projects. Their database volumes remain present. The separate `smartstock-erp001` project remained running, and `python3 .local/erp-001/verify-http.py` confirmed two posted receipt rows and a stock total of 15 in a fresh authenticated session. An anonymous stock request was denied.
+
+## ERP-002C receipt and inventory API (phase 03), work in progress
+
+Status: **implemented on branch `phase-03-receipt-api`, not yet verified against ERPNext.** The authoring environment had no Docker, so the Frappe integration tests in `smartstock/test_receipts.py` have not been run.
+
+| Check | Result |
+|---|---|
+| Receipt rules and `post_receipt` flow with a mocked ERPNext (`python -m unittest discover -s tests_unit`) | 14 tests pass. They cover caller-rate rejection, exact decimal quantities, canonical request hash, replay, conflict, missing rate and stale unit. |
+| Ruff lint and format | Run on the new files. |
+| Frappe integration tests (`bench run-tests --app smartstock`) | **Not run.** Run the phase 03 acceptance steps from the [plan](../plans/03-receipt-and-inventory-api.md) on a fixture site before accepting. |
+| Concurrent retries and the unit-change race | **Not run.** Needs a real database. |

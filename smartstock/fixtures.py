@@ -110,7 +110,10 @@ def seed() -> dict[str, int]:
             active=1,
         )
 
-    warehouse_row = {warehouse_id: (company_id, label) for warehouse_id, company_id, label in warehouses}
+    warehouse_row = {
+        warehouse_id: (company_id, label)
+        for warehouse_id, company_id, label in warehouses
+    }
     for location_id, warehouse_id, code in locations:
         company_id, label = warehouse_row[warehouse_id]
         parent = frappe.db.get_value("SmartStock Warehouse", warehouse_id, "warehouse")

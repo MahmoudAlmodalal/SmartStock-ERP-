@@ -32,7 +32,9 @@ OP3 = "c0000000-0000-4000-8000-000000000003"
 OP4 = "c0000000-0000-4000-8000-000000000004"
 
 
-def receipt(op, location=LOCATION_A1_A01, warehouse=WAREHOUSE_A1, quantity="10", **extra):
+def receipt(
+    op, location=LOCATION_A1_A01, warehouse=WAREHOUSE_A1, quantity="10", **extra
+):
     return {
         "company_id": COMPANY_A,
         "product_id": PRODUCT_A,
@@ -60,17 +62,27 @@ class TestReceiptApi(IntegrationTestCase):
             balances = list_balances(COMPANY_A, product_id=PRODUCT_A)
 
         self.assertEqual(balances["balances"][0]["total_quantity"], "15")
-        entry = frappe.db.get_value("SmartStock Receipt", {"operation_ref": OP1}, "stock_entry")
-        rate = frappe.db.get_value("Stock Entry Detail", {"parent": entry}, "basic_rate")
+        entry = frappe.db.get_value(
+            "SmartStock Receipt", {"operation_ref": OP1}, "stock_entry"
+        )
+        rate = frappe.db.get_value(
+            "Stock Entry Detail", {"parent": entry}, "basic_rate"
+        )
         self.assertEqual(float(rate), 10.0)
-        self.assertEqual(frappe.db.count("SmartStock Receipt", {"operation_ref": ["in", [OP1, OP2]]}), 2)
+        self.assertEqual(
+            frappe.db.count(
+                "SmartStock Receipt", {"operation_ref": ["in", [OP1, OP2]]}
+            ),
+            2,
+        )
         self.assertEqual(first["quantity"], "10")
 
     def test_missing_rate_writes_nothing(self):
         frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 0)
         with signed_in_as(SINGLE_RECEIVER):
             self.assertEqual(
-                denied_code(self, lambda: post_receipt(receipt(OP3))), "receipt_rate_missing"
+                denied_code(self, lambda: post_receipt(receipt(OP3))),
+                "receipt_rate_missing",
             )
         self.assertFalse(frappe.db.exists("SmartStock Receipt", {"operation_ref": OP3}))
         self.assertFalse(frappe.db.exists("Stock Entry Detail", {"item_code": ITEM_A}))
@@ -85,10 +97,14 @@ class TestReceiptApi(IntegrationTestCase):
     def test_replay_returns_the_saved_body_even_after_a_rate_change(self):
         with signed_in_as(SINGLE_RECEIVER):
             _, original = post_receipt(receipt(OP1))
-            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 99)
+            frappe.db.set_value(
+                "SmartStock Company Product", PRODUCT_A, "approved_rate", 99
+            )
             status, replay = post_receipt(receipt(OP1))
         self.assertEqual((status, replay), (200, original))
-        self.assertEqual(frappe.db.count("SmartStock Receipt", {"operation_ref": OP1}), 1)
+        self.assertEqual(
+            frappe.db.count("SmartStock Receipt", {"operation_ref": OP1}), 1
+        )
 
     def test_different_input_under_the_same_reference_conflicts(self):
         with signed_in_as(SINGLE_RECEIVER):
@@ -108,7 +124,8 @@ class TestReceiptApi(IntegrationTestCase):
                 0,
             )
             self.assertEqual(
-                denied_code(self, lambda: post_receipt(receipt(OP1))), "permission_denied"
+                denied_code(self, lambda: post_receipt(receipt(OP1))),
+                "permission_denied",
             )
 
     def test_stale_unit_is_denied(self):
@@ -129,18 +146,21 @@ class TestReceiptApi(IntegrationTestCase):
     def test_viewer_and_foreign_location_are_denied(self):
         with signed_in_as(VIEWER):
             self.assertEqual(
-                denied_code(self, lambda: post_receipt(receipt(OP1))), "permission_denied"
+                denied_code(self, lambda: post_receipt(receipt(OP1))),
+                "permission_denied",
             )
         with signed_in_as(SINGLE_RECEIVER):
             self.assertEqual(
                 denied_code(
-                    self, lambda: post_receipt(receipt(OP1, LOCATION_A2_A01, WAREHOUSE_A1))
+                    self,
+                    lambda: post_receipt(receipt(OP1, LOCATION_A2_A01, WAREHOUSE_A1)),
                 ),
                 "location_not_found",
             )
             self.assertEqual(
                 denied_code(
-                    self, lambda: post_receipt(receipt(OP1, LOCATION_A2_A01, WAREHOUSE_A2))
+                    self,
+                    lambda: post_receipt(receipt(OP1, LOCATION_A2_A01, WAREHOUSE_A2)),
                 ),
                 "permission_denied",
             )

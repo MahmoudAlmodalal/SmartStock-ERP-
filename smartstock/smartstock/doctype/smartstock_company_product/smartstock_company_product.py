@@ -15,9 +15,12 @@ class SmartStockCompanyProduct(Document):
             frappe.throw("Unit must contain 1 to 16 characters.")
         self.set("unit_code", unit)
         # The stock unit is fixed once a movement exists for the product.
-        if not self.is_new() and self.has_value_changed("unit_code"):
-            if frappe.db.exists("SmartStock Receipt", {"product": self.name}):
-                frappe.throw("The unit cannot change after the first stock movement.")
+        if (
+            not self.is_new()
+            and self.has_value_changed("unit_code")
+            and frappe.db.exists("SmartStock Receipt", {"product": self.name})
+        ):
+            frappe.throw("The unit cannot change after the first stock movement.")
 
 
 def on_doctype_update() -> None:
