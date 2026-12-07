@@ -1,0 +1,180 @@
+"""post_receipt: one ERPNext Material Receipt per company and operation reference."""
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import frappe
+
+from smartstock.access import AccessError
+from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_USER
+from smartstock.receipt_rules import (
+    canonical_request,
+    parse_rate,
+    request_hash,
+)
+from smartstock.receiving import authorize_receiving
+
+PRODUCT = "SmartStock Company Product"
+LOCATION = "SmartStock Location"
+RECEIPT = "SmartStock Receipt"
+
+
+def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
+    """Return (HTTP status, body). Raise AccessError for a denial; the caller rolls back."""
+    request = canonical_request(payload)
+    access = authorize_receiving(
+        request["company_id"], request["warehouse_id"], request["product_id"]
+    )
+    location = _location(request["location_id"], access.warehouse_id)
+
+    # Lock the product first so receipts, replays and unit changes take turns.
+    product = frappe.db.get_value(
+        PRODUCT,
+        access.product.product_id,
+        ["unit_code", "approved_rate"],
+        as_dict=True,
+        for_update=True,
+    )
+    digest = request_hash(request)
+    saved = _saved_receipt(request["company_id"], request["operation_ref"])
+    if saved is not None:
+        if saved.request_hash != digest:
+            raise AccessError(
+                "idempotency_conflict",
+                409,
+                "This operation reference was used with different input.",
+            )
+        return 200, json.loads(saved.response)
+
+    if product.unit_code != request["expected_unit_code"]:
+        raise AccessError(
+            "unit_mismatch",
+            409,
+            "The product unit changed. Review it and confirm a new operation.",
+            {"expected_unit_code": "stale"},
+        )
+    rate = parse_rate(product.approved_rate)
+    if rate is None:
+        raise AccessError(
+            "receipt_rate_missing",
+            400,
+            "The product has no approved receipt rate.",
+            {"product_id": "no_rate"},
+        )
+
+    receipt = frappe.get_doc(
+        {
+            "doctype": RECEIPT,
+            "company": access.company_id,
+            "operation_ref": request["operation_ref"],
+            "request_hash": digest,
+            "product": access.product.product_id,
+            "warehouse": access.warehouse_id,
+            "location": location.name,
+            "quantity": request["quantity"],
+            "unit_code": product.unit_code,
+            "rate": format(rate, "f"),
+            "actor": access.actor,
+        }
+    )
+    try:
+        receipt.insert(ignore_permissions=True)
+    except frappe.DuplicateEntryError:
+        # A parallel claim slipped past the lock. Retry as a replay or conflict.
+        frappe.db.rollback()
+        raise AccessError(
+            "idempotency_conflict", 409, "This operation is already in progress."
+        ) from None
+
+    entry = _submit_material_receipt(access, location, request, rate)
+    movement = frappe.db.get_value(
+        "Stock Ledger Entry",
+        {"voucher_type": "Stock Entry", "voucher_no": entry.name, "is_cancelled": 0},
+        "name",
+    )
+    if movement is None:
+        raise RuntimeError("ERPNext did not record a stock movement for the receipt.")
+
+    posted_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {
+        "movement_id": movement,
+        "operation_ref": request["operation_ref"],
+        "product_id": access.product.product_id,
+        "warehouse_id": access.warehouse_id,
+        "location_id": location.name,
+        "quantity": request["quantity"],
+        "unit": product.unit_code,
+        "posted_at": posted_at,
+    }
+    receipt.db_set(
+        {
+            "stock_entry": entry.name,
+            "posted_at": posted_at.replace("T", " ").rstrip("Z"),
+            "response": json.dumps(body, sort_keys=True),
+        },
+        update_modified=False,
+    )
+    return 201, body
+
+
+def _location(location_id: str, warehouse_id: str):
+    location = frappe.db.get_value(
+        LOCATION,
+        {"name": location_id, "warehouse": warehouse_id},
+        ["name", "erpnext_warehouse", "active"],
+        as_dict=True,
+    )
+    if location is None:
+        raise AccessError(
+            "location_not_found",
+            404,
+            "The location was not found in the selected warehouse.",
+        )
+    disabled = frappe.db.get_value("Warehouse", location.erpnext_warehouse, "disabled")
+    if not location.active or disabled != 0:
+        raise AccessError(
+            "validation_error",
+            400,
+            "The location is unavailable.",
+            {"location_id": "unavailable"},
+        )
+    return location
+
+
+def _saved_receipt(company_id: str, operation_ref: str):
+    return frappe.db.get_value(
+        RECEIPT,
+        {"company": company_id, "operation_ref": operation_ref},
+        ["name", "request_hash", "response"],
+        as_dict=True,
+        for_update=True,
+    )
+
+
+def _submit_material_receipt(access, location, request, rate):
+    previous = frappe.session.user
+    frappe.set_user(POSTING_USER)
+    try:
+        entry = frappe.get_doc(
+            {
+                "doctype": "Stock Entry",
+                "stock_entry_type": POSTING_ENTRY_TYPE,
+                "purpose": POSTING_ENTRY_TYPE,
+                "company": access.erpnext_company,
+                "remarks": f"SmartStock receipt {request['operation_ref']} by {access.actor}",
+                "items": [
+                    {
+                        "item_code": access.product.erpnext_item,
+                        "qty": float(request["quantity"]),
+                        "t_warehouse": location.erpnext_warehouse,
+                        "basic_rate": float(rate),
+                    }
+                ],
+            }
+        )
+        entry.insert()
+        entry.submit()
+        return entry
+    finally:
+        frappe.set_user(previous)
