@@ -39,4 +39,22 @@ The foundation adds a global, email-based Django User. User creation strips surr
 
 Local verification passed on 7 December 2026. The isolated project `smartstock-fnd-check-8ecf` started with zero public tables. Django applied the initial accounts migration, reported no model drift and found no migrations on the repeat run. All seven backend tests passed. Ruff lint and format checks, Django system checks, frontend ESLint, strict TypeScript checks and the production build passed. Certificate-verified requests to port 18443 returned the German page and healthy JSON. With the isolated database stopped, live returned 200 and ready returned 503. Restoring the database returned readiness to 200.
 
-Both core runtime stacks matched the authorized pins. The development lint configuration uses ESLint 9.39.5 because the resolved accessibility plugin's peer range ends at 9. npm marks ESLint 9 unsupported. Revisit the pin when the Next.js lint configuration supports a maintained ESLint major throughout its plugin tree. GitHub Actions is configured, with remote execution pending. AUTH-001 is the next planned task.
+Both core runtime stacks matched the authorized pins. The initial verification used ESLint 9.39.5.
+
+### FND-001 review and lint follow-up
+
+The project owner assigned implementation, code review, fixes and test verification to Codex. ChatGPT guides the task sequence and supplies prompts. The project state and concise completion summary replace the former evidence export and review packet.
+
+The frontend now pins ESLint 10.16.0 and installs with strict peer checks. Its flat config applies the Next.js Core Web Vitals, React Hooks and TypeScript presets directly. Compatible React, JSX accessibility and import plugins preserve the previous rules, including alternative text for Next.js Image. The application runtime pins are unchanged. [ESLint release support](https://eslint.org/version-support/)
+
+The readiness probe now uses a configured host and the trusted socket's HTTPS scheme. The accounts migration trims legacy email addresses before enforcing canonical form. A blank or colliding identity stops the upgrade atomically and identifies an account for manual resolution.
+
+**APPROVED on 7 December 2026.** The isolated Compose project `smartstock-fnd-r1-0ae1` applied fresh migrations and had none pending on repeat. The shared CI verification script passed locally, including all eight backend tests, Ruff lint and formatting, Django system and migration checks, application database privileges, frontend lint, strict type checking, the production build and HTTPS requests to the page and health endpoints. With PostgreSQL stopped, liveness returned 200 and readiness returned 503. Restoring PostgreSQL returned readiness to 200. The private readiness probe also passed with production settings and a custom allowed hostname.
+
+The pinned Node image passed a clean strict-peer install and `npm ls --all`. Effective lint configuration matched all 86 previously active TSX rules and all 82 MJS rules, including severities and options. Diagnostic samples exercised React, Hooks, Next.js, TypeScript, import and accessibility checks. Remote GitHub Actions execution is pending. AUTH-001 is the next planned task.
+
+## AUTH-001 browser session authentication
+
+**APPROVED on 7 December 2026.** German and English login, protected identity, refresh and logout use the existing Django user and PostgreSQL session tables. The initial session lifetime is eight hours. The gateway enforces a configurable per-IP login limit. [Local setup and verification](../../README.md#browser-sessions)
+
+The isolated Compose project `smartstock-auth-check` passed all 13 backend tests, Ruff, Django system and migration checks, the database privilege check, ESLint, strict TypeScript, the production build and HTTPS page and health checks. Chromium exercised both languages on port 19443, including validation, login, refresh, logout, browser Back and denied protected access. The gateway returned JSON 429 with retry guidance. The next planned task is TEN-001 for company isolation and authorization.

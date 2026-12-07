@@ -12,7 +12,7 @@ docker compose config --quiet
 docker compose up --build --wait --wait-timeout 180
 ```
 
-Open **https://localhost:8443/**. The helper generates private random values and a self-signed localhost certificate under the ignored `.env` and `.local/tls/` paths. On existing installations, rerun the helper to append any missing database role passwords. It retains existing credentials and TLS files. A browser may ask you to accept this local certificate. The helper does not modify the system trust store. Automated checks use `curl --cacert .local/tls/localhost.crt`.
+Open **https://smartstock.localhost:8443/**. The helper generates private random values and a self-signed smartstock.localhost certificate under the ignored `.env` and `.local/tls/` paths. On existing installations, rerun the helper to migrate the original default allowed hosts and generate the dedicated certificate. If you customized DJANGO_ALLOWED_HOSTS, include smartstock.localhost. It retains existing credentials and TLS files. A browser may ask you to accept this local certificate. The helper does not modify the system trust store. Automated checks use `curl --cacert .local/tls/smartstock.localhost.crt`.
 
 The three application services are PostgreSQL, Django/DRF and Next.js. A fourth service, Nginx, binds the only host port on loopback. It sends `/api/v1/` to Gunicorn over a private Unix socket and other requests (including development WebSockets) to Next.js. The gateway sets the forwarded scheme and removes alternate forwarding headers. Gunicorn derives the WSGI scheme from this controlled socket connection. Django uses host-only secure session and CSRF cookies and requires authenticated sessions by default.
 
@@ -21,6 +21,32 @@ The one-shot `provision` service uses the bootstrap account to configure databas
 PostgreSQL 18 uses its version-specific PGDATA inside the volume mounted at `/var/lib/postgresql`. Startup waits for database readiness, runs outstanding migrations, and launches the backend. Repeating startup preserves data. Stop with `docker compose down` to retain volumes. For a separate fresh verification stack choose a previously unused `COMPOSE_PROJECT_NAME` and available `SMARTSTOCK_PORT` in the shell or .env before running **all** Compose and verification commands. Each project owns its own named volumes.
 
 ## Verification
+
+### Browser sessions
+
+Open **https://smartstock.localhost:8443/login** or select English at **https://smartstock.localhost:8443/login?lang=en**. Successful login opens `/app`. To create an ordinary local test account, run this in the same Compose project as the gateway and enter an unused email and a password at the prompts. The password prompt hides input.
+
+```sh
+docker compose exec backend python manage.py shell -c 'from getpass import getpass; from accounts.models import User; User.objects.create_user(input("Email: "), getpass("Password: "))'
+```
+
+Upgrading to the versioned session hash signs out existing sessions. Deactivating a user revokes all of their sessions, including after reactivation. The database session expires eight hours after login by default. Reading identity or refreshing a page does not extend it. The host-only session cookie persists across browser restarts until expiry or logout. Set `SESSION_COOKIE_AGE` in seconds to change the lifetime. The client requests a masked token from `GET /api/v1/auth/csrf/` before each login or logout. Login rotates the secret and returns a fresh masked token. Identity comes from `GET /api/v1/auth/me/`.
+
+The `session-cleanup` service removes expired rows on startup and every 24 hours. New and changed passwords must contain 1 to 4,096 Unicode characters. To reset a legacy password outside that range, use the account’s email with `docker compose exec backend python manage.py changepassword 'ada@example.com'`.
+
+Nginx shares its per-client-IP login limit across workers of the local gateway. The defaults are `LOGIN_RATE=10r/m` and `LOGIN_BURST=5`. Recreate the gateway after changing these settings. A throttled request returns 429 with a 60-second retry hint. Clients sharing an IP share its allowance.
+
+For repeatable browser verification, use a separate Compose project with the default limiter and a free port. Install test tooling outside the application:
+
+```sh
+npm install --prefix /tmp/smartstock-browser playwright@1.63.0
+/tmp/smartstock-browser/node_modules/.bin/playwright install chromium
+NODE_PATH=/tmp/smartstock-browser/node_modules node infrastructure/verify-auth.cjs
+```
+
+Run from the repository root with the same `COMPOSE_PROJECT_NAME` used for startup. The check discovers the published loopback port, pins the local certificate's public key, creates and removes a temporary ordinary user, and exercises both languages, refresh, logout, browser Back and a gateway 429. Allow a minute for the default limiter to refill before rerunning.
+
+### Foundation and application checks
 
 ```sh
 sh infrastructure/verify.sh

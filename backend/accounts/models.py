@@ -1,5 +1,6 @@
 from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models
 from django.db.models.functions import Lower
@@ -10,6 +11,15 @@ EMAIL_WHITESPACE = (
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
     "\u2028\u2029\u202f\u205f\u3000"
 )
+
+
+def validate_password_input(password):
+    if not isinstance(password, str) or not 1 <= len(password) <= 4096:
+        raise ValidationError("Password must contain between 1 and 4096 characters.")
+    try:
+        password.encode("utf-8")
+    except UnicodeError as exc:
+        raise ValidationError("Password must be valid Unicode.") from exc
 
 
 class UserManager(BaseUserManager):
@@ -41,6 +51,7 @@ class UserManager(BaseUserManager):
 class User(AbstractUser):
     username = None
     email = models.EmailField(unique=True)
+    session_version = models.PositiveBigIntegerField(default=0, editable=False)
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
     objects = UserManager()
@@ -59,6 +70,14 @@ class User(AbstractUser):
                 name="accounts_email_canonical",
             ),
         ]
+
+    def _get_session_auth_hash(self, secret=None):
+        return f"{super()._get_session_auth_hash(secret)}:{self.session_version}"
+
+    def set_password(self, raw_password):
+        if raw_password is not None:
+            validate_password_input(raw_password)
+        super().set_password(raw_password)
 
     def save(self, *args, **kwargs):
         self.email = UserManager.normalize_email(self.email)

@@ -6,9 +6,31 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, OperationalError, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
 
 from accounts.models import User
+
+
+@pytest.mark.django_db(transaction=True)
+def test_upgrade_legacy_email():
+    old = [("accounts", "0001_initial")]
+    executor = MigrationExecutor(connection)
+    current = executor.loader.graph.leaf_nodes("accounts")
+    executor.migrate(old)
+    legacy = executor.loader.project_state(old).apps.get_model("accounts", "User")
+    first = legacy.objects.create(email="\tada@example.com")
+    duplicate = legacy.objects.create(email="ada@example.com")
+    try:
+        with pytest.raises(RuntimeError, match=f"account {first.pk}"):
+            MigrationExecutor(connection).migrate(current)
+        first.refresh_from_db()
+        assert first.email == "\tada@example.com"
+    finally:
+        duplicate.delete()
+        MigrationExecutor(connection).migrate(current)
+    first.refresh_from_db()
+    assert first.email == "ada@example.com"
 
 
 @pytest.mark.django_db

@@ -4,6 +4,30 @@ import django.db.models.functions.text
 from django.db import migrations, models
 
 
+def canonical_email():
+    whitespace = "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+    return django.db.models.functions.text.Lower(
+        models.Func("email", models.Value(whitespace), function="BTRIM")
+    )
+
+
+def normalize_existing(apps, schema_editor):
+    users = apps.get_model("accounts", "User").objects.using(
+        schema_editor.connection.alias
+    )
+    groups = users.values(canonical=canonical_email()).annotate(
+        count=models.Count("pk"), first_id=models.Min("pk")
+    )
+    conflicts = groups.filter(models.Q(count__gt=1) | models.Q(canonical=""))
+    conflict = conflicts.order_by("first_id").first()
+    if conflict:
+        raise RuntimeError(
+            f"Resolve blank or conflicting email for account {conflict['first_id']} "
+            "before retrying accounts migration 0002."
+        )
+    users.exclude(email=canonical_email()).update(email=canonical_email())
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0001_initial"),
@@ -15,24 +39,11 @@ class Migration(migrations.Migration):
             model_name="user",
             name="accounts_email_canonical",
         ),
+        migrations.RunPython(normalize_existing, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name="user",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    (
-                        "email",
-                        django.db.models.functions.text.Lower(
-                            models.Func(
-                                "email",
-                                models.Value(
-                                    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
-                                ),
-                                function="BTRIM",
-                            )
-                        ),
-                    ),
-                    models.Q(("email", ""), _negated=True),
-                ),
+                condition=models.Q(email=canonical_email()) & ~models.Q(email=""),
                 name="accounts_email_canonical",
             ),
         ),

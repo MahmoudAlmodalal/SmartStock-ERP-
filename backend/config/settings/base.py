@@ -61,6 +61,10 @@ REST_FRAMEWORK = {
 }
 SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", "28800"))
+if SESSION_COOKIE_AGE <= 0:
+    raise ImproperlyConfigured("SESSION_COOKIE_AGE must be positive")
+CSRF_FAILURE_VIEW = "accounts.views.csrf_failure"
 CSRF_COOKIE_SECURE = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"

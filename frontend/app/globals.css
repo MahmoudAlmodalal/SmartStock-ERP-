@@ -7,3 +7,15 @@ body { margin: 0; }
 main { max-width: 64rem; margin: 12vh auto; padding: 2rem clamp(1.5rem, 6vw, 5rem); }
 h1 { font-size: clamp(2.5rem, 6vw, 5rem); line-height: 1.1; margin: 0; }
 p { font-size: 1.2rem; line-height: 1.6; }
+.auth { max-width: 26rem; margin: 6vh auto; }
+.auth nav { display: flex; gap: 1rem; margin-bottom: 3rem; }
+.auth a { color: inherit; }
+.auth [aria-current=true] { font-weight: bold; }
+.auth h1 { font-size: 2.5rem; }
+.auth form, .auth label { display: grid; gap: .5rem; }
+.auth form { margin-top: 2rem; gap: 1.25rem; }
+.auth input, .auth button { padding: .8rem; font: inherit; border: 1px solid #60756b; border-radius: .35rem; min-width: 0; }
+.auth button { background: #16362d; color: white; cursor: pointer; }
+.auth button:disabled { opacity: .7; cursor: wait; }
+.auth :focus-visible { outline: 3px solid #146aa5; outline-offset: 3px; }
+.auth [role=alert] { color: #86291e; }

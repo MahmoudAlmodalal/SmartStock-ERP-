@@ -19,10 +19,11 @@ docker compose run --rm --build --no-deps test
 # A one-off container keeps build artifacts away from the running dev server.
 docker compose run --rm --no-deps frontend sh -ec 'npm run lint && npm run typecheck && npm run build'
 port=$(docker compose port gateway 443)
-origin="https://localhost:${port##*:}"
+origin="https://smartstock.localhost:${port##*:}"
 get() {
     curl --fail --silent --show-error --retry 8 --retry-all-errors --max-time 20 \
-        --cacert .local/tls/localhost.crt "$origin$1"
+        --resolve "smartstock.localhost:${port##*:}:127.0.0.1" \
+        --cacert .local/tls/smartstock.localhost.crt "$origin$1"
 }
 test "$(get /api/v1/health/live/)" = '{"status":"live"}'
 test "$(get /api/v1/health/ready/)" = '{"status":"ready"}'

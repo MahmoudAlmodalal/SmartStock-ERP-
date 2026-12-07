@@ -38,6 +38,7 @@ services:
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set explicit hosts}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Run infrastructure/setup.py}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      SESSION_COOKIE_AGE: ${SESSION_COOKIE_AGE:-28800}
       POSTGRES_HOST: db
       POSTGRES_DB: smartstock_dev
       POSTGRES_USER: smartstock_migrate
@@ -53,7 +54,7 @@ services:
     command: ["pytest", "-q"]
   backend:
     build: ./backend
-    environment:
+    environment: &runtime
       <<: *django
       POSTGRES_USER: smartstock_app
       POSTGRES_PASSWORD: ${APP_PASSWORD:?Run infrastructure/setup.py}
@@ -69,16 +70,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+  session-cleanup:
+    build: ./backend
+    environment: *runtime
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    command: ["sh", "-ec", "while true; do python manage.py clearsessions; sleep 86400; done"]
   frontend:
     build: ./frontend
     volumes:
       - ./frontend/app:/app/app:ro
   gateway:
     image: nginx:1.30.8-alpine
+    environment:
+      LOGIN_RATE: ${LOGIN_RATE:-10r/m}
+      LOGIN_BURST: ${LOGIN_BURST:-5}
+      NGINX_ENVSUBST_FILTER: ^LOGIN_
     ports:
       - "127.0.0.1:${SMARTSTOCK_PORT:-8443}:443"
     volumes:
-      - ./infrastructure/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infrastructure/nginx.conf:/etc/nginx/templates/default.conf.template:ro
       - ./.local/tls:/etc/nginx/tls:ro
       - backend_socket:/run/smartstock:ro
     depends_on:
