@@ -30,6 +30,15 @@ def initialize():
     local.mkdir(exist_ok=True)
     with (local / "init.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if not Path(".env").exists() and subprocess.check_output([
+            "docker", "volume", "ls", "--quiet",
+            "--filter", "label=com.docker.compose.project=smartstock-erp002a",
+            "--filter", "label=com.docker.compose.volume=database",
+        ]).strip():
+            raise SystemExit(
+                "The development database already exists. Copy runtime/.env privately from "
+                "its original checkout before running runtime/init."
+            )
         if not (local / "tls").exists():
             with tempfile.TemporaryDirectory(dir=local) as temp:
                 temporary = Path(temp)

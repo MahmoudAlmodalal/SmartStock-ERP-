@@ -15,9 +15,19 @@ runtime/init
 
 The build extends the digest-pinned production image from the official Frappe Docker recipe with Frappe 16.63.1 and ERPNext 16.62.0. It checks the upstream app manifest supplied as a BuildKit secret and installs SmartStock from the local commit. Record the image tag, manifest digest and local image ID from the build output. The tag includes the full local commit ID. To read the three revisions from the running image, use `runtime/compose exec -T backend cat /home/frappe/frappe-bench/revisions.txt`.
 
+The base image's BuildKit provenance identifies `images/production` at Frappe Docker commit `d2593e8384f725f615e70d0ba236112512c181bb` and its Frappe input tag `v16.63.1`. The upstream tag resolves to `042b58972f7c9292cbf629e4fbac336d29391195`. The build checks the manifest against that commit and the installed Frappe package entry point against its Git blob `8861a654e4cc4c54bceaef8b25a0705036727da8`. For ERPNext it checks the commit reported by Bench. To reproduce the upstream provenance checks when changing the base image, run:
+
+```sh
+docker buildx imagetools inspect frappe/erpnext@sha256:9126e46a87c021049d1a2db50c4725e22318861806fa02b8a9efc0567e37abf6 --format '{{json .Provenance}}'
+git ls-remote https://github.com/frappe/frappe.git refs/tags/v16.63.1
+curl -fsSL https://raw.githubusercontent.com/frappe/frappe/042b58972f7c9292cbf629e4fbac336d29391195/frappe/__init__.py | git hash-object --stdin
+```
+
 ## Start and use the development site
 
 `runtime/init` uses `runtime/.env.example` to generate private credentials in `runtime/.env` and creates the development TLS files. It selects port 8443 when available and otherwise chooses a free loopback port. Read `HTTPS_PORT` in the generated file for the port selected. The default site is `dev.smartstock.localhost`. The Compose wrapper selects the `smartstock-erp002a` project and its volumes. ERP-001 has its own project and listens on `127.0.0.1:18081`.
+
+If a previous checkout already created this project's database volume, copy its `runtime/.env` into the new checkout with mode `0600` before running `runtime/init`. To keep browser trust, also copy its private `runtime/.local/tls` directory. The initializer stops if it finds the database volume without matching local credentials.
 
 ```sh
 runtime/compose config --quiet
@@ -26,7 +36,7 @@ runtime/setup-site dev.smartstock.localhost
 runtime/compose exec -T backend bench --site dev.smartstock.localhost list-apps
 ```
 
-Fresh setup installs ERPNext before SmartStock. Rerun `runtime/setup-site dev.smartstock.localhost` to migrate an existing site. To check HTTPS routing with the configured hostname and port, run the following in the checkout.
+Fresh setup installs ERPNext before SmartStock. Rerun `runtime/setup-site dev.smartstock.localhost` to migrate an existing site. `up --wait` checks the services, including gateway process liveness. To check the running application through HTTPS with the configured hostname and port, run the following in the checkout.
 
 ```sh
 (

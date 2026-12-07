@@ -1,6 +1,12 @@
 # Official frappe_docker images/production target, recipe d2593e8384f725f615e70d0ba236112512c181bb.
 FROM frappe/erpnext:v16.62.0@sha256:9126e46a87c021049d1a2db50c4725e22318861806fa02b8a9efc0567e37abf6
 
+# Shared assets and Socket.IO must also belong to a provisioned site.
+USER root
+RUN sed -i '/^server {$/a\    if (!-f /home/frappe/frappe-bench/sites/$host/site_config.json) { return 404; }' /templates/nginx/frappe.conf.template \
+    && grep -Fq 'if (!-f /home/frappe/frappe-bench/sites/$host/site_config.json)' /templates/nginx/frappe.conf.template
+USER frappe
+
 WORKDIR /home/frappe/frappe-bench
 COPY --chown=frappe:0 pyproject.toml apps/smartstock/
 COPY --chown=frappe:0 smartstock/ apps/smartstock/smartstock/
@@ -11,20 +17,26 @@ LABEL org.opencontainers.image.revision=${SMARTSTOCK_REVISION}
 RUN --mount=type=secret,id=apps_json,required=true,uid=1000 env/bin/python - <<'PY'
 import json
 import os
+import subprocess
 from importlib.metadata import version
 from pathlib import Path
 
 manifest = json.loads(Path("/run/secrets/apps_json").read_text())
 installed = json.loads(Path("sites/apps.json").read_text())
+# The official image strips .git. Its attested Frappe tag, release commit and Git blob are documented in the guide.
+frappe_blob = subprocess.check_output(["git", "hash-object", "apps/frappe/frappe/__init__.py"], text=True).strip()
+assert frappe_blob == "8861a654e4cc4c54bceaef8b25a0705036727da8", "Frappe release source mismatch"
+upstream = {
+    "frappe": "042b58972f7c9292cbf629e4fbac336d29391195",
+    "erpnext": installed["erpnext"]["resolution"]["commit_hash"],
+}
 revisions = {}
 for app in manifest:
     name = app["url"].rsplit("/", 1)[1]
     assert version(name) == installed[name]["version"] == app["branch"].removeprefix("v"), name
-    # Frappe's own bench entry has no hash; the base digest attests its release tag.
-    if name != "frappe":
-        assert installed[name]["resolution"]["commit_hash"] == app["revision"], name
-    revisions[name] = app["revision"]
-assert revisions.keys() == {"frappe", "erpnext"}
+    assert upstream[name] == app["revision"], f"{name} source revision mismatch"
+    revisions[name] = upstream[name]
+assert revisions.keys() == upstream.keys()
 revisions["smartstock"] = os.environ["SMARTSTOCK_REVISION"]
 Path("revisions.txt").write_text("".join(f"{name}={sha}\n" for name, sha in revisions.items()))
 Path("sites/apps.txt").write_text("\n".join(revisions) + "\n")
