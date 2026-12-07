@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import invitations, members, receipts
+from smartstock import company_profile, invitations, members, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -124,3 +124,18 @@ def revoke_invitation():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def accept_invitation():
     return _guard(lambda: invitations.accept_invitation(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def get_company_profile(company_id: str):
+    return _guard(lambda: company_profile.get_company_profile(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def update_company_profile():
+    return _guard(lambda: company_profile.update_company_profile(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def transfer_ownership():
+    return _guard(lambda: members.transfer_ownership(_body()))
