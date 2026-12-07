@@ -254,7 +254,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
                 <input v-model="shelfSearch" type="search" :class="input" :placeholder="t('shelfSearch')" :aria-label="t('shelfSearch')" data-test="shelf-search" />
                 <p v-if="!locations.length" class="mt-2 text-sm" data-test="no-shelves">{{ t("noShelves") }}</p>
                 <p v-else-if="!shelves.length" class="mt-2 text-sm">{{ t("noMatches") }}</p>
-                <div class="mt-2 space-y-1" role="radiogroup" aria-describedby="e-shelf">
+                <div class="mt-2 space-y-1" role="radiogroup" :aria-invalid="!!fieldErrors.shelf" aria-describedby="e-shelf">
                   <label v-for="l in shelves" :key="l.location_id" class="flex min-h-11 cursor-pointer items-center gap-3 rounded border border-slate-300 px-3 dark:border-slate-600" :class="{ 'ring-2 ring-blue-600': l.location_id === locationId }">
                     <input v-model="locationId" type="radio" name="shelf" :value="l.location_id" />
                     <span>{{ l.warehouse_name }}</span><span class="code font-semibold">{{ l.location_code }}</span>
