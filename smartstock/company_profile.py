@@ -50,7 +50,7 @@ def update_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
     # the lock, so a revocation committed in the last instant may not be seen.
     frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
     before = _profile(company_id)
-    frappe.db.set_value(COMPANY, company_id, changes)
+    frappe.db.set_value(COMPANY, company_id, dict(changes))
     after = _profile(company_id)
     _record_audit(company_id, company_id, "company profile", access.actor, "profile",
                   {k: before[k] for k in changes}, {k: after[k] for k in changes})
