@@ -187,10 +187,11 @@ class TestReceiving(IntegrationTestCase):
         stock_entry = frappe.new_doc(
             "Stock Entry", company=company, stock_entry_type=POSTING_ENTRY_TYPE
         )
+        stock_entry.set("purpose", None)
         self.addCleanup(frappe.set_user, frappe.session.user or "Guest")
         frappe.set_user(POSTING_USER)
 
-        self.assertFalse(stock_entry.get("purpose"))
+        self.assertIsNone(stock_entry.get("purpose"))
         stock_entry.run_method("before_validate")
         with self.assertRaisesRegex(frappe.MandatoryError, "items"):
             stock_entry.insert()
