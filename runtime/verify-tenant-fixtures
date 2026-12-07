@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Verify the tenant context contract through the local HTTPS gateway."""
+
+import fcntl
+import json
+import re
+import subprocess
+import sys
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+
+RUNTIME = Path(__file__).resolve().parent
+CONTEXT = "/api/method/smartstock.api.v1.context"
+LOGIN = "/api/method/login"
+READY = "/api/method/smartstock.runtime.ready"
+READ = {"view_catalog", "view_stock"}
+OWNER_CAPABILITIES = READ | {"manage_company_profile", "manage_memberships", "manage_owner_assignments"}
+ADMIN_CAPABILITIES = READ | {"manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations"}
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def request(
+    site: str,
+    port: int,
+    path: str,
+    session: Path | None = None,
+    credentials: dict[str, str] | None = None,
+) -> tuple[int, str]:
+    options = []
+    if session is not None:
+        options.extend(["--cookie", str(session)])
+        if credentials is not None:
+            options.extend(["--cookie-jar", str(session), "--data", "@-"])
+    result = subprocess.run(
+        ["curl", "-q", "--noproxy", "*", "--silent", "--max-time", "15",
+         "--cacert", str(RUNTIME / ".local/tls/ca.crt"), "--resolve", f"{site}:{port}:127.0.0.1",
+         "--header", "Accept: application/json", *options,
+         "--write-out", "\n%{http_code}", f"https://{site}:{port}{path}"],
+        input=urlencode(credentials) if credentials is not None else None,
+        capture_output=True, text=True, check=False,
+    )
+    require(result.returncode == 0, f"HTTPS request to {site}{path} failed (curl {result.returncode})")
+    body, _, status = result.stdout.rpartition("\n")
+    return int(status), body
+
+
+def expect_error(response, status, code):
+    actual_status, body = response
+    require(actual_status == status, f"Expected HTTP {status} {code}, got HTTP {actual_status}")
+    payload = json.loads(body)
+    require(set(payload) == {"error"} and payload["error"].get("code") == code,
+            f"HTTP {status} did not contain only the application error {code}")
+    return payload["error"]
+
+
+def sign_in(site, port, session, user, password):
+    status, _ = request(site, port, LOGIN, session, {"usr": user, "pwd": password})
+    require(status == 200, f"Fixture sign-in failed for {user} (HTTP {status})")
+    sid = [line.split("\t") for line in session.read_text().splitlines() if "\tsid\t" in line]
+    require(
+        len(sid) == 1 and sid[0][:4] == [f"#HttpOnly_{site}", "FALSE", "/", "TRUE"]
+        and sid[0][-1] not in ("", "Guest"),
+        "Expected one secure, HTTP-only and host-only session cookie",
+    )
+
+
+def context_request(site, port, session, company_id=None):
+    query = "?" + urlencode({"company_id": company_id}) if company_id is not None else ""
+    return request(site, port, CONTEXT + query, session)
+
+
+def context(site, port, session, company_id=None):
+    status, body = context_request(site, port, session, company_id)
+    require(status == 200, f"Expected successful context request, got HTTP {status}")
+    return json.loads(body)["message"]
+
+
+def check_memberships(result, user, expected):
+    require(result["user"]["id"] == user, "Context returned a different user")
+    actual = {entry["company_id"]: entry["role"] for entry in result["companies"]}
+    require(len(result["companies"]) == len(expected) and actual == expected,
+            "Context returned unexpected active memberships")
+
+
+def check_selected(result, company, capabilities):
+    require(result["company_id"] == company and set(result["capabilities"]) == capabilities,
+            "Selected company or capabilities differ from the fixture")
+
+
+@contextmanager
+def disabled(site, doctype, record, field):
+    def update(value):
+        outcome = subprocess.run(
+            [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
+             "frappe.db.set_value", "--args", repr([doctype, record, field, value])],
+            capture_output=True, text=True, timeout=90, check=False,
+        )
+        require(outcome.returncode == 0, f"Bench could not set fixture {field} to {value} on {site}")
+
+    try:
+        update(0)
+        yield
+    finally:
+        update(1)
+
+
+def verify(site_a, site_b, port, cookies, password):
+    from smartstock import fixture_data as data
+    from smartstock.posting import POSTING_USER
+
+    for site in (site_a, site_b):
+        status, body = request(site, port, READY)
+        require(status == 200 and json.loads(body)["message"] == site, f"HTTPS routed incorrectly for {site}")
+        expect_error(request(site, port, CONTEXT), 401, "authentication_required")
+    print("PASS two known HTTPS sites and anonymous context denial", flush=True)
+
+    owner, admin, receiver, revoked, other = [cookies / name for name in ("owner", "admin", "receiver", "revoked", "other")]
+    sign_in(site_a, port, owner, data.OWNER, password)
+    discovery = context(site_a, port, owner)
+    check_memberships(discovery, data.OWNER, {data.COMPANY_A: "Owner", data.COMPANY_B: "Viewer"})
+
+    def select(company):
+        return context(site_a, port, owner, company)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        owning, viewing = pool.map(select, (data.COMPANY_A, data.COMPANY_B))
+    check_selected(owning, data.COMPANY_A, OWNER_CAPABILITIES | {"receive_stock"})
+    check_selected(viewing, data.COMPANY_B, READ)
+    require(context(site_a, port, owner) == discovery and "capabilities" not in discovery and "company_id" not in discovery,
+            "An explicit selection changed the session's discovery response")
+    check_selected(select(data.COMPANY_A), data.COMPANY_A, OWNER_CAPABILITIES | {"receive_stock"})
+    bad_id = expect_error(context_request(site_a, port, owner, "invalid"), 400, "validation_error")
+    require("company_id" in bad_id.get("fields", {}), "Validation did not identify company_id")
+    sign_in(site_a, port, admin, data.ADMINISTRATOR, password)
+    check_selected(context(site_a, port, admin, data.COMPANY_A), data.COMPANY_A, ADMIN_CAPABILITIES)
+    sign_in(site_a, port, receiver, data.SINGLE_RECEIVER, password)
+    check_selected(context(site_a, port, receiver, data.COMPANY_A), data.COMPANY_A, READ | {"receive_stock"})
+    forbidden = expect_error(context_request(site_a, port, receiver, data.COMPANY_B), 403, "permission_denied")
+    print("PASS company discovery, independent selections and role-specific capabilities", flush=True)
+
+    sign_in(site_a, port, revoked, data.REVOKED, password)
+    check_memberships(context(site_a, port, revoked), data.REVOKED, {})
+    expect_error(context_request(site_a, port, revoked, data.COMPANY_A), 403, "permission_denied")
+    membership = {"company": data.COMPANY_A, "user": data.SINGLE_RECEIVER}
+    with disabled(site_a, "SmartStock Company Membership", membership, "active"):
+        check_memberships(context(site_a, port, receiver), data.SINGLE_RECEIVER, {})
+        expect_error(context_request(site_a, port, receiver, data.COMPANY_A), 403, "permission_denied")
+    check_selected(context(site_a, port, receiver, data.COMPANY_A), data.COMPANY_A, READ | {"receive_stock"})
+    with disabled(site_a, "SmartStock Company", data.COMPANY_B, "active"):
+        check_memberships(context(site_a, port, owner), data.OWNER, {data.COMPANY_A: "Owner"})
+        expect_error(context_request(site_a, port, owner, data.COMPANY_B), 403, "company_inactive")
+        require(expect_error(context_request(site_a, port, receiver, data.COMPANY_B), 403, "permission_denied") == forbidden,
+                "Inactive company status changed the response for a non-member")
+    check_selected(select(data.COMPANY_B), data.COMPANY_B, READ)
+    with disabled(site_a, "User", data.SINGLE_RECEIVER, "enabled"):
+        expect_error(context_request(site_a, port, receiver), 401, "authentication_required")
+    for user in (data.INACTIVE_USER, POSTING_USER):
+        status, _ = request(site_a, port, LOGIN, cookies / user, {"usr": user, "pwd": password})
+        require(status in (401, 403), f"Disabled fixture identity sign-in yielded HTTP {status}")
+    print("PASS live revocation, inactive user and company, and posting sign-in denial", flush=True)
+
+    expect_error(context_request(site_b, port, owner), 401, "authentication_required")
+    sign_in(site_b, port, other, data.SITE_B_MEMBER, password)
+    local = context(site_b, port, other, data.COMPANY_C)
+    check_memberships(local, data.SITE_B_MEMBER, {data.COMPANY_C: "Owner"})
+    check_selected(local, data.COMPANY_C, OWNER_CAPABILITIES)
+    foreign = expect_error(context_request(site_b, port, other, data.COMPANY_A), 403, "permission_denied")
+    absent = expect_error(context_request(site_b, port, other, str(uuid.uuid4())), 403, "permission_denied")
+    require(foreign == absent == forbidden, "Forbidden context differed for a foreign or absent company")
+
+    unknown = f"unknown-{uuid.uuid4().hex}.smartstock.localhost"
+    status, body = request(unknown, port, CONTEXT)
+    require(status == 404 and "companies" not in body and "capabilities" not in body,
+            f"Unknown host did not reject context (HTTP {status})")
+    print("PASS cross-site context denial and rejection of unknown host", flush=True)
+
+
+def main():
+    if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?", sys.argv[1]):
+        sys.exit("Usage: runtime/verify-tenant-fixtures <fixture-run>")
+    run = sys.argv[1]
+    directory = RUNTIME / ".local/tenant-fixtures" / run
+    sys.path.insert(0, str(RUNTIME.parent))
+    with (directory / "setup.lock").open("a") as lock, TemporaryDirectory(prefix="smartstock-fixture-cookies-") as temp:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        password = (directory / "password").read_text().strip()
+        require(password, "Fixture credential is missing")
+        published = subprocess.check_output([RUNTIME / "compose", "port", "gateway", "443"], text=True).strip()
+        port = int(published.rsplit(":", 1)[1])
+        verify(f"fixture-{run}-a.smartstock.localhost", f"fixture-{run}-b.smartstock.localhost", port, Path(temp), password)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"FAIL {error}")

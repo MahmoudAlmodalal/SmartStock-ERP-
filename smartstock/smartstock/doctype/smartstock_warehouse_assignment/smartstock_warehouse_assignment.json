@@ -1,0 +1,40 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "membership",
+    "warehouse"
+  ],
+  "fields": [
+    {
+      "fieldname": "membership",
+      "fieldtype": "Link",
+      "label": "Membership",
+      "options": "SmartStock Company Membership",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "warehouse",
+      "fieldtype": "Link",
+      "label": "Warehouse",
+      "options": "SmartStock Warehouse",
+      "reqd": 1,
+      "in_list_view": 1
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Warehouse Assignment",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "create": 1,
+      "read": 1,
+      "write": 1,
+      "delete": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

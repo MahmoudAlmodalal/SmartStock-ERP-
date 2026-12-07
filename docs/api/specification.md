@@ -15,6 +15,19 @@ This contract governs the future SmartStock browser client. The former Django ro
 
 Use UUIDs for public entity IDs and operation references. Send exact decimal strings for quantities and ISO 8601 UTC timestamps. The initial `context` request may omit `company_id` to discover memberships, and company operations require it. Paginated operations accept `page` and `page_size` with defaults 1 and 25 and a maximum page size of 100. Apply filters and authorization before counts and pagination. Product search orders by canonical SKU and ID. Movement search orders by posting time and ID newest first. Scope location, balance and movement reads to assigned warehouses, including rows, counts and totals. Aggregate the full authorized product balance before paginating the results at product level.
 
+`GET context` requires a live Frappe session cookie on the verified tenant site. Its `message` contains `user` with `id` and `name`, and `companies` with the active membership choices. Each choice contains `company_id`, `name` and `role`. Supplying an allowed `company_id` adds that UUID and its `capabilities` array to `message`. The selection applies to the individual request so that each tab can use its own company.
+
+| Membership role | Capabilities |
+|---|---|
+| Owner | `view_catalog`, `view_stock`, `manage_company_profile`, `manage_memberships`, `manage_owner_assignments` |
+| Administrator | `view_catalog`, `view_stock`, `manage_company_profile`, `manage_non_owner_memberships`, `manage_catalog`, `manage_locations` |
+| Warehouse Employee | `view_catalog`, `view_stock` |
+| Viewer | `view_catalog`, `view_stock` |
+
+Owners, administrators and warehouse employees can also receive `receive_stock` through an explicit company membership grant. Receiving and stock reads still check warehouse assignments.
+
+Context errors include an `error` object with `code` and `message`. Missing sessions and disabled users return HTTP 401 with `authentication_required`. A malformed `company_id` returns HTTP 400 with `validation_error` and `error.fields.company_id`. A request for an inactive company returns HTTP 403 with `company_inactive` after checking active membership. Forbidden selections return HTTP 403 with `permission_denied`.
+
 ```json
 {
   "company_id": "e7470979-e67e-4a0b-85e8-3b1104d9811f",

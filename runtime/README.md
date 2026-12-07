@@ -61,6 +61,19 @@ runtime/smoke 2>&1 | tee /tmp/smartstock-erp002a-smoke.log
 
 Allow time for the image build and first installation. Once the site is started, the HTTPS readiness budget is 120 seconds. Once the scheduled probe is armed, a worker has 300 seconds to complete its job. A passing run verifies the routed site, installed apps, repeat provisioning with a preserved record, schema state, worker job ID and result, development data and the ERP-001 demo. Copy the redacted observations, tested revision and digest into the [qualification record](../docs/testing/erp-002a.md) before handing off to phase 02. Keep passwords, session cookies, private keys and the generated environment file out of shared evidence.
 
+## Provision disposable tenant fixtures
+
+Build and start the runtime for the SmartStock revision under test. From the checkout with the private settings and TLS files, choose a fresh run ID and provision the fixtures twice.
+
+```sh
+runtime/setup-tenant-fixtures erp002b
+runtime/setup-tenant-fixtures erp002b
+runtime/verify-tenant-fixtures erp002b
+runtime/compose exec -T backend bench --site fixture-erp002b-a.smartstock.localhost run-tests --app smartstock
+```
+
+The setup command prepares `fixture-erp002b-a.smartstock.localhost` and `fixture-erp002b-b.smartstock.localhost`. It checks that the sites have separate databases and the expected record counts and enables Bench tests on Site A. Reusing the run ID in the same checkout migrates and reseeds the same pair. Use a different run ID for an independent pair. The command stores the generated staff login password in `runtime/.local/tenant-fixtures/erp002b/password` with mode `0600`. The HTTPS verifier reads that file and trusts the runtime CA.
+
 ## Stop and resume
 
 ```sh
@@ -68,4 +81,4 @@ runtime/compose down
 runtime/compose up -d --wait
 ```
 
-`down` retains the development database and site files in named volumes. Keep using the same checkout and generated credentials when testing a later commit against these volumes. A fresh `.env` contains different database credentials. Phase 02 can use this persistent development site after a passing qualification run.
+`down` retains the databases and site files in named volumes. Keep using the same checkout and generated credentials when testing a later commit against these volumes. A fresh `.env` contains different database credentials.

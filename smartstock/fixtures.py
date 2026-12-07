@@ -1,0 +1,260 @@
+"""Seed the two disposable ERP-002B sites with synthetic company access data."""
+
+import os
+import re
+from datetime import date
+
+import frappe
+from erpnext.setup.setup_wizard.setup_wizard import setup_complete
+from frappe.permissions import add_permission, add_user_permission, get_rights
+from frappe.utils.password import check_password, remove_encrypted_password
+
+from smartstock import fixture_data as data
+from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_ROLE, POSTING_USER
+
+
+def seed() -> dict[str, int]:
+    site = re.fullmatch(
+        r"fixture-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-([ab])\.smartstock\.localhost",
+        frappe.local.site,
+    )
+    if not site:
+        raise ValueError("SmartStock fixtures require a disposable fixture site.")
+
+    password = os.environ.get("SMARTSTOCK_FIXTURE_PASSWORD")
+    if not password:
+        raise ValueError(
+            "Supply SMARTSTOCK_FIXTURE_PASSWORD through the fixture setup task."
+        )
+
+    if site[1] == "a":
+        companies = (
+            (data.COMPANY_A, "Fixture Company A", "SSA"),
+            (data.COMPANY_B, "Fixture Company B", "SSB"),
+        )
+        warehouses = (
+            (data.WAREHOUSE_A1, data.COMPANY_A, "North Receiving"),
+            (data.WAREHOUSE_A2, data.COMPANY_A, "South Receiving"),
+            (data.WAREHOUSE_B, data.COMPANY_B, "Central Receiving"),
+        )
+        memberships = (
+            (data.OWNER, data.COMPANY_A, "Owner", 1, (data.WAREHOUSE_A1,)),
+            (data.OWNER, data.COMPANY_B, "Viewer", 1, ()),
+            (data.ADMINISTRATOR, data.COMPANY_A, "Administrator", 1, ()),
+            (
+                data.SINGLE_RECEIVER,
+                data.COMPANY_A,
+                "Warehouse Employee",
+                1,
+                (data.WAREHOUSE_A1,),
+            ),
+            (
+                data.BOTH_RECEIVER,
+                data.COMPANY_A,
+                "Warehouse Employee",
+                1,
+                (data.WAREHOUSE_A1, data.WAREHOUSE_A2),
+            ),
+            (data.VIEWER, data.COMPANY_A, "Viewer", 1, ()),
+            (data.REVOKED, data.COMPANY_A, "Warehouse Employee", 0, ()),
+            (data.INACTIVE_USER, data.COMPANY_A, "Owner", 1, ()),
+        )
+        products = (
+            (data.PRODUCT_A, data.COMPANY_A, data.ITEM_A),
+            (data.PRODUCT_B, data.COMPANY_B, data.ITEM_B),
+        )
+    else:
+        companies = ((data.COMPANY_C, "Fixture Company C", "SSC"),)
+        warehouses = ((data.WAREHOUSE_C, data.COMPANY_C, "West Receiving"),)
+        memberships = ((data.SITE_B_MEMBER, data.COMPANY_C, "Owner", 1, ()),)
+        products = ()
+
+    existing_companies = set(frappe.get_all("Company", pluck="name"))
+    if existing_companies - {company for _, company, _ in companies}:
+        raise ValueError("The fixture site contains an unexpected ERPNext Company.")
+
+    for company_id, company, abbr in companies:
+        _company(company, abbr, initialize=not existing_companies)
+        existing_companies.add(company)
+        _record("SmartStock Company", company_id, company=company, active=1)
+
+    erp_company = {company_id: company for company_id, company, _ in companies}
+    company_abbr = {company_id: abbr for company_id, _, abbr in companies}
+    for warehouse_id, company_id, label in warehouses:
+        company = erp_company[company_id]
+        parent = frappe.db.get_value(
+            "Warehouse",
+            {"company": company, "is_group": 1, "parent_warehouse": ["is", "not set"]},
+        )
+        warehouse = _record(
+            "Warehouse",
+            f"{label} - {company_abbr[company_id]}",
+            company=company,
+            warehouse_name=label,
+            parent_warehouse=parent,
+            is_group=1,
+            disabled=0,
+        )
+        _record(
+            "SmartStock Warehouse",
+            warehouse_id,
+            company=company_id,
+            warehouse=warehouse,
+            active=1,
+        )
+
+    for user in {membership[0] for membership in memberships}:
+        _user(user, enabled=user != data.INACTIVE_USER, password=password)
+
+    for user, company, role, active, assigned in memberships:
+        membership = _record(
+            "SmartStock Company Membership",
+            {"company": company, "user": user},
+            role=role,
+            active=active,
+            can_receive=int(bool(assigned)),
+        )
+        for warehouse in assigned:
+            _record(
+                "SmartStock Warehouse Assignment",
+                {"membership": membership, "warehouse": warehouse},
+            )
+
+    for product_id, company, item in products:
+        item_group = frappe.db.get_value("Item Group", {"is_group": 0})
+        _record(
+            "Item",
+            item,
+            item_code=item,
+            item_name="Fixture memory module",
+            item_group=item_group,
+            stock_uom="Nos",
+            is_stock_item=1,
+            disabled=0,
+        )
+        _record(
+            "SmartStock Company Product",
+            product_id,
+            company=company,
+            sku="RAM-001",
+            item=item,
+            active=1,
+        )
+
+    _posting_identity()
+    return {
+        "companies": frappe.db.count("SmartStock Company"),
+        "warehouses": frappe.db.count("SmartStock Warehouse"),
+        "memberships": frappe.db.count("SmartStock Company Membership"),
+        "products": frappe.db.count("SmartStock Company Product"),
+        "assignments": frappe.db.count("SmartStock Warehouse Assignment"),
+    }
+
+
+def _record(doctype: str, identity: str | dict[str, str], **fields) -> str:
+    existing = frappe.db.exists(doctype, identity)
+    if existing:
+        doc = frappe.get_doc(doctype, existing)
+        if any(doc.get(field) != value for field, value in fields.items()):
+            doc.update(fields).save()
+    else:
+        doc = frappe.new_doc(doctype)
+        if isinstance(identity, dict):
+            doc.update(identity)
+        doc.update(fields).insert(
+            set_name=identity if isinstance(identity, str) else None
+        )
+    return str(doc.name)
+
+
+def _company(name: str, abbr: str, *, initialize: bool) -> None:
+    if initialize:
+        year = date.today().year
+        setup_complete(
+            frappe._dict(
+                company_name=name,
+                company_abbr=abbr,
+                country="Germany",
+                currency="EUR",
+                language="en",
+                timezone="Europe/Berlin",
+                fy_start_date=f"{year}-01-01",
+                fy_end_date=f"{year}-12-31",
+            )
+        )
+    elif not frappe.db.exists("Company", name):
+        _record(
+            "Company",
+            name,
+            company_name=name,
+            abbr=abbr,
+            default_currency="EUR",
+            country="Germany",
+            enable_perpetual_inventory=1,
+            create_chart_of_accounts_based_on="Standard Template",
+        )
+
+
+def _user(
+    email: str, *, enabled: bool, password: str | None = None, role: str | None = None
+) -> None:
+    if frappe.db.exists("User", email):
+        doc = frappe.get_doc("User", email)
+    else:
+        doc = frappe.new_doc("User")
+        doc.set("email", email)
+        doc.set("first_name", email.split("@", 1)[0].replace("-", " ").title())
+
+    doc.update(
+        {
+            "enabled": int(enabled),
+            "send_welcome_email": 0,
+            "user_type": "Website User",
+            "role_profile_name": None,
+            "role_profiles": [],
+            "api_key": None,
+            "api_secret": None,
+        }
+    )
+    doc.set("roles", [{"role": role}] if role else [])
+    if password:
+        try:
+            check_password(email, password, delete_tracker_cache=False)
+        except frappe.AuthenticationError:
+            doc.set("new_password", password)
+    doc.save()
+
+
+def _posting_identity() -> None:
+    _record("Role", POSTING_ROLE, role_name=POSTING_ROLE, desk_access=0, disabled=0)
+    stock_rule = {
+        "parent": "Stock Entry",
+        "role": POSTING_ROLE,
+        "permlevel": 0,
+        "if_owner": 0,
+    }
+    rule = frappe.db.exists("Custom DocPerm", stock_rule)
+    custom_grants = frappe.db.count("Custom DocPerm", {"role": POSTING_ROLE})
+    if custom_grants != int(bool(rule)) or frappe.db.exists(
+        "DocPerm", {"role": POSTING_ROLE}
+    ):
+        raise ValueError(
+            "The fixture posting role has an unexpected document permission."
+        )
+    if not rule:
+        rule = add_permission("Stock Entry", POSTING_ROLE)
+    rights = {
+        right: int(right in ("read", "create", "write", "submit"))
+        for right in get_rights("Stock Entry")
+    }
+    _record("Custom DocPerm", rule, **rights)
+
+    _user(POSTING_USER, enabled=False, role=POSTING_ROLE)
+    remove_encrypted_password("User", POSTING_USER)
+    remove_encrypted_password("User", POSTING_USER, "api_secret")
+    add_user_permission(
+        "Stock Entry Type",
+        POSTING_ENTRY_TYPE,
+        POSTING_USER,
+        applicable_for="Stock Entry",
+    )
