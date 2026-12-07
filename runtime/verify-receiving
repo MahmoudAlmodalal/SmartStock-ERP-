@@ -228,7 +228,8 @@ def verify_memberships(site, port, cookies, password):
         codes = sorted([first.result()[0], second.result()[0]])
     require(codes[0] == 200 and codes[1] in (403, 409), f"Expected one success and one refusal, got {codes}")
     owners = bench_count(site, "SmartStock Company Membership",
-                         {"company": d.COMPANY_A, "role": "Owner", "active": 1})
+                         {"company": d.COMPANY_A, "role": "Owner", "active": 1,
+                          "user": ["in", [d.OWNER, d.ADMINISTRATOR]]})
     require(owners == 1, f"Exactly one active owner must remain, found {owners}")
     audits = bench_count(site, "SmartStock Membership Audit", {"company": d.COMPANY_A})
     require(audits >= 2, f"Each change must be audited, found {audits}")

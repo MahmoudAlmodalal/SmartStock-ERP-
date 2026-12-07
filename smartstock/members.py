@@ -33,6 +33,7 @@ def _row(row) -> dict[str, Any]:
         "role": row.role,
         "active": bool(row.active),
         "can_receive": bool(row.can_receive),
+        "enabled": bool(row.enabled),
     }
 
 
@@ -49,14 +50,19 @@ def _members(company_id: str, user: str | None = None, for_update: bool = False)
     if for_update:
         query = query.for_update()  # a locking read sees the latest committed rows
     rows = query.run(as_dict=True)
-    names = {
-        u.name: u.full_name
+    users = {
+        u.name: u
         for u in frappe.get_all(
-            "User", {"name": ["in", [r.user for r in rows] or [""]]}, ["name", "full_name"]
+            "User",
+            {"name": ["in", [r.user for r in rows] or [""]]},
+            ["name", "full_name", "enabled"],
         )
     }
     for r in rows:
-        r.full_name = names.get(r.user)
+        u = users.get(r.user)
+        r.full_name = u.full_name if u else None
+        # A disabled user cannot sign in, so such an owner does not count as an active owner.
+        r.enabled = bool(u and u.enabled)
     return rows
 
 
@@ -119,7 +125,7 @@ def update_member(payload: dict[str, Any]) -> dict[str, Any]:
     if before["role"] == "Owner" and before["active"] and not (
         after["role"] == "Owner" and after["active"]
     ):
-        others = [r for r in rows if r.user != user and r.role == "Owner" and r.active]
+        others = [r for r in rows if r.user != user and r.role == "Owner" and r.active and r.enabled]
         if not others:
             raise AccessError(
                 "last_owner", 409, "A company must keep at least one active owner."
