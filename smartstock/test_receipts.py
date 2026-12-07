@@ -76,7 +76,10 @@ class TestReceiptApi(IntegrationTestCase):
             self.assertEqual(status, 201)
             post_receipt(receipt(OP2, LOCATION_A1_B03, quantity="5"))
             balances = list_balances(COMPANY_A, product_id=PRODUCT_A)
+            self.assertEqual(first["quantity"], "10")
+            self._check_total_and_rate(balances)
 
+    def _check_total_and_rate(self, balances):
         self.assertEqual(balances["balances"][0]["total_quantity"], "15")
         entry = frappe.db.get_value(
             "SmartStock Receipt", {"operation_ref": OP1}, "stock_entry"
@@ -91,7 +94,6 @@ class TestReceiptApi(IntegrationTestCase):
             ),
             2,
         )
-        self.assertEqual(first["quantity"], "10")
 
     def test_missing_rate_writes_nothing(self):
         with signed_in_as(SINGLE_RECEIVER):
@@ -117,10 +119,10 @@ class TestReceiptApi(IntegrationTestCase):
                 "SmartStock Company Product", PRODUCT_A, "approved_rate", 99
             )
             status, replay = post_receipt(receipt(OP1))
-        self.assertEqual((status, replay), (200, original))
-        self.assertEqual(
-            frappe.db.count("SmartStock Receipt", {"operation_ref": OP1}), 1
-        )
+            self.assertEqual((status, replay), (200, original))
+            self.assertEqual(
+                frappe.db.count("SmartStock Receipt", {"operation_ref": OP1}), 1
+            )
 
     def test_different_input_under_the_same_reference_conflicts(self):
         with signed_in_as(SINGLE_RECEIVER):
@@ -157,7 +159,7 @@ class TestReceiptApi(IntegrationTestCase):
             product = frappe.get_doc("SmartStock Company Product", PRODUCT_A)
             product.unit_code = "box"
             with self.assertRaisesRegex(frappe.ValidationError, "cannot change"):
-                product.save()
+                product.save(ignore_permissions=True)
 
     def test_viewer_and_foreign_location_are_denied(self):
         with signed_in_as(VIEWER):

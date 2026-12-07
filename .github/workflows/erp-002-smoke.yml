@@ -76,7 +76,7 @@ jobs:
           runtime/verify-tenant-fixtures "$RUN_ID"
       - name: Show where assets are served from
         run: |
-          runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets | head -20; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
+          runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets /home/frappe/frappe-bench/assets | head -30; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
       - name: Receiving API and /smartstock over HTTPS
         run: |
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
