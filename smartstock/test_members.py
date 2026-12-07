@@ -14,7 +14,7 @@ from smartstock.fixture_data import (
     SINGLE_RECEIVER,
     VIEWER,
 )
-from smartstock.members import AUDIT, list_members, update_member
+from smartstock.members import AUDIT, list_members, transfer_ownership, update_member
 from smartstock.test_receiving import signed_in_as
 
 
@@ -85,3 +85,24 @@ class TestMembers(IntegrationTestCase):
             self.assertEqual(code(self, lambda: change(SINGLE_RECEIVER, active="yes")), "validation_error")
             self.assertEqual(code(self, lambda: change(SINGLE_RECEIVER, rate=1)), "validation_error")
             self.assertEqual(code(self, lambda: change(SINGLE_RECEIVER)), "validation_error")
+
+    def test_ownership_transfer_swaps_roles_and_is_audited(self):
+        with signed_in_as(OWNER):
+            result = transfer_ownership({"company_id": COMPANY_A, "user": ADMINISTRATOR})
+            self.assertEqual(result["owner"], ADMINISTRATOR)
+            self.assertEqual(row(ADMINISTRATOR)["role"], "Owner")
+            self.assertEqual(row(OWNER)["role"], "Administrator")
+            audits = frappe.get_all(AUDIT, {"company": COMPANY_A, "action": "transfer_ownership"}, pluck="target_user")
+            self.assertEqual(sorted(audits), sorted([OWNER, ADMINISTRATOR]))
+
+    def test_ownership_transfer_rules(self):
+        def move(user):
+            return transfer_ownership({"company_id": COMPANY_A, "user": user})
+
+        with signed_in_as(OWNER):
+            self.assertEqual(code(self, lambda: move(OWNER)), "member_not_active")
+            self.assertEqual(code(self, lambda: move("nobody@example.com")), "member_not_found")
+            self.assertEqual(code(self, lambda: move("revoked@smartstock.example.com")), "member_not_active")
+            self.assertEqual(code(self, lambda: move("inactive@smartstock.example.com")), "member_not_active")
+        with signed_in_as(ADMINISTRATOR):
+            self.assertEqual(code(self, lambda: move(SINGLE_RECEIVER)), "permission_denied")

@@ -217,6 +217,31 @@ def verify_memberships(site, port, cookies, password):
             post={**company, "user": d.OWNER, "active": 0}), 409, "last_owner")
     print("PASS member list and changes are scoped, administrators cannot touch owners, last owner protected", flush=True)
 
+    # Company profile: owner and administrator edit it, a viewer cannot read it.
+    ok(api(site, port, "update_company_profile", owner_jar, csrf=csrf_owner,
+           post={**company, "legal_name": "Fixture A GmbH", "contact_email": "office@example.com"}))
+    require(ok(api(site, port, "get_company_profile", admin_jar, company))["legal_name"] == "Fixture A GmbH",
+            "The profile should be saved")
+    err(api(site, port, "get_company_profile", viewer_jar, company), 403, "permission_denied")
+    err(api(site, port, "update_company_profile", owner_jar, csrf=csrf_owner,
+            post={**company, "contact_email": "nope"}), 400, "validation_error")
+    print("PASS company profile edited by owner, read by administrator, denied to a viewer", flush=True)
+
+    # Ownership transfer to the administrator and back, always one owner.
+    ok(api(site, port, "transfer_ownership", owner_jar, csrf=csrf_owner, post={**company, "user": d.ADMINISTRATOR}))
+    err(api(site, port, "transfer_ownership", owner_jar, csrf=csrf_owner,
+            post={**company, "user": d.ADMINISTRATOR}), 403, "permission_denied")
+    ok(api(site, port, "transfer_ownership", admin_jar, csrf=csrf_admin, post={**company, "user": d.OWNER}))
+    print("PASS ownership transferred and back, the old owner loses owner rights in between", flush=True)
+
+    # Direct reads of the framework resource API are closed to company users.
+    for doctype in ("SmartStock Company Membership", "SmartStock Membership Audit", "SmartStock Invitation",
+                    "SmartStock Receipt", "SmartStock Company", "Stock Entry"):
+        for jar in (viewer_jar, owner_jar):
+            code, _ = curl(site, port, "/api/resource/" + doctype.replace(" ", "%20"), jar=jar)
+            require(code in (401, 403), f"{doctype} must not be readable through /api/resource, got HTTP {code}")
+    print("PASS direct framework reads of company data are denied to company users", flush=True)
+
     # Invitation: create, accept as the invited user, refuse reuse and refuse another user.
     invite = ok(api(site, port, "create_invitation", owner_jar, csrf=csrf_owner,
                     post={**company, "email": d.REVOKED, "role": "Viewer"}))
@@ -254,6 +279,19 @@ def verify_memberships(site, port, cookies, password):
     print(f"PASS two-owner removal race: statuses {codes}, one active owner left, changes audited", flush=True)
 
 
+def verify_onboarding(site):
+    import json as _json
+    kwargs = _json.dumps({"company_name": "Onboarded Company", "abbr": "SSO", "owner_email": "owner@smartstock.example.com"})
+    for _ in range(2):  # the second run must change nothing
+        subprocess.run([str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
+                        "smartstock.onboarding.onboard_company", "--kwargs", kwargs],
+                       capture_output=True, text=True, timeout=600, check=True)
+    companies = bench_count(site, "SmartStock Company", {"company": "Onboarded Company"})
+    memberships = bench_count(site, "SmartStock Company Membership", {"role": "Owner", "user": "owner@smartstock.example.com", "company": ["!=", "a0000000-0000-4000-8000-000000000001"]})
+    require(companies == 1 and memberships >= 1, f"Onboarding should create one company and its owner, got {companies}/{memberships}")
+    print("PASS company onboarding by the platform operator is repeatable", flush=True)
+
+
 def main():
     if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?", sys.argv[1]):
         sys.exit("Usage: runtime/verify-receiving <fixture-run>")
@@ -266,6 +304,7 @@ def main():
         site = f"fixture-{run}-a.smartstock.localhost"
         verify(site, port, Path(temp), password)
         verify_memberships(site, port, Path(temp), password)
+        verify_onboarding(site)
 
 
 if __name__ == "__main__":

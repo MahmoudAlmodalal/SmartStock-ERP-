@@ -13,6 +13,7 @@ from smartstock.fixture_data import (
     SINGLE_RECEIVER,
     VIEWER,
 )
+from smartstock.members import update_member
 from smartstock.invitations import (
     INVITATION,
     accept_invitation,
@@ -104,3 +105,18 @@ class TestInvitations(IntegrationTestCase):
             self.assertEqual(pending, [second["invitation_id"]])
             with acting_as(REVOKED):
                 self.assertEqual(code(self, lambda: accept_invitation({"token": token(first)})), "invitation_invalid")
+
+    def test_an_invitation_dies_with_the_inviters_access_and_the_company(self):
+        with signed_in_as(ADMINISTRATOR):
+            mine = invite(role="Warehouse Employee")
+            with acting_as(OWNER):
+                update_member({"company_id": COMPANY_A, "user": ADMINISTRATOR, "active": 0})
+            with acting_as(REVOKED):
+                self.assertEqual(code(self, lambda: accept_invitation({"token": token(mine)})), "invitation_invalid")
+
+    def test_accepting_into_an_inactive_company_is_refused(self):
+        with signed_in_as(OWNER):
+            mine = invite()
+            frappe.db.set_value("SmartStock Company", COMPANY_A, "active", 0)
+            with acting_as(REVOKED):
+                self.assertEqual(code(self, lambda: accept_invitation({"token": token(mine)})), "company_inactive")
