@@ -1,0 +1,21 @@
+# Migration strategy
+
+Move company data from PostgreSQL to Frappe and ERPNext with a logical export, a reproducible import and reconciliation. The operator can restore the source from the legacy bundle and use approved backups of the corresponding deployment. The [DocType mapping](doctype-mapping.md) identifies the records and identity rules.
+
+## Preserve and rehearse
+
+1. Record a Git checkpoint covering tracked and relevant untracked source files. Restore it in a clean checkout and compare files. Inventory every known legacy deployment and classify database and file volumes as customer data or fixtures with the operator. The Phase 0 [recovery checkpoint](../testing/verification-evidence.md#source-recovery-checkpoint) covers repository files.
+2. For installations with customer data, take an encrypted PostgreSQL backup and copy relevant files and configuration to approved storage. Restore into an isolated stack under the recorded revisions and confirm identities, companies, products and audit records. Control access to backup secrets separately.
+3. Export from a consistent, read-only source snapshot. Create one import manifest per tenant with record counts, source entity IDs and checksums. Flag inactive owners, orphan references, invalid emails or units, SKU normalization drift and duplicate public identifiers before importing.
+4. Load users and companies, then memberships, catalog and mapped locations. Preserve supported audit history in a restricted archive. Require new Frappe activation and session setup. Import retries use the original stable source mapping.
+5. Reconcile counts by company and status, UUID and SKU coverage, role and active-owner checks, audit attribution and sample product details. If stock comes from an external system, reconcile quantity and value from approved opening Stock Entry or Stock Reconciliation records before accepting transactions. [Opening stock](https://docs.frappe.io/erpnext/opening-stock) · [Stock Reconciliation](https://docs.frappe.io/erpnext/stock-reconciliation)
+
+## Cutover and rollback
+
+Freeze legacy writes for the tenant, take a final snapshot and import the final delta. Compare the reconciliation report before enabling writes in SmartStock. Verify sign-in, company roles, both fulfillment paths, and a Finance-approved invoice transfer in the destination accounting program. Capture operator sign-off and the cutover timestamp.
+
+Before target writes open, rollback can restore routing to the preserved legacy application. After target writes open, pause both sides, identify target-only transactions and reconcile stock, shipments, invoices and external accounting effects before changing routing. Validate this decision tree in a rehearsal. [Test strategy](../testing/strategy.md)
+
+## Source retirement and data cutover
+
+On 7 December 2026 the owner directed removal of the Django and Next.js source, root Compose definition and legacy CI from the active tree before ERP-002. The source was compared byte-for-byte with a fresh checkout of the recovery bundle before removal. Keep that archive available for migration, parity verification and rollback. Operational cutover still requires signed acceptance of the replacement and a verified restore of actual customer data. Database, volume and customer file disposal requires a separate recorded decision after retention and recovery requirements have been met. [Source recovery checkpoint](../testing/verification-evidence.md#source-recovery-checkpoint)

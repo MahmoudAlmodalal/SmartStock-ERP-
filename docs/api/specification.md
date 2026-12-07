@@ -1,0 +1,48 @@
+# SmartStock API specification
+
+This contract governs the future SmartStock browser client. The former Django routes are available in the [archived checkout](../deployment/guide.md#legacy-local-startup). Serve SmartStock's whitelisted methods under `/api/method/smartstock.api.v1.<operation>` on the same origin as the app. Each operation declares its allowed HTTP method and capability. Scope the request by site first and by the explicit `company_id` for company work. [Frappe REST API](https://docs.frappe.io/framework/user/en/guides/integration/rest_api) · [Permission matrix](../security/permission-matrix.md)
+
+## ERP-002 interface
+
+| Method | Operation | Input and result |
+|---|---|---|
+| GET | `context` | Returns the current user, their active companies and capabilities for the selected company. |
+| GET | `list_products` | Company, optional search and active status, and pagination. Returns public product IDs, SKUs, names, unit codes and active flags. |
+| GET | `list_locations` | Company and optional warehouse ID, search and pagination. Each authorized location returns `location_id`, `warehouse_id`, `warehouse_name`, `location_code`, `label` and `active`. Submit the two UUIDs from the selected row. |
+| GET | `list_balances` | Company with optional product, warehouse and location filters. Returns per-location quantities, product-wide totals and unit codes. |
+| GET | `list_movements` | Company and optional product, warehouse and location filters. Returns movement ID, timestamp, actor or approved display name, type, operation reference, unit and signed quantity. |
+| POST | `post_receipt` | Company, product, warehouse, location, operation reference, quantity and expected unit. New receipt returns HTTP 201. An authorized exact replay returns HTTP 200 and the same body. |
+
+Use UUIDs for public entity IDs and operation references. Send exact decimal strings for quantities and ISO 8601 UTC timestamps. The initial `context` request may omit `company_id` to discover memberships, and company operations require it. Paginated operations accept `page` and `page_size` with defaults 1 and 25 and a maximum page size of 100. Apply filters and authorization before counts and pagination. Product search orders by canonical SKU and ID. Movement search orders by posting time and ID newest first. Scope location, balance and movement reads to assigned warehouses, including rows, counts and totals. Aggregate the full authorized product balance before paginating the results at product level.
+
+```json
+{
+  "company_id": "e7470979-e67e-4a0b-85e8-3b1104d9811f",
+  "product_id": "41036d5a-29e3-4d2b-9c99-3d28600e0698",
+  "warehouse_id": "223dcb9c-0001-43e2-a5e5-d6e779c1a665",
+  "location_id": "be88b4f8-f91e-440d-866f-f5ffd5b5b337",
+  "operation_ref": "3ac66306-b146-4bef-89df-a3f26754d4d2",
+  "quantity": "10",
+  "expected_unit_code": "pcs"
+}
+```
+
+For new ERP-002 receipts, the server reads the approved basic rate from the company product in company currency per stock unit. Reject a client-supplied rate as `validation_error`. If the rate is missing or nonpositive, return `receipt_rate_missing` before posting. An authorized exact replay returns its saved result even if the configured rate has changed.
+
+A success body contains `movement_id`, `operation_ref`, `product_id`, `warehouse_id`, `location_id`, `quantity`, `unit` and `posted_at`. Preserve the snapshot with the receipt. Read current balances separately. Use Frappe's success envelope and keep application codes stable. Normalize framework-originated auth and CSRF errors in the frontend API client. [Receiving requirements](../modules/fulfillment.md#receiving)
+
+| Status | Application codes |
+|---|---|
+| 400 | `validation_error` with field details for invalid input, inactive selections, warehouse/location mismatches or out-of-range quantities. |
+| 401 or 403 | `authentication_required`, `csrf_failed`, `permission_denied` or `company_inactive` as applicable. Check membership before exposing company activity. |
+| 404 | `product_not_found`, `location_not_found` or `order_not_found` within an authorized company. |
+| 409 | `receipt_rate_missing` when the company product lacks an approved positive receipt rate, `duplicate_sku`, `idempotency_conflict`, `product_unit_changed`, `last_owner_required` or an invalid business state change. |
+| 503 | `transaction_retryable` for an exhausted transient database retry, with a correlation ID. |
+
+Require an authenticated session and CSRF validation on writes. On a transport error, reuse the original reference and input. A replay rechecks current user and company access even if the original product is archived. An authorized replay compares canonical quantities, so `10` and `10.0` represent the same quantity. Limit whole-transaction retries to three attempts for transient lock or deadlock failures. Preserve the original operation after an exhausted retry. [Tenant isolation strategy](../security/tenant-isolation.md)
+
+## Fulfillment and billing operations
+
+- `import_orders` accepts one company, approved seller account and validated file. Returns counts for new orders, duplicates and rows requiring review. A key consisting of company, channel, seller account, marketplace and external order ID identifies an imported order.
+- Serve order details, stock allocations and PDFs within the selected company. Use separate write operations for order confirmation, pick confirmation, assembly completion, dispatch, and invoice issuance. Validate the current state and use an operation reference for each write.
+- For finance, expose the invoice and its synchronization status. Use the invoice identity and destination as the stable accounting transfer key. A manual retry is authorized and reuses that key. Ambiguous delivery requires reconciliation before retrying on a destination without idempotent delivery support.

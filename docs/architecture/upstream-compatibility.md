@@ -1,0 +1,29 @@
+# Upstream compatibility
+
+## Phase 0 baseline
+
+Frappe 16.63.1 and ERPNext 16.62.0 are the Phase 0 reference pair. ERPNext's tagged manifest requires Frappe `>=16.60.0,<17.0.0`. Frappe's tagged manifests require Python `>=3.14,<3.15` and Node.js `>=24`. The Frappe v16 installation guide lists MariaDB 11.8, Redis or Valkey 6+, Yarn 1.22+, and pip 25.3+. It also lists wkhtmltopdf for v16 PDF generation. [ERPNext manifest](https://raw.githubusercontent.com/frappe/erpnext/v16.62.0/pyproject.toml) · [Frappe Python manifest](https://raw.githubusercontent.com/frappe/frappe/v16.63.1/pyproject.toml) · [Frappe Node manifest](https://raw.githubusercontent.com/frappe/frappe/v16.63.1/package.json) · [Installation requirements](https://docs.frappe.io/framework/user/en/installation#pre-requisites)
+
+The 7 December 2026 ERP-001 stock demo recorded receipts, a warehouse transfer and cancellation, transaction rollback, and authenticated stock and ledger reads on that pair. The SmartStock app and deployment image still need qualification. [Phase 0 verification evidence](../testing/verification-evidence.md)
+
+The Frappe UI 1.2.0 manifest declares Vue `>=3.5.0` and Tailwind CSS `>=3.4.2 <4`. Its Node.js minimum is 20.19.0, which the Frappe Node.js baseline satisfies. Lock the frontend dependencies and verify the production asset build and loading on the installed site. [Frappe UI 1.2.0 manifest](https://raw.githubusercontent.com/frappe/frappe-ui/v1.2.0/package.json)
+
+## Image and site recovery
+
+Frappe Docker provides `pwd.yml` for disposable evaluation. Use the production Compose setup with a custom image that includes ERPNext and SmartStock at build time. Supply `apps.json` through a build secret and record the resolved app revisions and image digest. Qualify fresh site installation, site migration and worker execution on that image. [Deployment methods](https://github.com/frappe/frappe_docker/blob/main/docs/01-getting-started/01-choosing-a-deployment-method.md) · [Custom image build](https://github.com/frappe/frappe_docker/blob/main/docs/02-setup/02-build-setup.md)
+
+Each Frappe site has its own database and site configuration. For a restore test, capture the database, public and private files, and site configuration, including the encryption key needed for stored credentials. Restore to a separate site and verify records, attachments, and access with representative user roles. [Site databases](https://docs.frappe.io/framework/user/en/tutorial/create-a-site) · [Bench backup](https://docs.frappe.io/framework/user/en/bench/reference/backup) · [Site restore guidance](https://docs.frappe.io/cloud/sites/migrate-an-existing-site)
+
+## Fulfillment and manufacturing
+
+ERPNext 16.62.0 can create a Delivery Note from a Pick List. Its Packing Slip requires the Delivery Note to be in draft. Manufacturing uses a bill of materials, a Work Order, and Stock Entries for material transfer and manufacture. Qualify the flows on the pinned image with partial picks, multiple packages, printed PDFs, serial or batch tracking, and verification of component consumption and finished-stock postings. [Pick List source](https://raw.githubusercontent.com/frappe/erpnext/v16.62.0/erpnext/stock/doctype/pick_list/pick_list.py) · [Packing Slip source](https://raw.githubusercontent.com/frappe/erpnext/v16.62.0/erpnext/stock/doctype/packing_slip/packing_slip.py) · [Work Order source](https://raw.githubusercontent.com/frappe/erpnext/v16.62.0/erpnext/manufacturing/doctype/work_order/work_order.py)
+
+## Amazon orders
+
+Start with manual Sales Orders or validated CSV imports. Frappe's separate Ecommerce Integrations app advertises ERPNext v16 compatibility for its v16.0.0 release. That tag uses Catalog Items v0 `getCatalogItem`, which Amazon removed on 24 April 2025. It also uses Orders v0 read operations scheduled for removal on 27 March 2027. Verify support for the current APIs in any connector candidate before choosing it or building a direct SP-API integration. [ERPNext Data Import](https://docs.frappe.io/erpnext/data-import) · [Connector v16 release](https://github.com/frappe/ecommerce_integrations/releases/tag/v16.0.0) · [Tagged connector source](https://raw.githubusercontent.com/frappe/ecommerce_integrations/v16.0.0/ecommerce_integrations/amazon/doctype/amazon_sp_api_settings/amazon_sp_api.py) · [Amazon deprecation schedule](https://developer-docs.amazon/sp-api/docs/sp-api-deprecations)
+
+Both integration paths depend on selling-partner authorization. For Orders API v2026-01-01, Amazon grants access to buyer or recipient personal data through API roles. Confirm the pilot seller account, marketplace, approved roles, needed fields, and applicable data handling and retention rules before enabling sync. [Amazon authorization](https://developer-docs.amazon/sp-api/docs/authorizing-selling-partner-api-applications) · [Orders API migration guide](https://developer-docs.amazon/sp-api/docs/orders-api-migration-guide) · [Amazon policies](https://developer-docs.amazon/sp-api/docs/policies-and-agreements)
+
+## Licensing evidence
+
+ERPNext and Ecommerce Integrations are GPLv3. Frappe Framework and Frappe UI 1.2.0 are MIT. Frappe publicly offers managed ERPNext hosting and documents self-hosting. GPLv3 section 0 addresses network use without transfer of a copy. Sections 4–6 cover conveying copies. Review the actual application, delivered browser assets, and any customer-installed images for license notices and corresponding-source requirements before choosing distribution terms. [ERPNext license](https://raw.githubusercontent.com/frappe/erpnext/v16.62.0/license.txt) · [Connector license](https://raw.githubusercontent.com/frappe/ecommerce_integrations/v16.0.0/LICENSE) · [Frappe license](https://github.com/frappe/frappe/blob/v16.63.1/LICENSE) · [Frappe UI manifest](https://raw.githubusercontent.com/frappe/frappe-ui/v1.2.0/package.json) · [Frappe hosting and self-hosting](https://frappe.io/erpnext/pricing)

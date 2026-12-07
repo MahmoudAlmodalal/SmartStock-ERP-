@@ -1,0 +1,33 @@
+# Fulfillment workflow
+
+SmartStock tracks inventory from location-level receiving through order, pick, assembly when required, dispatch and invoice. The first pilot uses one warehouse with real location codes and a designated staging location.
+
+## Receiving
+
+1. Authorize the user for the company and warehouse. Require a positive exact decimal quantity, valid IDs and the expected unit. The fixture uses whole `pcs`. Quantities and precision for other units require pilot approval.
+2. In one transaction claim the unique company and operation reference. A repeat with the same canonical input returns the original receipt after current access is checked. A repeat with different input returns an idempotency conflict. Use current locking reads for a conflicting claim or master change.
+3. Verify product, warehouse and location access and membership again as needed within the transaction. Verify the location belongs to the chosen warehouse. Check activity and compare the stored unit with the submitted unit. A unit mismatch requires a review and a newly confirmed operation for a new receipt.
+4. For a new ERP-002 receipt, read the approved basic rate from the locked company product and set it explicitly on the Material Receipt row. The synthetic `RAM-001` rate is EUR 10 per `pcs`. A missing or nonpositive rate aborts the transaction. Finance approves the pilot rates before live receiving.
+5. Submit an ERPNext Material Receipt Stock Entry and record the receipt snapshot and actor. The receipt, operation record and audit commit together. The product's stock unit is fixed after its first movement. A concurrent unit change follows the same product-lock discipline as receiving. [Product and location mapping](../migration/doctype-mapping.md) · [Stock Entry](https://docs.frappe.io/erpnext/stock-entry)
+
+## Import through dispatch
+
+| Step | SmartStock behavior | ERPNext record |
+|---|---|---|
+| Import | Validate approved Amazon seller file and company. Match seller SKU to the catalog. Keep unknown SKUs and malformed rows in review. Dedupe imports by company and channel order identity. | Sales Order draft after required mapping is resolved |
+| Confirm | Reserve available stock for finished devices or bundle components. For a build, create the assembly requirement. Keep a shortage visible and allow an authorized retry once stock is ready. | Sales Order and Stock Reservation Entry |
+| Release assembly work | At Work Order release, reserve the BOM components at their source locations in one transaction. If the full build cannot be reserved, show the shortage and hold its pick list until reservation succeeds. | Work Order and component reservations |
+| Prepare picks | Use the actual bins and reserved quantities. Include SKU, name, quantity and location code in the internal `Kommissionierliste`. | Pick List, including packed components for bundles |
+| Confirm picks | Verify the collected quantities. Move dispatch items to staging and preserve their allocation there. For component picks, transfer the reserved quantities to work-in-progress and keep them allocated to the Work Order. | Pick records and approved stock transfers |
+| Assemble if required | Complete the released Work Order, consuming its allocated parts once and receiving the finished item into stock. Allocate the finished device to fulfillment. | Work Order, BOM and Manufacture Stock Entry |
+| Dispatch | Confirm the staged items have left the company and record actual quantities. Print the external `Lieferschein` from the delivery record. | Delivery Note |
+| Invoice | Issue the invoice for the dispatched quantities with `Update Stock` disabled. Queue approved invoice data for the selected accounting program after commit. | Sales Invoice and accounting transfer record |
+
+ERP-002 proves receiving and access. FUL-001 must qualify the reservation transfer and fulfillment from staging against the pinned ERPNext release. A pick confirmation succeeds only when its stock transfer and allocation state agree. The first pilot dispatches a complete order at once. Partial collection remains visible in the pick list, and partial shipment is a later release decision. [Pick List](https://docs.frappe.io/erpnext/pick-list) · [Stock Reservation](https://docs.frappe.io/erpnext/stock-reservation) · [Work Order](https://docs.frappe.io/erpnext/work-order) · [Delivery Note](https://docs.frappe.io/erpnext/delivery-note)
+
+## Inventory and corrections
+
+- Reserving 1 of 5 pieces at `40-10-2` leaves 5 on hand and 4 available. Picking leaves 4 on the shelf and 1 allocated in staging. Dispatch leaves 4 on hand across the company. Printed documents and read requests have zero stock effect.
+- A ready-made device ships as stock for one finished item. A bundle ships its component items. An assembled device consumes components when the work order is completed and ships as a finished item. A canceled order may release a finished device for sale. It does not convert finished stock back into parts.
+- For cancellation before dispatch, release unused reservations and confirm the physical return of staged pieces or unconsumed work-in-progress through a transfer. Pending return pieces remain unavailable for sale. Correct posted deliveries and invoices through authorized ERPNext return and credit documents linked to the originals.
+- Inventory uses on-hand minus reserved minus unavailable to show available quantity. A quarantined unit belongs to unavailable only once. Derive all quantities from the validated ERPNext records. Retain source references and actor details for each operation. [Product Bundle](https://docs.frappe.io/erpnext/product-bundle) · [Sales Invoice](https://docs.frappe.io/erpnext/sales-invoice)
