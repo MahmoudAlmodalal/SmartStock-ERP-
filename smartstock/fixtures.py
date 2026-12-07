@@ -37,6 +37,12 @@ def seed() -> dict[str, int]:
             (data.WAREHOUSE_A2, data.COMPANY_A, "South Receiving"),
             (data.WAREHOUSE_B, data.COMPANY_B, "Central Receiving"),
         )
+        locations = (
+            (data.LOCATION_A1_A01, data.WAREHOUSE_A1, "A-01"),
+            (data.LOCATION_A1_B03, data.WAREHOUSE_A1, "B-03"),
+            (data.LOCATION_A2_A01, data.WAREHOUSE_A2, "A-01"),
+            (data.LOCATION_B_A01, data.WAREHOUSE_B, "A-01"),
+        )
         memberships = (
             (data.OWNER, data.COMPANY_A, "Owner", 1, (data.WAREHOUSE_A1,)),
             (data.OWNER, data.COMPANY_B, "Viewer", 1, ()),
@@ -66,6 +72,7 @@ def seed() -> dict[str, int]:
     else:
         companies = ((data.COMPANY_C, "Fixture Company C", "SSC"),)
         warehouses = ((data.WAREHOUSE_C, data.COMPANY_C, "West Receiving"),)
+        locations = ()
         memberships = ((data.SITE_B_MEMBER, data.COMPANY_C, "Owner", 1, ()),)
         products = ()
 
@@ -100,6 +107,29 @@ def seed() -> dict[str, int]:
             warehouse_id,
             company=company_id,
             warehouse=warehouse,
+            active=1,
+        )
+
+    warehouse_row = {warehouse_id: (company_id, label) for warehouse_id, company_id, label in warehouses}
+    for location_id, warehouse_id, code in locations:
+        company_id, label = warehouse_row[warehouse_id]
+        parent = frappe.db.get_value("SmartStock Warehouse", warehouse_id, "warehouse")
+        leaf = _record(
+            "Warehouse",
+            f"{label} {code} - {company_abbr[company_id]}",
+            company=erp_company[company_id],
+            warehouse_name=f"{label} {code}",
+            parent_warehouse=parent,
+            is_group=0,
+            disabled=0,
+        )
+        _record(
+            "SmartStock Location",
+            location_id,
+            warehouse=warehouse_id,
+            location_code=code,
+            label=f"{label} {code}",
+            erpnext_warehouse=leaf,
             active=1,
         )
 
@@ -138,6 +168,8 @@ def seed() -> dict[str, int]:
             company=company,
             sku="RAM-001",
             item=item,
+            unit_code="pcs",
+            approved_rate=data.APPROVED_RATE,
             active=1,
         )
 
@@ -148,6 +180,7 @@ def seed() -> dict[str, int]:
         "memberships": frappe.db.count("SmartStock Company Membership"),
         "products": frappe.db.count("SmartStock Company Product"),
         "assignments": frappe.db.count("SmartStock Warehouse Assignment"),
+        "locations": frappe.db.count("SmartStock Location"),
     }
 
 

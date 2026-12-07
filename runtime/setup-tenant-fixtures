@@ -19,6 +19,7 @@ EXPECTED_COUNTS = [
         "memberships": 8,
         "products": 2,
         "assignments": 4,
+        "locations": 4,
     },
     {
         "companies": 1,
@@ -26,6 +27,7 @@ EXPECTED_COUNTS = [
         "memberships": 1,
         "products": 0,
         "assignments": 0,
+        "locations": 0,
     },
 ]
 BENCH = """
