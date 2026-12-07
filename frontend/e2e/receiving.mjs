@@ -122,6 +122,52 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("keyboard reaches the review button", await page.evaluate(() => document.activeElement?.getAttribute("data-test") === "review"));
 }
 
+// 6. Shell: company in the route, navigation, theme, two tabs, expired session, sign-out.
+{
+  const page = await open("both");
+  await page.waitForSelector('[data-test="nav-stock"]');
+  check("route carries the company and view", /#\/[0-9a-f-]{36}\/receiving$/.test(page.url()));
+  await page.click('[data-test="nav-stock"]');
+  await page.waitForTimeout(300);
+  check("stock view hides the receiving form", (await page.locator('[data-test="review"]').count()) === 0 && /\/stock$/.test(page.url()));
+  await page.selectOption('[data-test="theme"]', "dark");
+  check("dark theme sets the class", await page.evaluate(() => document.documentElement.classList.contains("dark")));
+  await page.setViewportSize({ width: 820, height: 1100 });
+  await shot(page, "erp-shell-dark-tablet");
+  await page.reload();
+  check("theme survives reload", await page.evaluate(() => document.documentElement.classList.contains("dark")));
+  // Second tab on the other company keeps its own route.
+  const url = page.url();
+  const other = await page.context().newPage();
+  await other.goto(url.replace(/#.*/, ""));
+  await other.waitForSelector('[data-test="company"]');
+  const ids = await other.locator('[data-test="company"] option').evaluateAll((o) => o.map((x) => x.value));
+  await other.selectOption('[data-test="company"]', ids[1]);
+  await other.waitForTimeout(300);
+  check("second tab switches company on its own", other.url().includes(ids[1]) && page.url().includes(ids[0]));
+  await page.keyboard.press("Tab");
+  // Expired session blocks submission.
+  const p2 = await open("single");
+  await p2.selectOption('[data-test="product"]', { index: 1 });
+  await p2.fill('[data-test="shelf-search"]', "A-01");
+  await p2.getByRole("radio").nth(0).check();
+  await p2.fill('[data-test="quantity"]', "3");
+  await p2.click('[data-test="review"]');
+  await scenario({ expired: true });
+  await p2.click('[data-test="confirm"]');
+  await p2.waitForSelector('[data-test="expired"]');
+  check("expired session shows the banner and blocks confirm", await p2.locator('[data-test="confirm"]').isDisabled());
+  check("expired session posted nothing", (await scenario({})).receipts === 0);
+  await shot(p2, "erp-session-expired");
+  await scenario({ expired: false });
+  // Sign-out calls logout and leaves the app.
+  const p3 = await open("single");
+  const logout = p3.waitForRequest((r) => r.url().endsWith("/api/method/logout"));
+  await p3.click('[data-test="sign-out"]');
+  check("sign-out posts to logout", (await logout).method() === "POST");
+  await scenario({ expired: false });
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

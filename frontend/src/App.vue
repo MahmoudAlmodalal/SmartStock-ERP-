@@ -5,10 +5,14 @@ import {
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
 import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import { formatRoute, parseRoute, VIEWS, type View } from "./route";
+import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
 const ctx = ref<Context | null>(null);
 const companyId = ref("");
+const view = ref<View>("receiving");
+const expired = ref(false);
 const booting = ref(true);
 const authError = ref(false);
 const products = ref<Product[]>([]);
@@ -53,10 +57,11 @@ async function boot() {
   try {
     ctx.value = await api.context();
     const stored = localStorage.getItem("smartstock:company");
-    const wanted = new URLSearchParams(location.search).get("company") ?? stored;
+    const wanted = parseRoute(location.hash).companyId || new URLSearchParams(location.search).get("company") || stored;
     companyId.value =
       ctx.value.companies.find((c) => c.company_id === wanted)?.company_id ??
       ctx.value.companies[0]?.company_id ?? "";
+    view.value = parseRoute(location.hash).view;
     if (companyId.value) await loadCompany();
   } catch (e) {
     if (e instanceof ApiError && e.code === "authentication_required") authError.value = true;
@@ -70,6 +75,7 @@ async function loadCompany() {
   const selected = await api.context(companyId.value);
   ctx.value = { ...ctx.value!, ...selected };
   localStorage.setItem("smartstock:company", companyId.value);
+  syncHash();
   productId.value = locationId.value = quantity.value = shelfSearch.value = "";
   step.value = "form";
   result.value = null;
@@ -77,6 +83,27 @@ async function loadCompany() {
   fieldErrors.value = {};
   pending.value = loadPending(localStorage, key.value);
   await refresh();
+}
+
+function syncHash() {
+  const next = formatRoute({ companyId: companyId.value, view: view.value });
+  if (next && location.hash !== next) history.replaceState(null, "", next);
+}
+
+function noteSession(e: unknown) {
+  if (e instanceof ApiError && e.code === "authentication_required") expired.value = true;
+}
+
+function onHashChange() {
+  const route = parseRoute(location.hash);
+  view.value = route.view;
+  if (route.companyId && route.companyId !== companyId.value && ctx.value?.companies.some((c) => c.company_id === route.companyId)) {
+    companyId.value = route.companyId;
+  }
+}
+
+async function signOut() {
+  try { await api.logout(); } finally { location.href = "/login?redirect-to=/smartstock"; }
 }
 
 async function refresh() {
@@ -87,6 +114,7 @@ async function refresh() {
     api.balances(id),
     api.movements(id),
   ]).catch((e) => {
+    noteSession(e);
     error.value = e as ApiError;
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value }, { movements: movements.value }] as const;
   });
@@ -108,11 +136,13 @@ function validate(): boolean {
 }
 
 function toReview() {
+  if (expired.value) return;
   error.value = null;
   if (validate()) step.value = "review";
 }
 
 async function send(request: ReceiptRequest) {
+  if (expired.value) return;
   busy.value = true;
   error.value = null;
   try {
@@ -126,7 +156,11 @@ async function send(request: ReceiptRequest) {
   } catch (e) {
     const failure = e as ApiError;
     error.value = failure;
-    if (failure.uncertain) {
+    noteSession(failure);
+    if (failure.code === "authentication_required") {
+      // Keep the review and the saved reference. Sending stays blocked until sign-in.
+      step.value = "review";
+    } else if (failure.uncertain) {
       step.value = "form";
     } else {
       clearPending(localStorage, key.value);
@@ -170,7 +204,18 @@ function again() {
 }
 
 watch(companyId, (next, previous) => previous && next && ctx.value && loadCompany());
-onMounted(boot);
+watch(view, syncHash);
+onMounted(() => {
+  window.addEventListener("hashchange", onHashChange);
+  window.addEventListener("focus", checkSession);
+  return boot();
+});
+async function checkSession() {
+  if (!ctx.value || expired.value) return;
+  try { await api.context(); } catch (e) { noteSession(e); }
+}
+const setTheme = (e: Event) =>
+  applyTheme((e.target as HTMLSelectElement).value as Theme, document, localStorage, matchMedia("(prefers-color-scheme: dark)").matches);
 const setLocale = (e: Event) => applyLocale((e.target as HTMLSelectElement).value as Locale, document, localStorage);
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 disabled:opacity-50";
@@ -186,19 +231,43 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
           <option v-for="c in ctx.companies" :key="c.company_id" :value="c.company_id">{{ c.name }}</option>
         </select>
       </label>
-      <span v-if="ctx" class="text-sm text-slate-600 dark:text-slate-300">{{ t("signedInAs", { name: ctx.user.name }) }}</span>
-      <label class="ms-auto flex items-center gap-2 text-sm">
-        {{ t("language") }}
-        <select :value="locale" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="locale" @change="setLocale">
-          <option v-for="l in LOCALES" :key="l.code" :value="l.code">{{ l.label }}</option>
-        </select>
-      </label>
+      <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex gap-1">
+        <a v-for="v in VIEWS" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
+           class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+           :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
+          {{ t(v === "receiving" ? "navReceiving" : "navStock") }}
+        </a>
+      </nav>
+      <div class="ms-auto flex flex-wrap items-center gap-3 text-sm">
+        <label class="flex items-center gap-2">
+          {{ t("theme") }}
+          <select :value="theme" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="theme" @change="setTheme">
+            <option v-for="th in THEMES" :key="th" :value="th">{{ t("theme" + th[0].toUpperCase() + th.slice(1)) }}</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-2">
+          {{ t("language") }}
+          <select :value="locale" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="locale" @change="setLocale">
+            <option v-for="l in LOCALES" :key="l.code" :value="l.code">{{ l.label }}</option>
+          </select>
+        </label>
+        <template v-if="ctx">
+          <span class="text-slate-600 dark:text-slate-300" data-test="user">{{ ctx.user.name }}</span>
+          <button type="button" class="min-h-11 rounded border border-slate-500 px-3 focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="sign-out" @click="signOut">{{ t("signOut") }}</button>
+        </template>
+      </div>
     </header>
 
     <main class="mx-auto max-w-3xl space-y-6 p-4">
       <p v-if="booting" role="status">{{ t("loading") }}</p>
 
-      <div v-else-if="authError" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900">
+      <div v-if="expired && ctx" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="expired">
+        <p class="font-semibold">{{ t("sessionExpiredTitle") }}</p>
+        <p class="mt-1 text-sm">{{ t("sessionExpiredBody") }}</p>
+        <a class="mt-2 inline-block underline" href="/login?redirect-to=/smartstock">{{ t("signIn") }}</a>
+      </div>
+
+      <div v-if="authError" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900">
         <p>{{ t("signInRequired") }}</p>
         <a class="mt-2 inline-block underline" href="/login?redirect-to=/smartstock">{{ t("signIn") }}</a>
       </div>
@@ -206,17 +275,17 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
       <p v-else-if="ctx && !ctx.companies.length" role="alert">{{ t("noCompanies") }}</p>
 
       <template v-else-if="ctx">
-        <section v-if="pending" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
+        <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-3 flex gap-3">
-            <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
+            <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
             <button :class="[button, 'border border-slate-500']" :disabled="busy" @click="discardPending">{{ t("pendingDiscard") }}</button>
           </div>
         </section>
 
-        <section class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <section v-if="view === 'receiving'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-3 text-xl font-semibold">{{ t("title") }}</h2>
 
           <p v-if="!canReceive" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="denied">{{ t("noReceive") }}</p>
@@ -269,7 +338,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
                 <span v-if="fieldErrors.quantity" id="e-qty" class="text-sm text-red-700">✕ {{ t("fieldErrors.quantity") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
@@ -277,7 +346,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
                 {{ t("reviewLine", { quantity: fmt(quantity), unit: product?.unit_code ?? "", sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
               </p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
@@ -285,7 +354,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         </section>
 
         <section class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
-          <h2 class="mb-2 text-lg font-semibold">{{ t("balances") }}</h2>
+          <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
           <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
           <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="font-medium"><span class="code">{{ b.sku }}</span> · {{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</p>
