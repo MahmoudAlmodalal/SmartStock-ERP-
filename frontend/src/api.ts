@@ -8,6 +8,7 @@ export type ApiErrorCode =
   | "receipt_rate_missing"
   | "unit_mismatch"
   | "idempotency_conflict"
+  | "invalid_login"
   | "network"
   | "server"
   | "unknown";
@@ -127,7 +128,42 @@ async function logout(): Promise<void> {
   });
 }
 
+/** Site sign-in. Frappe answers 401 for a wrong password. Reload afterwards so the page carries a CSRF token. */
+async function login(usr: string, pwd: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch("/api/method/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ usr, pwd }),
+    });
+  } catch {
+    throw new ApiError("network", 0, "Network error.");
+  }
+  if (response.status === 401 || response.status === 403) throw new ApiError("invalid_login", response.status, "Invalid login.");
+  if (!response.ok) throw new ApiError("server", response.status, "Server error.");
+}
+
+/** Frappe's reset_password emails a link. It is unverified against a live site: the UI never says whether the account exists. */
+async function requestReset(user: string): Promise<void> {
+  try {
+    const response = await fetch("/api/method/frappe.core.doctype.user.user.reset_password", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ user }),
+    });
+    if (response.status >= 500) throw new ApiError("server", response.status, "Server error.");
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+    throw new ApiError("network", 0, "Network error.");
+  }
+}
+
 export const api = {
+  login,
+  requestReset,
   logout,
   context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
   products: (company_id: string, search?: string) =>

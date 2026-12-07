@@ -71,12 +71,17 @@ createServer(async (req, res) => {
     try { body = JSON.parse(raw || "{}"); } catch { body = {}; }
   }
   if (url.pathname === "/api/method/logout") { state.expired = true; return send(res, 200, { message: "ok" }); }
+  if (url.pathname === "/api/method/login") {
+    if (body.pwd === "good") { state.expired = false; return send(res, 200, { message: "Logged In" }); }
+    return send(res, 401, { exc_type: "AuthenticationError" });
+  }
+  if (url.pathname === "/api/method/frappe.core.doctype.user.user.reset_password") { state.resets = [...(state.resets ?? []), body.user]; return send(res, 200, { message: "ok" }); }
   if (url.pathname === "/mock/scenario") {
     if (body.reset) reset();
     if (body.user) state.user = body.user;
     if (typeof body.expired === "boolean") state.expired = body.expired;
     if (typeof body.dropNext === "boolean") state.dropNext = body.dropNext;
-    return send(res, 200, { user: state.user, dropNext: state.dropNext, receipts: state.receipts.size });
+    return send(res, 200, { resets: state.resets ?? [], user: state.user, dropNext: state.dropNext, receipts: state.receipts.size });
   }
   const m = url.pathname.match(/^\/api\/method\/smartstock\.api\.v1\.(\w+)$/);
   if (!m) return send(res, 404, {});
