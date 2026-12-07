@@ -187,6 +187,54 @@ def verify(site, port, cookies, password):
     print("PASS in-app JSON sign-in works and a wrong password is refused", flush=True)
 
 
+def bench_count(site, doctype, filters):
+    out = subprocess.run(
+        [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
+         "frappe.db.count", "--args", repr([doctype, filters])],
+        capture_output=True, text=True, timeout=120, check=True,
+    ).stdout.strip().splitlines()
+    return int(out[-1])
+
+
+def verify_memberships(site, port, cookies, password):
+    from concurrent.futures import ThreadPoolExecutor
+    from smartstock import fixture_data as d
+
+    owner_jar, admin_jar, viewer_jar = (cookies / n for n in ("m-owner", "m-admin", "m-viewer"))
+    csrf_owner = sign_in(site, port, owner_jar, d.OWNER, password)
+    csrf_admin = sign_in(site, port, admin_jar, d.ADMINISTRATOR, password)
+    csrf_viewer = sign_in(site, port, viewer_jar, d.VIEWER, password)
+    company = {"company_id": d.COMPANY_A}
+
+    members = ok(api(site, port, "list_members", owner_jar, company))["members"]
+    require(d.SINGLE_RECEIVER in [m["user"] for m in members], "The owner should see the employees")
+    err(api(site, port, "list_members", viewer_jar, company), 403, "permission_denied")
+    err(api(site, port, "update_member", viewer_jar, csrf=csrf_viewer,
+            post={**company, "user": d.VIEWER, "role": "Owner"}), 403, "permission_denied")
+    err(api(site, port, "update_member", admin_jar, csrf=csrf_admin,
+            post={**company, "user": d.OWNER, "active": 0}), 403, "permission_denied")
+    err(api(site, port, "update_member", owner_jar, csrf=csrf_owner,
+            post={**company, "user": d.OWNER, "active": 0}), 409, "last_owner")
+    print("PASS member list and changes are scoped, administrators cannot touch owners, last owner protected", flush=True)
+
+    # Two active owners, then each removes the other from separate sessions at the same time.
+    ok(api(site, port, "update_member", owner_jar, csrf=csrf_owner,
+           post={**company, "user": d.ADMINISTRATOR, "role": "Owner"}))
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(api, site, port, "update_member", owner_jar, csrf=csrf_owner,
+                            post={**company, "user": d.ADMINISTRATOR, "active": 0})
+        second = pool.submit(api, site, port, "update_member", admin_jar, csrf=csrf_admin,
+                             post={**company, "user": d.OWNER, "active": 0})
+        codes = sorted([first.result()[0], second.result()[0]])
+    require(codes[0] == 200 and codes[1] in (403, 409), f"Expected one success and one refusal, got {codes}")
+    owners = bench_count(site, "SmartStock Company Membership",
+                         {"company": d.COMPANY_A, "role": "Owner", "active": 1})
+    require(owners == 1, f"Exactly one active owner must remain, found {owners}")
+    audits = bench_count(site, "SmartStock Membership Audit", {"company": d.COMPANY_A})
+    require(audits >= 2, f"Each change must be audited, found {audits}")
+    print(f"PASS two-owner removal race: statuses {codes}, one active owner left, changes audited", flush=True)
+
+
 def main():
     if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?", sys.argv[1]):
         sys.exit("Usage: runtime/verify-receiving <fixture-run>")
@@ -196,7 +244,9 @@ def main():
     published = subprocess.check_output([RUNTIME / "compose", "port", "gateway", "443"], text=True).strip()
     port = int(published.rsplit(":", 1)[1])
     with TemporaryDirectory(prefix="smartstock-receiving-") as temp:
-        verify(f"fixture-{run}-a.smartstock.localhost", port, Path(temp), password)
+        site = f"fixture-{run}-a.smartstock.localhost"
+        verify(site, port, Path(temp), password)
+        verify_memberships(site, port, Path(temp), password)
 
 
 if __name__ == "__main__":
