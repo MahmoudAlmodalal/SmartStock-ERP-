@@ -23,29 +23,22 @@ from smartstock.invitations import (
 from smartstock.test_receiving import signed_in_as
 
 from contextlib import contextmanager
-
-from frappe.sessions import Session, delete_session
-from werkzeug.wrappers import Request
+from unittest.mock import patch
 
 
 @contextmanager
 def acting_as(actor):
-    """Switch user inside one test transaction. Unlike signed_in_as it does not roll back."""
-    keys = ("session", "session_obj", "request", "request_ip", "form_dict")
-    previous = {key: getattr(frappe.local, key, None) for key in keys}
-    frappe.local.form_dict = frappe._dict()
-    frappe.local.request_ip = "127.0.0.1"
-    session = Session(actor)
-    try:
-        frappe.local.session_obj = session
-        frappe.local.request = Request.from_values(
-            base_url=f"https://{frappe.local.site}", headers={"Cookie": f"sid={session.sid}"}
-        )
+    """Switch the acting user inside one test transaction.
+
+    Creating or deleting a real session commits in Frappe, which would leak test data
+    into the fixture site, so the active user is replaced instead. The session itself
+    is covered by signed_in_as in the other tests and by the HTTPS check.
+    """
+    user = {"login": actor, "name": actor}
+    with patch("smartstock.access._active_actor", return_value=user), patch(
+        "smartstock.invitations._active_actor", return_value=user
+    ):
         yield
-    finally:
-        delete_session(session.sid, reason="Invitation test complete")
-        for key, value in previous.items():
-            setattr(frappe.local, key, value)
 
 
 def code(test, call):
