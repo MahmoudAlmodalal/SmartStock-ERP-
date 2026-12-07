@@ -11,6 +11,7 @@
 | ERP-001 | An isolated ERPNext fixture proved receipts of 10 and 5 pieces at two locations, transfer and cancellation, and authenticated access to the posted ledger and resulting quantities. |
 | ARC-003 | All 15 required documents are indexed. The Git checkpoint restored all 138 baseline files, including uncommitted work. The restored source passed 29 PostgreSQL tests and three browser scenarios. The ERP-001 HTTP balance and ledger check passed again. |
 | LEGACY-001 | The owner directed removal of 131 verified legacy source and configuration files from the active tree. The recovery bundle and verification database volumes were retained. |
+| ERP-002A | The pinned Frappe runtime passed installation, repeat migration, site-routed HTTPS and a scheduler-to-worker check. The development site and ERP-001 data survived qualification. [Runtime evidence](../testing/erp-002a.md) |
 
 [Verification evidence](../testing/verification-evidence.md)
 
@@ -28,10 +29,10 @@
 | Gate | Required evidence |
 |---|---|
 | Legacy source recovery | The local bundle is verified. Operations still needs to record an approved private off-host copy and restore it on a separate machine. [Recovery procedure and evidence](../testing/verification-evidence.md#source-recovery-checkpoint) |
-| ERP-002 candidate | Install the SmartStock app in a pinned isolated Frappe environment. Verify site and company scope, same visible SKU, role enforcement, receipt replay and quantity consistency. |
+| ERP-002 candidate | Verify site and company scope, same visible SKU, role enforcement, receipt replay and quantity consistency. |
 | Pilot accounting | Identify the accounting software and supported transfer method. Approve mapping and reconcile an invoice before live use. |
 | Pilot warehouse | Confirm location codes, unit and precision requirements, existing stock source, order format and measurement baseline. |
 | Amazon automation | Confirm seller account and marketplace authorization, approved data fields, and current connector support. |
 | Customer cutover | Confirm replacement parity and completion of the pilot, approval of cutover and restoration, and verified backups of any customer data. |
 
-ERP-002 is the next [implementation candidate](../roadmap.md#priority-backlog). Begin with the [Frappe runtime and app plan](../plans/01-runtime-and-app.md), then follow the [phase plan index](../plans/README.md) through receiving acceptance. The local stock demo and baseline archive are available as evidence for that task.
+Continue ERP-002 with [phase 02 tenant fixtures and access](../plans/02-tenant-fixtures-and-access.md) on the qualified development runtime. The [phase plan index](../plans/README.md) covers the remaining work through receiving acceptance.

@@ -1,6 +1,6 @@
 # 01 · Frappe runtime and app
 
-**Backlog ERP-002A.** Start after ARC-003. Deliver an isolated development environment that runs ERPNext with an installable `smartstock` Frappe app.
+**ERP-002A passed local qualification on 7 December 2026.** The isolated development site runs ERPNext and `smartstock` and is ready for phase 02. [Commands and results](../testing/erp-002a.md)
 
 ## Work
 

@@ -1,6 +1,6 @@
 # ERP-002A runtime qualification
 
-The complete smoke run passed at `3dde848` and `08bd889`. The changes to the scheduler interval and Frappe calls at `f31f870` are under verification. The [operator guide](../../runtime/README.md#qualify-the-runtime) gives the command and timeouts.
+**Passed on 7 December 2026 at local commit `f31f870`.** The persistent `dev.smartstock.localhost` site is ready for phase 02. Its checkout on the qualification host is `.local/erp-002a` under the original repository root. [Operator guide](../../runtime/README.md#qualify-the-runtime)
 
 ## Preflight, 7 December 2026
 
@@ -25,15 +25,32 @@ From the original repository root, the operator created the qualification checko
 ```sh
 git pull --ff-only
 ERP001_HTTP_CHECK='/home/mahmoud/Desktop/SmartStock ERP /.local/erp-001/verify-http.py' \
-  runtime/smoke > ../erp-002a-08bd889.log 2>&1
+  runtime/smoke > ../erp-002a-f31f870.log 2>&1
 ```
 
 | Build input or output | Observed value |
 |---|---|
-| SmartStock commit and image tag suffix | `08bd889dc10d0a1e8fcb86d248ce3150319da294` |
-| Image manifest digest and local image ID | `sha256:d6c949ed3d1fde0074f9ad2c4b837d9326b9ab80c7fbfa582ddf7091c4a8780e` |
+| SmartStock commit and image tag suffix | `f31f87075d2762d12d388ce6e807c9e0a33c6eb4` |
+| Image manifest digest and local image ID | `sha256:27daf2c040b6e3eb6cc4aa70bbb8044720be98600dd7ee4472f67f61fc769284` |
+| Installed Frappe | `16.63.1` at `042b58972f7c9292cbf629e4fbac336d29391195` |
+| Installed ERPNext | `16.62.0` at `76df2a3f07707d8741862b28f2dfa18078763580` |
+| Installed SmartStock | `0.0.1` at the local commit above |
+| Database and Redis servers | MariaDB `11.8.10-MariaDB-ubu2404`. Redis `6.2.24` on both cache and queue. |
 
-The following gateway checks both returned HTTP 404. The site was absent, including when the caller supplied the real development site in a header.
+The disposable site was `smoke-00d2b93e13bb4f15af1a74fb11feb90f.smartstock.localhost`. HTTPS returned the requested site name on port 8443 for both this site and `dev.smartstock.localhost`. After the second `runtime/setup-site`, Note `p6okme3dqc` retained its title. The schema SHA-256 stayed `9d7d98b53f1a07b189c5176c2a04e877277e321c8e0a33787b7b7cfc7fcf6d2c` with `pending_patches=0`.
+
+The worker completed the same scheduled job within the 300-second timeout. Redacted smoke output follows.
+
+```text
+PASS worker site=smoke-00d2b93e13bb4f15af1a74fb11feb90f.smartstock.localhost job_id=smoke-00d2b93e13bb4f15af1a74fb11feb90f.smartstock.localhost||scheduled_job||pe8ln9efs6 result=complete
+PASS preserved development record site=dev.smartstock.localhost
+HTTP: anonymous Bin request denied. New session reads 2 posted receipts and 15 pieces.
+PASS ERP-002A runtime smoke
+```
+
+After cleanup, `docker exec smartstock-erp002a-backend-1 find sites -mindepth 2 -maxdepth 2 -name site_config.json` returned only `sites/dev.smartstock.localhost/site_config.json`. Its Administrator creation timestamp still matched the value read before the run. The before-and-after ERP-001 HTTP checks passed, and its four original volumes remained present. The smoke command exited 0.
+
+The following gateway checks both returned HTTP 404 on the final candidate. The site was absent, including when the caller supplied the real development site in a header.
 
 ```sh
 curl --noproxy '*' --cacert runtime/.local/tls/ca.crt \

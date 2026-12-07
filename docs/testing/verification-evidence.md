@@ -1,6 +1,6 @@
 # Verification evidence
 
-The [ERP-002A qualification record](erp-002a.md) tracks the custom Frappe image, development site and disposable worker smoke run.
+The custom Frappe runtime passed local qualification at `f31f870`. The persistent development site is available for phase 02. [ERP-002A qualification record](erp-002a.md)
 
 ## Source recovery checkpoint
 
@@ -41,7 +41,7 @@ The local `smartstock-erp001` project is an isolated official Docker demo at `12
 
 During ARC-003, `docker compose -p smartstock-erp001 -f .local/erp-001/compose.yml exec -T backend bench version` reported Frappe **16.63.1** and ERPNext **16.62.0**. Repeating `python3 .local/erp-001/verify-http.py` confirmed that a fresh authenticated session retrieved **two posted receipt rows and 15 pieces**, and an anonymous stock request was denied. [Upstream compatibility](../architecture/upstream-compatibility.md)
 
-ERP-002 still requires the installed SmartStock app, company and site isolation, role enforcement and receipt replay tests. The order-to-invoice and accounting program checks are later gates. [Test strategy](strategy.md)
+ERP-002 continues with company and site isolation, role enforcement and receipt replay tests. The order-to-invoice and accounting program checks are later gates. [Test strategy](strategy.md)
 
 ## Documentation acceptance
 
