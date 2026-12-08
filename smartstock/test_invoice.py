@@ -6,7 +6,8 @@ from frappe.tests import IntegrationTestCase
 from smartstock.assembly import assemble_order, complete_build, pick_build
 from smartstock.catalog import create_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, VIEWER
-from smartstock.invoice import get_invoice, issue_invoice
+from smartstock.invoice import get_invoice, issue_invoice, return_shipment
+from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
 from smartstock.picking import confirm_pick, dispatch_order
 from smartstock.test_assembly import make_bom
@@ -87,3 +88,44 @@ class TestInvoice(IntegrationTestCase):
             (order,) = reserved_orders("I-3\ti1\t2026-12-01\tRAM-001\t1")
             self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "x"})), "order_state")
             self.assertEqual(frappe.db.count("SmartStock Accounting Transfer"), before)
+
+
+class TestReturn(IntegrationTestCase):
+    def shipped(self, ref, quantity=2, invoiced=True):
+        (order,) = reserved_orders(f"{ref}\ti1\t2026-12-01\tRAM-001\t{quantity}")
+        confirm_pick({"company_id": COMPANY_A, "order_id": order})
+        dispatch_order({"company_id": COMPANY_A, "order_id": order})
+        if invoiced:
+            return order, issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})
+        return order, None
+
+    def test_a_return_gives_a_credit_note_and_a_delivery_return_linked_to_the_originals(self):
+        with signed_in_as(ADMINISTRATOR):
+            order, invoice = self.shipped("T-1")
+            moves = ledger()
+            done = return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r-1"})
+            self.assertEqual((done["status"], done["invoice"], done["credit_total"]), ("returned", invoice["invoice"], "-20.0"))
+            credit = frappe.get_doc("Sales Invoice", done["credit_note"])
+            self.assertEqual((credit.docstatus, credit.is_return, credit.return_against, credit.update_stock), (1, 1, invoice["invoice"], 0))
+            back = frappe.get_doc("Delivery Note", done["delivery_return"])
+            self.assertEqual((back.docstatus, back.is_return, back.return_against), (1, 1, invoice["delivery_note"]))
+            self.assertEqual(ledger(), moves + 1)
+            self.assertEqual(frappe.db.get_value("Bin", {"warehouse": back.items[0].warehouse, "item_code": back.items[0].item_code}, "actual_qty"), 2)
+            notes, credits = frappe.db.count("Delivery Note"), frappe.db.count("Sales Invoice")
+            self.assertEqual(return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r-2"}), done)
+            self.assertEqual((frappe.db.count("Delivery Note"), frappe.db.count("Sales Invoice")), (notes, credits))
+            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+
+    def test_an_uninvoiced_shipment_can_be_returned_without_a_credit_note(self):
+        with signed_in_as(ADMINISTRATOR):
+            order, _ = self.shipped("T-2", 1, invoiced=False)
+            done = return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})
+            self.assertEqual((done["status"], done["credit_note"], done["invoice"]), ("returned", None, None))
+
+    def test_a_return_needs_a_dispatched_order_and_the_right_role(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("T-3\ti1\t2026-12-01\tRAM-001\t1")
+            self.assertEqual(code(self, lambda: return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})), "order_state")
+        for actor in (OWNER, VIEWER):
+            with signed_in_as(actor):
+                self.assertEqual(code(self, lambda: return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})), "permission_denied")

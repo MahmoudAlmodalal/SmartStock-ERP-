@@ -289,3 +289,8 @@ def issue_invoice():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_invoice(company_id: str, order_id: str):
     return _guard(lambda: invoice.get_invoice(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def return_shipment():
+    return _guard(lambda: invoice.return_shipment(_body()))
