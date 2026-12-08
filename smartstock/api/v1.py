@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import catalog, company_profile, invitations, locations, members, orders, picking, receipts
+from smartstock import assembly, catalog, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -244,3 +244,8 @@ def print_pick_list(company_id: str, order_id: str, format: str = "html"):
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def print_delivery_note(company_id: str, order_id: str, format: str = "html"):
     return _guard(lambda: picking.print_delivery_note(company_id, order_id, format))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def release_build():
+    return _guard(lambda: assembly.release_build(_body()))
