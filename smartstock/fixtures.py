@@ -176,6 +176,7 @@ def seed() -> dict[str, int]:
             active=1,
         )
 
+    frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
     _posting_identity()
     return {
         "companies": frappe.db.count("SmartStock Company"),

@@ -168,7 +168,7 @@ def list_balances(
         frappe.get_all(
             "Bin",
             {"warehouse": ["in", list(locations)], "item_code": ["in", list(by_item)]},
-            ["item_code", "warehouse", "actual_qty"],
+            ["item_code", "warehouse", "actual_qty", "reserved_stock"],
         )
         if locations and by_item
         else []
@@ -181,6 +181,7 @@ def list_balances(
     for item, product in by_item.items():
         entries = grouped.get(item, [])
         total = sum((Decimal(str(e.actual_qty)) for e in entries), Decimal(0))
+        reserved = sum((Decimal(str(e.reserved_stock or 0)) for e in entries), Decimal(0))
         if product_id is None and not entries:
             continue
         rows.append(
@@ -189,12 +190,15 @@ def list_balances(
                 "sku": product.sku,
                 "unit_code": product.unit_code,
                 "total_quantity": format_quantity(total),
+                "reserved_quantity": format_quantity(reserved),
+                "available_quantity": format_quantity(total - reserved),
                 "locations": [
                     {
                         "location_id": locations[e.warehouse].name,
                         "warehouse_id": locations[e.warehouse].warehouse,
                         "location_code": locations[e.warehouse].location_code,
                         "quantity": format_quantity(Decimal(str(e.actual_qty))),
+                        "reserved_quantity": format_quantity(Decimal(str(e.reserved_stock or 0))),
                     }
                     for e in sorted(
                         entries, key=lambda e: locations[e.warehouse].location_code

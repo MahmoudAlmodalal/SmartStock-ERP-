@@ -40,5 +40,6 @@ def onboard_company(company_name: str, abbr: str, owner_email: str) -> dict[str,
         ).insert(ignore_permissions=True)
         _record_audit(company_id, membership.name, owner_email, "platform operator",
                       "onboard", {}, {"role": "Owner"})
+    frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
     frappe.db.commit()
     return {"company_id": company_id, "company": company_name, "owner": owner_email}

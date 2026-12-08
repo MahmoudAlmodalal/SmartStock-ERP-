@@ -163,3 +163,156 @@ def list_import_reviews(company_id: str, status: str = "open") -> dict[str, Any]
         order_by="creation desc, name asc", limit_page_length=REVIEW_LIMIT,
     )
     return {"reviews": [{"review_id": r.name, "external_order_id": r.external_order_id or "", "row": r.row_number, "reason": r.reason, "detail": r.detail or "", "source_ref": r.source_ref} for r in rows]}
+
+
+ORDER_STATES_OPEN = ("imported", "shortage")
+LOCATION = "SmartStock Location"
+WAREHOUSE = "SmartStock Warehouse"
+
+
+def _customer(company, seller: str, marketplace: str) -> str:
+    name = f"{seller} {marketplace} channel"
+    existing = frappe.db.exists("Customer", {"customer_name": name})
+    if existing:
+        return existing
+    return (
+        frappe.get_doc(
+            {
+                "doctype": "Customer",
+                "customer_name": name,
+                "customer_type": "Company",
+                "customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}),
+                "territory": frappe.db.get_value("Territory", {"is_group": 0}),
+            }
+        )
+        .insert(ignore_permissions=True)
+        .name
+    )
+
+
+def _shelves(company_id: str) -> dict[str, dict]:
+    """Active shelves of the company by ERPNext warehouse."""
+    out: dict[str, dict] = {}
+    for warehouse in frappe.get_all(WAREHOUSE, {"company": company_id, "active": 1}, pluck="name"):
+        for row in frappe.get_all(LOCATION, {"warehouse": warehouse, "active": 1}, ["name", "location_code", "erpnext_warehouse"]):
+            out[row.erpnext_warehouse] = {"location_id": row.name, "code": row.location_code}
+    return out
+
+
+def _allocate(item: str, needed: int, shelves: dict[str, dict], taken: dict) -> tuple[list[tuple[str, int]], int]:
+    """Take stock from the shelves with the most available first. Returns picks and the missing quantity."""
+    bins = frappe.get_all("Bin", {"item_code": item, "warehouse": ["in", list(shelves) or [""]]}, ["warehouse", "actual_qty", "reserved_stock"])
+    free = sorted(
+        ((int(b.actual_qty - (b.reserved_stock or 0)) - taken.get((item, b.warehouse), 0), b.warehouse) for b in bins),
+        key=lambda x: (-x[0], shelves[x[1]]["code"]),
+    )
+    picks: list[tuple[str, int]] = []
+    for available, warehouse in free:
+        if available < 1:
+            continue
+        if needed <= 0:
+            break
+        take = min(available, needed)
+        picks.append((warehouse, take))
+        needed -= take
+    return picks, needed
+
+
+def _locked_order(access, order_id: str):
+    order_id = public_uuid(order_id, "order_id")
+    row = frappe.db.get_value(ORDER, {"name": order_id, "company": access.company_id}, ["name", "status"], as_dict=True, for_update=True)
+    if not row:
+        raise AccessError("order_not_found", 404, "The order was not found in this company.")
+    return frappe.get_doc(ORDER, row.name), row.status
+
+
+def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
+    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    if status not in ORDER_STATES_OPEN:
+        raise AccessError("order_state", 409, "This order cannot be confirmed in its current state.", {"order_id": f"The order is {status}."})
+    if not frappe.get_single_value("Stock Settings", "enable_stock_reservation"):
+        raise AccessError("reservation_disabled", 409, "Stock reservation is switched off on this site.")
+    shelves = _shelves(access.company_id)
+    # Plan every line before writing, so one shortage stops the whole order.
+    plan, shortages = [], []
+    taken: dict[str, int] = {}
+    for line in order.lines:
+        item, unit = frappe.db.get_value(PRODUCT, line.product, ["item", "unit_code"])
+        # Earlier lines of the same order count as taken.
+        picks, missing = _allocate(item, line.quantity, shelves, taken)
+        for warehouse, qty in picks:
+            taken[(item, warehouse)] = taken.get((item, warehouse), 0) + qty
+        plan.append((line, item, picks))
+        if missing:
+            shortages.append({"product_id": line.product, "seller_sku": line.seller_sku, "missing": missing})
+    if shortages:
+        frappe.db.set_value(ORDER, order.name, {"status": "shortage", "shortage": frappe.as_json(shortages)})
+        _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_shortage", {"status": status}, {"status": "shortage", "shortages": shortages})
+        return {"order_id": order.name, "status": "shortage", "sales_order": None, "reservations": [], "shortages": shortages}
+    today = frappe.utils.nowdate()
+    erp_company = access.erpnext_company
+    so = frappe.get_doc(
+        {
+            "doctype": "Sales Order",
+            "company": erp_company,
+            "customer": _customer(erp_company, order.seller_account, order.marketplace),
+            "transaction_date": today,
+            "delivery_date": frappe.utils.add_days(today, 7),
+            "po_no": order.external_order_id,
+            "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
+            "items": [
+                {"item_code": item, "qty": qty, "warehouse": warehouse, "rate": 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}
+                for _line, item, picks in plan
+                for warehouse, qty in picks
+            ],
+        }
+    )
+    so.flags.ignore_permissions = True
+    so.insert()
+    so.submit()
+    reserved = frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1})
+    if not reserved:
+        so.reload()
+        so._create_stock_reservation_entries(notify=False)
+    entries = frappe.get_all(
+        "Stock Reservation Entry",
+        {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1},
+        ["warehouse", "item_code", "reserved_qty"],
+    )
+    if sum(e.reserved_qty for e in entries) != sum(line.quantity for line in order.lines):
+        raise AccessError("reservation_failed", 409, "The full quantity could not be reserved.")
+    frappe.db.set_value(ORDER, order.name, {"status": "confirmed", "sales_order": so.name, "shortage": None})
+    shelf_of = _shelves(access.company_id)
+    result = [
+        {"location_id": shelf_of[e.warehouse]["location_id"], "location_code": shelf_of[e.warehouse]["code"], "quantity": str(int(e.reserved_qty))}
+        for e in entries
+    ]
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_confirmed", {"status": status}, {"status": "confirmed", "sales_order": so.name})
+    return {"order_id": order.name, "status": "confirmed", "sales_order": so.name, "reservations": result, "shortages": []}
+
+
+def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
+    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    if status == "cancelled":
+        return {"order_id": order.name, "status": "cancelled"}
+    if status == "confirmed" and order.sales_order:
+        from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
+
+        cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)
+        so = frappe.get_doc("Sales Order", order.sales_order)
+        if so.docstatus == 1:
+            so.flags.ignore_permissions = True
+            so.cancel()
+    frappe.db.set_value(ORDER, order.name, {"status": "cancelled", "shortage": None})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_cancelled", {"status": status}, {"status": "cancelled"})
+    return {"order_id": order.name, "status": "cancelled"}

@@ -1,24 +1,123 @@
 {
-  "autoname": "UUID",
-  "doctype": "DocType",
-  "engine": "InnoDB",
-  "field_order": ["company", "channel", "seller_account", "marketplace", "external_order_id", "dedupe_key", "purchased_at", "status", "source_ref", "imported_by", "lines"],
-  "fields": [
-    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "in_list_view": 1},
-    {"fieldname": "channel", "fieldtype": "Data", "label": "Channel", "length": 40, "reqd": 1},
-    {"fieldname": "seller_account", "fieldtype": "Data", "label": "Seller account", "length": 60, "reqd": 1},
-    {"fieldname": "marketplace", "fieldtype": "Data", "label": "Marketplace", "length": 20, "reqd": 1},
-    {"fieldname": "external_order_id", "fieldtype": "Data", "label": "External order ID", "length": 60, "reqd": 1, "in_list_view": 1},
-    {"fieldname": "dedupe_key", "fieldtype": "Data", "label": "Dedupe key", "length": 64, "reqd": 1},
-    {"fieldname": "purchased_at", "fieldtype": "Data", "label": "Purchased at", "length": 40},
-    {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "imported\ncancelled", "default": "imported", "reqd": 1, "in_list_view": 1},
-    {"fieldname": "source_ref", "fieldtype": "Data", "label": "Import batch", "length": 40, "reqd": 1},
-    {"fieldname": "imported_by", "fieldtype": "Data", "label": "Imported by", "length": 140, "reqd": 1},
-    {"fieldname": "lines", "fieldtype": "Table", "label": "Lines", "options": "SmartStock Order Line", "reqd": 1}
-  ],
-  "module": "SmartStock",
-  "name": "SmartStock Order",
-  "permissions": [{"role": "System Manager", "read": 1}],
-  "sort_field": "creation",
-  "sort_order": "DESC"
+ "autoname": "UUID",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "channel",
+  "seller_account",
+  "marketplace",
+  "external_order_id",
+  "dedupe_key",
+  "purchased_at",
+  "status",
+  "source_ref",
+  "imported_by",
+  "sales_order",
+  "shortage",
+  "lines"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "SmartStock Company",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "channel",
+   "fieldtype": "Data",
+   "label": "Channel",
+   "length": 40,
+   "reqd": 1
+  },
+  {
+   "fieldname": "seller_account",
+   "fieldtype": "Data",
+   "label": "Seller account",
+   "length": 60,
+   "reqd": 1
+  },
+  {
+   "fieldname": "marketplace",
+   "fieldtype": "Data",
+   "label": "Marketplace",
+   "length": 20,
+   "reqd": 1
+  },
+  {
+   "fieldname": "external_order_id",
+   "fieldtype": "Data",
+   "label": "External order ID",
+   "length": 60,
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "dedupe_key",
+   "fieldtype": "Data",
+   "label": "Dedupe key",
+   "length": 64,
+   "reqd": 1
+  },
+  {
+   "fieldname": "purchased_at",
+   "fieldtype": "Data",
+   "label": "Purchased at",
+   "length": 40
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "imported\nconfirmed\nshortage\ncancelled",
+   "default": "imported",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "source_ref",
+   "fieldtype": "Data",
+   "label": "Import batch",
+   "length": 40,
+   "reqd": 1
+  },
+  {
+   "fieldname": "imported_by",
+   "fieldtype": "Data",
+   "label": "Imported by",
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Data",
+   "label": "Sales Order",
+   "length": 140
+  },
+  {
+   "fieldname": "shortage",
+   "fieldtype": "Long Text",
+   "label": "Shortage"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines",
+   "options": "SmartStock Order Line",
+   "reqd": 1
+  }
+ ],
+ "module": "SmartStock",
+ "name": "SmartStock Order",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC"
 }

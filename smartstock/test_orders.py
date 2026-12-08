@@ -6,21 +6,36 @@ from frappe.tests import IntegrationTestCase
 from smartstock.access import AccessError
 from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, SINGLE_RECEIVER, VIEWER
-from smartstock.orders import ORDER, REVIEW, import_orders, list_import_reviews, list_orders
+from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
+from smartstock.orders import ORDER, REVIEW, cancel_order, confirm_order, import_orders, list_import_reviews, list_orders
 from smartstock.test_receiving import signed_in_as
 
-HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
+
+def put_stock(quantity: int) -> None:
+    """Put stock on the fixture shelf with a Material Receipt, inside the test transaction."""
+    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+    item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+    company = frappe.db.get_value("Warehouse", shelf, "company")
+    entry = frappe.get_doc(
+        {
+            "doctype": "Stock Entry",
+            "stock_entry_type": "Material Receipt",
+            "company": company,
+            "to_warehouse": shelf,
+            "items": [{"item_code": item, "qty": quantity, "t_warehouse": shelf, "basic_rate": 10, "set_basic_rate_manually": 1}],
+        }
+    )
+    entry.flags.ignore_permissions = True
+    entry.insert()
+    entry.submit()
 
 
-def code(test, call):
-    with test.assertRaises(AccessError) as caught:
-        call()
-    return caught.exception.code
-
-
-def run(*rows, seller="Seller A", marketplace="DE", **extra):
-    text = "\n".join([HEADER, *rows])
-    return import_orders({"company_id": COMPANY_A, "seller_account": seller, "marketplace": marketplace, "file_text": text, **extra})
+def balance():
+    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+    item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+    bin_ = frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True)
+    on_hand, reserved = int(bin_.actual_qty), int(bin_.reserved_stock or 0)
+    return str(on_hand), str(reserved), str(on_hand - reserved)
 
 
 class TestOrders(IntegrationTestCase):
@@ -87,3 +102,49 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual(code(self, lambda: import_orders({"company_id": COMPANY_A, "seller_account": "S", "marketplace": "DE", "file_text": "sku\n1"})), "validation_error")
             self.assertEqual(code(self, lambda: run("1\ti\t2026-12-01\tRAM-001\t1", marketplace="d e")), "validation_error")
             self.assertEqual(code(self, lambda: run("1\ti\t2026-12-01\tRAM-001\t1", surprise=1)), "validation_error")
+
+    def test_confirm_reserves_one_of_five_and_cancel_gives_it_back(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(5)
+            run("A-1\ti1\t2026-12-01\tRAM-001\t1")
+            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            result = confirm_order({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(result["status"], "confirmed")
+            self.assertTrue(result["sales_order"])
+            self.assertEqual([r["quantity"] for r in result["reservations"]], ["1"])
+            self.assertEqual(frappe.db.get_value("Sales Order", result["sales_order"], "po_no"), "A-1")
+            self.assertEqual(balance(), ("5", "1", "4"))
+            self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            cancelled = cancel_order({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(cancelled["status"], "cancelled")
+            self.assertEqual(balance(), ("5", "0", "5"))
+            self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": order})["status"], "cancelled")
+
+    def test_a_shortage_reserves_nothing_and_a_retry_works_once_stock_arrives(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(2)
+            run("S-1\ti1\t2026-12-01\tRAM-001\t3")
+            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            result = confirm_order({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual((result["status"], result["shortages"][0]["missing"]), ("shortage", 1))
+            self.assertEqual(balance(), ("2", "0", "2"))
+            put_stock(1)
+            self.assertEqual(confirm_order({"company_id": COMPANY_A, "order_id": order})["status"], "confirmed")
+            self.assertEqual(balance(), ("3", "3", "0"))
+
+    def test_two_orders_cannot_reserve_the_same_piece(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            run("T-1\ti1\t2026-12-01\tRAM-001\t1", "T-2\ti1\t2026-12-01\tRAM-001\t1")
+            ids = [o["order_id"] for o in list_orders(COMPANY_A)["orders"]]
+            statuses = sorted(confirm_order({"company_id": COMPANY_A, "order_id": i})["status"] for i in ids)
+            self.assertEqual(statuses, ["confirmed", "shortage"])
+            self.assertEqual(balance(), ("1", "1", "0"))
+
+    def test_other_roles_cannot_confirm(self):
+        for actor in (OWNER, VIEWER, SINGLE_RECEIVER):
+            with signed_in_as(actor):
+                self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_A, "order_id": LOCATION_A1_A01})), "permission_denied")
