@@ -118,3 +118,8 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 - `get_company_profile` and `update_company_profile` now include `notify_dispatch` (read-only there). The flag itself changes only through `set_notifications`.
 - The company profile form on the Members screen has an "Email the contact address when an order is dispatched" checkbox (EN, DE, AR). Saving the profile also saves the opt-in. Owners and Administrators see it; other roles do not see the profile form.
+
+## Order line limit on the company profile screen
+
+- `get_company_profile` and `update_company_profile` now include `max_line_quantity` (read-only there). The value changes only through `set_order_limit`.
+- The company profile form has a "Maximum pieces per order line" number field (EN, DE, AR) with a hint that 0 means no limit and over-limit lines go to review at import. Saving the profile also saves the limit.

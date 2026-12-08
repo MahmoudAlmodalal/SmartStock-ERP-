@@ -41,3 +41,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - The profile read exposes `notify_dispatch`, and the company profile form saves it through `set_notifications`. CI run 48178081144: 130 backend tests, OK, on ERPNext; frontend and unit green. The mock server implements `set_notifications`; the e2e checks the opt-in survives a reload (81 checks).
 - The screen was checked on the mock server only. The checkbox is mock-verified, not verified against the real backend.
+
+## Evidence: order line limit on the company profile screen
+
+- The profile read exposes `max_line_quantity`, and the company profile form saves it through `set_order_limit`. CI run 48180019177: 130 backend tests, OK, on ERPNext; frontend and unit green. The mock server implements `set_order_limit`; the e2e checks the limit survives a reload (82 checks).
+- The screen was checked on the mock server only.
