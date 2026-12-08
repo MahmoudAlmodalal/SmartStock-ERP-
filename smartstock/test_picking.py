@@ -61,3 +61,19 @@ class TestPicking(IntegrationTestCase):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: confirm_pick({"company_id": COMPANY_A, "order_id": LOCATION_A1_A01})), "permission_denied")
                 self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, LOCATION_A1_A01)), "permission_denied")
+
+    def test_dispatch_takes_the_staged_piece_out_and_a_repeat_changes_nothing(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("D-1\ti1\t2026-12-01\tRAM-001\t1")
+            self.assertEqual(code(self, lambda: dispatch_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            confirm_pick({"company_id": COMPANY_A, "order_id": order})
+            result = dispatch_order({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(result["status"], "dispatched")
+            self.assertEqual(frappe.db.get_value("Delivery Note", result["delivery_note"], "docstatus"), 1)
+            self.assertEqual(balance(), ("4", "0", "4"))
+            self.assertEqual(staging_bin(), (0, 0))
+            notes = frappe.db.count("Delivery Note")
+            self.assertEqual(dispatch_order({"company_id": COMPANY_A, "order_id": order}), result)
+            self.assertEqual(frappe.db.count("Delivery Note"), notes)
+            self.assertEqual(staging_bin(), (0, 0))
+            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")

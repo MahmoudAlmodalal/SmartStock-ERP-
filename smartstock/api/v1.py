@@ -224,3 +224,8 @@ def get_pick_list(company_id: str, order_id: str):
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def confirm_pick():
     return _guard(lambda: picking.confirm_pick(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def dispatch_order():
+    return _guard(lambda: picking.dispatch_order(_body()))

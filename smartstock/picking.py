@@ -131,3 +131,35 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.set_value(ORDER, order.name, {"status": "picked", "pick_record": frappe.as_json(record)})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_picked", {"status": status}, {"status": "picked", "stock_entry": transfer.name})
     return _view(order, "picked", record)
+
+
+def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
+    """Ship the whole staged order through one ERPNext Delivery Note. A repeat returns the same note."""
+    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    if status == "dispatched":
+        return {"order_id": order.name, "status": status, "delivery_note": order.delivery_note}
+    if status != "picked":
+        raise AccessError("order_state", 409, "Only a picked order can be dispatched.")
+    staging = _staging(access.erpnext_company)
+    from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+    with _as_erpnext():
+        note = make_delivery_note(order.sales_order)
+        for row in note.items:
+            row.warehouse = staging
+        note.flags.ignore_permissions = True
+        note.insert()
+        note.submit()
+    left = frappe.db.sql(
+        "select coalesce(sum(actual_qty), 0) from `tabBin` where warehouse = %s", staging
+    )[0][0]
+    if note.docstatus != 1 or left < 0:
+        raise AccessError("reservation_failed", 409, "The delivery did not match the staged stock.")
+    frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name})
+    return {"order_id": order.name, "status": "dispatched", "delivery_note": note.name}
