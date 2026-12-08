@@ -12,7 +12,8 @@ from smartstock.test_receiving import signed_in_as
 
 def staging_bin():
     item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
-    abbr = frappe.db.get_value("Company", frappe.db.get_value("SmartStock Company", COMPANY_A, "erpnext_company"), "abbr")
+    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+    abbr = frappe.db.get_value("Company", frappe.db.get_value("Warehouse", shelf, "company"), "abbr")
     row = frappe.db.get_value("Bin", {"warehouse": f"{STAGING_NAME} - {abbr}", "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True)
     return (int(row.actual_qty), int(row.reserved_stock or 0)) if row else (0, 0)
 
