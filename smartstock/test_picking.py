@@ -80,7 +80,7 @@ class TestPicking(IntegrationTestCase):
 
     def test_cancel_after_pick_keeps_the_piece_unavailable_until_the_return_is_confirmed(self):
         with signed_in_as(ADMINISTRATOR):
-            first, second = reserved_orders("R-1\ti1\t2026-12-01\tRAM-001\t1", "R-2\ti1\t2026-12-01\tRAM-001\t2")
+            second, first = reserved_orders("R-1\ti1\t2026-12-01\tRAM-001\t1", "R-2\ti1\t2026-12-01\tRAM-001\t2")
             confirm_pick({"company_id": COMPANY_A, "order_id": first})
             self.assertEqual(balance(), ("4", "2", "2"))
             self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": first})["status"], "return_pending")
