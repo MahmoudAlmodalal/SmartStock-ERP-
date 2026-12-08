@@ -108,3 +108,8 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 - The channel is a callable named in site config `smartstock_notification_channel`, called as `channel(event_key, recipient, message)` and returning a reference. It raises `NotificationRejected` when it is sure nothing was sent (the row goes back to pending). Any other error means the outcome is unclear: a channel that enforces the event key sets `idempotent = True` and the same key is tried again; otherwise the row waits as `needs_check` and is never resent, because resending could notify twice. Without a configured channel nothing is sent and rows stay pending.
 - The scheduled job runs `notifications.scan`: stale in-flight rows are settled by the same rule and pending rows are delivered in order, each at most once.
 - Statuses: `pending` (waiting or retryable), `in_flight` (being sent), `sent` (acknowledged), `needs_check` (outcome unclear, no automatic resend).
+
+## Order line limit (ADM-001, minimal)
+
+- `set_order_limit` (POST) `{company_id, max_line_quantity}`: needs `manage_company_profile` (Owner or Administrator). Sets the maximum pieces allowed on one imported order line; 0 means no limit, the maximum is 100000. Every change writes an audit entry with the old and new value.
+- Order import enforces the limit: a line over it goes to import review with the reason `over_limit` and the order is not created, exactly like an unmapped SKU. Lines at or under the limit import as before.

@@ -31,3 +31,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 - smartstock/notifications.py with doctype SmartStock Notification (the outbox), a `notify_dispatch` check on the company, the API `set_notifications`, a queue step inside the dispatch transaction, and `scan` on the scheduler. CI run 48172505459: 126 tests, OK, on ERPNext. Eight new tests: opted out gets nothing, one pending row at dispatch and no second on a repeat, the scan sends once, no contact email queues nothing, no channel sends nothing, a lost acknowledgement on a channel without a key waits as needs_check and is never resent, an idempotent channel is retried with the same key, and only Owner or Administrator can change the opt-in.
 - The channel is synthetic in tests. Nothing real is sent: no email, no SMS, no webhook. A real channel is a one-line site config entry plus a callable, and none is configured.
 - No UI toggle yet; the opt-in is API-only. Chosen by me, not by the owner.
+
+## Evidence: ADM-001 minimal order line limit
+
+- smartstock/settings.py with the API `set_order_limit`, a `max_line_quantity` field on the company, and enforcement in the order import. CI run 48175986010: 130 tests, OK, on ERPNext. Four new tests: Owner and Administrator can change the limit and each change is audited, bad values and other roles are rejected, a line over the limit goes to review and nothing is imported while a line at the limit imports, and 0 means no limit.
+- The import review reason list gained `over_limit`. Chosen by me as the smallest useful company rule, not by the owner.
