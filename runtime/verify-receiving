@@ -196,7 +196,7 @@ def verify_orders(site, port, cookies, password):
     csrf_viewer = sign_in(site, port, viewer_jar, d.VIEWER, password)
     company = {"company_id": d.COMPANY_A}
     header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
-    file_text = "\n".join([header, "HTTPS-1\ti1\t2026-12-01\tRAM-001\t1000000", "HTTPS-2\ti1\t2026-12-01\tNOPE\t1"])
+    file_text = "\n".join([header, "HTTPS-1\ti1\t2026-12-01\tRAM-001\t900000", "HTTPS-2\ti1\t2026-12-01\tNOPE\t1"])
     body = {**company, "seller_account": "Seller H", "marketplace": "DE", "file_text": file_text}
 
     for jar, csrf in ((owner_jar, csrf_owner), (viewer_jar, csrf_viewer)):
@@ -220,7 +220,7 @@ def verify_orders(site, port, cookies, password):
     err(api(site, port, "confirm_order", owner_jar, csrf=csrf_owner, post=order), 403, "permission_denied")
     short = ok(api(site, port, "confirm_order", admin_jar, csrf=csrf_admin, post=order))
     require(short["status"] == "shortage" and short["sales_order"] is None, f"Expected a shortage, got {short}")
-    require(bench_count(site, "Stock Reservation Entry", {"voucher_type": "Sales Order", "docstatus": 1, "reserved_qty": 1000000}) == 0,
+    require(bench_count(site, "Stock Reservation Entry", {"voucher_type": "Sales Order", "docstatus": 1, "reserved_qty": 900000}) == 0,
             "A shortage reserved stock")
     cancelled = ok(api(site, port, "cancel_order", admin_jar, csrf=csrf_admin, post=order))
     require(cancelled["status"] == "cancelled", f"Expected cancelled, got {cancelled}")
