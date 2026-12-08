@@ -1,0 +1,110 @@
+"""Migration rehearsal tests on a fixture site with a synthetic export. Not a real legacy export."""
+
+import uuid
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock import fixtures
+from smartstock.migration import MigrationRefused, rehearse
+
+TABLES = ("SmartStock Company", "SmartStock Warehouse", "SmartStock Location", "SmartStock Company Membership", "SmartStock Company Product", "SmartStock Warehouse Assignment", "Item", "User")
+
+
+def u():
+    return str(uuid.uuid4())
+
+
+def synthetic():
+    company, hall, owner, viewer, worker = u(), u(), u(), u(), u()
+    return {
+        "users": [{"id": owner, "email": "rehearsal-owner@example.test"}, {"id": viewer, "email": "rehearsal-viewer@example.test"}, {"id": worker, "email": "rehearsal-worker@example.test"}],
+        "companies": [{"id": company, "name": "Fixture Company A", "abbr": "SSA", "legal_name": "Rehearsal GmbH"}],
+        "memberships": [
+            {"company_id": company, "user_id": owner, "role": "Owner", "active": True},
+            {"company_id": company, "user_id": viewer, "role": "Viewer", "active": True},
+            {"company_id": company, "user_id": worker, "role": "Warehouse Employee", "active": True, "warehouse_ids": [hall]},
+        ],
+        "warehouses": [{"id": hall, "company_id": company, "name": "Rehearsal Hall"}],
+        "locations": [{"id": u(), "company_id": company, "warehouse_id": hall, "code": "R-01"}, {"id": u(), "company_id": company, "warehouse_id": hall, "code": "R-02"}],
+        "products": [
+            {"id": u(), "company_id": company, "sku": " rh-001 ", "name": "Rehearsal part", "unit": "pcs", "approved_rate": "12.50"},
+            {"id": u(), "company_id": company, "sku": "RH-002", "name": "Rehearsal part two", "unit": "pcs"},
+        ],
+    }
+
+
+def counts():
+    return {t: frappe.db.count(t) for t in TABLES}
+
+
+class TestMigration(IntegrationTestCase):
+    def setUp(self):
+        frappe.conf.smartstock_migration_target = True
+        frappe.conf.pop("smartstock_accounting_destination", None)
+        patcher = patch("smartstock.migration.commit", lambda: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        frappe.conf.pop("smartstock_migration_target", None)
+
+    def test_a_site_that_is_not_marked_as_a_target_is_refused(self):
+        frappe.conf.pop("smartstock_migration_target")
+        before = counts()
+        with self.assertRaises(MigrationRefused):
+            rehearse(synthetic())
+        self.assertEqual(counts(), before)
+
+    def test_live_accounting_delivery_must_be_off(self):
+        frappe.conf.smartstock_accounting_destination = "x.y"
+        self.addCleanup(frappe.conf.pop, "smartstock_accounting_destination", None)
+        with self.assertRaises(MigrationRefused):
+            rehearse(synthetic())
+
+    def test_a_failed_preflight_imports_nothing_and_says_why(self):
+        e = synthetic()
+        e["memberships"][0]["active"] = False
+        before = counts()
+        with self.assertRaises(MigrationRefused) as caught:
+            rehearse(e)
+        self.assertIn("owner_count", str(caught.exception))
+        self.assertEqual(counts(), before)
+
+    def test_the_import_reconciles_and_a_rerun_changes_no_counts_or_identifiers(self):
+        e = synthetic()
+        first = rehearse(e)
+        self.assertTrue(first["reconciliation"]["match"])
+        after = counts()
+        ids = sorted(frappe.get_all("SmartStock Company Product", pluck="name"))
+        second = rehearse(e)
+        self.assertEqual(first, second)
+        self.assertEqual(counts(), after)
+        self.assertEqual(sorted(frappe.get_all("SmartStock Company Product", pluck="name")), ids)
+        self.assertEqual(frappe.db.get_value("SmartStock Company Product", e["products"][0]["id"], "sku"), "RH-001")
+        self.assertEqual(frappe.db.count("SmartStock Warehouse Assignment", {"warehouse": e["warehouses"][0]["id"]}), 1)
+
+    def test_imported_users_have_no_password_session_or_welcome_mail(self):
+        rehearse(synthetic())
+        user = frappe.get_doc("User", "rehearsal-owner@example.test")
+        self.assertEqual((user.send_welcome_email, user.enabled), (0, 1))
+        self.assertFalse(frappe.db.exists("__Auth", {"doctype": "User", "name": user.name, "fieldname": "password"}))
+
+    def test_an_interruption_rolls_everything_back_and_a_rerun_then_completes(self):
+        e = synthetic()
+        before = counts()
+        real = fixtures._record
+        calls = []
+
+        def failing(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 9:
+                raise RuntimeError("interrupted")
+            return real(*args, **kwargs)
+
+        with patch("smartstock.fixtures._record", failing):
+            with self.assertRaises(RuntimeError):
+                rehearse(e)
+        self.assertEqual(counts(), before)
+        self.assertTrue(rehearse(e)["reconciliation"]["match"])
