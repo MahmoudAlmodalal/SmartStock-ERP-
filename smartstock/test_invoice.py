@@ -1,5 +1,7 @@
 """Invoice tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -14,6 +16,7 @@ from smartstock.picking import confirm_pick, dispatch_order
 from smartstock.test_assembly import make_bom
 from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_picking import reserved_orders
+from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
 
 
@@ -155,6 +158,13 @@ def synthetic(key, payload):
 class TestAccounting(IntegrationTestCase):
     def setUp(self):
         SENT.clear()
+        # One outer session for the whole test; the connector's commits are switched off so the test data rolls back.
+        session = signed_in_as(ADMINISTRATOR)
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
+        patcher = patch("smartstock.accounting.commit", lambda: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         frappe.conf.smartstock_accounting_destination = "smartstock.test_invoice.synthetic"
         frappe.conf.pop("synthetic_mode", None)
         synthetic.idempotent = True
@@ -164,8 +174,7 @@ class TestAccounting(IntegrationTestCase):
         frappe.conf.pop("synthetic_mode", None)
 
     def issued(self, ref):
-        with signed_in_as(ADMINISTRATOR):
-            _order, invoice = TestReturn("shipped").shipped(ref)
+        _order, invoice = TestReturn("shipped").shipped(ref)
         (key,) = frappe.get_all("SmartStock Accounting Transfer", filters={"invoice": invoice["invoice"]}, pluck="name")
         return key
 
@@ -203,10 +212,9 @@ class TestAccounting(IntegrationTestCase):
         frappe.conf.pop("synthetic_mode")
         self.assertEqual(deliver(key), "skipped")
         invoice = frappe.db.get_value("SmartStock Accounting Transfer", key, "invoice")
-        with signed_in_as(ADMINISTRATOR):
-            with self.assertRaises(Exception):
-                retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r"})
-            done = retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r", "earlier_posting": "posted", "external_reference": "EXT-OLD"})
+        with self.assertRaises(Exception):
+            retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r"})
+        done = retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r", "earlier_posting": "posted", "external_reference": "EXT-OLD"})
         self.assertEqual((done["status"], done["external_reference"]), ("confirmed", "EXT-OLD"))
 
     def test_a_rejected_delivery_stays_pending_and_other_roles_cannot_retry(self):
@@ -214,7 +222,7 @@ class TestAccounting(IntegrationTestCase):
         frappe.conf.synthetic_mode = "reject"
         self.assertEqual(deliver(key), "pending")
         invoice = frappe.db.get_value("SmartStock Accounting Transfer", key, "invoice")
-        with signed_in_as(OWNER):
+        with acting_as(OWNER):
             with self.assertRaises(Exception):
                 retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r"})
 

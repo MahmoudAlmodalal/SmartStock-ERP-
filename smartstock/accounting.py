@@ -30,6 +30,11 @@ class DeliveryUnknown(Exception):
     """The destination may or may not have posted: lost acknowledgement, timeout."""
 
 
+def commit() -> None:
+    """The connector commits its own claims and results; tests switch this off."""
+    frappe.db.commit()
+
+
 def _destination():
     path = frappe.conf.get("smartstock_accounting_destination")
     return frappe.get_attr(path) if path else None
@@ -45,17 +50,17 @@ def _claim(key: str):
     """Atomically move one pending row to in_flight and commit, so concurrent jobs skip it."""
     row = _locked(key)
     if not row or row.status != "pending":
-        frappe.db.rollback()
+        commit()
         return None
     frappe.db.set_value(TRANSFER, key, "status", "in_flight")
-    frappe.db.commit()
+    commit()
     return row
 
 
 def _settle_unclear(key: str, destination) -> str:
     status = "pending" if getattr(destination, "idempotent", False) else "needs_reconciliation"
     frappe.db.set_value(TRANSFER, key, "status", status)
-    frappe.db.commit()
+    commit()
     return status
 
 
@@ -71,13 +76,13 @@ def deliver(key: str) -> str:
         reference = destination(key, json.loads(row.payload))
     except DeliveryRejected:
         frappe.db.set_value(TRANSFER, key, "status", "pending")
-        frappe.db.commit()
+        commit()
         return "pending"
     except Exception:
         frappe.log_error(f"Accounting delivery outcome unclear for {key}")
         return _settle_unclear(key, destination)
     frappe.db.set_value(TRANSFER, key, {"status": "confirmed", "external_reference": str(reference)})
-    frappe.db.commit()
+    commit()
     return "confirmed"
 
 
@@ -136,7 +141,7 @@ def retry_transfer(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         raise AccessError("transfer_not_retryable", 409, "This transfer is in flight or already confirmed.")
     _record_audit(access.company_id, key, invoice, access.actor, action, {"status": row.status}, {"reference": ref})
-    frappe.db.commit()
+    commit()
     if frappe.db.get_value(TRANSFER, key, "status") == "pending":
         deliver(key)
     row = frappe.db.get_value(TRANSFER, key, ["status", "destination", "external_reference"], as_dict=True)
