@@ -356,6 +356,43 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("accepting an invitation shows the joined notice", true);
 }
 
+// Orders: import, preview, duplicates, review, reserve, shortage, cancel (mock API).
+{
+  const admin = await open("admin");
+  await admin.click('[data-test="nav-orders"]');
+  await admin.waitForSelector('[data-test="import-file"]');
+  const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+  await admin.fill('[data-test="import-seller"]', "Seller A");
+  await admin.fill('[data-test="import-marketplace"]', "DE");
+  await admin.fill('[data-test="import-file"]', [H, "100-1\ti1\t2026-12-01\tRAM-001\t1", "100-2\ti1\t2026-12-01\tRAM-001\t5", "100-3\ti1\t2026-12-01\tNOPE\t1"].join("\n"));
+  await admin.click('[data-test="import-preview"]');
+  await admin.waitForSelector('[data-test="import-result"]');
+  check("a preview says nothing was saved and lists no orders", (await admin.locator('[data-test="import-result"]').innerText()).includes("Nothing was saved") && (await admin.locator('[data-test="order"]').count()) === 0);
+  await admin.click('[data-test="import-run"]');
+  await admin.waitForSelector('[data-test="order"]');
+  check("import adds two orders and sends the unknown SKU to review", (await admin.locator('[data-test="order"]').count()) === 2 && (await admin.locator('[data-test="import-review"]').innerText()).includes("1") && (await admin.locator('[data-test="import-problem"]').count()) === 1);
+  await admin.fill('[data-test="import-file"]', [H, "100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  await admin.click('[data-test="import-run"]');
+  await admin.waitForFunction(() => document.querySelector('[data-test="import-dup"]')?.textContent?.includes("1"));
+  check("importing the same order again adds nothing", (await admin.locator('[data-test="order"]').count()) === 2);
+  const first = admin.locator('[data-test="order"]').filter({ hasText: "100-1" });
+  await first.locator('[data-test="order-confirm"]').click();
+  await admin.waitForSelector('[data-status="confirmed"]');
+  const second = admin.locator('[data-test="order"]').filter({ hasText: "100-2" });
+  await second.locator('[data-test="order-confirm"]').click();
+  await admin.waitForSelector('[data-test="order-shortage"]');
+  check("a short order shows the missing quantity and stays unreserved", (await admin.locator('[data-test="order-shortage"]').innerText()).includes("× 1") && (await second.locator('[data-test="order-status"]').innerText()).includes("Not enough stock"));
+  await shot(admin, "erp-orders-shortage");
+  await first.locator('[data-test="order-cancel"]').click();
+  await admin.waitForSelector('[data-status="cancelled"]');
+  await second.locator('[data-test="order-confirm"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-status="confirmed"]').length === 1);
+  check("cancelling frees the stock so the retry succeeds", (await admin.locator('[data-test="order-shortage"]').count()) === 0);
+  await shot(admin, "erp-orders-confirmed");
+  const viewer = await open("viewer");
+  check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

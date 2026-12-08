@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "" }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "" }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -115,7 +115,7 @@ createServer(async (req, res) => {
       if (companyId) {
         if (company(companyId) !== true) return;
         out.company_id = companyId;
-        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
+        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
       }
       return send(res, 200, { message: out });
     }
@@ -187,6 +187,45 @@ createServer(async (req, res) => {
       if (!inv) return fail(res, 404, "invitation_invalid", "This invitation is not valid.");
       inv.status = "accepted";
       return send(res, 200, { message: { company_id: A, role: inv.role } });
+    }
+    case "list_orders": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      return send(res, 200, { message: { orders: state.orders, total: state.orders.length, page: 1, page_size: 100 } });
+    }
+    case "import_orders": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const rows = String(body.file_text ?? "").split("\n").slice(1).filter(Boolean).map((l) => l.split("\t"));
+      const dry = body.dry_run === "1";
+      const byOrder = new Map();
+      const problems = [];
+      rows.forEach((r, i) => {
+        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3] }); byOrder.set(r[0], null); return; }
+        if (byOrder.get(r[0]) !== null) byOrder.set(r[0], [...(byOrder.get(r[0]) ?? []), { seller_sku: "RAM-001", quantity: Number(r[4]) }]);
+      });
+      let fresh = 0, dup = 0, review = 0;
+      for (const [ref, lines] of byOrder) {
+        if (!lines) { review++; continue; }
+        if (state.orders.some((o) => o.external_order_id === ref && o.seller_account === body.seller_account && o.marketplace === body.marketplace)) { dup++; continue; }
+        fresh++;
+        if (!dry) state.orders.push({ order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
+      }
+      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems } });
+    }
+    case "confirm_order":
+    case "cancel_order": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const o = state.orders.find((x) => x.order_id === body.order_id);
+      if (!o) return fail(res, 404, "order_not_found", "Not found.");
+      if (m[1] === "cancel_order") { o.status = "cancelled"; o.shortages = []; return send(res, 200, { message: { order_id: o.order_id, status: o.status } }); }
+      if (o.status === "cancelled" || o.status === "confirmed") return fail(res, 409, "order_state", "Not allowed in this state.");
+      const reserved = state.orders.filter((x) => x.status === "confirmed").reduce((n, x) => n + x.lines.reduce((m, l) => m + l.quantity, 0), 0);
+      const need = o.lines.reduce((m, l) => m + l.quantity, 0);
+      if (reserved + need > 5) { o.status = "shortage"; o.shortages = [{ seller_sku: "RAM-001", missing: reserved + need - 5 }]; }
+      else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
+      return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
     }
     case "list_products": {
       if (company(companyId) !== true) return;
