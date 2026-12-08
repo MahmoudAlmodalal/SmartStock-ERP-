@@ -420,6 +420,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await open2.locator('[data-test="order-return"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-status="cancelled"]').length === 2);
   check("confirming the return closes the order", true);
+  await admin.fill('[data-test="import-file"]', [H, "300-1\ti1\t2026-12-01\tRAM-001\t3", "300-2\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  await admin.click('[data-test="import-run"]');
+  const short = admin.locator('[data-test="order"]').filter({ hasText: "300-1" });
+  await short.locator('[data-test="order-assemble"]').waitFor();
+  await short.locator('[data-test="order-assemble"]').click();
+  await admin.waitForSelector('[data-test="build-short"]');
+  check("a build with missing parts says so and leaves the order imported", (await short.locator('[data-test="order-status"]').getAttribute("data-status")) === "imported");
+  const build = admin.locator('[data-test="order"]').filter({ hasText: "300-2" });
+  await build.locator('[data-test="order-assemble"]').click();
+  await admin.waitForSelector('[data-status="assembling"]');
+  check("an order being assembled offers pick and complete, not confirm", (await build.locator('[data-test="build-pick"]').count()) === 1 && (await build.locator('[data-test="order-confirm"]').count()) === 0);
+  await build.locator('[data-test="build-complete"]').click();
+  await admin.waitForSelector('[data-test="orders-error"]');
+  check("completing before the parts are picked is refused with a message", (await admin.locator('[data-test="orders-error"]').innerText()).includes("cannot take that step"));
+  await shot(admin, "erp-orders-assembling");
+  await build.locator('[data-test="build-pick"]').click();
+  await build.locator('[data-test="build-complete"]').click();
+  await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
+  check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
 }

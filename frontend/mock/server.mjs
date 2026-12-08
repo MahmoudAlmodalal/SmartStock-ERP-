@@ -227,6 +227,26 @@ createServer(async (req, res) => {
       else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
       return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
     }
+    case "assemble_order":
+    case "pick_build":
+    case "complete_build": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const o = state.orders.find((x) => (m[1] === "assemble_order" ? x.order_id === body.order_id : x.work_order === body.work_order));
+      if (!o) return fail(res, 404, m[1] === "assemble_order" ? "order_not_found" : "work_order_not_found", "Not found.");
+      if (m[1] === "assemble_order") {
+        if (!["imported", "shortage"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+        const need = o.lines.reduce((n, l) => n + l.quantity, 0) * 2;
+        if (need > 5) return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: null, shortages: [{ item_code: "RAM-001", missing: need - 5 }] } });
+        o.status = "assembling"; o.work_order = "MFG-WO-MOCK-" + (state.orders.indexOf(o) + 1);
+        return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: o.work_order, shortages: [] } });
+      }
+      if (o.status !== "assembling") return fail(res, 409, "work_order_state", "Not allowed in this state.");
+      if (m[1] === "pick_build") { o.parts = true; return send(res, 200, { message: { work_order: o.work_order, status: "picked" } }); }
+      if (!o.parts) return fail(res, 409, "work_order_state", "Not allowed in this state.");
+      o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
+      return send(res, 200, { message: { work_order: o.work_order, status: "completed" } });
+    }
     case "get_pick_list": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");

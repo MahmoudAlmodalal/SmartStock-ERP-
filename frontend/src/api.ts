@@ -19,6 +19,11 @@ export type ApiErrorCode =
   | "unit_locked"
   | "location_not_empty"
   | "network"
+  | "bom_not_found"
+  | "bom_mismatch"
+  | "bom_not_approved"
+  | "work_order_state"
+  | "work_order_not_found"
   | "server"
   | "unknown";
 
@@ -38,6 +43,11 @@ export class ApiError extends Error {
 }
 
 const KNOWN: ApiErrorCode[] = [
+  "bom_not_found",
+  "bom_mismatch",
+  "bom_not_approved",
+  "work_order_state",
+  "work_order_not_found",
   "authentication_required",
   "permission_denied",
   "company_inactive",
@@ -121,7 +131,7 @@ export interface Member { user: string; name: string; role: string; active: bool
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
-export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; work_order?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
@@ -216,6 +226,12 @@ export const api = {
     call<{ orders: Order[]; total: number }>("GET", "list_orders", { company_id, page_size: 100 }).then((r) => r.data),
   importOrders: (body: { company_id: string; seller_account: string; marketplace: string; file_text: string; dry_run: string }) =>
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
+  assembleOrder: (body: { company_id: string; order_id: string }) =>
+    call<{ order_id: string; status: string; work_order: string | null; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
+  pickBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
+    call<{ work_order: string; status: string }>("POST", "pick_build", body).then((r) => r.data),
+  completeBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
+    call<{ work_order: string; status: string }>("POST", "complete_build", body).then((r) => r.data),
   confirmOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string }>("POST", "confirm_order", body).then((r) => r.data),
   cancelOrder: (body: { company_id: string; order_id: string }) =>
