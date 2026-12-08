@@ -17,3 +17,8 @@
 
 - Both delivery models pass installation, upgrade and isolated restore. Establish the recovery procedure before opening customer writes.
 - The warehouse and Finance owners sign off on both orders, their balances, one invoice and one reconciled financial transfer for each. Report the pilot measures against the baseline before expanding to additional warehouses.
+
+## Evidence: pilot preparation
+
+- [docs/pilot/runbook.md](../pilot/runbook.md) is a draft pilot pack: inputs needed from people, baseline sheet, the two pilot orders with checks, release checks, cutover and rollback decisions, sign-off.
+- This is preparation only. No release qualification, install, upgrade, restore or pilot has run. Acceptance of this phase needs the warehouse operator, the accountant, a live accounting program and an accepted migration rehearsal, none of which exist yet.
