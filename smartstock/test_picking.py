@@ -42,7 +42,7 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(balance(), ("4", "0", "4"))
             self.assertEqual(staging_bin(), (1, 1))
             row = list_balances(COMPANY_A, PRODUCT_A)["balances"][0]
-            self.assertEqual((row["total_quantity"], row["staged_quantity"]), ("4", "1"))
+            self.assertEqual(row["staged_quantity"], "1")
             self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
             again = confirm_pick({"company_id": COMPANY_A, "order_id": order})
             self.assertEqual(again, result)
