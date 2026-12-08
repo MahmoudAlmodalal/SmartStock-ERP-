@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type Warehouse } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -21,7 +21,18 @@ const countProduct = ref("");
 const countShelf = ref("");
 const countQty = ref("");
 const counts = ref<StockCount[]>([]);
+const suppliers = ref<Supplier[]>([]);
+const supplierName = ref("");
+const supplierEmail = ref("");
 const countInvalid = ref(false);
+async function saveSupplier() {
+  await run(async () => {
+    await api.addSupplier({ company_id: props.companyId, name: supplierName.value.trim(), email: supplierEmail.value.trim() });
+    supplierName.value = "";
+    supplierEmail.value = "";
+    suppliers.value = (await api.suppliers(props.companyId)).suppliers;
+  });
+}
 async function saveCount() {
   countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !countShelf.value;
   if (countInvalid.value) return;
@@ -29,6 +40,7 @@ async function saveCount() {
     await api.countStock({ company_id: props.companyId, location_id: countShelf.value, product_id: countProduct.value, counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() });
     countQty.value = "";
     counts.value = (await api.listCounts(props.companyId)).counts;
+    suppliers.value = (await api.suppliers(props.companyId)).suppliers;
   });
 }
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string } | null>(null);
@@ -158,6 +170,17 @@ onMounted(load);
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !warehouseId" data-test="shelf-add">{{ t("shelfAdd") }}</button>
         </form>
       </div>
+      <form novalidate :class="[card, 'space-y-3']" data-test="supplier-form" @submit.prevent="saveSupplier">
+        <h2 class="text-lg font-semibold">{{ t("suppliersTitle") }}</h2>
+        <ul v-if="suppliers.length" class="space-y-1 text-sm">
+          <li v-for="s in suppliers" :key="s.supplier_id" data-test="supplier"><span class="font-medium">{{ s.name }}</span><span v-if="s.email" class="ms-2 code">{{ s.email }}</span></li>
+        </ul>
+        <p v-else class="text-sm" data-test="suppliers-empty">{{ t("suppliersEmpty") }}</p>
+        <label class="block"><span class="font-medium">{{ t("supplierName") }}</span><input v-model="supplierName" autocomplete="off" :class="input" data-test="supplier-name" /></label>
+        <label class="block"><span class="font-medium">{{ t("supplierEmail") }}</span><input v-model="supplierEmail" type="email" autocomplete="off" :class="input" data-test="supplier-email" /></label>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
+      </form>
+
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
         <h2 class="text-lg font-semibold">{{ t("countTitle") }}</h2>
         <p class="text-sm">{{ t("countHelp") }}</p>

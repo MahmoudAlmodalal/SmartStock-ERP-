@@ -150,6 +150,7 @@ export interface Invoice { order_id: string; invoice: string; delivery_note: str
 export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
+export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
@@ -247,6 +248,10 @@ export const api = {
     call<{ reviews: ImportReview[] }>("GET", "list_import_reviews", { company_id }).then((r) => r.data),
   resolveReview: (body: { company_id: string; review_id: string }): Promise<{ status: string }> =>
     call<{ status: string }>("POST", "resolve_import_review", body).then((r) => r.data),
+  suppliers: (company_id: string): Promise<{ suppliers: Supplier[] }> =>
+    call<{ suppliers: Supplier[] }>("GET", "list_suppliers", { company_id }).then((r) => r.data),
+  addSupplier: (body: { company_id: string; name: string; email: string }): Promise<Supplier> =>
+    call<Supplier>("POST", "add_supplier", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order }).then((r) => r.data.html),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string }) =>

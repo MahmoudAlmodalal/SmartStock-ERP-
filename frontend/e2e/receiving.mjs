@@ -362,6 +362,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();
   check("the counts list shows system, counted and difference, newest first", rows[0].includes("7 → 5 (-2)") && rows[1].includes("0 → 7 (+7)"));
   await shot(admin, "erp-catalog-count");
+  await admin.fill('[data-test="supplier-name"]', "Acme Parts");
+  await admin.fill('[data-test="supplier-email"]', "sales@acme.example");
+  await admin.click('[data-test="supplier-add"]');
+  await admin.waitForSelector('[data-test="supplier"]');
+  check("a supplier is added and listed", (await admin.locator('[data-test="supplier"]').count()) === 1 && (await admin.locator('[data-test="supplier"]').innerText()).includes("Acme Parts"));
+  await shot(admin, "erp-catalog-suppliers");
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

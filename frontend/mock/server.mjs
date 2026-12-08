@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -239,6 +239,20 @@ createServer(async (req, res) => {
       if (!v) return fail(res, 404, "review_not_found", "Not found.");
       state.reviews = state.reviews.filter((x) => x.review_id !== body.review_id);
       return send(res, 200, { message: { review_id: body.review_id, status: "resolved" } });
+    }
+    case "list_suppliers": {
+      if (company(companyId) !== true) return;
+      return send(res, 200, { message: { suppliers: state.suppliers } });
+    }
+    case "add_supplier": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      const nm = String(body.name ?? "").trim();
+      if (!nm || nm.length > 140) return fail(res, 400, "validation_error", "Invalid request.", { name: "Use 1 to 140 characters." });
+      if (state.suppliers.some((x) => x.name === nm)) return fail(res, 400, "validation_error", "Invalid request.", { name: "This supplier already exists." });
+      const sup = { supplier_id: randomUUID(), name: nm, email: String(body.email ?? "").trim(), active: true };
+      state.suppliers.push(sup);
+      return send(res, 200, { message: sup });
     }
     case "confirm_order":
     case "cancel_order": {
