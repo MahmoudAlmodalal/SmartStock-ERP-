@@ -20,3 +20,19 @@
 - smartstock/accounting.py: atomic claim (locking read, then commit of in_flight), delivery, 5 minute scan, settlement of abandoned claims, authorized retry. Issue also enqueues delivery after commit (API layer only, not covered by tests).
 - Synthetic destination only. CI run 48126108572: 100 tests, OK, on ERPNext. No real accounting program is connected, and its mapping, accounts and taxes are unconfirmed.
 - Not tested: two real concurrent workers, a real stop between commit and enqueue (the scan test covers the pending row without any enqueue).
+
+## Evidence: orders screen sync status and retry
+
+- The invoice panel shows the sync status and accounting reference, a send-again button for pending transfers, and for unclear ones a question (posted or not posted, with the earlier reference) before sending. Checked on the mock server only (77 e2e checks). CI run 48128485531: 100 tests, OK. Not verified against a live ERPNext UI.
+
+## Handoff: destination setup and reconciliation
+
+Setup (when the accounting program is chosen):
+1. Write a callable `post(transfer_key, payload) -> external_reference`. Raise `DeliveryRejected` when sure nothing was posted and `DeliveryUnknown` when unsure. Set `post.idempotent = True` only if the program enforces the transfer key.
+2. Name it in the site config as `smartstock_accounting_destination`. Keep credentials in the site config or environment, never in the repository.
+3. Confirm with the accountant: program, intake method, account and tax mappings. None are confirmed yet.
+
+Reconciliation:
+- Finance compares company, invoice number, totals, taxes and credit notes in ERPNext against the program. A transfer in `needs_reconciliation` is settled in the orders screen: state whether the earlier attempt was posted (with its reference) or not posted, then send again.
+- Credit notes are not queued as their own transfer yet.
+- Live reconciliation is required before the commercial pilot (phase 14).
