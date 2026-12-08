@@ -206,7 +206,16 @@ def _shelves(company_id: str) -> dict[str, dict]:
 
 def _allocate(item: str, needed: int, shelves: dict[str, dict], taken: dict) -> tuple[list[tuple[str, int]], int]:
     """Take stock from the shelves with the most available first. Returns picks and the missing quantity."""
-    bins = frappe.get_all("Bin", {"item_code": item, "warehouse": ["in", list(shelves) or [""]]}, ["warehouse", "actual_qty", "reserved_stock"])
+    # A locking read sees what the lock holder before us committed, not an older snapshot.
+    bin_ = frappe.qb.DocType("Bin")
+    bins = (
+        frappe.qb.from_(bin_)
+        .select(bin_.warehouse, bin_.actual_qty, bin_.reserved_stock)
+        .where((bin_.item_code == item) & (bin_.warehouse.isin(list(shelves) or [""])))
+        .for_update()
+        .run(as_dict=True)
+    )
+    bins = [frappe._dict(b) for b in bins]
     free = sorted(
         ((int(b.actual_qty - (b.reserved_stock or 0)) - taken.get((item, b.warehouse), 0), b.warehouse) for b in bins),
         key=lambda x: (-x[0], shelves[x[1]]["code"]),

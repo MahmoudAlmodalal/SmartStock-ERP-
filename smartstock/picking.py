@@ -23,7 +23,7 @@ def _reservations(sales_order: str) -> list:
 def _staging(erp_company: str) -> str:
     abbr = frappe.db.get_value("Company", erp_company, "abbr")
     name = f"{STAGING_NAME} - {abbr}"
-    if frappe.db.exists("Warehouse", name):
+    if frappe.db.get_value("Warehouse", name, "name", for_update=True):
         return name
     parent = frappe.db.get_value("Warehouse", {"company": erp_company, "is_group": 1, "parent_warehouse": ["is", "not set"]})
     doc = frappe.get_doc(

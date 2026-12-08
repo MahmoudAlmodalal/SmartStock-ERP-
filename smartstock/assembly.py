@@ -15,7 +15,7 @@ MAX_BUILD = 9999
 def _warehouse(erp_company: str, title: str) -> str:
     abbr = frappe.db.get_value("Company", erp_company, "abbr")
     name = f"{title} - {abbr}"
-    if frappe.db.exists("Warehouse", name):
+    if frappe.db.get_value("Warehouse", name, "name", for_update=True):
         return name
     parent = frappe.db.get_value("Warehouse", {"company": erp_company, "is_group": 1, "parent_warehouse": ["is", "not set"]})
     doc = frappe.get_doc({"doctype": "Warehouse", "company": erp_company, "warehouse_name": title, "parent_warehouse": parent, "is_group": 0, "disabled": 0})
