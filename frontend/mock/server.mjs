@@ -218,9 +218,20 @@ createServer(async (req, res) => {
       const known = state.catalog.some((p) => p.product_id === body.product_id) || body.product_id in PRODUCTS;
       if (!known) return fail(res, 404, "product_not_found", "The product was not found in this company.");
       const o = (state.pOver[body.product_id] ??= {});
+      if ("approved_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.approved_rate))) return fail(res, 400, "validation_error", "Invalid request.", { approved_rate: "Use a positive amount with at most two decimals." });
+      if ("approved_rate" in body) o.approved_rate = Number(body.approved_rate).toFixed(2);
+      if ("barcode" in body) o.barcode = body.barcode;
       if ("name" in body) o.name = body.name;
       if ("active" in body) o.active = !!Number(body.active);
       return send(res, 200, { message: { product_id: body.product_id, ...o } });
+    }
+    case "get_product": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Catalog changes are not allowed.");
+      const base = PRODUCTS[q.get("product_id")];
+      const row = state.catalog.find((p) => p.product_id === q.get("product_id")) ?? (base && { product_id: q.get("product_id"), sku: base.sku, name: base.name, unit_code: base.unit, barcode: "", active: true });
+      if (!row) return fail(res, 404, "product_not_found", "The product was not found in this company.");
+      return send(res, 200, { message: { approved_rate: null, ...row, ...(state.pOver[row.product_id] ?? {}) } });
     }
     case "list_warehouses": {
       if (company(companyId) !== true) return;

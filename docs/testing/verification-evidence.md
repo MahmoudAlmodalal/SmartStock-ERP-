@@ -69,3 +69,17 @@ Status: implemented on stacked branches, **not merged to `main`**. Each branch h
 Mock-only evidence, not proven against ERPNext: the browser checks in `frontend/e2e/receiving.mjs` (45 checks) run against `frontend/mock/server.mjs`. This includes the company profile and ownership transfer screens added after the last green run, which have API tests in CI but no browser run on ERPNext.
 
 Not built yet in phase 06: host registration and verified host onboarding (only bench-level company onboarding exists), invitation emails (the link is shown once to the inviter), and file or export read denial (no such endpoints exist).
+
+## ERP-002 phase 07 catalog and locations, 8 December 2026
+
+Status: implemented on `phase-07-catalog-locations`, not merged to `main`.
+
+| Slice | Green run | What the run proved |
+|---|---|---|
+| Catalog backend | [47954699802](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47954699802) | Product create, update and archive with SKU trimmed and uppercased, unique per company including archived items. Barcode lookup for active products, audited changes, scoped reads for viewers. |
+| Locations backend | [47956136565](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47956136565) | Warehouse and shelf management, the same code in two warehouses, one code once per warehouse, refusal of other companies' warehouses, audit rows. |
+| Catalog and shelves screen | [47957117029](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47957117029) | The mock browser checks (49) and the ERPNext suite passed on this commit. The screen itself has not run against ERPNext. |
+
+Mock-only evidence: the catalog, shelf and product edit screens in `frontend/e2e/receiving.mjs` run against `frontend/mock/server.mjs`.
+
+Not proven yet: archiving a shelf that holds stock (the test skips when the fixture site has no stock), a real unit change (only `pcs` is approved), the import validation endpoint over HTTPS, and the post-receipt unit lock end to end. Catalog and location management belongs to Administrators only, as `docs/api/specification.md` says.

@@ -17,6 +17,7 @@ const barcode = ref("");
 const shelfCode = ref("");
 const shelfLabel = ref("");
 const fieldError = ref("");
+const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string } | null>(null);
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
@@ -56,6 +57,21 @@ const addProduct = () =>
     await api.createProduct({ company_id: props.companyId, sku: sku.value, name: name.value, unit_code: "pcs", barcode: barcode.value.trim() || undefined });
     sku.value = name.value = barcode.value = "";
   });
+async function edit(p: Product) {
+  error.value = null;
+  try {
+    const full = await api.product(props.companyId, p.product_id);
+    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "" };
+  } catch (e) {
+    error.value = e as ApiError;
+  }
+}
+const saveEdit = () =>
+  run(async () => {
+    const e = editing.value!;
+    await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), ...(e.rate.trim() ? { approved_rate: e.rate.trim() } : {}) });
+    editing.value = null;
+  });
 const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
 const addShelf = () =>
   run(async () => {
@@ -84,12 +100,23 @@ onMounted(load);
                 <td class="py-2 pe-2"><span class="code">{{ p.sku }}</span></td>
                 <td>{{ p.name }}</td>
                 <td><span :class="p.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ p.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span></td>
-                <td class="text-end"><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></td>
+                <td class="text-end whitespace-nowrap"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
+
+      <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
+        <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
+        <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
+        <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
+        <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-rate" /></label>
+        <div class="flex gap-2">
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="edit-save">{{ t("save") }}</button>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
+        </div>
+      </form>
 
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
         <h2 class="text-lg font-semibold">{{ t("productAdd") }}</h2>
