@@ -34,9 +34,15 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual((doc.docstatus, doc.update_stock, doc.items[0].delivery_note), (1, 0, shipped["delivery_note"]))
             self.assertEqual(ledger(), moves)
             self.assertEqual(balance(), bal)
+            self.assertEqual(first["synchronization"], {"status": "pending", "destination": "default", "external_reference": None})
+            key = f"{COMPANY_A}:{first['invoice']}:default"
+            self.assertEqual(frappe.db.get_value("SmartStock Accounting Transfer", key, "status"), "pending")
+            payload = frappe.parse_json(frappe.db.get_value("SmartStock Accounting Transfer", key, "payload"))
+            self.assertEqual((payload["invoice"], payload["total"], payload["external_order_id"]), (first["invoice"], "20.0", "I-1"))
             sales = frappe.db.count("Sales Invoice")
             again = issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "inv-2"})
             self.assertEqual(again, first)
+            self.assertEqual(frappe.db.count("SmartStock Accounting Transfer", {"invoice": first["invoice"]}), 1)
             self.assertEqual(frappe.db.count("Sales Invoice"), sales)
             self.assertEqual(get_invoice(COMPANY_A, order), first)
 
@@ -74,3 +80,10 @@ class TestInvoice(IntegrationTestCase):
                     self.assertEqual(note.items[0].against_sales_order, invoice["sales_order"])
                 else:
                     self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})), "invoice_rate_missing")
+
+    def test_a_failed_invoice_leaves_no_pending_transfer(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = frappe.db.count("SmartStock Accounting Transfer")
+            (order,) = reserved_orders("I-3\ti1\t2026-12-01\tRAM-001\t1")
+            self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "x"})), "order_state")
+            self.assertEqual(frappe.db.count("SmartStock Accounting Transfer"), before)

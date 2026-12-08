@@ -23,8 +23,32 @@ def _reference(payload: dict[str, Any]) -> str:
     return ref.strip()
 
 
+TRANSFER = "SmartStock Accounting Transfer"
+DESTINATION = "default"  # the single accounting destination of the first pilot, chosen in phase 12
+
+
+def _transfer_key(company_id: str, invoice: str) -> str:
+    return f"{company_id}:{invoice}:{DESTINATION}"
+
+
+def _queue(access, order, invoice, data: dict[str, Any]) -> None:
+    """Insert the pending transfer in the invoice transaction: a rollback removes both."""
+    key = _transfer_key(access.company_id, invoice.name)
+    if frappe.db.exists(TRANSFER, key):
+        return
+    frappe.get_doc(
+        {"doctype": TRANSFER, "company": access.company_id, "invoice": invoice.name, "destination": DESTINATION, "transfer_key": key, "status": "pending", "payload": frappe.as_json(data)}
+    ).insert(ignore_permissions=True)
+
+
+def _sync(company_id: str, invoice_name: str) -> dict[str, Any]:
+    row = frappe.db.get_value(TRANSFER, _transfer_key(company_id, invoice_name), ["status", "destination", "external_reference"], as_dict=True)
+    return {"status": row.status, "destination": row.destination, "external_reference": row.external_reference or None} if row else {"status": "none", "destination": DESTINATION, "external_reference": None}
+
+
 def _view(order, invoice) -> dict[str, Any]:
     return {
+        "synchronization": _sync(order.company, invoice.name),
         "order_id": order.name,
         "invoice": invoice.name,
         "delivery_note": order.delivery_note,
@@ -69,6 +93,7 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
         invoice.submit()
     frappe.db.set_value(ORDER, order.name, {"sales_invoice": invoice.name})
     order.reload()
+    _queue(access, order, invoice, {k: v for k, v in _view(order, invoice).items() if k != "synchronization"} | {"external_order_id": order.external_order_id, "customer": invoice.customer, "company_id": access.company_id})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "invoice_issued", {}, {"invoice": invoice.name, "delivery_note": order.delivery_note, "reference": ref})
     return _view(order, invoice)
 
