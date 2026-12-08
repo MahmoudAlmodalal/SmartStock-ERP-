@@ -187,6 +187,49 @@ def verify(site, port, cookies, password):
     print("PASS in-app JSON sign-in works and a wrong password is refused", flush=True)
 
 
+def verify_orders(site, port, cookies, password):
+    from smartstock import fixture_data as d
+
+    admin_jar, owner_jar, viewer_jar = (cookies / n for n in ("o-admin", "o-owner", "o-viewer"))
+    csrf_admin = sign_in(site, port, admin_jar, d.ADMINISTRATOR, password)
+    csrf_owner = sign_in(site, port, owner_jar, d.OWNER, password)
+    csrf_viewer = sign_in(site, port, viewer_jar, d.VIEWER, password)
+    company = {"company_id": d.COMPANY_A}
+    header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
+    file_text = "\n".join([header, "HTTPS-1\ti1\t2026-12-01\tRAM-001\t1000000", "HTTPS-2\ti1\t2026-12-01\tNOPE\t1"])
+    body = {**company, "seller_account": "Seller H", "marketplace": "DE", "file_text": file_text}
+
+    for jar, csrf in ((owner_jar, csrf_owner), (viewer_jar, csrf_viewer)):
+        err(api(site, port, "list_orders", jar, company), 403, "permission_denied")
+        err(api(site, port, "import_orders", jar, csrf=csrf, post=body), 403, "permission_denied")
+    err(api(site, port, "list_orders", cookies / "o-guest", company), 401, "authentication_required")
+    code, _ = curl(site, port, API + "import_orders", jar=admin_jar, method="POST", body=body)
+    require(code in (400, 401, 403), f"An import without a CSRF token must be refused, got HTTP {code}")
+    require(bench_count(site, "SmartStock Order", {"seller_account": "Seller H"}) == 0, "A refused import wrote an order")
+
+    preview = ok(api(site, port, "import_orders", admin_jar, csrf=csrf_admin, post={**body, "dry_run": "1"}))
+    require(preview["dry_run"] and preview["orders_new"] == 1 and preview["orders_review"] == 1, f"Unexpected preview {preview}")
+    require(bench_count(site, "SmartStock Order", {"seller_account": "Seller H"}) == 0, "A preview wrote an order")
+    done = ok(api(site, port, "import_orders", admin_jar, csrf=csrf_admin, post=body))
+    require(done["orders_new"] == 1 and done["orders_review"] == 1, f"Unexpected import {done}")
+    again = ok(api(site, port, "import_orders", admin_jar, csrf=csrf_admin, post=body))
+    require(again["orders_new"] == 0 and again["orders_duplicate"] == 1, f"Repeated import added an order: {again}")
+    orders = [o for o in ok(api(site, port, "list_orders", admin_jar, company))["orders"] if o["seller_account"] == "Seller H"]
+    require(len(orders) == 1 and orders[0]["status"] == "imported", f"Expected one imported order, got {orders}")
+    order = {**company, "order_id": orders[0]["order_id"]}
+    err(api(site, port, "confirm_order", owner_jar, csrf=csrf_owner, post=order), 403, "permission_denied")
+    short = ok(api(site, port, "confirm_order", admin_jar, csrf=csrf_admin, post=order))
+    require(short["status"] == "shortage" and short["sales_order"] is None, f"Expected a shortage, got {short}")
+    require(bench_count(site, "Stock Reservation Entry", {"voucher_type": "Sales Order", "docstatus": 1, "reserved_qty": 1000000}) == 0,
+            "A shortage reserved stock")
+    cancelled = ok(api(site, port, "cancel_order", admin_jar, csrf=csrf_admin, post=order))
+    require(cancelled["status"] == "cancelled", f"Expected cancelled, got {cancelled}")
+    err(api(site, port, "confirm_order", admin_jar, csrf=csrf_admin, post=order), 409, "order_state")
+    err(api(site, port, "confirm_order", admin_jar, csrf=csrf_admin, post={**company, "order_id": str(uuid.uuid4())}), 404, "order_not_found")
+    err(api(site, port, "list_orders", admin_jar, {"company_id": d.COMPANY_B}), 403, "permission_denied")
+    print("PASS order import, preview, repeat, role refusals, shortage, cancel and company scope over HTTPS", flush=True)
+
+
 def bench_count(site, doctype, filters):
     out = subprocess.run(
         [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
@@ -303,6 +346,7 @@ def main():
     with TemporaryDirectory(prefix="smartstock-receiving-") as temp:
         site = f"fixture-{run}-a.smartstock.localhost"
         verify(site, port, Path(temp), password)
+        verify_orders(site, port, Path(temp), password)
         verify_memberships(site, port, Path(temp), password)
         verify_onboarding(site)
 

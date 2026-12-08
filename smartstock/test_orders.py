@@ -5,7 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
 from smartstock.catalog import create_product, update_product
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, SINGLE_RECEIVER, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, SINGLE_RECEIVER, VIEWER
 from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
 from smartstock.orders import ORDER, REVIEW, cancel_order, confirm_order, import_orders, list_import_reviews, list_orders
 from smartstock.test_receiving import signed_in_as
@@ -163,3 +163,25 @@ class TestOrders(IntegrationTestCase):
         for actor in (OWNER, VIEWER, SINGLE_RECEIVER):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_A, "order_id": LOCATION_A1_A01})), "permission_denied")
+
+    def test_the_same_order_id_in_two_companies_stays_separate(self):
+        with signed_in_as(ADMINISTRATOR):
+            row = "A-77\ti1\t2026-12-01\tRAM-001\t1"
+            text = "\n".join([HEADER, row])
+            payload = {"seller_account": "Seller A", "marketplace": "DE", "file_text": text}
+            # No membership in company B yet: refused, and nothing is written there.
+            self.assertEqual(code(self, lambda: import_orders({"company_id": COMPANY_B, **payload})), "permission_denied")
+            self.assertEqual(code(self, lambda: list_orders(COMPANY_B)), "permission_denied")
+            self.assertEqual(frappe.db.count(ORDER, {"company": COMPANY_B}), 0)
+            frappe.get_doc(
+                {"doctype": "SmartStock Company Membership", "company": COMPANY_B, "user": ADMINISTRATOR, "role": "Administrator", "active": 1, "can_receive": 0}
+            ).insert(ignore_permissions=True)
+            self.assertEqual(run(row)["orders_new"], 1)
+            self.assertEqual(import_orders({"company_id": COMPANY_B, **payload})["orders_new"], 1)
+            self.assertEqual(import_orders({"company_id": COMPANY_B, **payload})["orders_duplicate"], 1)
+            a, b = list_orders(COMPANY_A)["orders"], list_orders(COMPANY_B)["orders"]
+            self.assertEqual((len(a), len(b)), (1, 1))
+            self.assertNotEqual(a[0]["order_id"], b[0]["order_id"])
+            self.assertNotEqual(a[0]["lines"][0]["product_id"], b[0]["lines"][0]["product_id"])
+            # An order of company A cannot be confirmed through company B.
+            self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")
