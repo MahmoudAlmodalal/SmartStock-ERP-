@@ -140,6 +140,13 @@ export default {
   orderCancel: "Cancel order",
   orderMissing: "Missing",
   noOrdersAccess: "You do not have permission to manage orders.",
+  statusPicked: "Picked, in staging",
+  statusReturnPending: "Return pending",
+  statusDispatched: "Dispatched",
+  orderPickList: "Pick list",
+  orderPick: "Confirm pick",
+  orderDispatch: "Dispatch",
+  orderConfirmReturn: "Confirm pieces returned",
   errors: {
     order_not_found: "The order was not found in this company.",
     order_state: "This order cannot take that change in its current state.",

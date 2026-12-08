@@ -142,6 +142,13 @@ const ar: typeof en = {
   orderCancel: "إلغاء الطلب",
   orderMissing: "ناقص",
   noOrdersAccess: "ليست لديك صلاحية إدارة الطلبات.",
+  statusPicked: "تم الجمع، في منطقة التجهيز",
+  statusReturnPending: "الإرجاع معلّق",
+  statusDispatched: "تم الشحن",
+  orderPickList: "قائمة الجمع",
+  orderPick: "تأكيد الجمع",
+  orderDispatch: "شحن",
+  orderConfirmReturn: "تأكيد إعادة القطع",
   errors: {
     order_not_found: "لم يُعثر على الطلب في هذه الشركة.",
     order_state: "لا يمكن تغيير هذا الطلب في حالته الحالية.",

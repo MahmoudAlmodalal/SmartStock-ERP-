@@ -122,6 +122,7 @@ export interface CompanyProfile { company_id: string; name: string; legal_name: 
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
 export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface PickLine { sku: string; name: string; location_code: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
@@ -219,6 +220,14 @@ export const api = {
     call<{ order_id: string; status: string }>("POST", "confirm_order", body).then((r) => r.data),
   cancelOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string }>("POST", "cancel_order", body).then((r) => r.data),
+  pickList: (company_id: string, order_id: string) =>
+    call<{ lines: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
+  confirmPick: (body: { company_id: string; order_id: string }) =>
+    call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
+  dispatchOrder: (body: { company_id: string; order_id: string }) =>
+    call<{ status: string; delivery_note: string }>("POST", "dispatch_order", body).then((r) => r.data),
+  confirmReturn: (body: { company_id: string; order_id: string }) =>
+    call<{ status: string }>("POST", "confirm_return", body).then((r) => r.data),
   warehouses: (company_id: string) =>
     call<{ warehouses: Warehouse[] }>("GET", "list_warehouses", { company_id }).then((r) => r.data),
   shelves: (company_id: string, warehouse_id: string) =>

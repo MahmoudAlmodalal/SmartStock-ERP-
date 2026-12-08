@@ -142,6 +142,13 @@ const de: typeof en = {
   orderCancel: "Bestellung stornieren",
   orderMissing: "Fehlt",
   noOrdersAccess: "Du darfst Bestellungen nicht verwalten.",
+  statusPicked: "Kommissioniert, im Bereitstellungslager",
+  statusReturnPending: "Rückgabe offen",
+  statusDispatched: "Versendet",
+  orderPickList: "Kommissionierliste",
+  orderPick: "Kommissionierung bestätigen",
+  orderDispatch: "Versenden",
+  orderConfirmReturn: "Rückgabe der Teile bestätigen",
   errors: {
     order_not_found: "Die Bestellung wurde in diesem Unternehmen nicht gefunden.",
     order_state: "Diese Bestellung kann in ihrem Zustand nicht so geändert werden.",

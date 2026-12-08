@@ -219,13 +219,35 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       const o = state.orders.find((x) => x.order_id === body.order_id);
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
-      if (m[1] === "cancel_order") { o.status = "cancelled"; o.shortages = []; return send(res, 200, { message: { order_id: o.order_id, status: o.status } }); }
+      if (m[1] === "cancel_order") { if (["dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state."); o.status = o.status === "picked" ? "return_pending" : "cancelled"; o.shortages = []; return send(res, 200, { message: { order_id: o.order_id, status: o.status } }); }
       if (o.status === "cancelled" || o.status === "confirmed") return fail(res, 409, "order_state", "Not allowed in this state.");
       const reserved = state.orders.filter((x) => x.status === "confirmed").reduce((n, x) => n + x.lines.reduce((m, l) => m + l.quantity, 0), 0);
       const need = o.lines.reduce((m, l) => m + l.quantity, 0);
       if (reserved + need > 5) { o.status = "shortage"; o.shortages = [{ seller_sku: "RAM-001", missing: reserved + need - 5 }]; }
       else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
       return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
+    }
+    case "get_pick_list": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const o = state.orders.find((x) => x.order_id === q.get("order_id"));
+      if (!o) return fail(res, 404, "order_not_found", "Not found.");
+      if (!["confirmed", "picked"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+      return send(res, 200, { message: { order_id: o.order_id, status: o.status, lines: o.lines.map((l) => ({ sku: l.seller_sku, name: "RAM module", location_code: "A-01", quantity: l.quantity })) } });
+    }
+    case "confirm_pick":
+    case "dispatch_order":
+    case "confirm_return": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const o = state.orders.find((x) => x.order_id === body.order_id);
+      if (!o) return fail(res, 404, "order_not_found", "Not found.");
+      const [from, to] = { confirm_pick: ["confirmed", "picked"], dispatch_order: ["picked", "dispatched"], confirm_return: ["return_pending", "cancelled"] }[m[1]];
+      if (o.status === to) return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
+      if (o.status !== from) return fail(res, 409, "order_state", "Not allowed in this state.");
+      o.status = to;
+      if (to === "dispatched") o.delivery_note = "MAT-DN-MOCK-1";
+      return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
     }
     case "list_products": {
       if (company(companyId) !== true) return;

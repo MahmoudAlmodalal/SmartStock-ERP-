@@ -389,6 +389,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelectorAll('[data-status="confirmed"]').length === 1);
   check("cancelling frees the stock so the retry succeeds", (await admin.locator('[data-test="order-shortage"]').count()) === 0);
   await shot(admin, "erp-orders-confirmed");
+  // Pick, dispatch and the return path.
+  await admin.reload();
+  await admin.click('[data-test="nav-orders"]').catch(() => {});
+  await admin.waitForSelector('[data-test="order"]');
+  const open2 = admin.locator('[data-test="order"]').filter({ hasText: "100-2" });
+  await open2.locator('[data-test="order-picklist"]').click();
+  await admin.waitForSelector('[data-test="picklist"]');
+  check("the pick list shows the shelf, SKU and quantity", (await admin.locator('[data-test="picklist"]').innerText()).includes("A-01") && (await admin.locator('[data-test="picklist"]').innerText()).includes("× 5"));
+  await shot(admin, "erp-orders-picklist");
+  await open2.locator('[data-test="order-pick"]').click();
+  await admin.waitForFunction(() => document.querySelector('[data-status="picked"]'));
+  check("a picked order offers dispatch, not another pick", (await open2.locator('[data-test="order-dispatch"]').count()) === 1 && (await open2.locator('[data-test="order-pick"]').count()) === 0);
+  await open2.locator('[data-test="order-cancel"]').click();
+  await admin.waitForSelector('[data-status="return_pending"]');
+  check("cancelling after pick waits for the confirmed return", (await open2.locator('[data-test="order-return"]').count()) === 1 && (await open2.locator('[data-test="order-cancel"]').count()) === 0);
+  await shot(admin, "erp-orders-return-pending");
+  await open2.locator('[data-test="order-return"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-status="cancelled"]').length === 2);
+  check("confirming the return closes the order", true);
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
 }
