@@ -61,3 +61,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - smartstock/suppliers.py with doctype SmartStock Supplier, the APIs `add_supplier` and `list_suppliers`, and a Suppliers section on the Catalog screen. CI runs 48185702374 (backend) and 48187440163 (UI): 134 tests, OK, on ERPNext. Three new tests: add and list with an audit entry, duplicates and bad values refused, other roles cannot add while a Viewer can list. The e2e adds a supplier and checks the list (85 checks).
 - The screen was checked on the mock server only. Suppliers use `manage_catalog`, chosen by me, not by the owner. This is only the supplier list; the supplier order, receipt and payable workflow of BUY-001 is not started and needs the owner's scope decision.
+
+## Evidence: draft supplier orders (BUY-001, second step)
+
+- Doctype SmartStock Supplier Order, the APIs `create_supplier_order` and `list_supplier_orders`, and a Supplier orders section on the Catalog screen. CI runs 48188894258 (backend) and 48190613598 (UI): 137 tests, OK, on ERPNext. Three new tests: create and list with an audit entry, bad supplier, product and quantity refused, other roles cannot create while a Viewer can list. The e2e creates a draft and checks the list (86 checks).
+- The screen was checked on the mock server only. Drafts only: no receipt, no payable, no stock effect. Uses `manage_catalog`, chosen by me, not by the owner. The BUY-001 core (receipt adds stock once, invoice matches the order) is not started.

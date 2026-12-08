@@ -138,3 +138,9 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 - `list_suppliers` (GET) `{company_id}`: needs `view_catalog`. Returns the company's active suppliers as `{supplier_id, name, email, active}`.
 - `add_supplier` (POST) `{company_id, name, email?}`: needs `manage_catalog`. Adds a supplier with a company-unique name, an optional email and an audit entry. Duplicates and bad values are refused with `validation_error`.
 - The Catalog screen has a Suppliers section with the list and an add form (EN, DE, AR).
+
+## Supplier orders (BUY-001, drafts)
+
+- `list_supplier_orders` (GET) `{company_id}`: needs `view_catalog`. Returns `{order_id, supplier_id, supplier, product_id, quantity, status}`.
+- `create_supplier_order` (POST) `{company_id, supplier_id, product_id, quantity}`: needs `manage_catalog`. Creates a draft supplier order for one active supplier and one active product of the company, quantity 1 to 1000000, with an audit entry. Nothing is received or billed; there is no receipt or payable yet.
+- The Catalog screen has a Supplier orders section with the list and a create form (EN, DE, AR).
