@@ -96,3 +96,15 @@ Status: implemented on `phase-08-order-import`, not merged to `main`.
 | Two companies and HTTPS | [47968809238](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47968809238) | A test with the same order ID in companies A and B: separate orders, company B refused until the administrator has a membership there, an order of A cannot be confirmed through B. Over HTTPS: preview writes nothing, import, repeat import adds nothing, owner and viewer refused, guest refused, no CSRF token refused, a shortage reserves nothing, cancel, `order_state` 409, `order_not_found` 404, another company 403. |
 
 Not proven yet: the seller file layout is synthetic, so the real marketplace export is unconfirmed. Pick and dispatch do not use the reservations yet. Browser checks for the orders screen (import preview, duplicates, review, shortage, cancel and retry, 57 checks in all) run against the mock API only.
+
+## ERP-002 phase 09 picking, staging and dispatch, 8 December 2026
+
+Status: implemented on `phase-09-picking` (off `phase-08-order-import`), not merged to `main`.
+
+| Slice | Green run | What the run proved |
+|---|---|---|
+| Pick to staging | [48018860126](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48018860126) | On ERPNext 16.62.0, picking 1 of 5 leaves the shelf at 4 on hand and 0 reserved, and staging at 1 on hand and 1 reserved. A repeated pick posts no second Stock Entry. |
+| Dispatch | [48021343007](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48021343007) | One Delivery Note from staging, staging back to 0, shelf stays 4. A repeated dispatch returns the same note and creates no second one. |
+| Cancel after pick, confirmed return | [48023800421](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48023800421) | A cancelled picked order stays in staging and unavailable (4 on hand, 2 reserved, 2 available) until the return is confirmed, then the shelf is back to 5 with the other order's reservation intact. A repeated return posts nothing. |
+
+Not proven yet: there is no ERPNext Pick List document (the pick is a Stock Entry plus a reservation move), picks are whole order only with no short pick record, there are no Kommissionierliste or Lieferschein PDFs, no bundle case (it depends on phase 10), no screens, and staged stock is not shown in the balance read.
