@@ -326,6 +326,8 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "cancelled":
         return {"order_id": order.name, "status": "cancelled"}
+    if status == "picked":
+        raise AccessError("order_state", 409, "Return the staged pieces to their shelves before cancelling this order.")
     if status == "confirmed" and order.sales_order:
         from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
 

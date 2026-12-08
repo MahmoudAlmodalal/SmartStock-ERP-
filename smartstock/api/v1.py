@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import catalog, company_profile, invitations, locations, members, orders, receipts
+from smartstock import catalog, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -214,3 +214,13 @@ def confirm_order():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def cancel_order():
     return _guard(lambda: orders.cancel_order(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def get_pick_list(company_id: str, order_id: str):
+    return _guard(lambda: picking.get_pick_list(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def confirm_pick():
+    return _guard(lambda: picking.confirm_pick(_body()))

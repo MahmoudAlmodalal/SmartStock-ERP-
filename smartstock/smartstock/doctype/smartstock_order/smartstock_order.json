@@ -15,6 +15,7 @@
   "imported_by",
   "sales_order",
   "shortage",
+  "pick_record",
   "lines"
  ],
  "fields": [
@@ -72,7 +73,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "imported\nconfirmed\nshortage\ncancelled",
+   "options": "imported\nconfirmed\nshortage\npicked\ncancelled",
    "default": "imported",
    "reqd": 1,
    "in_list_view": 1
@@ -101,6 +102,11 @@
    "fieldname": "shortage",
    "fieldtype": "Long Text",
    "label": "Shortage"
+  },
+  {
+   "fieldname": "pick_record",
+   "fieldtype": "Long Text",
+   "label": "Pick record"
   },
   {
    "fieldname": "lines",

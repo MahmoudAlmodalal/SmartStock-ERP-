@@ -1,0 +1,62 @@
+"""Picking tests. Run on a fixture site: bench run-tests --app smartstock."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, VIEWER
+from smartstock.orders import cancel_order, confirm_order, list_orders
+from smartstock.picking import STAGING_NAME, confirm_pick, get_pick_list
+from smartstock.test_orders import balance, code, put_stock, run
+from smartstock.test_receiving import signed_in_as
+
+
+def staging_bin():
+    item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+    abbr = frappe.db.get_value("Company", frappe.db.get_value("SmartStock Company", COMPANY_A, "erpnext_company"), "abbr")
+    row = frappe.db.get_value("Bin", {"warehouse": f"{STAGING_NAME} - {abbr}", "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True)
+    return (int(row.actual_qty), int(row.reserved_stock or 0)) if row else (0, 0)
+
+
+def reserved_orders(*rows):
+    frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+    put_stock(5)
+    run(*rows)
+    ids = [o["order_id"] for o in list_orders(COMPANY_A)["orders"]]
+    for order in ids:
+        confirm_order({"company_id": COMPANY_A, "order_id": order})
+    return ids
+
+
+class TestPicking(IntegrationTestCase):
+    def test_pick_one_of_five_leaves_four_on_the_shelf_and_one_staged(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("P-1\ti1\t2026-12-01\tRAM-001\t1")
+            self.assertEqual(balance(), ("5", "1", "4"))
+            lines = get_pick_list(COMPANY_A, order)["lines"]
+            self.assertEqual([(l["sku"], l["location_code"], l["quantity"]) for l in lines], [("RAM-001", "A-01", 1)])
+            before = frappe.db.count("Stock Entry")
+            result = confirm_pick({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(result["status"], "picked")
+            self.assertEqual(balance(), ("4", "0", "4"))
+            self.assertEqual(staging_bin(), (1, 1))
+            self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
+            again = confirm_pick({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(again, result)
+            self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
+            self.assertEqual(staging_bin(), (1, 1))
+            self.assertEqual(get_pick_list(COMPANY_A, order)["lines"], result["lines"])
+            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+
+    def test_an_unreserved_order_cannot_be_picked(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            run("P-2\ti1\t2026-12-01\tRAM-001\t1")
+            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            self.assertEqual(code(self, lambda: confirm_pick({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, order)), "order_state")
+
+    def test_other_roles_cannot_pick(self):
+        for actor in (OWNER, VIEWER, SINGLE_RECEIVER):
+            with signed_in_as(actor):
+                self.assertEqual(code(self, lambda: confirm_pick({"company_id": COMPANY_A, "order_id": LOCATION_A1_A01})), "permission_denied")
+                self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, LOCATION_A1_A01)), "permission_denied")
