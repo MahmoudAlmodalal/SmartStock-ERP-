@@ -1,0 +1,54 @@
+"""Stock report tests. Run on a fixture site: bench run-tests --app smartstock."""
+
+import csv
+import io
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, SINGLE_RECEIVER, VIEWER
+from smartstock.stock_count import count_stock
+from smartstock.stock_reads import list_balances
+from smartstock.stock_report import _cell, stock_report
+from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
+from smartstock.test_orders import balance, put_stock
+from smartstock.test_receiving import signed_in_as
+
+
+def rows(report):
+    return list(csv.DictReader(io.StringIO(report["csv"])))
+
+
+class TestStockReport(IntegrationTestCase):
+    def test_the_report_totals_match_the_erpnext_balance_and_the_stock_view(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(6)
+            on_hand, reserved, free = balance()
+            report = stock_report(COMPANY_A)
+            line = next(r for r in rows(report) if r["shelf"] == "A-01" and r["sku"] == "RAM-001" and r["warehouse"] == "North Receiving")
+            self.assertEqual((line["on_hand"], line["reserved"], line["available"]), (on_hand, reserved, free))
+            self.assertEqual(report["total_on_hand"], str(sum(int(r["on_hand"]) for r in rows(report))))
+            self.assertEqual(report["csv"].splitlines()[0], "warehouse,shelf,sku,unit,on_hand,reserved,available")
+        with signed_in_as(SINGLE_RECEIVER):
+            mine = stock_report(COMPANY_A)
+            view = list_balances(COMPANY_A)["balances"]
+            self.assertEqual(sum(int(r["on_hand"]) for r in rows(mine)), sum(int(float(b["total_quantity"])) for b in view))
+
+    def test_a_count_correction_shows_in_the_report(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            count_stock({"company_id": COMPANY_A, "location_id": LOCATION_A1_A01, "product_id": PRODUCT_A, "counted_quantity": 9, "operation_reference": "rep-1"})
+            line = next(r for r in rows(stock_report(COMPANY_A)) if r["shelf"] == "A-01" and r["warehouse"] == "North Receiving")
+            self.assertEqual(line["on_hand"], "9")
+
+    def test_a_viewer_or_a_member_of_another_company_gets_only_what_is_assigned(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(3)
+        with signed_in_as(VIEWER):
+            self.assertEqual(rows(stock_report(COMPANY_A)), [])
+        with signed_in_as(OWNER):
+            self.assertEqual(rows(stock_report(COMPANY_B)), [])
+            self.assertTrue(all(r["warehouse"] == "North Receiving" for r in rows(stock_report(COMPANY_A))))
+
+    def test_a_cell_that_looks_like_a_formula_is_neutralized(self):
+        self.assertEqual([_cell(v) for v in ("=SUM(A1)", "+1", "-1", "@x", "RAM-001")], ["'=SUM(A1)", "'+1", "'-1", "'@x", "RAM-001"])
