@@ -35,7 +35,7 @@ class TestCatalog(IntegrationTestCase):
 
     def test_two_companies_keep_independent_ram_001(self):
         # The fixtures already hold RAM-001 in both companies.
-        with signed_in_as(OWNER):
+        with signed_in_as(ADMINISTRATOR):
             self.assertEqual(code(self, lambda: new(sku="ram-001")), "duplicate_product")
             self.assertEqual([p["sku"] for p in list_products(COMPANY_A)["products"]], ["RAM-001"])
         self.assertNotEqual(frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item"), frappe.db.get_value("SmartStock Company Product", PRODUCT_B, "item"))
@@ -46,11 +46,11 @@ class TestCatalog(IntegrationTestCase):
                 self.assertEqual(code(self, lambda f=fields: new(sku=f.pop("sku", "ram-009"), **f)), "validation_error", fields)
 
     def test_roles_and_company_scope(self):
-        for actor in (VIEWER, SINGLE_RECEIVER):
+        for actor in (OWNER, VIEWER, SINGLE_RECEIVER):  # the documented Owner role has no catalog capability
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: new()), "permission_denied")
                 self.assertEqual(code(self, lambda: get_product(COMPANY_A, PRODUCT_A)), "permission_denied")
-        with signed_in_as(OWNER):
+        with signed_in_as(ADMINISTRATOR):
             self.assertEqual(code(self, lambda: new(company=COMPANY_B)), "permission_denied")
             self.assertEqual(code(self, lambda: update_product({"company_id": COMPANY_A, "product_id": PRODUCT_B, "name": "x"})), "product_not_found")
 

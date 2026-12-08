@@ -16,8 +16,6 @@ ROLE_CAPABILITIES = {
         "manage_company_profile",
         "manage_memberships",
         "manage_owner_assignments",
-        "manage_catalog",
-        "manage_locations",
     ),
     "Administrator": (
         *READ_CAPABILITIES,
