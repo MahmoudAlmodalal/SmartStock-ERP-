@@ -236,7 +236,8 @@ def bench_count(site, doctype, filters):
          "frappe.db.count", "--args", repr([doctype, filters])],
         capture_output=True, text=True, timeout=120, check=True,
     ).stdout.strip().splitlines()
-    return int(out[-1])
+    # bench execute prints nothing for a falsy result such as 0.
+    return int(out[-1]) if out else 0
 
 
 def verify_memberships(site, port, cookies, password):
