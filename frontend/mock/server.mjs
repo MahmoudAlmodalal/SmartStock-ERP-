@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -154,6 +154,13 @@ createServer(async (req, res) => {
       if (typeof body.notify_dispatch !== "boolean") return fail(res, 400, "validation_error", "Invalid request.", { notify_dispatch: "Send true or false." });
       state.profile.notify_dispatch = body.notify_dispatch;
       return send(res, 200, { message: { company_id: body.company_id, notify_dispatch: body.notify_dispatch, recipient: state.profile.contact_email || null } });
+    }
+    case "set_order_limit": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Owner" && u.role !== "Administrator") return fail(res, 403, "permission_denied", "Settings changes are not allowed.");
+      if (typeof body.max_line_quantity !== "number" || !Number.isInteger(body.max_line_quantity) || body.max_line_quantity < 0 || body.max_line_quantity > 100000) return fail(res, 400, "validation_error", "Invalid request.", { max_line_quantity: "Send a whole number from 0 to 100000." });
+      state.profile.max_line_quantity = body.max_line_quantity;
+      return send(res, 200, { message: { company_id: body.company_id, max_line_quantity: body.max_line_quantity } });
     }
     case "transfer_ownership": {
       if (company(body.company_id) !== true) return;

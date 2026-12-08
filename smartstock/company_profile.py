@@ -20,8 +20,8 @@ def _manager(company_id: str):
 
 
 def _profile(company_id: str) -> dict[str, Any]:
-    row = frappe.db.get_value(COMPANY, company_id, ["company", "notify_dispatch", *FIELDS], as_dict=True)
-    return {"company_id": company_id, "name": row.company, "notify_dispatch": bool(row.notify_dispatch), **{f: row[f] or "" for f in FIELDS}}
+    row = frappe.db.get_value(COMPANY, company_id, ["company", "notify_dispatch", "max_line_quantity", *FIELDS], as_dict=True)
+    return {"company_id": company_id, "name": row.company, "notify_dispatch": bool(row.notify_dispatch), "max_line_quantity": int(row.max_line_quantity or 0), **{f: row[f] or "" for f in FIELDS}}
 
 
 def get_company_profile(company_id: str) -> dict[str, Any]:

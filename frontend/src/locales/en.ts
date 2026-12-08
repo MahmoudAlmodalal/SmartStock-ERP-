@@ -111,6 +111,8 @@ export default {
   profileEmail: "Contact email",
   profileAddress: "Address",
   profileNotifyDispatch: "Email the contact address when an order is dispatched",
+  profileOrderLimit: "Maximum pieces per order line",
+  profileOrderLimitHint: "0 means no limit. Lines over the limit go to review at import.",
   profileSave: "Save profile",
   profileSaved: "Profile saved.",
   transferTitle: "Transfer ownership",

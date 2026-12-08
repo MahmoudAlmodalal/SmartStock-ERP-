@@ -14,6 +14,7 @@ const email = ref("");
 const role = ref("Warehouse Employee");
 const profile = ref({ legal_name: "", contact_email: "", address: "" });
 const notifyDispatch = ref(false);
+const orderLimit = ref(0);
 const profileSaved = ref(false);
 const newOwner = ref("");
 const transferred = ref(false);
@@ -36,6 +37,7 @@ async function load() {
       const p = await api.profile(props.companyId);
       profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
       notifyDispatch.value = p.notify_dispatch;
+      orderLimit.value = p.max_line_quantity;
     }
   } catch (e) {
     error.value = e as ApiError;
@@ -74,6 +76,7 @@ async function saveProfile() {
   await run(async () => {
     await api.saveProfile({ company_id: props.companyId, ...profile.value });
     await api.setNotifications({ company_id: props.companyId, notify_dispatch: notifyDispatch.value });
+    await api.setOrderLimit({ company_id: props.companyId, max_line_quantity: orderLimit.value });
     profileSaved.value = true;
   });
 }
@@ -149,6 +152,7 @@ onMounted(load);
       <label class="block"><span class="font-medium">{{ t("profileEmail") }}</span><input v-model="profile.contact_email" type="email" :class="input" data-test="profile-email" /></label>
       <label class="block"><span class="font-medium">{{ t("profileAddress") }}</span><textarea v-model="profile.address" rows="3" :class="input" data-test="profile-address"></textarea></label>
       <label class="flex items-center gap-2"><input v-model="notifyDispatch" type="checkbox" class="h-5 w-5" data-test="profile-notify-dispatch" /><span class="font-medium">{{ t("profileNotifyDispatch") }}</span></label>
+      <label class="block"><span class="font-medium">{{ t("profileOrderLimit") }}</span><input v-model.number="orderLimit" type="number" min="0" max="100000" step="1" :class="input" data-test="profile-order-limit" /><span class="block text-sm text-slate-600 dark:text-slate-300">{{ t("profileOrderLimitHint") }}</span></label>
       <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="profile-save">{{ t("profileSave") }}</button>
       <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
     </form>

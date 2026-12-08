@@ -140,7 +140,7 @@ export interface Context {
   capabilities?: string[];
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
-export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean }
+export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
 export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
@@ -290,6 +290,8 @@ export const api = {
     call<CompanyProfile>("POST", "update_company_profile", body).then((r) => r.data),
   setNotifications: (body: { company_id: string; notify_dispatch: boolean }): Promise<{ notify_dispatch: boolean }> =>
     call<{ notify_dispatch: boolean }>("POST", "set_notifications", body).then((r) => r.data),
+  setOrderLimit: (body: { company_id: string; max_line_quantity: number }): Promise<{ max_line_quantity: number }> =>
+    call<{ max_line_quantity: number }>("POST", "set_order_limit", body).then((r) => r.data),
   transferOwnership: (body: { company_id: string; user: string }) =>
     call<{ company_id: string; owner: string; previous_owner: string }>("POST", "transfer_ownership", body).then((r) => r.data),
   invitations: (company_id: string) =>

@@ -113,6 +113,8 @@ const de: typeof en = {
   profileEmail: "Kontakt-E-Mail",
   profileAddress: "Adresse",
   profileNotifyDispatch: "Beim Versand eines Auftrags die Kontaktadresse benachrichtigen",
+  profileOrderLimit: "Maximale Stückzahl pro Auftragszeile",
+  profileOrderLimitHint: "0 bedeutet kein Limit. Zeilen über dem Limit landen beim Import in der Prüfung.",
   profileSave: "Profil speichern",
   profileSaved: "Profil gespeichert.",
   transferTitle: "Eigentümerschaft übertragen",

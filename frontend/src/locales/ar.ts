@@ -113,6 +113,8 @@ const ar: typeof en = {
   profileEmail: "البريد الإلكتروني للتواصل",
   profileAddress: "العنوان",
   profileNotifyDispatch: "مراسلة بريد التواصل عند إرسال الطلب",
+  profileOrderLimit: "أقصى عدد قطع في سطر الطلب",
+  profileOrderLimitHint: "صفر يعني بلا حد. الأسطر فوق الحد تذهب إلى المراجعة عند الاستيراد.",
   profileSave: "حفظ الملف",
   profileSaved: "تم حفظ الملف.",
   transferTitle: "نقل الملكية",
