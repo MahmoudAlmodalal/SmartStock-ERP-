@@ -269,3 +269,8 @@ def cancel_build():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def confirm_build_return():
     return _guard(lambda: assembly.confirm_build_return(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def assemble_order():
+    return _guard(lambda: assembly.assemble_order(_body()))

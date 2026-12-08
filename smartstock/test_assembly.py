@@ -3,21 +3,24 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.assembly import cancel_build, complete_build, confirm_build_return, pick_build, release_build
+from smartstock.assembly import assemble_order, cancel_build, complete_build, confirm_build_return, pick_build, release_build
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
-from smartstock.test_orders import balance, code, put_stock
+from smartstock.catalog import create_product
+from smartstock.orders import cancel_order, list_orders
+from smartstock.picking import confirm_return, dispatch_order, get_pick_list
+from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
 
-def make_bom(per_device: int = 2) -> str:
+def make_bom(per_device: int = 2, device: str = "SS-DEVICE-1") -> str:
     component = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
     shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
     company = frappe.db.get_value("Warehouse", shelf, "company")
-    item = frappe.get_doc({"doctype": "Item", "item_code": "SS-DEVICE-1", "item_name": "Assembled device", "item_group": "All Item Groups", "stock_uom": "Nos", "is_stock_item": 1})
+    item = frappe.get_doc({"doctype": "Item", "item_code": device, "item_name": "Assembled device", "item_group": "All Item Groups", "stock_uom": "Nos", "is_stock_item": 1})
     item.flags.ignore_permissions = True
     if not frappe.db.exists("Item", item.item_code):
         item.insert()
-    bom = frappe.get_doc({"doctype": "BOM", "item": "SS-DEVICE-1", "quantity": 1, "company": company, "items": [{"item_code": component, "qty": per_device, "rate": 10}]})
+    bom = frappe.get_doc({"doctype": "BOM", "item": device, "quantity": 1, "company": company, "items": [{"item_code": component, "qty": per_device, "rate": 10}]})
     bom.flags.ignore_permissions = True
     bom.insert()
     bom.submit()
@@ -122,3 +125,66 @@ class TestAssemblyFlow(IntegrationTestCase):
             self.assertEqual(balance(), ("2", "0", "2"))
             self.assertEqual(shelf_and_wip(wo), (0, 0))
             self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "released")
+
+
+class TestAssemblyToOrder(IntegrationTestCase):
+    def setUp(self):
+        frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+
+    def device_order(self, quantity=1):
+        product = create_product({"company_id": COMPANY_A, "sku": "DEV-001", "name": "Assembled PC", "unit_code": "pcs"})
+        device = frappe.db.get_value("SmartStock Company Product", product["product_id"], "item")
+        bom = make_bom(2, device)
+        run(f"A-1\ti1\t2026-12-01\tDEV-001\t{quantity}")
+        order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+        return order, bom, device
+
+    def test_an_assembled_device_goes_from_component_pick_through_dispatch(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            order, bom, device = self.device_order()
+            started = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})
+            self.assertEqual(started["status"], "assembling")
+            wo = started["work_order"]
+            self.assertEqual(assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"], wo)
+            self.assertEqual(code(self, lambda: dispatch_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p"})
+            complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c"})
+            self.assertEqual(list_orders(COMPANY_A)["orders"][0]["status"], "picked")
+            sales_order = frappe.db.get_value("SmartStock Order", order, "sales_order")
+            self.assertTrue(sales_order)
+            shipped = dispatch_order({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(shipped["status"], "dispatched")
+            self.assertEqual(device_qty(), 0)
+            self.assertEqual(balance(), ("3", "0", "3"))
+            note = frappe.get_doc("Delivery Note", shipped["delivery_note"])
+            self.assertEqual((note.items[0].item_code, int(note.items[0].qty), note.items[0].against_sales_order), (device, 1, sales_order))
+            self.assertEqual(int(frappe.db.get_value("Work Order", wo, "produced_qty")), 1)
+
+    def test_a_short_build_leaves_the_order_imported_and_a_wrong_bom_is_refused(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(1)
+            order, bom, device = self.device_order()
+            short = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})
+            self.assertEqual((short["status"], short["work_order"]), ("imported", None))
+            self.assertEqual(balance(), ("1", "0", "1"))
+            put_stock(4)
+            other = make_bom(1, "SS-OTHER-1")
+            self.assertEqual(code(self, lambda: assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": other})), "bom_mismatch")
+            self.assertEqual(balance(), ("5", "0", "5"))
+            self.assertEqual(assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["status"], "assembling")
+
+    def test_cancelling_after_the_build_releases_the_finished_unit_for_sale(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(2)
+            order, bom, device = self.device_order()
+            wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
+            pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p"})
+            complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c"})
+            self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": order})["status"], "return_pending")
+            self.assertEqual(confirm_return({"company_id": COMPANY_A, "order_id": order})["status"], "cancelled")
+            self.assertEqual(device_qty(), 1)
+            reserved = frappe.db.sql("select coalesce(sum(reserved_stock),0) from `tabBin` where item_code=%s", device)[0][0]
+            self.assertEqual(int(reserved), 0)
+            self.assertEqual(balance(), ("0", "0", "0"))

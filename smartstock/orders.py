@@ -330,6 +330,8 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("order_state", 409, "A dispatched order is corrected with a return, not a cancel.")
     if status == "return_pending":
         return {"order_id": order.name, "status": status}
+    if status == "assembling":
+        raise AccessError("order_state", 409, "Cancel the build first, or complete it.")
     if status in ("picked", "picking"):
         # The pieces are still in staging and stay unavailable until their return is confirmed.
         frappe.db.set_value(ORDER, order.name, {"status": "return_pending"})

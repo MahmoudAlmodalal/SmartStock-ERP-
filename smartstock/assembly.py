@@ -6,7 +6,7 @@ import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
-from smartstock.orders import _allocate, _as_erpnext, _invalid, _manager, _shelves
+from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves
 
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
@@ -38,13 +38,16 @@ def release_build(payload: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
-    quantity = payload.get("quantity")
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    return _release(access, payload.get("bom"), payload.get("quantity"))
+
+
+def _release(access, bom_name: Any, quantity: Any) -> dict[str, Any]:
     if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= MAX_BUILD:
         raise _invalid("quantity", f"Use a whole number from 1 to {MAX_BUILD}.")
-    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     if not frappe.get_single_value("Stock Settings", "enable_stock_reservation"):
         raise AccessError("reservation_disabled", 409, "Stock reservation is switched off on this site.")
-    bom = _approved_bom(access.erpnext_company, payload.get("bom"))
+    bom = _approved_bom(access.erpnext_company, bom_name)
     with _as_erpnext():
         components = frappe.get_all("BOM Item", {"parent": bom.name}, ["item_code", "qty", "stock_qty"], order_by="idx asc")
     shelves = _shelves(access.company_id)
@@ -58,7 +61,7 @@ def release_build(payload: dict[str, Any]) -> dict[str, Any]:
         if missing:
             shortages.append({"item_code": component.item_code, "missing": missing})
     if shortages:
-        return {"work_order": None, "status": "awaiting_stock", "shortages": shortages, "reservations": []}
+        return {"bom_item": bom.item, "work_order": None, "status": "awaiting_stock", "shortages": shortages, "reservations": []}
     wip = _warehouse(access.erpnext_company, ASSEMBLY_NAME)
     from smartstock.picking import _staging, _reserve
 
@@ -93,7 +96,7 @@ def release_build(payload: dict[str, Any]) -> dict[str, Any]:
                     _reserve_for_work_order(access, wo, row, warehouse, qty)
                     reserved.append({"item_code": item, "warehouse": warehouse, "quantity": qty})
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_released", {}, {"work_order": wo.name, "quantity": quantity})
-    return {"work_order": wo.name, "status": "released", "shortages": [], "reservations": reserved}
+    return {"bom_item": bom.item, "work_order": wo.name, "status": "released", "shortages": [], "reservations": reserved}
 
 
 def _reserve_for_work_order(access, wo, row, warehouse: str, quantity: int) -> None:
@@ -230,6 +233,7 @@ def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
         entry.submit()
         wo.reload()
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_completed", {}, {"stock_entry": entry.name, "reference": ref})
+    _allocate_finished(access, wo)
     return {**_view(wo), "stock_entry": entry.name}
 
 
@@ -287,3 +291,77 @@ def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     wo.reload()
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_returned", {}, {"stock_entry": back.name})
     return _view(wo)
+
+
+def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
+    """Start the build for an imported order of one assembled device. A shortage leaves the order as it was."""
+    unknown = sorted(set(payload) - {"company_id", "order_id", "bom"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    if status == "assembling":
+        return {"order_id": order.name, "status": status, "work_order": order.work_order, "shortages": []}
+    if status not in ("imported", "shortage"):
+        raise AccessError("order_state", 409, "Only an imported order can be sent to assembly.")
+    if len(order.lines) != 1:
+        raise _invalid("order_id", "An assembled order must have exactly one line.")
+    line = order.lines[0]
+    item = frappe.db.get_value("SmartStock Company Product", line.product, "item")
+    if _approved_bom(access.erpnext_company, payload.get("bom")).item != item:
+        raise AccessError("bom_mismatch", 409, "The bill of materials builds a different product than the order line.")
+    built = _release(access, payload.get("bom"), int(line.quantity))
+    if built["status"] != "released":
+        return {"order_id": order.name, "status": status, "work_order": None, "shortages": built["shortages"]}
+    frappe.db.set_value(ORDER, order.name, {"status": "assembling", "work_order": built["work_order"], "shortage": None})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_assembling", {"status": status}, {"status": "assembling", "work_order": built["work_order"]})
+    return {"order_id": order.name, "status": "assembling", "work_order": built["work_order"], "shortages": []}
+
+
+def _allocate_finished(access, wo) -> None:
+    """Give the finished units to the order that asked for them, ready for the existing dispatch."""
+    name = frappe.db.get_value(ORDER, {"work_order": wo.name, "company": access.company_id, "status": "assembling"})
+    if not name:
+        return
+    from smartstock.picking import _staging
+
+    order = frappe.get_doc(ORDER, name)
+    staging = _staging(access.erpnext_company)
+    line = order.lines[0]
+    sku = frappe.db.get_value("SmartStock Company Product", line.product, "sku")
+    today = frappe.utils.nowdate()
+    from smartstock.orders import _customer
+
+    so = frappe.get_doc(
+        {
+            "doctype": "Sales Order",
+            "company": access.erpnext_company,
+            "customer": _customer(access.erpnext_company, order.seller_account, order.marketplace),
+            "transaction_date": today,
+            "delivery_date": frappe.utils.add_days(today, 7),
+            "po_no": order.external_order_id,
+            "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
+            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}],
+        }
+    )
+    with _as_erpnext():
+        so.flags.ignore_permissions = True
+        so.insert()
+        so.submit()
+        if not frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}):
+            so.reload()
+            so._create_stock_reservation_entries(notify=False)
+    record = [
+        {
+            "sku": sku,
+            "name": frappe.db.get_value("Item", wo.production_item, "item_name"),
+            "location_code": "Staging",
+            "location_id": "",
+            "quantity": int(line.quantity),
+            "item_code": wo.production_item,
+            "shelf": staging,
+        }
+    ]
+    frappe.db.set_value(ORDER, order.name, {"status": "picked", "sales_order": so.name, "pick_record": frappe.as_json(record)})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_assembled", {"status": "assembling"}, {"status": "picked", "sales_order": so.name, "work_order": wo.name})

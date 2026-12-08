@@ -239,18 +239,20 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
                 "stock_entry_type": "Material Transfer",
                 "company": access.erpnext_company,
                 "remarks": f"SmartStock return of order {order.external_order_id} by {access.actor}",
-                "items": [{"item_code": r["item_code"], "qty": r["quantity"], "s_warehouse": staging, "t_warehouse": r["shelf"]} for r in record],
+                "items": [{"item_code": r["item_code"], "qty": r["quantity"], "s_warehouse": staging, "t_warehouse": r["shelf"]} for r in record if r["shelf"] != staging],
             }
         )
-        transfer.flags.ignore_permissions = True
-        transfer.insert()
-        transfer.submit()
+        # A finished device already sits in staging: cancelling the order only frees it for sale.
+        if transfer.items:
+            transfer.flags.ignore_permissions = True
+            transfer.insert()
+            transfer.submit()
         so = frappe.get_doc("Sales Order", order.sales_order)
         if so.docstatus == 1:
             so.flags.ignore_permissions = True
             so.cancel()
     frappe.db.set_value(ORDER, order.name, {"status": "cancelled"})
-    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_returned", {"status": status}, {"status": "cancelled", "stock_entry": transfer.name})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_returned", {"status": status}, {"status": "cancelled", "stock_entry": transfer.name if transfer.items else None})
     return {"order_id": order.name, "status": "cancelled"}
 
 
