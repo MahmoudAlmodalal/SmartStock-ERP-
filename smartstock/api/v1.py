@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import catalog, company_profile, invitations, members, receipts
+from smartstock import catalog, company_profile, invitations, locations, members, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -159,3 +159,28 @@ def get_product(company_id: str, product_id: str):
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def find_product_by_barcode(company_id: str, barcode: str):
     return _guard(lambda: catalog.find_by_barcode(company_id, barcode))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_warehouses(company_id: str):
+    return _guard(lambda: locations.list_warehouses(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_company_locations(company_id: str, warehouse_id: str):
+    return _guard(lambda: locations.list_company_locations(company_id, warehouse_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_warehouse():
+    return _guard(lambda: locations.create_warehouse(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_location():
+    return _guard(lambda: locations.create_location(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def update_location():
+    return _guard(lambda: locations.update_location(_body()))
