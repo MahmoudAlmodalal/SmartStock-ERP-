@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type ImportResult, type Invoice, type Order, type PickLine } from "./api";
+import { api, ApiError, type ImportResult, type ImportReview, type Invoice, type Order, type PickLine } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -12,6 +12,7 @@ const seller = ref("");
 const marketplace = ref("");
 const fileText = ref("");
 const result = ref<ImportResult | null>(null);
+const reviews = ref<ImportReview[]>([]);
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const collect = ref<Record<string, number>>({});
 
@@ -20,10 +21,12 @@ const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", returned: "statusReturned", cancelled: "statusCancelled" };
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
+const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit" };
 
 async function load() {
   try {
     orders.value = (await api.orders(props.companyId)).orders;
+    reviews.value = (await api.importReviews(props.companyId)).reviews;
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -155,6 +158,15 @@ onMounted(load);
           </ul>
         </div>
       </form>
+
+      <div v-if="reviews.length" :class="card" data-test="review-panel">
+        <h2 class="mb-3 text-lg font-semibold">{{ t("reviewTitle") }}</h2>
+        <ul class="space-y-2 text-sm">
+          <li v-for="r in reviews" :key="r.review_id" class="rounded border border-amber-600 bg-amber-50 p-2 dark:bg-amber-950" data-test="review-row">
+            <span class="code">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
+          </li>
+        </ul>
+      </div>
 
       <div :class="card">
         <h2 class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>

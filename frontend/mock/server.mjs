@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -215,7 +215,7 @@ createServer(async (req, res) => {
       const byOrder = new Map();
       const problems = [];
       rows.forEach((r, i) => {
-        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3] }); byOrder.set(r[0], null); return; }
+        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3] }); byOrder.set(r[0], null); if (!dry && !state.reviews.some((v) => v.external_order_id === r[0] && v.row === i + 2)) state.reviews.push({ review_id: randomUUID(), external_order_id: r[0], row: i + 2, reason: "unmapped_sku", detail: r[3], source_ref: "mock" }); return; }
         if (byOrder.get(r[0]) !== null) byOrder.set(r[0], [...(byOrder.get(r[0]) ?? []), { seller_sku: "RAM-001", quantity: Number(r[4]) }]);
       });
       let fresh = 0, dup = 0, review = 0;
@@ -226,6 +226,11 @@ createServer(async (req, res) => {
         if (!dry) state.orders.push({ order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
       }
       return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems } });
+    }
+    case "list_import_reviews": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      return send(res, 200, { message: { reviews: state.reviews } });
     }
     case "confirm_order":
     case "cancel_order": {
