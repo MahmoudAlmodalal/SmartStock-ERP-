@@ -199,7 +199,7 @@ def find_by_barcode(company_id: str, barcode: str) -> dict[str, Any]:
     code = _barcode(barcode)
     if not code:
         raise _invalid("barcode", "Enter a barcode.")
-    name = frappe.db.get_value(PRODUCT, {"company": access.company_id, "barcode": code, "active": 1}, "name")
-    if not name:
+    rows = frappe.get_all(PRODUCT, {"company": access.company_id, "barcode": code, "active": 1}, ["name"], limit_page_length=1)
+    if not rows:
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
-    return _view(name, with_rate=False)
+    return _view(rows[0].name, with_rate=False)
