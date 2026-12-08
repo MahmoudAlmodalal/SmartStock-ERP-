@@ -113,7 +113,8 @@ def retry_transfer(payload: dict[str, Any]) -> dict[str, Any]:
     invoice = payload.get("invoice")
     if not isinstance(invoice, str) or not invoice:
         raise _invalid("invoice", "Send the invoice.")
-    key = frappe.db.get_value(TRANSFER, {"company": access.company_id, "invoice": invoice}, "name")
+    found = frappe.get_all(TRANSFER, filters={"company": access.company_id, "invoice": invoice}, pluck="name")
+    key = found[0] if found else None
     row = _locked(key) if key else None
     if not row:
         raise AccessError("transfer_not_found", 404, "This invoice has no transfer.")

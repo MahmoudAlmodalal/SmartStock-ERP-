@@ -166,7 +166,8 @@ class TestAccounting(IntegrationTestCase):
     def issued(self, ref):
         with signed_in_as(ADMINISTRATOR):
             _order, invoice = TestReturn("shipped").shipped(ref)
-        return frappe.db.get_value("SmartStock Accounting Transfer", {"invoice": invoice["invoice"]}, "name")
+        (key,) = frappe.get_all("SmartStock Accounting Transfer", filters={"invoice": invoice["invoice"]}, pluck="name")
+        return key
 
     def status(self, key):
         return frappe.db.get_value("SmartStock Accounting Transfer", key, ["status", "external_reference"], as_dict=True)

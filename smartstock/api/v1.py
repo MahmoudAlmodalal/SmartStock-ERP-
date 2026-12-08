@@ -285,7 +285,7 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
 def issue_invoice():
     def run():
         result = invoice.issue_invoice(_body())
-        accounting.enqueue_after_commit(frappe.db.get_value(invoice.TRANSFER, {"invoice": result["invoice"]}, "name"))
+        accounting.enqueue_after_commit(frappe.get_all(invoice.TRANSFER, filters={"invoice": result["invoice"]}, pluck="name")[0])
         return result
 
     return _guard(run)
