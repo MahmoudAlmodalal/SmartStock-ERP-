@@ -85,7 +85,7 @@ def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
         "has_movements": _has_movements(row.item),
     }
     if with_rate:
-        out["approved_rate"] = None if row.approved_rate is None else f"{Decimal(str(row.approved_rate)):.2f}"
+        out["approved_rate"] = None if not row.approved_rate else f"{Decimal(str(row.approved_rate)):.2f}"
     return out
 
 
@@ -199,7 +199,7 @@ def find_by_barcode(company_id: str, barcode: str) -> dict[str, Any]:
     code = _barcode(barcode)
     if not code:
         raise _invalid("barcode", "Enter a barcode.")
-    name = frappe.db.get_value(PRODUCT, {"company": access.company_id, "barcode": code}, "name")
+    name = frappe.db.get_value(PRODUCT, {"company": access.company_id, "barcode": code, "active": 1}, "name")
     if not name:
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
     return _view(name, with_rate=False)

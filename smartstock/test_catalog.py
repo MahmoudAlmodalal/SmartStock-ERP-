@@ -60,14 +60,17 @@ class TestCatalog(IntegrationTestCase):
             pid = made["product_id"]
             update_product({"company_id": COMPANY_A, "product_id": pid, "name": "Renamed", "approved_rate": "13.00"})
             self.assertEqual(get_product(COMPANY_A, pid)["name"], "Renamed")
-            update_product({"company_id": COMPANY_A, "product_id": pid, "active": 0})
-            self.assertEqual(get_product(COMPANY_A, pid)["active"], False)
-            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid}), 3)
         with signed_in_as(VIEWER):
             found = find_by_barcode(COMPANY_A, "ABC-1")
             self.assertEqual(found["product_id"], pid)
             self.assertNotIn("approved_rate", found)
             self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "NOPE")), "product_not_found")
+        with signed_in_as(ADMINISTRATOR):
+            update_product({"company_id": COMPANY_A, "product_id": pid, "active": 0})
+            self.assertEqual(get_product(COMPANY_A, pid)["active"], False)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid}), 3)
+        with signed_in_as(VIEWER):
+            self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "ABC-1")), "product_not_found")
 
     def test_same_unit_write_is_accepted_and_movement_flag_matches_the_ledger(self):
         # Only "pcs" is approved, so a real unit change cannot be exercised until a second unit is approved.
