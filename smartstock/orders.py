@@ -52,6 +52,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("file_text", str(problem)) from None
     access = _manager(company_id)
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    limit = int(frappe.db.get_value(COMPANY, access.company_id, "max_line_quantity") or 0)
 
     products: dict[str, tuple[str, bool]] = {
         r.sku.upper(): (r.name, bool(r.active)) for r in frappe.get_all(PRODUCT, {"company": access.company_id}, ["name", "sku", "active"])
@@ -74,7 +75,10 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         found, bad = [], False
         for row in rows:
             product = products.get(row.sku.upper())
-            if not product:
+            if limit and row.quantity > limit:
+                problems.append({"row": row.row, "order_id": order_id, "key": key, "reason": "over_limit", "detail": f"The limit is {limit} pieces per line."})
+                bad = True
+            elif not product:
                 problems.append({"row": row.row, "order_id": order_id, "key": key, "reason": "unmapped_sku", "detail": f"No product with SKU {row.sku.upper()}."})
                 bad = True
             elif not product[1]:
