@@ -149,6 +149,12 @@ const ar: typeof en = {
   orderPick: "تأكيد الجمع",
   orderDispatch: "شحن",
   orderConfirmReturn: "تأكيد إعادة القطع",
+  statusPicking: "جمع جزئي",
+  orderPrintPickList: "طباعة قائمة الجمع",
+  orderPrintDelivery: "طباعة إشعار التسليم",
+  orderCollected: "تم جمعه",
+  orderConfirmCollected: "تأكيد الكميات المجموعة",
+  orderInStaging: "في منطقة التجهيز",
   errors: {
     order_not_found: "لم يُعثر على الطلب في هذه الشركة.",
     order_state: "لا يمكن تغيير هذا الطلب في حالته الحالية.",

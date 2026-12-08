@@ -147,6 +147,12 @@ export default {
   orderPick: "Confirm pick",
   orderDispatch: "Dispatch",
   orderConfirmReturn: "Confirm pieces returned",
+  statusPicking: "Partly picked",
+  orderPrintPickList: "Print pick list",
+  orderPrintDelivery: "Print delivery note",
+  orderCollected: "Collected",
+  orderConfirmCollected: "Confirm collected quantities",
+  orderInStaging: "In staging",
   errors: {
     order_not_found: "The order was not found in this company.",
     order_state: "This order cannot take that change in its current state.",

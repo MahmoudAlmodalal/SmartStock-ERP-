@@ -219,7 +219,7 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       const o = state.orders.find((x) => x.order_id === body.order_id);
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
-      if (m[1] === "cancel_order") { if (["dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state."); o.status = o.status === "picked" ? "return_pending" : "cancelled"; o.shortages = []; return send(res, 200, { message: { order_id: o.order_id, status: o.status } }); }
+      if (m[1] === "cancel_order") { if (["dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state."); o.status = ["picked", "picking"].includes(o.status) ? "return_pending" : "cancelled"; o.shortages = []; return send(res, 200, { message: { order_id: o.order_id, status: o.status } }); }
       if (o.status === "cancelled" || o.status === "confirmed") return fail(res, 409, "order_state", "Not allowed in this state.");
       const reserved = state.orders.filter((x) => x.status === "confirmed").reduce((n, x) => n + x.lines.reduce((m, l) => m + l.quantity, 0), 0);
       const need = o.lines.reduce((m, l) => m + l.quantity, 0);
@@ -232,8 +232,16 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       const o = state.orders.find((x) => x.order_id === q.get("order_id"));
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
-      if (!["confirmed", "picked"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
-      return send(res, 200, { message: { order_id: o.order_id, status: o.status, lines: o.lines.map((l) => ({ sku: l.seller_sku, name: "RAM module", location_code: "A-01", quantity: l.quantity })) } });
+      if (!["confirmed", "picking", "picked"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+      const mk = (qty) => ({ sku: "RAM-001", name: "RAM module", location_code: "A-01", location_id: "loc-1", quantity: qty });
+      const left = o.lines.reduce((n, l) => n + l.quantity, 0) - (o.collected ?? 0);
+      return send(res, 200, { message: { order_id: o.order_id, status: o.status, lines: o.status === "picked" ? [mk(o.collected)] : [mk(left)], ...(o.status === "picking" ? { picked: [mk(o.collected)] } : {}) } });
+    }
+    case "print_pick_list":
+    case "print_delivery_note": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? "<h1>Kommissionierliste</h1><p>A-01 RAM-001</p>" : "<h1>Lieferschein</h1><p>RAM-001</p>" } });
     }
     case "confirm_pick":
     case "dispatch_order":
@@ -243,6 +251,14 @@ createServer(async (req, res) => {
       const o = state.orders.find((x) => x.order_id === body.order_id);
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
       const [from, to] = { confirm_pick: ["confirmed", "picked"], dispatch_order: ["picked", "dispatched"], confirm_return: ["return_pending", "cancelled"] }[m[1]];
+      if (m[1] === "confirm_pick" && ["confirmed", "picking"].includes(o.status)) {
+        const total = o.lines.reduce((n, l) => n + l.quantity, 0);
+        const take = Array.isArray(body.picked) ? body.picked.reduce((n, p) => n + Number(p.quantity), 0) : total - (o.collected ?? 0);
+        if (take < 1 || take > total - (o.collected ?? 0)) return fail(res, 400, "validation_error", "Invalid request.", { picked: "Use a whole quantity." });
+        o.collected = (o.collected ?? 0) + take;
+        o.status = o.collected < total ? "picking" : "picked";
+        return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
+      }
       if (o.status === to) return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
       if (o.status !== from) return fail(res, 409, "order_state", "Not allowed in this state.");
       o.status = to;

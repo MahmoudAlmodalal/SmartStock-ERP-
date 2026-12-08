@@ -398,6 +398,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="picklist"]');
   check("the pick list shows the shelf, SKU and quantity", (await admin.locator('[data-test="picklist"]').innerText()).includes("A-01") && (await admin.locator('[data-test="picklist"]').innerText()).includes("× 5"));
   await shot(admin, "erp-orders-picklist");
+  await admin.fill('[data-test="collect-qty"]', "3");
+  await open2.locator('[data-test="pick-collected"]').click();
+  await admin.waitForSelector('[data-status="picking"]');
+  check("a short pick leaves the order partly picked with the rest still to collect", (await open2.locator('[data-test="order-dispatch"]').count()) === 0 && (await open2.locator('[data-test="order-pick"]').count()) === 1);
+  await open2.locator('[data-test="order-picklist"]').click();
+  await admin.waitForSelector('[data-test="picked-line"]');
+  check("the partly picked order shows what is in staging and what is left", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
+  await shot(admin, "erp-orders-short-pick");
+  const [printout] = await Promise.all([admin.context().waitForEvent("page"), open2.locator('[data-test="order-print-picklist"]').click()]);
+  await printout.waitForLoadState();
+  check("the pick list print opens the Kommissionierliste", (await printout.content()).includes("Kommissionierliste"));
+  await printout.close();
   await open2.locator('[data-test="order-pick"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-status="picked"]'));
   check("a picked order offers dispatch, not another pick", (await open2.locator('[data-test="order-dispatch"]').count()) === 1 && (await open2.locator('[data-test="order-pick"]').count()) === 0);

@@ -12,13 +12,14 @@ const seller = ref("");
 const marketplace = ref("");
 const fileText = ref("");
 const result = ref<ImportResult | null>(null);
-const picklist = ref<{ order_id: string; lines: PickLine[] } | null>(null);
+const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
+const collect = ref<Record<string, number>>({});
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const STATUS: Record<string, string> = { imported: "statusImported", confirmed: "statusConfirmed", shortage: "statusShortage", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", cancelled: "statusCancelled" };
-const MARK: Record<string, string> = { imported: "• ", confirmed: "✓ ", shortage: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", cancelled: "– " };
+const STATUS: Record<string, string> = { imported: "statusImported", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", cancelled: "statusCancelled" };
+const MARK: Record<string, string> = { imported: "• ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", cancelled: "– " };
 
 async function load() {
   try {
@@ -55,12 +56,33 @@ const cancel = (o: Order) => run(() => api.cancelOrder({ company_id: props.compa
 const showPickList = async (o: Order) => {
   error.value = null;
   try {
-    picklist.value = picklist.value?.order_id === o.order_id ? null : { order_id: o.order_id, lines: (await api.pickList(props.companyId, o.order_id)).lines };
+    if (picklist.value?.order_id === o.order_id) {
+      picklist.value = null;
+      return;
+    }
+    const data = await api.pickList(props.companyId, o.order_id);
+    picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
+    collect.value = Object.fromEntries(data.lines.map((l) => [l.location_id + l.sku, l.quantity]));
   } catch (e) {
     error.value = e as ApiError;
   }
 };
 const pick = (o: Order) => run(async () => { await api.confirmPick({ company_id: props.companyId, order_id: o.order_id }); picklist.value = null; });
+const pickCollected = (o: Order) =>
+  run(async () => {
+    const picked = (picklist.value?.lines ?? []).map((l) => ({ location_id: l.location_id, sku: l.sku, quantity: Number(collect.value[l.location_id + l.sku] ?? 0) }));
+    await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
+    picklist.value = null;
+  });
+async function print(o: Order, document: "pick_list" | "delivery_note") {
+  error.value = null;
+  try {
+    const html = await api.printDocument(props.companyId, o.order_id, document);
+    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
+  } catch (e) {
+    error.value = e as ApiError;
+  }
+}
 const dispatch = (o: Order) => run(() => api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id }));
 const giveBack = (o: Order) => run(() => api.confirmReturn({ company_id: props.companyId, order_id: o.order_id }));
 onMounted(load);
@@ -100,19 +122,24 @@ onMounted(load);
               <span class="font-medium" :data-status="o.status" data-test="order-status">{{ MARK[o.status] }}{{ t(STATUS[o.status] ?? "statusImported") }}</span>
               <span class="ms-auto whitespace-nowrap">
                 <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
-                <button v-if="o.status === 'confirmed'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
-                <button v-if="o.status === 'confirmed'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
+                <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
+                <button v-if="o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
                 <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
-                <button v-if="['imported', 'shortage', 'confirmed', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
+                <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
               </span>
             </div>
             <ul class="mt-2">
               <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
             <table v-if="picklist?.order_id === o.order_id" class="mt-2 text-sm" data-test="picklist">
-              <tr v-for="l in picklist.lines" :key="l.sku + l.location_code"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td></tr>
+              <tr v-for="l in picklist.lines" :key="l.location_id + l.sku"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
+                <td class="ps-3"><label>{{ t("orderCollected") }} <input v-model.number="collect[l.location_id + l.sku]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label></td></tr>
             </table>
+            <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
+            <p v-for="l in o.status === 'picking' ? picklist?.picked ?? [] : []" :key="'p' + l.location_id + l.sku" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
           </li>
         </ul>

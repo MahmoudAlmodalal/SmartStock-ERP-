@@ -149,6 +149,12 @@ const de: typeof en = {
   orderPick: "Kommissionierung bestätigen",
   orderDispatch: "Versenden",
   orderConfirmReturn: "Rückgabe der Teile bestätigen",
+  statusPicking: "Teilweise kommissioniert",
+  orderPrintPickList: "Kommissionierliste drucken",
+  orderPrintDelivery: "Lieferschein drucken",
+  orderCollected: "Gesammelt",
+  orderConfirmCollected: "Gesammelte Mengen bestätigen",
+  orderInStaging: "Im Bereitstellungslager",
   errors: {
     order_not_found: "Die Bestellung wurde in diesem Unternehmen nicht gefunden.",
     order_state: "Diese Bestellung kann in ihrem Zustand nicht so geändert werden.",
