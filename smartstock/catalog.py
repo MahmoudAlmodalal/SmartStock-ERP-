@@ -203,3 +203,56 @@ def find_by_barcode(company_id: str, barcode: str) -> dict[str, Any]:
     if not rows:
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
     return _view(rows[0].name, with_rate=False)
+
+
+MAX_IMPORT_ROWS = 500
+
+
+def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
+    """Check catalog rows without writing anything. Returns row-level problems for a reviewer."""
+    unknown = sorted(set(payload) - {"company_id", "rows"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    company_id = public_uuid(payload.get("company_id"), "company_id")
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows or len(rows) > MAX_IMPORT_ROWS:
+        raise _invalid("rows", f"Send 1 to {MAX_IMPORT_ROWS} rows.")
+    access = _manager(company_id)
+    taken_sku = {s.upper() for s in frappe.get_all(PRODUCT, {"company": access.company_id}, pluck="sku")}
+    taken_barcode = {b for b in frappe.get_all(PRODUCT, {"company": access.company_id}, pluck="barcode") if b}
+    seen_sku: dict[str, int] = {}
+    seen_barcode: dict[str, int] = {}
+    errors: list[dict[str, Any]] = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            errors.append({"row": index, "field": "row", "message": "Expected an object."})
+            continue
+        checks = (
+            ("sku", lambda r=row: canonical_sku(r.get("sku"))),
+            ("name", lambda r=row: _name(r.get("name"))),
+            ("unit_code", lambda r=row: _unit(r.get("unit_code"))),
+            ("approved_rate", lambda r=row: _rate(r["approved_rate"]) if r.get("approved_rate") not in (None, "") else None),
+            ("barcode", lambda r=row: _barcode(r.get("barcode"))),
+        )
+        values: dict[str, Any] = {}
+        for field, check in checks:
+            try:
+                values[field] = check()
+            except AccessError as problem:
+                errors.append({"row": index, "field": field, "message": (problem.fields or {}).get(field, "Invalid.")})
+        sku = values.get("sku")
+        if sku:
+            if sku in taken_sku:
+                errors.append({"row": index, "field": "sku", "message": "Already used in this company, including archived products."})
+            elif sku in seen_sku:
+                errors.append({"row": index, "field": "sku", "message": f"Repeats row {seen_sku[sku]}."})
+            seen_sku.setdefault(sku, index)
+        barcode = values.get("barcode")
+        if barcode:
+            if barcode in taken_barcode:
+                errors.append({"row": index, "field": "barcode", "message": "Already used in this company."})
+            elif barcode in seen_barcode:
+                errors.append({"row": index, "field": "barcode", "message": f"Repeats row {seen_barcode[barcode]}."})
+            seen_barcode.setdefault(barcode, index)
+    bad_rows = {e["row"] for e in errors}
+    return {"rows": len(rows), "valid": len(rows) - len(bad_rows), "errors": errors}

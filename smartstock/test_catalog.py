@@ -4,7 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
-from smartstock.catalog import create_product, find_by_barcode, get_product, update_product
+from smartstock.catalog import validate_import, create_product, find_by_barcode, get_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER
 from smartstock.members import AUDIT
 from smartstock.stock_reads import list_products
@@ -86,3 +86,21 @@ class TestCatalog(IntegrationTestCase):
             item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
             moved = bool(frappe.db.exists("Stock Ledger Entry", {"item_code": item}))
             self.assertEqual(get_product(COMPANY_A, PRODUCT_A)["has_movements"], moved)
+
+    def test_import_validation_reports_row_problems_and_writes_nothing(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = frappe.db.count("SmartStock Company Product")
+            rows = [
+                {"sku": "new-1", "name": "One", "unit_code": "pcs", "approved_rate": "2.50"},
+                {"sku": "NEW-1", "name": "Dup in file", "unit_code": "pcs"},
+                {"sku": "ram-001", "name": "Exists", "unit_code": "pcs"},
+                {"sku": "new-2", "name": "Bad unit", "unit_code": "kg"},
+                {"sku": "new-3", "name": "Bad rate", "unit_code": "pcs", "approved_rate": "1.234"},
+            ]
+            result = validate_import({"company_id": COMPANY_A, "rows": rows})
+            self.assertEqual((result["rows"], result["valid"]), (5, 1))
+            self.assertEqual([(e["row"], e["field"]) for e in result["errors"]], [(2, "sku"), (3, "sku"), (4, "unit_code"), (5, "approved_rate")])
+            self.assertEqual(frappe.db.count("SmartStock Company Product"), before)
+            self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": []})), "validation_error")
+        with signed_in_as(VIEWER):
+            self.assertEqual(code(self, lambda: validate_import({"company_id": COMPANY_A, "rows": rows})), "permission_denied")

@@ -184,3 +184,8 @@ def create_location():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def update_location():
     return _guard(lambda: locations.update_location(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def validate_catalog_import():
+    return _guard(lambda: catalog.validate_import(_body()))
