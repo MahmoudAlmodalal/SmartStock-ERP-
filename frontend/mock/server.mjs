@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -253,6 +253,21 @@ createServer(async (req, res) => {
       const sup = { supplier_id: randomUUID(), name: nm, email: String(body.email ?? "").trim(), active: true };
       state.suppliers.push(sup);
       return send(res, 200, { message: sup });
+    }
+    case "list_supplier_orders": {
+      if (company(companyId) !== true) return;
+      return send(res, 200, { message: { orders: state.supplierOrders } });
+    }
+    case "create_supplier_order": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      const sup = state.suppliers.find((x) => x.supplier_id === body.supplier_id);
+      const q = Number(body.quantity);
+      if (!sup) return fail(res, 400, "validation_error", "Invalid request.", { supplier_id: "Choose an active supplier of this company." });
+      if (!Number.isInteger(q) || q < 1 || q > 1000000) return fail(res, 400, "validation_error", "Invalid request.", { quantity: "Send a whole number from 1 to 1000000." });
+      const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: body.product_id, quantity: q, status: "draft" };
+      state.supplierOrders.push(so);
+      return send(res, 200, { message: so });
     }
     case "confirm_order":
     case "cancel_order": {

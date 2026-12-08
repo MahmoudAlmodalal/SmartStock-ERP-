@@ -368,6 +368,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="supplier"]');
   check("a supplier is added and listed", (await admin.locator('[data-test="supplier"]').count()) === 1 && (await admin.locator('[data-test="supplier"]').innerText()).includes("Acme Parts"));
   await shot(admin, "erp-catalog-suppliers");
+  await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
+  await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
+  await admin.fill('[data-test="order-qty"]', "40");
+  await admin.click('[data-test="order-add"]');
+  await admin.waitForSelector('[data-test="supplier-order"]');
+  check("a draft supplier order is created and listed", (await admin.locator('[data-test="supplier-order"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').innerText()).includes("40"));
+  await shot(admin, "erp-catalog-supplier-orders");
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

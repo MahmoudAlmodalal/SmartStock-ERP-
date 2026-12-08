@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type Warehouse } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -24,6 +24,11 @@ const counts = ref<StockCount[]>([]);
 const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
+const supplierOrders = ref<SupplierOrder[]>([]);
+const orderSupplier = ref("");
+const orderProduct = ref("");
+const orderQty = ref("");
+const orderInvalid = ref(false);
 const countInvalid = ref(false);
 async function saveSupplier() {
   await run(async () => {
@@ -31,6 +36,16 @@ async function saveSupplier() {
     supplierName.value = "";
     supplierEmail.value = "";
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+  });
+}
+async function saveSupplierOrder() {
+  orderInvalid.value = !/^\d{1,7}$/.test(orderQty.value.trim()) || Number(orderQty.value.trim()) < 1 || !orderSupplier.value || !orderProduct.value;
+  if (orderInvalid.value) return;
+  await run(async () => {
+    await api.createSupplierOrder({ company_id: props.companyId, supplier_id: orderSupplier.value, product_id: orderProduct.value, quantity: Number(orderQty.value.trim()) });
+    orderQty.value = "";
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
 async function saveCount() {
@@ -179,6 +194,26 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("supplierName") }}</span><input v-model="supplierName" autocomplete="off" :class="input" data-test="supplier-name" /></label>
         <label class="block"><span class="font-medium">{{ t("supplierEmail") }}</span><input v-model="supplierEmail" type="email" autocomplete="off" :class="input" data-test="supplier-email" /></label>
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
+      </form>
+
+      <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
+        <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
+        <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
+        <ul v-if="supplierOrders.length" class="space-y-1 text-sm">
+          <li v-for="o in supplierOrders" :key="o.order_id" data-test="supplier-order"><span class="font-medium">{{ o.supplier }}</span> · {{ products.find((p) => p.product_id === o.product_id)?.sku }} × {{ o.quantity }} · {{ t("supplierOrderDraft") }}</li>
+        </ul>
+        <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
+        <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
+          <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
+        </label>
+        <label class="block"><span class="font-medium">{{ t("product") }}</span>
+          <select v-model="orderProduct" :class="input" data-test="order-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
+        </label>
+        <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
+          <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
+        </label>
+        <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
       </form>
 
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
