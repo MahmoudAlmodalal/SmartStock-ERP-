@@ -5,7 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, VIEWER
 from smartstock.orders import cancel_order, confirm_order, list_orders
-from smartstock.picking import STAGING_NAME, confirm_pick, get_pick_list
+from smartstock.picking import STAGING_NAME, confirm_pick, dispatch_order, get_pick_list
 from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
