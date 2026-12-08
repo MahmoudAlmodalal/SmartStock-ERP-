@@ -277,9 +277,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.waitForSelector('[data-test="members-error"]');
   check("profile saves and a bad email is refused", true);
   await page.fill('[data-test="profile-email"]', "office@example.com");
+  await page.click('[data-test="profile-notify-dispatch"]');
   await page.click('[data-test="profile-save"]');
   await page.waitForSelector('[data-test="profile-saved"]');
   await shot(page, "erp-company-profile");
+  await page.reload();
+  await page.waitForSelector('[data-test="profile-notify-dispatch"]');
+  check("the dispatch notification opt-in stays on after a reload", await page.locator('[data-test="profile-notify-dispatch"]').isChecked());
   await page.selectOption('[data-test="transfer-target"]', "administrator@smartstock.example.com");
   await page.click('[data-test="transfer-submit"]');
   await page.waitForSelector('[data-test="transfer-done"]');

@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "" }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -147,6 +147,13 @@ createServer(async (req, res) => {
       if (body.contact_email && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.contact_email)) return fail(res, 400, "validation_error", "Invalid request.", { contact_email: "Enter an email address." });
       for (const k of ["legal_name", "contact_email", "address"]) if (k in body) state.profile[k] = body[k];
       return send(res, 200, { message: { company_id: body.company_id, name: "Fixture Company A", ...state.profile } });
+    }
+    case "set_notifications": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Owner" && u.role !== "Administrator") return fail(res, 403, "permission_denied", "Notification changes are not allowed.");
+      if (typeof body.notify_dispatch !== "boolean") return fail(res, 400, "validation_error", "Invalid request.", { notify_dispatch: "Send true or false." });
+      state.profile.notify_dispatch = body.notify_dispatch;
+      return send(res, 200, { message: { company_id: body.company_id, notify_dispatch: body.notify_dispatch, recipient: state.profile.contact_email || null } });
     }
     case "transfer_ownership": {
       if (company(body.company_id) !== true) return;

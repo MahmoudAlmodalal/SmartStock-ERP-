@@ -112,6 +112,7 @@ const ar: typeof en = {
   profileLegalName: "الاسم القانوني",
   profileEmail: "البريد الإلكتروني للتواصل",
   profileAddress: "العنوان",
+  profileNotifyDispatch: "مراسلة بريد التواصل عند إرسال الطلب",
   profileSave: "حفظ الملف",
   profileSaved: "تم حفظ الملف.",
   transferTitle: "نقل الملكية",

@@ -110,6 +110,7 @@ export default {
   profileLegalName: "Legal name",
   profileEmail: "Contact email",
   profileAddress: "Address",
+  profileNotifyDispatch: "Email the contact address when an order is dispatched",
   profileSave: "Save profile",
   profileSaved: "Profile saved.",
   transferTitle: "Transfer ownership",

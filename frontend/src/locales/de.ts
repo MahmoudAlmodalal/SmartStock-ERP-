@@ -112,6 +112,7 @@ const de: typeof en = {
   profileLegalName: "Rechtlicher Name",
   profileEmail: "Kontakt-E-Mail",
   profileAddress: "Adresse",
+  profileNotifyDispatch: "Beim Versand eines Auftrags die Kontaktadresse benachrichtigen",
   profileSave: "Profil speichern",
   profileSaved: "Profil gespeichert.",
   transferTitle: "Eigentümerschaft übertragen",
