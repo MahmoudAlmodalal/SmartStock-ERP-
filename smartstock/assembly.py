@@ -186,7 +186,7 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     if not entries:
         raise AccessError("reservation_failed", 409, "The build has no reservations to pick.")
     with _as_erpnext():
-        draft = make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty)
+        draft = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty))
         template = {r.item_code: r for r in draft.items}
         for e in entries:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
@@ -223,7 +223,7 @@ def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
     with _as_erpnext():
         for e in _reservations(wo):
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
-        entry = make_stock_entry(wo.name, "Manufacture", wo.qty)
+        entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty))
         entry.remarks = f"SmartStock completion of {wo.name} [{ref}] by {access.actor}"
         entry.flags.ignore_permissions = True
         entry.insert()
