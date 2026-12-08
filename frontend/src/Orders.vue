@@ -54,6 +54,7 @@ const send = (dry: boolean) =>
     });
     if (!dry) fileText.value = "";
   });
+const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
 const invoicePanel = ref<{ order_id: string; data: Invoice } | null>(null);
 const issueInvoice = (o: Order) =>
   run(async () => {
@@ -164,6 +165,7 @@ onMounted(load);
         <ul class="space-y-2 text-sm">
           <li v-for="r in reviews" :key="r.review_id" class="rounded border border-amber-600 bg-amber-50 p-2 dark:bg-amber-950" data-test="review-row">
             <span class="code">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
+            <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="busy" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
           </li>
         </ul>
       </div>

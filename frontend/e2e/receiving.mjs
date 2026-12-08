@@ -401,6 +401,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("import adds two orders and sends the unknown SKU to review", (await admin.locator('[data-test="order"]').count()) === 2 && (await admin.locator('[data-test="import-review"]').innerText()).includes("1") && (await admin.locator('[data-test="import-problem"]').count()) === 1);
   check("the import review panel lists the bad line", (await admin.locator('[data-test="review-row"]').count()) === 1 && (await admin.locator('[data-test="review-row"]').innerText()).includes("100-3"));
   await shot(admin, "erp-orders-review");
+  await admin.click('[data-test="review-resolve"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="review-row"]').length === 0);
+  check("resolving a review row clears the panel", (await admin.locator('[data-test="review-row"]').count()) === 0);
   await admin.fill('[data-test="import-file"]', [H, "100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="import-dup"]')?.textContent?.includes("1"));

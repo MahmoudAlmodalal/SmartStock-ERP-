@@ -207,6 +207,11 @@ def list_import_reviews(company_id: str, status: str = "open"):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def resolve_import_review():
+    return _guard(lambda: orders.resolve_import_review(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def confirm_order():
     return _guard(lambda: orders.confirm_order(_body()))
 

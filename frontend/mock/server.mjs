@@ -232,6 +232,14 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       return send(res, 200, { message: { reviews: state.reviews } });
     }
+    case "resolve_import_review": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const v = state.reviews.find((x) => x.review_id === body.review_id);
+      if (!v) return fail(res, 404, "review_not_found", "Not found.");
+      state.reviews = state.reviews.filter((x) => x.review_id !== body.review_id);
+      return send(res, 200, { message: { review_id: body.review_id, status: "resolved" } });
+    }
     case "confirm_order":
     case "cancel_order": {
       if (company(body.company_id) !== true) return;

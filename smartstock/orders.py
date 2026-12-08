@@ -176,6 +176,24 @@ def list_import_reviews(company_id: str, status: str = "open") -> dict[str, Any]
     return {"reviews": [{"review_id": r.name, "external_order_id": r.external_order_id or "", "row": r.row_number, "reason": r.reason, "detail": r.detail or "", "source_ref": r.source_ref} for r in rows]}
 
 
+def resolve_import_review(payload: dict[str, Any]) -> dict[str, Any]:
+    """Close one open review row by hand, for example after the file was fixed outside the import."""
+    unknown = sorted(set(payload) - {"company_id", "review_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    review_id = public_uuid(payload.get("review_id"), "review_id")
+    row = frappe.db.get_value(REVIEW, review_id, ["company", "status", "external_order_id", "row_number", "reason"], as_dict=True)
+    if not row or row.company != access.company_id:
+        raise AccessError("review_not_found", 404, "Not found.")
+    if row.status != "open":
+        return {"review_id": review_id, "status": row.status}
+    frappe.db.set_value(REVIEW, review_id, "status", "resolved")
+    _record_audit(access.company_id, access.membership, f"import review {row.external_order_id or review_id}", access.actor, "review_resolved", {"status": "open", "row": row.row_number, "reason": row.reason}, {"status": "resolved"})
+    return {"review_id": review_id, "status": "resolved"}
+
+
 ORDER_STATES_OPEN = ("imported", "shortage")
 LOCATION = "SmartStock Location"
 WAREHOUSE = "SmartStock Warehouse"

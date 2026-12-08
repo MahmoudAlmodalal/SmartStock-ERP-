@@ -30,6 +30,7 @@ export type ApiErrorCode =
   | "bom_not_approved"
   | "work_order_state"
   | "work_order_not_found"
+  | "review_not_found"
   | "server"
   | "unknown";
 
@@ -60,6 +61,7 @@ const KNOWN: ApiErrorCode[] = [
   "bom_not_approved",
   "work_order_state",
   "work_order_not_found",
+  "review_not_found",
   "authentication_required",
   "permission_denied",
   "company_inactive",
@@ -243,6 +245,8 @@ export const api = {
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
   importReviews: (company_id: string): Promise<{ reviews: ImportReview[] }> =>
     call<{ reviews: ImportReview[] }>("GET", "list_import_reviews", { company_id }).then((r) => r.data),
+  resolveReview: (body: { company_id: string; review_id: string }): Promise<{ status: string }> =>
+    call<{ status: string }>("POST", "resolve_import_review", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order }).then((r) => r.data.html),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string }) =>

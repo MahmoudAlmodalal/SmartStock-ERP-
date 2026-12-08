@@ -1,5 +1,7 @@
 """Order import tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+import uuid
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -7,7 +9,9 @@ from smartstock.access import AccessError
 from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, SINGLE_RECEIVER, VIEWER
 from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
-from smartstock.orders import ORDER, REVIEW, cancel_order, confirm_order, import_orders, list_import_reviews, list_orders
+from smartstock.orders import ORDER, REVIEW, cancel_order, confirm_order, import_orders, list_import_reviews, list_orders, resolve_import_review
+from smartstock.members import AUDIT
+from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
 
 
@@ -99,6 +103,18 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual(run(row)["orders_new"], 1)
             self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
             self.assertEqual(len(list_import_reviews(COMPANY_A, "resolved")["reviews"]), 1)
+
+    def test_a_review_can_be_resolved_by_hand_with_an_audit_entry(self):
+        with signed_in_as(ADMINISTRATOR):
+            run("R-9\ti1\t2026-12-01\tNOPE\t1")
+            (review,) = list_import_reviews(COMPANY_A)["reviews"]
+            self.assertEqual(resolve_import_review({"company_id": COMPANY_A, "review_id": review["review_id"]})["status"], "resolved")
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+            self.assertEqual(resolve_import_review({"company_id": COMPANY_A, "review_id": review["review_id"]})["status"], "resolved")
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "review_resolved"}), 1)
+            self.assertEqual(code(self, lambda: resolve_import_review({"company_id": COMPANY_A, "review_id": str(uuid.uuid4())})), "review_not_found")
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: resolve_import_review({"company_id": COMPANY_A, "review_id": review["review_id"]})), "permission_denied")
 
     def test_a_preview_writes_nothing(self):
         with signed_in_as(ADMINISTRATOR):
