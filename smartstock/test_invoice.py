@@ -165,7 +165,7 @@ class TestAccounting(IntegrationTestCase):
 
     def issued(self, ref):
         with signed_in_as(ADMINISTRATOR):
-            _order, invoice = TestInvoice("shipped").shipped(ref)
+            _order, invoice = TestReturn("shipped").shipped(ref)
         return frappe.db.get_value("SmartStock Accounting Transfer", {"invoice": invoice["invoice"]}, "name")
 
     def status(self, key):
