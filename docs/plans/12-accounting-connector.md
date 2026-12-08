@@ -14,3 +14,9 @@
 - A network interruption, worker retry or repeated click produces one reconciled financial posting in the selected accounting program.
 - Finance matches company, invoice reference, totals, taxes and correction records across ERPNext and the accounting destination.
 - Record destination setup and reconciliation steps in the handoff. Synthetic checks can finish before the accounting program is known. Live reconciliation is required for the commercial [pilot](14-release-and-warehouse-pilot.md).
+
+## Evidence: connector slice 1
+
+- smartstock/accounting.py: atomic claim (locking read, then commit of in_flight), delivery, 5 minute scan, settlement of abandoned claims, authorized retry. Issue also enqueues delivery after commit (API layer only, not covered by tests).
+- Synthetic destination only. CI run 48126108572: 100 tests, OK, on ERPNext. No real accounting program is connected, and its mapping, accounts and taxes are unconfirmed.
+- Not tested: two real concurrent workers, a real stop between commit and enqueue (the scan test covers the pending row without any enqueue).
