@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import assembly, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
+from smartstock import accounting, assembly, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -283,7 +283,12 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def issue_invoice():
-    return _guard(lambda: invoice.issue_invoice(_body()))
+    def run():
+        result = invoice.issue_invoice(_body())
+        accounting.enqueue_after_commit(frappe.db.get_value(invoice.TRANSFER, {"invoice": result["invoice"]}, "name"))
+        return result
+
+    return _guard(run)
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -299,3 +304,8 @@ def return_shipment():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def print_invoice(company_id: str, order_id: str, format: str = "html"):
     return _guard(lambda: invoice.print_invoice(company_id, order_id, format))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def retry_transfer():
+    return _guard(lambda: accounting.retry_transfer(_body()))
