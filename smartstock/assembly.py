@@ -372,3 +372,26 @@ def _allocate_finished(access, wo) -> None:
     ]
     frappe.db.set_value(ORDER, order.name, {"status": "picked", "sales_order": so.name, "pick_record": frappe.as_json(record)})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_assembled", {"status": "assembling"}, {"status": "picked", "sales_order": so.name, "work_order": wo.name})
+
+
+def print_build_pick_list(company_id: str, work_order: str, format: str = "html") -> dict[str, Any]:
+    """The internal parts list of a build, from its reservations or, once picked, from the transfer. Reads only."""
+    access, wo = _order_lock({"company_id": company_id, "work_order": work_order}, set())
+    from smartstock.picking import _document, _page
+
+    shelf_of = _shelves(access.company_id)
+    state = _state(wo)
+    if state == "released":
+        source = [(e.item_code, e.warehouse, int(e.reserved_qty)) for e in _reservations(wo)]
+    else:
+        source = [
+            (r.item_code, r.s_warehouse, int(r.qty))
+            for name in _entry(wo.name, "Material Transfer for Manufacture")
+            for r in frappe.get_all("Stock Entry Detail", {"parent": name}, ["item_code", "s_warehouse", "qty"])
+        ]
+    rows = []
+    for item, shelf, qty in source:
+        sku = frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": item}, "sku") or item
+        rows.append([shelf_of.get(shelf, {}).get("code", shelf), sku, frappe.db.get_value("Item", item, "item_name"), qty])
+    html = _page("Kommissionierliste Montage", f"Fertigungsauftrag {wo.name}, {frappe.db.get_value('Item', wo.production_item, 'item_name')} x {int(wo.qty)}", ["Lagerplatz", "Artikelnummer", "Bezeichnung", "Menge"], rows)
+    return _document(wo.name, "build_pick_list", html, format)

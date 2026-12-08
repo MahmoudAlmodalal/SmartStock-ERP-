@@ -155,6 +155,7 @@ export default {
   orderInStaging: "In staging",
   statusAssembling: "Being assembled",
   orderAssemble: "Start build",
+  buildPrint: "Print parts list",
   buildPick: "Pick parts",
   buildComplete: "Complete build",
   buildShort: "Parts missing for the build",

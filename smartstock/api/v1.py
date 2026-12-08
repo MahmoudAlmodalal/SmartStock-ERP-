@@ -274,3 +274,8 @@ def confirm_build_return():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def assemble_order():
     return _guard(lambda: assembly.assemble_order(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def print_build_pick_list(company_id: str, work_order: str, format: str = "html"):
+    return _guard(lambda: assembly.print_build_pick_list(company_id, work_order, format))

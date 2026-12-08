@@ -3,7 +3,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.assembly import assemble_order, cancel_build, complete_build, confirm_build_return, pick_build, release_build
+from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, confirm_build_return, pick_build, release_build
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
 from smartstock.catalog import create_product
 from smartstock.orders import cancel_order, list_orders
@@ -203,3 +203,30 @@ class TestAssemblyToOrder(IntegrationTestCase):
             run("N-1\ti1\t2026-12-01\tDEV-002\t1")
             order = list_orders(COMPANY_A)["orders"][0]["order_id"]
             self.assertEqual(code(self, lambda: assemble_order({"company_id": COMPANY_A, "order_id": order})), "bom_not_found")
+
+
+class TestBuildPickList(IntegrationTestCase):
+    def setUp(self):
+        frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+
+    def test_the_parts_list_shows_shelf_sku_and_quantity_before_and_after_picking_and_changes_no_stock(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            wo = release_build({"company_id": COMPANY_A, "bom": make_bom(2), "quantity": 2})["work_order"]
+            entries = frappe.db.count("Stock Entry")
+            before = print_build_pick_list(COMPANY_A, wo)["html"]
+            for text in ("Kommissionierliste Montage", "A-01", "RAM-001", "<td>4</td>"):
+                self.assertIn(text, before)
+            self.assertEqual(balance(), ("5", "4", "1"))
+            pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p"})
+            after = print_build_pick_list(COMPANY_A, wo)["html"]
+            self.assertIn("A-01", after)
+            self.assertIn("<td>4</td>", after)
+            self.assertEqual(frappe.db.count("Stock Entry"), entries + 1)
+            self.assertEqual(print_build_pick_list(COMPANY_A, wo, "pdf")["document"], "build_pick_list")
+            self.assertEqual(code(self, lambda: print_build_pick_list(COMPANY_A, wo, "doc")), "validation_error")
+
+    def test_other_roles_cannot_print_it(self):
+        for actor in (OWNER, VIEWER):
+            with signed_in_as(actor):
+                self.assertEqual(code(self, lambda: print_build_pick_list(COMPANY_A, "x")), "permission_denied")

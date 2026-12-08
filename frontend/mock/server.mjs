@@ -247,6 +247,12 @@ createServer(async (req, res) => {
       o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
       return send(res, 200, { message: { work_order: o.work_order, status: "completed" } });
     }
+    case "print_build_pick_list": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
+      return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
+    }
     case "get_pick_list": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");

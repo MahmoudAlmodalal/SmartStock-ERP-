@@ -157,6 +157,7 @@ const ar: typeof en = {
   orderInStaging: "في منطقة التجهيز",
   statusAssembling: "قيد التجميع",
   orderAssemble: "بدء التجميع",
+  buildPrint: "طباعة قائمة القطع",
   buildPick: "جمع القطع",
   buildComplete: "إنهاء التجميع",
   buildShort: "قطع ناقصة للتجميع",

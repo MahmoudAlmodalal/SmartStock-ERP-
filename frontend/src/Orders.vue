@@ -82,6 +82,15 @@ const pickCollected = (o: Order) =>
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
     picklist.value = null;
   });
+async function printParts(o: Order) {
+  error.value = null;
+  try {
+    const html = await api.printBuildPickList(props.companyId, o.work_order ?? "");
+    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
+  } catch (e) {
+    error.value = e as ApiError;
+  }
+}
 async function print(o: Order, document: "pick_list" | "delivery_note") {
   error.value = null;
   try {
@@ -131,6 +140,7 @@ onMounted(load);
               <span class="ms-auto whitespace-nowrap">
                 <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
+                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>

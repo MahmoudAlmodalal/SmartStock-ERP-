@@ -295,3 +295,22 @@ def _posting_identity() -> None:
         POSTING_USER,
         applicable_for="Stock Entry",
     )
+
+
+def ensure_device_bom() -> str:
+    """For the HTTPS check of simultaneous builds: a BOM that needs every free piece of the fixture component. Returns "bom|free"."""
+    from smartstock.orders import _shelves
+
+    component = frappe.db.get_value("SmartStock Company Product", data.PRODUCT_A, "item")
+    shelves = _shelves(data.COMPANY_A)
+    bins = frappe.get_all("Bin", {"item_code": component, "warehouse": ["in", list(shelves) or [""]]}, ["actual_qty", "reserved_stock"])
+    free = int(sum(b.actual_qty - (b.reserved_stock or 0) for b in bins))
+    company = frappe.db.get_value("Warehouse", next(iter(shelves)), "company")
+    if not frappe.db.exists("Item", "SS-HTTPS-DEVICE"):
+        frappe.get_doc({"doctype": "Item", "item_code": "SS-HTTPS-DEVICE", "item_name": "HTTPS check device", "item_group": "All Item Groups", "stock_uom": "Nos", "is_stock_item": 1}).insert(ignore_permissions=True)
+    bom = frappe.get_doc({"doctype": "BOM", "item": "SS-HTTPS-DEVICE", "quantity": 1, "company": company, "items": [{"item_code": component, "qty": free, "rate": 10}]})
+    bom.flags.ignore_permissions = True
+    bom.insert()
+    bom.submit()
+    frappe.db.commit()
+    return f"{bom.name}|{free}"

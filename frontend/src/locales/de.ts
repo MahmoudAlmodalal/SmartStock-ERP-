@@ -157,6 +157,7 @@ const de: typeof en = {
   orderInStaging: "Im Bereitstellungslager",
   statusAssembling: "In Montage",
   orderAssemble: "Montage starten",
+  buildPrint: "Teileliste drucken",
   buildPick: "Teile kommissionieren",
   buildComplete: "Montage abschließen",
   buildShort: "Für die Montage fehlen Teile",

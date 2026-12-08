@@ -266,6 +266,41 @@ def verify_fulfilment(site, port, cookies, password):
     print("PASS pick, repeat pick, dispatch with one Delivery Note, cancel after pick and confirmed return over HTTPS", flush=True)
 
 
+def bench_call(site, method):
+    out = subprocess.run(
+        [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute", method],
+        capture_output=True, text=True, timeout=120, check=True,
+    ).stdout.strip().splitlines()
+    return out[-1]
+
+
+def verify_assembly(site, port, cookies, password):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from smartstock import fixture_data as d
+
+    jar = cookies / "a-admin"
+    csrf = sign_in(site, port, jar, d.ADMINISTRATOR, password)
+    company = {"company_id": d.COMPANY_A}
+    bom, free = bench_call(site, "smartstock.fixtures.ensure_device_bom").strip("'\"").split("|")
+    require(int(free) >= 1, "The check needs at least one free component piece")
+    body = {**company, "bom": bom, "quantity": 1}
+    with ThreadPoolExecutor(2) as pool:
+        both = list(pool.map(lambda _: ok(api(site, port, "release_build", jar, csrf=csrf, post=body)), range(2)))
+    states = sorted(r["status"] for r in both)
+    require(states == ["awaiting_stock", "released"], f"Expected one release and one wait, got {states}")
+    require(bench_count(site, "Work Order", {"bom_no": bom, "docstatus": 1}) == 1, "Expected exactly one Work Order")
+    won = next(r for r in both if r["status"] == "released")
+    page = ok(api(site, port, "print_build_pick_list", jar, {**company, "work_order": won["work_order"]}))
+    require("Kommissionierliste Montage" in page["html"] and "RAM-001" in page["html"], "The build pick list is missing its content")
+    gone = ok(api(site, port, "cancel_build", jar, csrf=csrf, post={**company, "work_order": won["work_order"]}))
+    require(gone["status"] == "cancelled", f"Expected cancelled, got {gone}")
+    again = ok(api(site, port, "release_build", jar, csrf=csrf, post=body))
+    require(again["status"] == "released", "The waiting build could not claim the part after the cancel")
+    ok(api(site, port, "cancel_build", jar, csrf=csrf, post={**company, "work_order": again["work_order"]}))
+    print("PASS two simultaneous builds over HTTPS: one reservation, one wait, parts list, cancel frees the part", flush=True)
+
+
 def bench_count(site, doctype, filters):
     out = subprocess.run(
         [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
@@ -385,6 +420,7 @@ def main():
         verify(site, port, Path(temp), password)
         verify_orders(site, port, Path(temp), password)
         verify_fulfilment(site, port, Path(temp), password)
+        verify_assembly(site, port, Path(temp), password)
         verify_memberships(site, port, Path(temp), password)
         verify_onboarding(site)
 

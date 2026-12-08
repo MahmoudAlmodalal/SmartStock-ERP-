@@ -434,6 +434,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await build.locator('[data-test="build-complete"]').click();
   await admin.waitForSelector('[data-test="orders-error"]');
   check("completing before the parts are picked is refused with a message", (await admin.locator('[data-test="orders-error"]').innerText()).includes("cannot take that step"));
+  const [parts] = await Promise.all([admin.context().waitForEvent("page"), build.locator('[data-test="build-print"]').click()]);
+  await parts.waitForLoadState();
+  check("the parts list print opens the Kommissionierliste Montage", (await parts.content()).includes("Kommissionierliste Montage"));
+  await parts.close();
   await shot(admin, "erp-orders-assembling");
   await build.locator('[data-test="build-pick"]').click();
   await build.locator('[data-test="build-complete"]').click();
