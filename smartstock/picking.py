@@ -33,7 +33,11 @@ def _staging(erp_company: str) -> str:
     return doc.insert().name
 
 
+PUBLIC = ("sku", "name", "location_code", "quantity")
+
+
 def _view(order, status: str, rows: list[dict]) -> dict[str, Any]:
+    rows = [{k: r[k] for k in PUBLIC} for r in rows]
     return {
         "order_id": order.name,
         "external_order_id": order.external_order_id,
@@ -86,6 +90,8 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
             "name": frappe.db.get_value("Item", e.item_code, "item_name"),
             "location_code": shelf_of[e.warehouse]["code"],
             "quantity": int(e.reserved_qty),
+            "item_code": e.item_code,
+            "shelf": e.warehouse,
         }
         for e in entries
     ]
@@ -163,3 +169,42 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name})
     return {"order_id": order.name, "status": "dispatched", "delivery_note": note.name}
+
+
+def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
+    """Put the staged pieces of a cancelled picked order back on their shelves and close the order."""
+    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    if status == "cancelled":
+        return {"order_id": order.name, "status": status}
+    if status != "return_pending":
+        raise AccessError("order_state", 409, "Only an order waiting for its return can be confirmed returned.")
+    record = frappe.parse_json(order.pick_record or "[]")
+    staging = _staging(access.erpnext_company)
+    from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
+
+    with _as_erpnext():
+        cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)
+        transfer = frappe.get_doc(
+            {
+                "doctype": "Stock Entry",
+                "stock_entry_type": "Material Transfer",
+                "company": access.erpnext_company,
+                "remarks": f"SmartStock return of order {order.external_order_id} by {access.actor}",
+                "items": [{"item_code": r["item_code"], "qty": r["quantity"], "s_warehouse": staging, "t_warehouse": r["shelf"]} for r in record],
+            }
+        )
+        transfer.flags.ignore_permissions = True
+        transfer.insert()
+        transfer.submit()
+        so = frappe.get_doc("Sales Order", order.sales_order)
+        if so.docstatus == 1:
+            so.flags.ignore_permissions = True
+            so.cancel()
+    frappe.db.set_value(ORDER, order.name, {"status": "cancelled"})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_returned", {"status": status}, {"status": "cancelled", "stock_entry": transfer.name})
+    return {"order_id": order.name, "status": "cancelled"}

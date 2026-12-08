@@ -5,7 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, VIEWER
 from smartstock.orders import cancel_order, confirm_order, list_orders
-from smartstock.picking import STAGING_NAME, confirm_pick, dispatch_order, get_pick_list
+from smartstock.picking import STAGING_NAME, confirm_pick, confirm_return, dispatch_order, get_pick_list
 from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
@@ -46,7 +46,7 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
             self.assertEqual(staging_bin(), (1, 1))
             self.assertEqual(get_pick_list(COMPANY_A, order)["lines"], result["lines"])
-            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": order})["status"], "return_pending")
 
     def test_an_unreserved_order_cannot_be_picked(self):
         with signed_in_as(ADMINISTRATOR):
@@ -77,3 +77,22 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(frappe.db.count("Delivery Note"), notes)
             self.assertEqual(staging_bin(), (0, 0))
             self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+
+    def test_cancel_after_pick_keeps_the_piece_unavailable_until_the_return_is_confirmed(self):
+        with signed_in_as(ADMINISTRATOR):
+            first, second = reserved_orders("R-1\ti1\t2026-12-01\tRAM-001\t1", "R-2\ti1\t2026-12-01\tRAM-001\t2")
+            confirm_pick({"company_id": COMPANY_A, "order_id": first})
+            self.assertEqual(balance(), ("4", "2", "2"))
+            self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": first})["status"], "return_pending")
+            self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": first})["status"], "return_pending")
+            self.assertEqual(staging_bin(), (1, 1))
+            self.assertEqual(balance(), ("4", "2", "2"))
+            self.assertEqual(code(self, lambda: dispatch_order({"company_id": COMPANY_A, "order_id": first})), "order_state")
+            result = confirm_return({"company_id": COMPANY_A, "order_id": first})
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(staging_bin(), (0, 0))
+            self.assertEqual(balance(), ("5", "2", "3"))
+            entries = frappe.db.count("Stock Entry")
+            self.assertEqual(confirm_return({"company_id": COMPANY_A, "order_id": first})["status"], "cancelled")
+            self.assertEqual(frappe.db.count("Stock Entry"), entries)
+            self.assertEqual(code(self, lambda: confirm_return({"company_id": COMPANY_A, "order_id": second})), "order_state")

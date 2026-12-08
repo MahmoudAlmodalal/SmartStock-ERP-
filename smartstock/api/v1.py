@@ -229,3 +229,8 @@ def confirm_pick():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def dispatch_order():
     return _guard(lambda: picking.dispatch_order(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def confirm_return():
+    return _guard(lambda: picking.confirm_return(_body()))
