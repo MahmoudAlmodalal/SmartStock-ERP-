@@ -149,6 +149,8 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "external_order_id": doc.external_order_id,
                 "status": doc.status,
                 "source_ref": doc.source_ref,
+                "sales_order": doc.sales_order or None,
+                "shortages": frappe.parse_json(doc.shortage) if doc.shortage else [],
                 "lines": [{"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity} for line in doc.lines],
             }
         )

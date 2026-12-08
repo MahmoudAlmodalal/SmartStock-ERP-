@@ -83,3 +83,14 @@ Status: implemented on `phase-07-catalog-locations`, not merged to `main`.
 Mock-only evidence: the catalog, shelf and product edit screens in `frontend/e2e/receiving.mjs` run against `frontend/mock/server.mjs`.
 
 Not proven yet: archiving a shelf that holds stock (the test skips when the fixture site has no stock), a real unit change (only `pcs` is approved), the import validation endpoint over HTTPS, and the post-receipt unit lock end to end. Catalog and location management belongs to Administrators only, as `docs/api/specification.md` says.
+
+## ERP-002 phase 08 order import and reservations, 8 December 2026
+
+Status: implemented on `phase-08-order-import`, not merged to `main`.
+
+| Slice | Green run | What the run proved |
+|---|---|---|
+| Order import backend | [47959874539](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47959874539) | The same file twice gives one order, another seller or marketplace is a separate order, unmapped, archived and malformed rows go to review with no order, a preview writes nothing, fixing the catalog closes the review. |
+| Confirm, reserve, cancel | [47963697054](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/47963697054) | On ERPNext 16.62.0: reserving 1 of 5 leaves on-hand 5, reserved 1, available 4. Cancel returns available to 5. A short order reserves nothing and can be confirmed after stock arrives. Two orders cannot reserve the same piece. Only Administrators can confirm. |
+
+Not proven yet: the seller file layout is synthetic, so the real marketplace export is unconfirmed. There is no second-company import test (only the key composition is unit tested), no HTTPS check for the order endpoints, and pick and dispatch do not use the reservations yet. Browser checks for the orders screen are mock only.

@@ -143,6 +143,7 @@ class TestOrders(IntegrationTestCase):
             order = list_orders(COMPANY_A)["orders"][0]["order_id"]
             result = confirm_order({"company_id": COMPANY_A, "order_id": order})
             self.assertEqual((result["status"], result["shortages"][0]["missing"]), ("shortage", 1))
+            self.assertEqual(list_orders(COMPANY_A)["orders"][0]["shortages"][0]["missing"], 1)
             self.assertEqual(balance(), ("2", "0", "2"))
             put_stock(1)
             self.assertEqual(confirm_order({"company_id": COMPANY_A, "order_id": order})["status"], "confirmed")
