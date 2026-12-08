@@ -1,0 +1,80 @@
+"""Catalog management tests. Run on a fixture site: bench run-tests --app smartstock."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock.access import AccessError
+from smartstock.catalog import create_product, find_by_barcode, get_product, update_product
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER
+from smartstock.members import AUDIT
+from smartstock.stock_reads import list_products
+from smartstock.test_receiving import signed_in_as
+
+
+def code(test, call):
+    with test.assertRaises(AccessError) as caught:
+        call()
+    return caught.exception.code
+
+
+def new(company=COMPANY_A, **fields):
+    return create_product({"company_id": company, "sku": "ram-002", "name": "Module 2", "unit_code": "pcs", **fields})
+
+
+class TestCatalog(IntegrationTestCase):
+    def test_create_canonicalizes_the_sku_and_rejects_duplicates_even_archived(self):
+        with signed_in_as(ADMINISTRATOR):
+            made = new(sku="  ram-002 ", approved_rate="12.50", barcode="4006381333931")
+            self.assertEqual(made["sku"], "RAM-002")
+            self.assertEqual(made["approved_rate"], "12.50")
+            self.assertEqual(code(self, lambda: new(sku="RAM-002")), "duplicate_product")
+            self.assertEqual(code(self, lambda: new(sku="ram-003", barcode="4006381333931")), "duplicate_product")
+            update_product({"company_id": COMPANY_A, "product_id": made["product_id"], "active": 0})
+            self.assertEqual(code(self, lambda: new(sku="RAM-002")), "duplicate_product")
+            self.assertEqual(code(self, lambda: new(sku="RAM-001")), "duplicate_product")
+
+    def test_two_companies_keep_independent_ram_001(self):
+        # The fixtures already hold RAM-001 in both companies.
+        with signed_in_as(OWNER):
+            self.assertEqual(code(self, lambda: new(sku="ram-001")), "duplicate_product")
+            self.assertEqual([p["sku"] for p in list_products(COMPANY_A)["products"]], ["RAM-001"])
+        self.assertNotEqual(frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item"), frappe.db.get_value("SmartStock Company Product", PRODUCT_B, "item"))
+
+    def test_input_is_validated(self):
+        with signed_in_as(ADMINISTRATOR):
+            for fields in ({"sku": ""}, {"sku": "x" * 65}, {"name": " "}, {"unit_code": "kg"}, {"approved_rate": "0"}, {"approved_rate": "1.234"}, {"barcode": "bad code"}, {"surprise": 1}):
+                self.assertEqual(code(self, lambda f=fields: new(sku=f.pop("sku", "ram-009"), **f)), "validation_error", fields)
+
+    def test_roles_and_company_scope(self):
+        for actor in (VIEWER, SINGLE_RECEIVER):
+            with signed_in_as(actor):
+                self.assertEqual(code(self, lambda: new()), "permission_denied")
+                self.assertEqual(code(self, lambda: get_product(COMPANY_A, PRODUCT_A)), "permission_denied")
+        with signed_in_as(OWNER):
+            self.assertEqual(code(self, lambda: new(company=COMPANY_B)), "permission_denied")
+            self.assertEqual(code(self, lambda: update_product({"company_id": COMPANY_A, "product_id": PRODUCT_B, "name": "x"})), "product_not_found")
+
+    def test_update_archive_and_barcode_lookup_with_scoped_read(self):
+        with signed_in_as(ADMINISTRATOR):
+            made = new(barcode="ABC-1")
+            pid = made["product_id"]
+            update_product({"company_id": COMPANY_A, "product_id": pid, "name": "Renamed", "approved_rate": "13.00"})
+            self.assertEqual(get_product(COMPANY_A, pid)["name"], "Renamed")
+            update_product({"company_id": COMPANY_A, "product_id": pid, "active": 0})
+            self.assertEqual(get_product(COMPANY_A, pid)["active"], False)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid}), 3)
+        with signed_in_as(VIEWER):
+            found = find_by_barcode(COMPANY_A, "ABC-1")
+            self.assertEqual(found["product_id"], pid)
+            self.assertNotIn("approved_rate", found)
+            self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "NOPE")), "product_not_found")
+
+    def test_same_unit_write_is_accepted_and_movement_flag_matches_the_ledger(self):
+        # Only "pcs" is approved, so a real unit change cannot be exercised until a second unit is approved.
+        with signed_in_as(ADMINISTRATOR):
+            pid = new(approved_rate="5.00")["product_id"]
+            update_product({"company_id": COMPANY_A, "product_id": pid, "unit_code": "pcs"})
+            self.assertFalse(get_product(COMPANY_A, pid)["has_movements"])
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            moved = bool(frappe.db.exists("Stock Ledger Entry", {"item_code": item}))
+            self.assertEqual(get_product(COMPANY_A, PRODUCT_A)["has_movements"], moved)
