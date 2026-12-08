@@ -3,7 +3,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.assembly import release_build
+from smartstock.assembly import cancel_build, complete_build, confirm_build_return, pick_build, release_build
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
 from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_receiving import signed_in_as
@@ -58,3 +58,67 @@ class TestAssembly(IntegrationTestCase):
         for actor in (OWNER, VIEWER):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: release_build({"company_id": COMPANY_A, "bom": "x", "quantity": 1})), "permission_denied")
+
+
+def shelf_and_wip(work_order):
+    wip = frappe.db.get_value("Work Order", work_order, "wip_warehouse")
+    item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+    bin_ = frappe.db.get_value("Bin", {"warehouse": wip, "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True)
+    return (int(bin_.actual_qty), int(bin_.reserved_stock or 0)) if bin_ else (0, 0)
+
+
+def device_qty():
+    return int(frappe.db.sql("select coalesce(sum(actual_qty),0) from `tabBin` where item_code='SS-DEVICE-1'")[0][0])
+
+
+class TestAssemblyFlow(IntegrationTestCase):
+    def setUp(self):
+        frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+
+    def test_pick_then_complete_consumes_once_and_receives_one_device(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            built = release_build({"company_id": COMPANY_A, "bom": make_bom(2), "quantity": 2})
+            wo = built["work_order"]
+            self.assertEqual(code(self, lambda: complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c-1"})), "work_order_state")
+            picked = pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p-1"})
+            self.assertEqual(picked["status"], "picked")
+            self.assertEqual(balance(), ("1", "0", "1"))
+            self.assertEqual(shelf_and_wip(wo), (4, 4))
+            self.assertEqual(pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p-1"})["status"], "picked")
+            self.assertEqual(shelf_and_wip(wo), (4, 4))
+            done = complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c-1"})
+            self.assertEqual((done["status"], done["produced"]), ("completed", 2))
+            self.assertEqual(shelf_and_wip(wo), (0, 0))
+            self.assertEqual(device_qty(), 2)
+            entries = frappe.db.count("Stock Entry")
+            again = complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c-1"})
+            self.assertEqual(again, done)
+            self.assertEqual(frappe.db.count("Stock Entry"), entries)
+            self.assertEqual(device_qty(), 2)
+            self.assertEqual(balance(), ("1", "0", "1"))
+
+    def test_cancel_before_pick_frees_the_part_for_a_waiting_build(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(2)
+            bom = make_bom(2)
+            first = release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})
+            waiting = release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})
+            self.assertEqual(waiting["status"], "awaiting_stock")
+            self.assertEqual(cancel_build({"company_id": COMPANY_A, "work_order": first["work_order"]})["status"], "cancelled")
+            self.assertEqual(balance(), ("2", "0", "2"))
+            self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "released")
+
+    def test_cancel_after_pick_frees_the_part_only_after_the_return(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(2)
+            bom = make_bom(2)
+            wo = release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["work_order"]
+            pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p-2"})
+            self.assertEqual(cancel_build({"company_id": COMPANY_A, "work_order": wo})["status"], "return_pending")
+            self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "awaiting_stock")
+            self.assertEqual(code(self, lambda: complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c-2"})), "work_order_state")
+            self.assertEqual(confirm_build_return({"company_id": COMPANY_A, "work_order": wo})["status"], "cancelled")
+            self.assertEqual(balance(), ("2", "0", "2"))
+            self.assertEqual(shelf_and_wip(wo), (0, 0))
+            self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "released")

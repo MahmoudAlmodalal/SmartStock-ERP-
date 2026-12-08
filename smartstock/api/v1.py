@@ -249,3 +249,23 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html"):
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def release_build():
     return _guard(lambda: assembly.release_build(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def pick_build():
+    return _guard(lambda: assembly.pick_build(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def complete_build():
+    return _guard(lambda: assembly.complete_build(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def cancel_build():
+    return _guard(lambda: assembly.cancel_build(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def confirm_build_return():
+    return _guard(lambda: assembly.confirm_build_return(_body()))
