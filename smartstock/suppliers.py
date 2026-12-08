@@ -7,6 +7,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.members import _record_audit
+from smartstock.catalog import PRODUCT
 from smartstock.orders import _invalid
 
 SUPPLIER = "SmartStock Supplier"
@@ -54,3 +55,42 @@ def add_supplier(payload: dict[str, Any]) -> dict[str, Any]:
     doc = frappe.get_doc({"doctype": SUPPLIER, "company": access.company_id, "supplier_name": name, "email": email, "active": 1}).insert(ignore_permissions=True)
     _record_audit(access.company_id, access.membership, f"supplier {name}", access.actor, "supplier_added", {}, {"name": name, "email": email})
     return _row(doc.name)
+
+
+SUPPLIER_ORDER = "SmartStock Supplier Order"
+
+
+def _order_row(name: str) -> dict[str, Any]:
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status"], as_dict=True)
+    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status}
+
+
+def list_supplier_orders(company_id: str) -> dict[str, Any]:
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "view_catalog" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Not allowed.")
+    names = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, pluck="name", order_by="creation asc")
+    return {"orders": [_order_row(name) for name in names]}
+
+
+def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
+    """A draft supplier order: supplier, product, quantity. No receipt or payable yet."""
+    unknown = sorted(set(payload) - {"company_id", "supplier_id", "product_id", "quantity"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    supplier_id = public_uuid(payload.get("supplier_id"), "supplier_id")
+    product_id = public_uuid(payload.get("product_id"), "product_id")
+    quantity = payload.get("quantity")
+    if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1 or quantity > 1000000:
+        raise _invalid("quantity", "Send a whole number from 1 to 1000000.")
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    supplier = frappe.db.get_value(SUPPLIER, supplier_id, ["company", "active", "supplier_name"], as_dict=True)
+    if not supplier or supplier.company != access.company_id or not supplier.active:
+        raise _invalid("supplier_id", "Choose an active supplier of this company.")
+    product = frappe.db.get_value(PRODUCT, product_id, ["company", "active", "sku"], as_dict=True)
+    if not product or product.company != access.company_id or not product.active:
+        raise _invalid("product_id", "Choose an active product of this company.")
+    doc = frappe.get_doc({"doctype": SUPPLIER_ORDER, "company": access.company_id, "supplier": supplier_id, "product": product_id, "quantity": quantity, "status": "draft"}).insert(ignore_permissions=True)
+    _record_audit(access.company_id, access.membership, f"supplier order {supplier.supplier_name}", access.actor, "supplier_order_created", {}, {"supplier": supplier.supplier_name, "sku": product.sku, "quantity": quantity})
+    return _order_row(doc.name)
