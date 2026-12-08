@@ -50,9 +50,9 @@ def get_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
     """The internal Kommissionierliste: item, quantity and shelf. Reads only."""
     access = _manager(public_uuid(company_id, "company_id"))
     order, status = _locked_order(access, order_id)
-    if status not in ("confirmed", "picked"):
+    if status not in ("confirmed", "picked", "return_pending", "dispatched"):
         raise AccessError("order_state", 409, "Only an order with reserved stock has a pick list.")
-    if status == "picked":
+    if status != "confirmed":
         return _view(order, status, frappe.parse_json(order.pick_record or "[]"))
     shelf_of = _shelves(access.company_id)
     rows = [
@@ -208,3 +208,40 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.set_value(ORDER, order.name, {"status": "cancelled"})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_returned", {"status": status}, {"status": "cancelled", "stock_entry": transfer.name})
     return {"order_id": order.name, "status": "cancelled"}
+
+
+def _page(title: str, reference: str, head: list[str], rows: list[list[str]]) -> str:
+    esc = frappe.utils.escape_html
+    cells = "".join(f"<th>{esc(h)}</th>" for h in head)
+    body = "".join("<tr>" + "".join(f"<td>{esc(str(c))}</td>" for c in row) + "</tr>" for row in rows)
+    return (
+        f"<!doctype html><meta charset=utf-8><title>{esc(title)}</title>"
+        "<style>body{font-family:sans-serif}table{border-collapse:collapse}td,th{border:1px solid #555;padding:4px 8px;text-align:left}</style>"
+        f"<h1>{esc(title)}</h1><p>{esc(reference)}</p><table><tr>{cells}</tr>{body}</table>"
+    )
+
+
+def print_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
+    """The internal Kommissionierliste. Reads only: it changes no stock."""
+    data = get_pick_list(company_id, order_id)
+    rows = [[l["location_code"], l["sku"], l["name"], l["quantity"]] for l in data["lines"]]
+    html = _page("Kommissionierliste", f"Bestellung {data['external_order_id']}", ["Lagerplatz", "Artikelnummer", "Bezeichnung", "Menge"], rows)
+    return {"order_id": data["order_id"], "document": "pick_list", "html": html}
+
+
+def print_delivery_note(company_id: str, order_id: str) -> dict[str, Any]:
+    """The customer Lieferschein, built from the Delivery Note and without shelf codes. Reads only."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    order, status = _locked_order(access, order_id)
+    if status != "dispatched" or not order.delivery_note:
+        raise AccessError("order_state", 409, "Only a dispatched order has a Lieferschein.")
+    note = frappe.get_doc("Delivery Note", order.delivery_note)
+    totals: dict[str, int] = {}
+    names: dict[str, str] = {}
+    for row in note.items:
+        totals[row.item_code] = totals.get(row.item_code, 0) + int(row.qty)
+        names[row.item_code] = row.item_name
+    skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": i}, "sku") for i in totals}
+    rows = [[skus[i], names[i], totals[i]] for i in totals]
+    html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows)
+    return {"order_id": order.name, "document": "delivery_note", "html": html}

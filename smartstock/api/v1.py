@@ -234,3 +234,13 @@ def dispatch_order():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def confirm_return():
     return _guard(lambda: picking.confirm_return(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def print_pick_list(company_id: str, order_id: str):
+    return _guard(lambda: picking.print_pick_list(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def print_delivery_note(company_id: str, order_id: str):
+    return _guard(lambda: picking.print_delivery_note(company_id, order_id))

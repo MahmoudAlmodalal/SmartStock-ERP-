@@ -5,7 +5,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, VIEWER
 from smartstock.orders import cancel_order, confirm_order, list_orders
-from smartstock.picking import STAGING_NAME, confirm_pick, confirm_return, dispatch_order, get_pick_list
+from smartstock.picking import STAGING_NAME, confirm_pick, confirm_return, dispatch_order, get_pick_list, print_delivery_note, print_pick_list
 from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
@@ -96,3 +96,26 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(confirm_return({"company_id": COMPANY_A, "order_id": first})["status"], "cancelled")
             self.assertEqual(frappe.db.count("Stock Entry"), entries)
             self.assertEqual(code(self, lambda: confirm_return({"company_id": COMPANY_A, "order_id": second})), "order_state")
+
+    def test_printouts_have_no_stock_effect_and_the_lieferschein_hides_shelves(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("L-1\ti1\t2026-12-01\tRAM-001\t1")
+            ref = {"company_id": COMPANY_A, "order_id": order}
+            self.assertEqual(code(self, lambda: print_delivery_note(COMPANY_A, order)), "order_state")
+            confirm_pick(ref)
+            counts = lambda: (frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"), frappe.db.count("Stock Reservation Entry"), balance(), staging_bin())
+            before = counts()
+            internal = print_pick_list(COMPANY_A, order)["html"]
+            self.assertIn("Kommissionierliste", internal)
+            self.assertIn("A-01", internal)
+            self.assertEqual(counts(), before)
+            dispatch_order(ref)
+            before = counts()
+            letter = print_delivery_note(COMPANY_A, order)["html"]
+            self.assertIn("Lieferschein", letter)
+            self.assertIn("RAM-001", letter)
+            self.assertNotIn("A-01", letter)
+            self.assertNotIn("Receiving", letter)
+            self.assertIn("A-01", print_pick_list(COMPANY_A, order)["html"])
+            self.assertEqual(print_delivery_note(COMPANY_A, order)["html"], letter)
+            self.assertEqual(counts(), before)
