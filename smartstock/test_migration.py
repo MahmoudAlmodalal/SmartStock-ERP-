@@ -15,12 +15,12 @@ TABLES = ("SmartStock Company", "SmartStock Warehouse", "SmartStock Location", "
 COMPANY_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "smartstock-migration-test-company"))
 
 
-def u():
-    return str(uuid.uuid4())
+def u(label):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "smartstock-migration-test-" + label))
 
 
 def synthetic():
-    company, hall, owner, viewer, worker = COMPANY_ID, u(), u(), u(), u()
+    company, hall, owner, viewer, worker = COMPANY_ID, u("hall"), u("owner"), u("viewer"), u("worker")
     return {
         "users": [{"id": owner, "email": "rehearsal-owner@example.test"}, {"id": viewer, "email": "rehearsal-viewer@example.test"}, {"id": worker, "email": "rehearsal-worker@example.test"}],
         "companies": [{"id": company, "name": "Rehearsal Co", "abbr": "RHC", "legal_name": "Rehearsal GmbH"}],
@@ -30,10 +30,10 @@ def synthetic():
             {"company_id": company, "user_id": worker, "role": "Warehouse Employee", "active": True, "warehouse_ids": [hall]},
         ],
         "warehouses": [{"id": hall, "company_id": company, "name": "Rehearsal Hall"}],
-        "locations": [{"id": u(), "company_id": company, "warehouse_id": hall, "code": "R-01"}, {"id": u(), "company_id": company, "warehouse_id": hall, "code": "R-02"}],
+        "locations": [{"id": u("r01"), "company_id": company, "warehouse_id": hall, "code": "R-01"}, {"id": u("r02"), "company_id": company, "warehouse_id": hall, "code": "R-02"}],
         "products": [
-            {"id": u(), "company_id": company, "sku": " rh-001 ", "name": "Rehearsal part", "unit": "pcs", "approved_rate": "12.50"},
-            {"id": u(), "company_id": company, "sku": "RH-002", "name": "Rehearsal part two", "unit": "pcs"},
+            {"id": u("p1"), "company_id": company, "sku": " rh-001 ", "name": "Rehearsal part", "unit": "pcs", "approved_rate": "12.50"},
+            {"id": u("p2"), "company_id": company, "sku": "RH-002", "name": "Rehearsal part two", "unit": "pcs"},
         ],
     }
 
