@@ -61,11 +61,13 @@ class TestNotifications(IntegrationTestCase):
         mine = [m for k, _r, m in SENT if k == key]
         self.assertEqual(mine, ["Order N-2 was dispatched."])
 
-    def test_no_contact_email_or_no_channel_sends_nothing(self):
+    def test_no_contact_email_queues_nothing(self):
         set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
         frappe.db.set_value("SmartStock Company", COMPANY_A, "contact_email", "")
         self.assertEqual(self.dispatched("N-3")[1], [])
-        frappe.db.set_value("SmartStock Company", COMPANY_A, "contact_email", "ops@example.test")
+
+    def test_without_a_channel_nothing_is_sent(self):
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
         (key,) = self.dispatched("N-4")[1]
         frappe.conf.pop("smartstock_notification_channel")
         self.assertEqual(deliver(key), "not_configured")
