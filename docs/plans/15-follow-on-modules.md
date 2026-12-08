@@ -13,3 +13,9 @@ The priority backlog below extends the pilot. Select one work package at a time 
 | AMAZON-001 | Seller file flow and marketplace authorization | Qualify the current SP-API for one seller and marketplace. Reconcile intake retries, SKU mapping, cancellation and status updates against the source. |
 
 Plan customer-device repair custody separately after the product owner confirms its order relative to advanced manufacturing. Define custody status and permissions before connecting repair stock movements. [Product requirements](../product/requirements.md#later-delivery)
+
+## Evidence: INV-003 minimal stock count
+
+- smartstock/stock_count.py with doctype SmartStock Stock Count and the API `count_stock` and `list_counts`. CI run 48159084132: 111 tests, OK, on ERPNext. Five new tests cover surplus and shortage with balance equals count, no posting on a match, replay, empty shelf and reserved-quantity refusal, bad input and roles.
+- No screen yet. Administrators are assigned no shelves, so the stock screen shows them no balances. A count screen needs a decision on where administrators pick a shelf and product.
+- Chosen by me as the only package whose prerequisites exist. Not chosen by the owner.
