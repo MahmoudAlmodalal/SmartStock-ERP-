@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import company_profile, invitations, members, receipts
+from smartstock import catalog, company_profile, invitations, members, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -139,3 +139,23 @@ def update_company_profile():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def transfer_ownership():
     return _guard(lambda: members.transfer_ownership(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_product():
+    return _guard(lambda: catalog.create_product(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def update_product():
+    return _guard(lambda: catalog.update_product(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def get_product(company_id: str, product_id: str):
+    return _guard(lambda: catalog.get_product(company_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def find_product_by_barcode(company_id: str, barcode: str):
+    return _guard(lambda: catalog.find_by_barcode(company_id, barcode))
