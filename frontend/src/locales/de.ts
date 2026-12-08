@@ -167,6 +167,11 @@ const de: typeof en = {
   invoicePrint: "Rechnung drucken",
   shipmentReturn: "Sendung zurücknehmen",
   creditNote: "Gutschrift",
+  syncReference: "Buchhaltungsreferenz",
+  syncEarlier: "Was ist mit dem früheren Versuch passiert?",
+  syncNotPosted: "Nicht gebucht",
+  syncPosted: "Gebucht",
+  syncRetry: "Erneut senden",
   sync: {
     pending: "Wartet auf Übergabe an die Buchhaltung",
     in_flight: "Wird an die Buchhaltung übergeben",
@@ -176,6 +181,8 @@ const de: typeof en = {
   },
   errors: {
     invoice_rate_missing: "Ein Produkt dieser Bestellung hat keinen freigegebenen Preis und kann nicht berechnet werden.",
+    transfer_not_found: "Zu dieser Rechnung gibt es keine Übertragung.",
+    transfer_not_retryable: "Diese Übertragung läuft oder ist bereits gesendet.",
     invoice_not_found: "Zu dieser Bestellung gibt es noch keine Rechnung.",
     bom_not_found: "Für dieses Produkt gibt es keine eindeutige freigegebene Stückliste.",
     bom_mismatch: "Diese Stückliste baut ein anderes Produkt.",

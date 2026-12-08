@@ -167,6 +167,11 @@ const ar: typeof en = {
   invoicePrint: "طباعة الفاتورة",
   shipmentReturn: "إرجاع الشحنة",
   creditNote: "إشعار دائن",
+  syncReference: "مرجع المحاسبة",
+  syncEarlier: "شو صار بالمحاولة السابقة؟",
+  syncNotPosted: "ما انحجزت",
+  syncPosted: "انحجزت",
+  syncRetry: "ابعت مرة تانية",
   sync: {
     pending: "بانتظار الإرسال للمحاسبة",
     in_flight: "قيد الإرسال للمحاسبة",
@@ -176,6 +181,8 @@ const ar: typeof en = {
   },
   errors: {
     invoice_rate_missing: "منتج بهالطلب ما إلو سعر معتمد، فما بنقدر نصدر فاتورة.",
+    transfer_not_found: "ما في تحويل لهالفاتورة.",
+    transfer_not_retryable: "هالتحويل قيد الإرسال أو انبعت.",
     invoice_not_found: "ما في فاتورة لهالطلب لسا.",
     bom_not_found: "ما في قائمة مواد معتمدة واحدة لهذا المنتج.",
     bom_mismatch: "قائمة المواد هاي بتبني منتج ثاني.",

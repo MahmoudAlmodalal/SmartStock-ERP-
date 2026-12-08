@@ -21,6 +21,8 @@ export type ApiErrorCode =
   | "network"
   | "invoice_rate_missing"
   | "invoice_not_found"
+  | "transfer_not_found"
+  | "transfer_not_retryable"
   | "bom_not_found"
   | "bom_mismatch"
   | "bom_not_approved"
@@ -47,6 +49,8 @@ export class ApiError extends Error {
 const KNOWN: ApiErrorCode[] = [
   "invoice_rate_missing",
   "invoice_not_found",
+  "transfer_not_found",
+  "transfer_not_retryable",
   "bom_not_found",
   "bom_mismatch",
   "bom_not_approved",
@@ -136,7 +140,7 @@ export interface CompanyProfile { company_id: string; name: string; legal_name: 
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
 export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
-export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; synchronization: { status: string; destination: string }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
+export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
 export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
@@ -238,6 +242,8 @@ export const api = {
   getInvoice: (company_id: string, order_id: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id }).then((r) => r.data),
   printInvoice: (company_id: string, order_id: string) =>
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id }).then((r) => r.data.html),
+  retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
+    call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string }) =>
     call<{ status: string; credit_note: string | null }>("POST", "return_shipment", body).then((r) => r.data),
   assembleOrder: (body: { company_id: string; order_id: string }) =>

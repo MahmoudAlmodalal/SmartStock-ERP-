@@ -253,6 +253,16 @@ createServer(async (req, res) => {
       if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
       return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
     }
+    case "retry_transfer": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
+      const o = state.orders.find((x) => x.sales_invoice === body.invoice);
+      if (!o) return fail(res, 404, "transfer_not_found", "No transfer.");
+      if (o.sync === "confirmed") return fail(res, 409, "transfer_not_retryable", "Not retryable.");
+      if (o.sync === "needs_reconciliation" && !["posted", "not_posted"].includes(body.earlier_posting)) return fail(res, 422, "validation_error", "State what happened to the earlier attempt.");
+      o.sync = "confirmed"; o.sync_ref = body.earlier_posting === "posted" ? body.external_reference : "MOCK-EXT-1";
+      return send(res, 200, { message: { invoice: o.sales_invoice, status: o.sync, destination: "default", external_reference: o.sync_ref } });
+    }
     case "issue_invoice":
     case "get_invoice":
     case "print_invoice":
@@ -262,10 +272,11 @@ createServer(async (req, res) => {
       const o = state.orders.find((x) => x.order_id === (q.get("order_id") ?? body.order_id));
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
       const qty = o.lines.reduce((n, l) => n + l.quantity, 0);
-      const inv = () => ({ order_id: o.order_id, invoice: o.sales_invoice, delivery_note: "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: "pending", destination: "default" }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
+      const inv = () => ({ order_id: o.order_id, invoice: o.sales_invoice, delivery_note: "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
       if (m[1] === "issue_invoice") {
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
         o.sales_invoice = o.sales_invoice ?? "ACC-SINV-MOCK-" + (state.orders.indexOf(o) + 1);
+        o.sync = o.sync ?? (o.external_order_id.endsWith("-3") ? "needs_reconciliation" : "pending");
         return send(res, 200, { message: inv() });
       }
       if (m[1] === "return_shipment") {

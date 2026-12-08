@@ -443,9 +443,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await build.locator('[data-test="build-complete"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
-  await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
-  for (const ref of ["400-1", "400-2"]) {
+  for (const ref of ["400-1", "400-2", "400-3"]) {
     const row = admin.locator('[data-test="order"]').filter({ hasText: ref });
     await row.locator('[data-test="order-confirm"]').click();
     await admin.waitForFunction((r) => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes(r) && e.querySelector('[data-status="confirmed"]')), ref);
@@ -464,6 +464,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await bill.waitForLoadState();
   check("the invoice print opens the Rechnung", (await bill.content()).includes("Rechnung"));
   await bill.close();
+  await sold.locator('[data-test="transfer-retry"]').click();
+  await admin.waitForFunction(() => document.querySelector('[data-test="invoice-sync"]')?.textContent.includes("Sent to accounting"));
+  check("retrying a pending transfer shows it as sent with the accounting reference", (await sold.locator('[data-test="invoice-external"]').innerText()).includes("MOCK-EXT-1") && (await sold.locator('[data-test="transfer-retry"]').count()) === 0);
+  const unclear = admin.locator('[data-test="order"]').filter({ hasText: "400-3" });
+  await unclear.locator('[data-test="invoice-issue"]').click();
+  await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-sync"]')].some((e) => e.textContent.includes("Finance")));
+  check("an unclear transfer asks what happened to the earlier attempt before sending again", (await unclear.locator('[data-test="transfer-earlier"]').count()) === 1);
+  await shot(admin, "erp-orders-reconcile");
+  await unclear.locator('[data-test="transfer-earlier"]').selectOption("posted");
+  await unclear.locator('[data-test="transfer-reference"]').fill("EXT-OLD");
+  await unclear.locator('[data-test="transfer-retry"]').click();
+  await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-external"]')].some((e) => e.textContent.includes("EXT-OLD")));
+  check("a posted earlier attempt is confirmed with its own reference", true);
   await sold.locator('[data-test="shipment-return"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-1") && e.querySelector('[data-status="returned"]')));
   check("returning an invoiced shipment shows the credit note", (await sold.locator('[data-test="credit-note"]').count()) === 1);

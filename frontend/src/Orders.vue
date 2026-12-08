@@ -61,6 +61,15 @@ const showInvoice = (o: Order) =>
   run(async () => {
     invoicePanel.value = invoicePanel.value?.order_id === o.order_id ? null : { order_id: o.order_id, data: await api.getInvoice(props.companyId, o.order_id) };
   });
+const earlier = ref<"posted" | "not_posted">("not_posted");
+const earlierRef = ref("");
+const retryTransfer = (o: Order) =>
+  run(async () => {
+    const d = invoicePanel.value!.data;
+    const body = { company_id: props.companyId, invoice: d.invoice, operation_reference: crypto.randomUUID() };
+    const r = await api.retryTransfer(d.synchronization.status === "needs_reconciliation" ? { ...body, earlier_posting: earlier.value, external_reference: earlier.value === "posted" ? earlierRef.value : undefined } : body);
+    d.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
+  });
 const returnShipment = (o: Order) => run(() => api.returnShipment({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID() }));
 async function printInvoice(o: Order) {
   error.value = null;
@@ -185,6 +194,16 @@ onMounted(load);
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
               <p><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
+              <div v-if="['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
+                <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
+                  <label class="me-2">{{ t("syncEarlier") }}
+                    <select v-model="earlier" :class="input" data-test="transfer-earlier"><option value="not_posted">{{ t("syncNotPosted") }}</option><option value="posted">{{ t("syncPosted") }}</option></select>
+                  </label>
+                  <input v-if="earlier === 'posted'" v-model="earlierRef" :class="input" :placeholder="t('syncReference')" data-test="transfer-reference" />
+                </template>
+                <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="busy" data-test="transfer-retry" @click="retryTransfer(o)">{{ t("syncRetry") }}</button>
+              </div>
               <p v-for="l in invoicePanel.data.lines" :key="l.item_code">{{ l.quantity }} × {{ l.rate }} = {{ l.amount }}</p>
             </div>
             <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>

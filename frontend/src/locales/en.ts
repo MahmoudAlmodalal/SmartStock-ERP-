@@ -165,6 +165,11 @@ export default {
   invoicePrint: "Print invoice",
   shipmentReturn: "Return shipment",
   creditNote: "Credit note",
+  syncReference: "Accounting reference",
+  syncEarlier: "What happened to the earlier attempt?",
+  syncNotPosted: "Not posted",
+  syncPosted: "Posted",
+  syncRetry: "Send again",
   sync: {
     pending: "Waiting to be sent to accounting",
     in_flight: "Being sent to accounting",
@@ -174,6 +179,8 @@ export default {
   },
   errors: {
     invoice_rate_missing: "A product of this order has no approved rate, so it cannot be invoiced.",
+    transfer_not_found: "A transfer cannot be found for this invoice.",
+    transfer_not_retryable: "This transfer is in flight or already sent.",
     invoice_not_found: "This order has no invoice yet.",
     bom_not_found: "This product has no single approved bill of materials.",
     bom_mismatch: "That bill of materials builds a different product.",
