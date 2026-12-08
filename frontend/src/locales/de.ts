@@ -177,6 +177,7 @@ const de: typeof en = {
   countCounted: "Gezählte Menge",
   countInvalid: "Ganze Zahl ab null eingeben und Produkt sowie Regal wählen.",
   countSave: "Zählung speichern",
+  reportDownload: "Bestandsbericht herunterladen (CSV)",
   sync: {
     pending: "Wartet auf Übergabe an die Buchhaltung",
     in_flight: "Wird an die Buchhaltung übergeben",

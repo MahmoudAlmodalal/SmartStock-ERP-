@@ -45,6 +45,14 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("reload shows total 15", (await page.locator('[data-test="total"]').innerText()) === "15");
   check("reload shows two postings", (await page.locator('[data-test="movement"]').count()) === 2);
   await shot(page, "erp-balances-after-reload");
+  await page.click('[data-test="nav-stock"]');
+  await page.waitForSelector('[data-test="report-download"]');
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
+  const csvPath = await download.path();
+  const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");
+  check("the stock report downloads as a CSV with the header and both shelves", download.suggestedFilename() === "stock-report.csv" && csvText.includes("warehouse,shelf,sku,unit,on_hand,reserved,available") && csvText.includes("A-01") && csvText.includes("B-03"));
+  await shot(page, "erp-stock-report");
+  await page.click('[data-test="nav-receiving"]');
   // Single warehouse user is offered only its own A-01.
   await page.fill('[data-test="shelf-search"]', "A-01");
   check("single-warehouse user sees one A-01", (await page.getByRole("radio").count()) === 1);

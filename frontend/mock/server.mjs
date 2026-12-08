@@ -253,6 +253,18 @@ createServer(async (req, res) => {
       if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
       return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
     }
+    case "stock_report_csv": {
+      if (company(companyId) !== true) return;
+      const lines = ["warehouse,shelf,sku,unit,on_hand,reserved,available"];
+      for (const [pid, p] of Object.entries(PRODUCTS)) {
+        if (p.company !== companyId) continue;
+        for (const l of LOCATIONS.filter((x) => WAREHOUSES[x.wh].company === companyId && (u.role === "Administrator" || u.warehouses.includes(x.wh)))) {
+          const q = state.stock.get(`${pid}|${l.id}`);
+          if (q) lines.push(`${WAREHOUSES[l.wh].name},${l.code},${p.sku},${p.unit},${q},0,${q}`);
+        }
+      }
+      return send(res, 200, { message: { filename: "stock-report.csv", content_type: "text/csv", rows: lines.length - 1, csv: lines.join("\n") + "\n" } });
+    }
     case "count_stock": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");

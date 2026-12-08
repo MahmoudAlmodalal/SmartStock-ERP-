@@ -177,6 +177,7 @@ const ar: typeof en = {
   countCounted: "الكمية المعدودة",
   countInvalid: "اكتب رقم صحيح من صفر وطالع، واختار منتج ورف.",
   countSave: "احفظ الجرد",
+  reportDownload: "نزّل تقرير المخزون (CSV)",
   sync: {
     pending: "بانتظار الإرسال للمحاسبة",
     in_flight: "قيد الإرسال للمحاسبة",

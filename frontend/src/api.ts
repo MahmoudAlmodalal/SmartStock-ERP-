@@ -247,6 +247,8 @@ export const api = {
   getInvoice: (company_id: string, order_id: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id }).then((r) => r.data),
   printInvoice: (company_id: string, order_id: string) =>
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id }).then((r) => r.data.html),
+  stockReport: (company_id: string) =>
+    call<{ filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
     call<StockCount>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),

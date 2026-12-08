@@ -94,3 +94,9 @@ Needs `manage_stock_counts` (Administrators only, an assumption like `manage_inv
 - `list_counts` (GET) `{company_id, location_id?}`: the last 100 counts, newest first, each with `quantity_now`, the quantity the system holds at that shelf today.
 
 Not covered: batches, serials, valuation, aging, counting several shelves at once, approval of large differences.
+
+## Stock report (RPT-001, minimal)
+
+- `stock_report_csv` (GET) `{company_id}`: needs `view_stock`, checked again on every call, so a revoked member gets nothing at the next download. Administrators (`manage_catalog`) get every shelf of the company. Everyone else gets only the warehouses they are assigned to, the same scope as the stock view. Returns `{filename, content_type, rows, total_on_hand, total_reserved, csv}`. Columns: `warehouse, shelf, sku, unit, on_hand, reserved, available`. Cells that start with `=`, `+`, `-` or `@` get a leading apostrophe so a spreadsheet does not run them. Shelves with no stock are left out.
+
+Not covered: valuation, other formats, scheduled or emailed reports, report history.

@@ -164,6 +164,20 @@ async function refresh() {
   if (products.value.length === 1 && !productId.value) productId.value = products.value[0].product_id;
 }
 
+async function downloadReport() {
+  try {
+    const r = await api.stockReport(companyId.value);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob(["\ufeff" + r.csv], { type: "text/csv" }));
+    link.download = r.filename;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  } catch (e) {
+    noteSession(e);
+    error.value = e as ApiError;
+  }
+}
+
 function validate(): boolean {
   fieldErrors.value = {
     product: !product.value,
@@ -402,6 +416,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
+          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" @click="downloadReport">{{ t("reportDownload") }}</button>
           <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
           <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="font-medium"><span class="code">{{ b.sku }}</span> · {{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</p>
