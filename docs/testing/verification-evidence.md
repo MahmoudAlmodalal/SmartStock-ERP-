@@ -109,3 +109,12 @@ Status: implemented on `phase-09-picking` (off `phase-08-order-import`), not mer
 | Printouts | [48026339807](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48026339807) | The Kommissionierliste and the Lieferschein are read-only: stock entries, delivery notes, reservations and balances are unchanged after printing. The Lieferschein carries no shelf codes. |
 
 Not proven yet: the printouts are plain HTML, not PDFs, and the warehouse operator has not checked them. There is no ERPNext Pick List document (the pick is a Stock Entry plus a reservation move), picks are whole order only with no short pick record, no bundle case (it depends on phase 10), no screens, and staged stock is not shown in the balance read.
+
+## ERP-002 phase 10 assembly to order, 8 December 2026
+
+| Check | Run | Result |
+| --- | --- | --- |
+| Release, pick, complete, cancel, return | [48063860579](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48063860579) | On ERPNext 16.62.0: a shortage reserves nothing, the last part cannot be claimed twice, picking moves the parts to the assembly warehouse, completion consumes them once and a repeat with the same reference adds no stock entry, cancel before pick lets a waiting build claim the part, cancel after pick keeps it unavailable until the return is confirmed. |
+| Order link and dispatch | [48067102664](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48067102664) | An imported device order goes through assemble, pick, complete and dispatch with a Delivery Note against its Sales Order. A short build leaves the order imported. A wrong BOM is refused. Cancel after the build and confirmed return frees the finished device unreserved. |
+
+Not proven yet: two truly simultaneous releases against the last part (the tests are sequential, the company row lock is the only guard), the UI, the component pick list printout, and a warehouse operator check.

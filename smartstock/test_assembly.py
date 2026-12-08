@@ -188,3 +188,18 @@ class TestAssemblyToOrder(IntegrationTestCase):
             reserved = frappe.db.sql("select coalesce(sum(reserved_stock),0) from `tabBin` where item_code=%s", device)[0][0]
             self.assertEqual(int(reserved), 0)
             self.assertEqual(balance(), ("0", "0", "0"))
+
+    def test_without_a_bom_the_default_approved_one_of_the_product_is_used(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            order, bom, device = self.device_order()
+            started = assemble_order({"company_id": COMPANY_A, "order_id": order})
+            self.assertEqual(started["status"], "assembling")
+            self.assertEqual(frappe.db.get_value("Work Order", started["work_order"], "bom_no"), bom)
+
+    def test_a_product_without_a_default_bom_cannot_be_assembled(self):
+        with signed_in_as(ADMINISTRATOR):
+            create_product({"company_id": COMPANY_A, "sku": "DEV-002", "name": "No BOM", "unit_code": "pcs"})
+            run("N-1\ti1\t2026-12-01\tDEV-002\t1")
+            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            self.assertEqual(code(self, lambda: assemble_order({"company_id": COMPANY_A, "order_id": order})), "bom_not_found")

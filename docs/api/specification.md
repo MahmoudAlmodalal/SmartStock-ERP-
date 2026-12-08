@@ -64,3 +64,14 @@ Require an authenticated session and CSRF validation on writes. On a transport e
 
 - Short picks: `confirm_pick` takes an optional `picked` list of `{location_id, sku, quantity}`. If fewer pieces are collected than reserved, the order becomes `picking`, the rest stays reserved on the shelf, and `dispatch_order` is refused until the order is `picked`. `get_pick_list` then returns `lines` (still to collect) and `picked` (in staging). Cancelling from `picking` returns only the collected pieces.
 - `print_pick_list` and `print_delivery_note` take `format=html|pdf`. PDF comes back base64 in `pdf_base64`; if rendering fails the call returns 503 `pdf_unavailable`.
+
+## Assembly to order (phase 10)
+
+All calls are POST, need `manage_orders` (Administrators only), and use the same error envelope as the order calls.
+
+- `release_build` `{company_id, bom, quantity}`: checks the BOM is active, submitted and of the company, plans every component over the shelves, then creates and submits one Work Order and reserves each component against it. If any component is short it reserves nothing, creates no Work Order and returns `awaiting_stock` with the missing quantity per component.
+- `pick_build` `{company_id, work_order, operation_reference}`: moves the reserved components to the "SmartStock Assembly" warehouse with a Material Transfer for Manufacture and keeps them reserved there. A repeat returns the same state.
+- `complete_build` `{company_id, work_order, operation_reference}`: consumes the components once with the Manufacture entry and receives the finished item into staging. A repeat returns the same entry. If an order is waiting for this build, the finished device is allocated to a new Sales Order from staging and the order becomes `picked`.
+- `cancel_build` `{company_id, work_order}`: before picking it frees the reservations and cancels the Work Order. After picking the build is `return_pending` and the parts stay unavailable until `confirm_build_return` moves them back to their shelves and closes the Work Order. A completed build is not cancelled.
+- `assemble_order` `{company_id, order_id, bom?}`: for an imported order with one line. Without `bom` it uses the single active, submitted default BOM of the ordered product (`bom_not_found` otherwise); a BOM for another product gives `bom_mismatch`. The order becomes `assembling` and stores the Work Order. A shortage leaves the order as it was. `cancel_order` on an `assembling` order is refused with `order_state`.
+- After completion the order follows the normal flow: `dispatch_order` ships the finished device. Cancelling the picked order and confirming the return releases the finished device for sale and does not turn it back into parts.

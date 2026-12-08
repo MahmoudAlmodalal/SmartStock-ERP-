@@ -309,9 +309,16 @@ def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("order_id", "An assembled order must have exactly one line.")
     line = order.lines[0]
     item = frappe.db.get_value("SmartStock Company Product", line.product, "item")
-    if _approved_bom(access.erpnext_company, payload.get("bom")).item != item:
+    bom_name = payload.get("bom")
+    if bom_name is None:
+        # The approved BOM of the ordered product: the default active, submitted one.
+        rows = frappe.get_all("BOM", {"item": item, "company": access.erpnext_company, "docstatus": 1, "is_active": 1, "is_default": 1}, pluck="name")
+        if len(rows) != 1:
+            raise AccessError("bom_not_found", 409, "The ordered product has no single approved default bill of materials.")
+        bom_name = rows[0]
+    if _approved_bom(access.erpnext_company, bom_name).item != item:
         raise AccessError("bom_mismatch", 409, "The bill of materials builds a different product than the order line.")
-    built = _release(access, payload.get("bom"), int(line.quantity))
+    built = _release(access, bom_name, int(line.quantity))
     if built["status"] != "released":
         return {"order_id": order.name, "status": status, "work_order": None, "shortages": built["shortages"]}
     frappe.db.set_value(ORDER, order.name, {"status": "assembling", "work_order": built["work_order"], "shortage": None})
