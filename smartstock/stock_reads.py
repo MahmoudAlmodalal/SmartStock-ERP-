@@ -173,6 +173,11 @@ def list_balances(
         if locations and by_item
         else []
     )
+    staged: dict[str, Decimal] = {}
+    if not assigned and not warehouse_id and not location_id and by_item:
+        abbr = frappe.db.get_value("Company", company.erpnext_company, "abbr")
+        for row in frappe.get_all("Bin", {"warehouse": f"SmartStock Staging - {abbr}", "item_code": ["in", list(by_item)]}, ["item_code", "actual_qty"]):
+            staged[row.item_code] = Decimal(str(row.actual_qty))
     grouped: dict[str, list] = {}
     for row in bins:
         grouped.setdefault(row.item_code, []).append(row)
@@ -192,6 +197,7 @@ def list_balances(
                 "total_quantity": format_quantity(total),
                 "reserved_quantity": format_quantity(reserved),
                 "available_quantity": format_quantity(total - reserved),
+                "staged_quantity": format_quantity(staged.get(item, Decimal(0))),
                 "locations": [
                     {
                         "location_id": locations[e.warehouse].name,

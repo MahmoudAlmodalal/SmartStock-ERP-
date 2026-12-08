@@ -237,10 +237,10 @@ def confirm_return():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_pick_list(company_id: str, order_id: str):
-    return _guard(lambda: picking.print_pick_list(company_id, order_id))
+def print_pick_list(company_id: str, order_id: str, format: str = "html"):
+    return _guard(lambda: picking.print_pick_list(company_id, order_id, format))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_delivery_note(company_id: str, order_id: str):
-    return _guard(lambda: picking.print_delivery_note(company_id, order_id))
+def print_delivery_note(company_id: str, order_id: str, format: str = "html"):
+    return _guard(lambda: picking.print_delivery_note(company_id, order_id, format))

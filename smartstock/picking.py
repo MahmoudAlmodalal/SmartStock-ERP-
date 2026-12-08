@@ -33,110 +33,154 @@ def _staging(erp_company: str) -> str:
     return doc.insert().name
 
 
-PUBLIC = ("sku", "name", "location_code", "quantity")
+PUBLIC = ("sku", "name", "location_code", "location_id", "quantity")
 
 
-def _view(order, status: str, rows: list[dict]) -> dict[str, Any]:
-    rows = [{k: r[k] for k in PUBLIC} for r in rows]
-    return {
+def _view(order, status: str, rows: list[dict], picked: list[dict] | None = None) -> dict[str, Any]:
+    out = {
         "order_id": order.name,
         "external_order_id": order.external_order_id,
         "status": status,
-        "lines": rows,
+        "lines": [{k: r[k] for k in PUBLIC} for r in rows],
+    }
+    if picked is not None:
+        out["picked"] = [{k: r[k] for k in PUBLIC} for r in picked]
+    return out
+
+
+def _line(access, shelf_of: dict, e) -> dict[str, Any]:
+    return {
+        "sku": frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": e.item_code}, "sku"),
+        "name": frappe.db.get_value("Item", e.item_code, "item_name"),
+        "location_code": shelf_of[e.warehouse]["code"],
+        "location_id": shelf_of[e.warehouse]["location_id"],
+        "quantity": int(e.reserved_qty),
+        "item_code": e.item_code,
+        "shelf": e.warehouse,
     }
 
 
+def _record(order) -> list[dict]:
+    return frappe.parse_json(order.pick_record or "[]")
+
+
 def get_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
-    """The internal Kommissionierliste: item, quantity and shelf. Reads only."""
+    """The internal Kommissionierliste: item, quantity and shelf. Reads only.
+
+    While an order is only partly picked, `lines` are the pieces still to collect and `picked` the ones in staging.
+    """
     access = _manager(public_uuid(company_id, "company_id"))
     order, status = _locked_order(access, order_id)
-    if status not in ("confirmed", "picked", "return_pending", "dispatched"):
+    if status not in ("confirmed", "picking", "picked", "return_pending", "dispatched"):
         raise AccessError("order_state", 409, "Only an order with reserved stock has a pick list.")
-    if status != "confirmed":
-        return _view(order, status, frappe.parse_json(order.pick_record or "[]"))
+    if status in ("picked", "return_pending", "dispatched"):
+        return _view(order, status, _record(order))
     shelf_of = _shelves(access.company_id)
-    rows = [
-        {
-            "sku": frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": e.item_code}, "sku"),
-            "name": frappe.db.get_value("Item", e.item_code, "item_name"),
-            "location_code": shelf_of[e.warehouse]["code"],
-            "quantity": int(e.reserved_qty),
-        }
-        for e in _reservations(order.sales_order)
-    ]
-    return _view(order, status, rows)
+    shelf_rows = [_line(access, shelf_of, e) for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
+    return _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
+
+
+def _reserve(access, so_name: str, item_code: str, warehouse: str, detail_no: str, quantity: int) -> None:
+    sre = frappe.new_doc("Stock Reservation Entry")
+    sre.flags.ignore_permissions = True
+    sre.item_code = item_code
+    sre.warehouse = warehouse
+    sre.voucher_type = "Sales Order"
+    sre.voucher_no = so_name
+    sre.voucher_detail_no = detail_no
+    sre.voucher_qty = frappe.db.get_value("Sales Order Item", detail_no, "stock_qty")
+    sre.reserved_qty = quantity
+    sre.available_qty = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty")
+    sre.company = access.erpnext_company
+    sre.stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
+    sre.reservation_based_on = "Qty"
+    sre.save()
+    sre.submit()
+
+
+def _chosen(payload: dict[str, Any], lines: list[dict]) -> list[int]:
+    """Quantity collected for each open pick line. Without `picked` the whole line is collected."""
+    picked = payload.get("picked")
+    if picked is None:
+        return [line["quantity"] for line in lines]
+    if not isinstance(picked, list) or not picked:
+        raise _invalid("picked", "Send a list of collected lines.")
+    out = [0] * len(lines)
+    seen = set()
+    for item in picked:
+        if not isinstance(item, dict) or set(item) - {"location_id", "sku", "quantity"}:
+            raise _invalid("picked", "Each line needs location_id, sku and quantity.")
+        key = (item.get("location_id"), str(item.get("sku", "")).upper())
+        quantity = item.get("quantity")
+        index = next((i for i, line in enumerate(lines) if (line["location_id"], line["sku"]) == key), None)
+        if index is None or key in seen or isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 <= quantity <= lines[index]["quantity"]:
+            raise _invalid("picked", "Use each open line once, with a whole quantity from 0 to the reserved quantity.")
+        seen.add(key)
+        out[index] = quantity
+    if not any(out):
+        raise _invalid("picked", "Collect at least one piece.")
+    return out
 
 
 def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
-    """Move the whole reserved order from its shelves to staging and keep it allocated there."""
-    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    """Move collected pieces from their shelves to staging and keep them allocated there.
+
+    Without `picked` the whole order is collected. With it, a short pick keeps the missing pieces reserved on their shelf and the order stays `picking`.
+    """
+    unknown = sorted(set(payload) - {"company_id", "order_id", "picked"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "picked":
-        return _view(order, status, frappe.parse_json(order.pick_record or "[]"))
-    if status != "confirmed" or not order.sales_order:
+        return _view(order, status, _record(order))
+    if status not in ("confirmed", "picking") or not order.sales_order:
         raise AccessError("order_state", 409, "Only an order with reserved stock can be picked.")
-    entries = _reservations(order.sales_order)
+    shelf_of = _shelves(access.company_id)
+    entries = [e for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
     if not entries:
         raise AccessError("reservation_failed", 409, "The order has no reservations to pick.")
-    shelf_of = _shelves(access.company_id)
+    lines = [_line(access, shelf_of, e) for e in entries]
+    take = _chosen(payload, lines)
     staging = _staging(access.erpnext_company)
-    record = [
-        {
-            "sku": frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": e.item_code}, "sku"),
-            "name": frappe.db.get_value("Item", e.item_code, "item_name"),
-            "location_code": shelf_of[e.warehouse]["code"],
-            "quantity": int(e.reserved_qty),
-            "item_code": e.item_code,
-            "shelf": e.warehouse,
-        }
-        for e in entries
-    ]
-    from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
-
+    moved = [(e, line, q) for e, line, q in zip(entries, lines, take) if q > 0]
     with _as_erpnext():
-        # ERPNext will not move reserved stock, so release the shelf reservation, move the pieces, and reserve them again at staging.
-        cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)
+        # ERPNext will not move reserved stock: release the reservations of the collected lines, move the pieces, then reserve them again.
+        for e, _line_, _q in moved:
+            old = frappe.get_doc("Stock Reservation Entry", e.name)
+            old.flags.ignore_permissions = True
+            old.cancel()
         transfer = frappe.get_doc(
             {
                 "doctype": "Stock Entry",
                 "stock_entry_type": "Material Transfer",
                 "company": access.erpnext_company,
                 "remarks": f"SmartStock pick of order {order.external_order_id} by {access.actor}",
-                "items": [
-                    {"item_code": e.item_code, "qty": e.reserved_qty, "s_warehouse": e.warehouse, "t_warehouse": staging}
-                    for e in entries
-                ],
+                "items": [{"item_code": e.item_code, "qty": q, "s_warehouse": e.warehouse, "t_warehouse": staging} for e, _l, q in moved],
             }
         )
         transfer.flags.ignore_permissions = True
         transfer.insert()
         transfer.submit()
-        for e in entries:
-            sre = frappe.new_doc("Stock Reservation Entry")
-            sre.flags.ignore_permissions = True
-            sre.item_code = e.item_code
-            sre.warehouse = staging
-            sre.voucher_type = "Sales Order"
-            sre.voucher_no = order.sales_order
-            sre.voucher_detail_no = e.voucher_detail_no
-            sre.voucher_qty = frappe.db.get_value("Sales Order Item", e.voucher_detail_no, "stock_qty")
-            sre.reserved_qty = e.reserved_qty
-            sre.available_qty = frappe.db.get_value("Bin", {"item_code": e.item_code, "warehouse": staging}, "actual_qty")
-            sre.company = access.erpnext_company
-            sre.stock_uom = frappe.db.get_value("Item", e.item_code, "stock_uom")
-            sre.reservation_based_on = "Qty"
-            sre.save()
-            sre.submit()
-    staged = _reservations(order.sales_order)
-    if sorted((e.item_code, e.warehouse, int(e.reserved_qty)) for e in staged) != sorted((e.item_code, staging, int(e.reserved_qty)) for e in entries):
+        for e, _l, q in moved:
+            _reserve(access, order.sales_order, e.item_code, staging, e.voucher_detail_no, q)
+            if q < int(e.reserved_qty):
+                _reserve(access, order.sales_order, e.item_code, e.warehouse, e.voucher_detail_no, int(e.reserved_qty) - q)
+    record = _record(order) + [{**line, "quantity": q} for _e, line, q in moved]
+    ordered = sum(line.quantity for line in order.lines)
+    now = _reservations(order.sales_order)
+    on_shelves = sum(int(e.reserved_qty) for e in now if e.warehouse in shelf_of)
+    in_staging = sum(int(e.reserved_qty) for e in now if e.warehouse == staging)
+    if in_staging != sum(r["quantity"] for r in record) or on_shelves + in_staging != ordered:
         raise AccessError("reservation_failed", 409, "The staged reservation does not match the pick.")
-    frappe.db.set_value(ORDER, order.name, {"status": "picked", "pick_record": frappe.as_json(record)})
-    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_picked", {"status": status}, {"status": "picked", "stock_entry": transfer.name})
-    return _view(order, "picked", record)
+    new_status = "picked" if not on_shelves else "picking"
+    frappe.db.set_value(ORDER, order.name, {"status": new_status, "pick_record": frappe.as_json(record)})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_picked", {"status": status}, {"status": new_status, "stock_entry": transfer.name, "short": on_shelves})
+    if new_status == "picked":
+        return _view(order, new_status, record)
+    remaining = [_line(access, shelf_of, e) for e in now if e.warehouse in shelf_of]
+    return _view(order, new_status, remaining, record)
 
 
 def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
@@ -183,7 +227,7 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
         return {"order_id": order.name, "status": status}
     if status != "return_pending":
         raise AccessError("order_state", 409, "Only an order waiting for its return can be confirmed returned.")
-    record = frappe.parse_json(order.pick_record or "[]")
+    record = _record(order)
     staging = _staging(access.erpnext_company)
     from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
 
@@ -221,15 +265,31 @@ def _page(title: str, reference: str, head: list[str], rows: list[list[str]]) ->
     )
 
 
-def print_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
+def _document(order_id: str, document: str, html: str, format: str) -> dict[str, Any]:
+    if format == "html":
+        return {"order_id": order_id, "document": document, "html": html}
+    if format != "pdf":
+        raise _invalid("format", "Use html or pdf.")
+    import base64
+
+    from frappe.utils.pdf import get_pdf
+
+    try:
+        pdf = get_pdf(html)
+    except Exception as error:  # wkhtmltopdf missing or failing
+        raise AccessError("pdf_unavailable", 503, "The PDF could not be produced.") from error
+    return {"order_id": order_id, "document": document, "pdf_base64": base64.b64encode(pdf).decode()}
+
+
+def print_pick_list(company_id: str, order_id: str, format: str = "html") -> dict[str, Any]:
     """The internal Kommissionierliste. Reads only: it changes no stock."""
     data = get_pick_list(company_id, order_id)
     rows = [[l["location_code"], l["sku"], l["name"], l["quantity"]] for l in data["lines"]]
     html = _page("Kommissionierliste", f"Bestellung {data['external_order_id']}", ["Lagerplatz", "Artikelnummer", "Bezeichnung", "Menge"], rows)
-    return {"order_id": data["order_id"], "document": "pick_list", "html": html}
+    return _document(data["order_id"], "pick_list", html, format)
 
 
-def print_delivery_note(company_id: str, order_id: str) -> dict[str, Any]:
+def print_delivery_note(company_id: str, order_id: str, format: str = "html") -> dict[str, Any]:
     """The customer Lieferschein, built from the Delivery Note and without shelf codes. Reads only."""
     access = _manager(public_uuid(company_id, "company_id"))
     order, status = _locked_order(access, order_id)
@@ -244,4 +304,4 @@ def print_delivery_note(company_id: str, order_id: str) -> dict[str, Any]:
     skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": i}, "sku") for i in totals}
     rows = [[skus[i], names[i], totals[i]] for i in totals]
     html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows)
-    return {"order_id": order.name, "document": "delivery_note", "html": html}
+    return _document(order.name, "delivery_note", html, format)

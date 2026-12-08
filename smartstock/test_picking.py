@@ -4,6 +4,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, VIEWER
+from smartstock.stock_reads import list_balances
 from smartstock.orders import cancel_order, confirm_order, list_orders
 from smartstock.picking import STAGING_NAME, confirm_pick, confirm_return, dispatch_order, get_pick_list, print_delivery_note, print_pick_list
 from smartstock.test_orders import balance, code, put_stock, run
@@ -40,6 +41,8 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(result["status"], "picked")
             self.assertEqual(balance(), ("4", "0", "4"))
             self.assertEqual(staging_bin(), (1, 1))
+            row = list_balances(COMPANY_A, PRODUCT_A)["balances"][0]
+            self.assertEqual((row["total_quantity"], row["staged_quantity"]), ("4", "1"))
             self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
             again = confirm_pick({"company_id": COMPANY_A, "order_id": order})
             self.assertEqual(again, result)
@@ -119,3 +122,53 @@ class TestPicking(IntegrationTestCase):
             self.assertIn("A-01", print_pick_list(COMPANY_A, order)["html"])
             self.assertEqual(print_delivery_note(COMPANY_A, order)["html"], letter)
             self.assertEqual(counts(), before)
+
+    def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("S-1\ti1\t2026-12-01\tRAM-001\t3")
+            ref = {"company_id": COMPANY_A, "order_id": order}
+            (line,) = get_pick_list(COMPANY_A, order)["lines"]
+            for bad in ([{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 4}], [{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 0}], [{"location_id": "x", "sku": "RAM-001", "quantity": 1}]):
+                self.assertEqual(code(self, lambda: confirm_pick({**ref, "picked": bad})), "validation_error")
+            short = confirm_pick({**ref, "picked": [{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 2}]})
+            self.assertEqual(short["status"], "picking")
+            self.assertEqual([l["quantity"] for l in short["lines"]], [1])
+            self.assertEqual([l["quantity"] for l in short["picked"]], [2])
+            self.assertEqual(balance(), ("3", "1", "2"))
+            self.assertEqual(staging_bin(), (2, 2))
+            self.assertEqual(code(self, lambda: dispatch_order(ref)), "order_state")
+            shown = get_pick_list(COMPANY_A, order)
+            self.assertEqual(([l["quantity"] for l in shown["lines"]], [l["quantity"] for l in shown["picked"]]), ([1], [2]))
+            done = confirm_pick(ref)
+            self.assertEqual(done["status"], "picked")
+            self.assertEqual(sorted(l["quantity"] for l in done["lines"]), [1, 2])
+            self.assertEqual(balance(), ("2", "0", "2"))
+            self.assertEqual(staging_bin(), (3, 3))
+            self.assertEqual(dispatch_order(ref)["status"], "dispatched")
+            self.assertEqual(balance(), ("2", "0", "2"))
+            self.assertEqual(staging_bin(), (0, 0))
+
+    def test_cancelling_a_short_pick_returns_only_what_was_collected(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("S-2\ti1\t2026-12-01\tRAM-001\t3")
+            ref = {"company_id": COMPANY_A, "order_id": order}
+            (line,) = get_pick_list(COMPANY_A, order)["lines"]
+            confirm_pick({**ref, "picked": [{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 1}]})
+            self.assertEqual(cancel_order(ref)["status"], "return_pending")
+            self.assertEqual(balance(), ("4", "2", "2"))
+            self.assertEqual(confirm_return(ref)["status"], "cancelled")
+            self.assertEqual(balance(), ("5", "0", "5"))
+            self.assertEqual(staging_bin(), (0, 0))
+
+    def test_the_printouts_can_be_made_as_pdf(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("F-1\ti1\t2026-12-01\tRAM-001\t1")
+            ref = {"company_id": COMPANY_A, "order_id": order}
+            confirm_pick(ref)
+            dispatch_order(ref)
+            import base64
+
+            for make in (print_pick_list, print_delivery_note):
+                result = make(COMPANY_A, order, "pdf")
+                self.assertTrue(base64.b64decode(result["pdf_base64"]).startswith(b"%PDF"))
+            self.assertEqual(code(self, lambda: print_pick_list(COMPANY_A, order, "docx")), "validation_error")
