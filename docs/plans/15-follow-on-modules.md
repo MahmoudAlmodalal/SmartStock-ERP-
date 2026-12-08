@@ -25,3 +25,9 @@ Plan customer-device repair custody separately after the product owner confirms 
 - smartstock/stock_report.py, API `stock_report_csv`, and a download button on the Stock screen. CI run 48167094366 (backend): 115 tests, OK, on ERPNext. Four new tests: totals match the ERPNext bin and the stock view, a count correction shows up, scope per role, formula-safe cells.
 - The button was checked on the mock server only (80 e2e checks).
 - Chosen by me, not by the owner. Reconciliation against ERPNext covers stock quantities only. Money totals and tax are not in this report.
+
+## Evidence: NTF-001 minimal dispatch notification
+
+- smartstock/notifications.py with doctype SmartStock Notification (the outbox), a `notify_dispatch` check on the company, the API `set_notifications`, a queue step inside the dispatch transaction, and `scan` on the scheduler. CI run 48172505459: 126 tests, OK, on ERPNext. Eight new tests: opted out gets nothing, one pending row at dispatch and no second on a repeat, the scan sends once, no contact email queues nothing, no channel sends nothing, a lost acknowledgement on a channel without a key waits as needs_check and is never resent, an idempotent channel is retried with the same key, and only Owner or Administrator can change the opt-in.
+- The channel is synthetic in tests. Nothing real is sent: no email, no SMS, no webhook. A real channel is a one-line site config entry plus a callable, and none is configured.
+- No UI toggle yet; the opt-in is API-only. Chosen by me, not by the owner.

@@ -100,3 +100,11 @@ Not covered: batches, serials, valuation, aging, counting several shelves at onc
 - `stock_report_csv` (GET) `{company_id}`: needs `view_stock`, checked again on every call, so a revoked member gets nothing at the next download. Administrators (`manage_catalog`) get every shelf of the company. Everyone else gets only the warehouses they are assigned to, the same scope as the stock view. Returns `{filename, content_type, rows, total_on_hand, total_reserved, csv}`. Columns: `warehouse, shelf, sku, unit, on_hand, reserved, available`. Cells that start with `=`, `+`, `-` or `@` get a leading apostrophe so a spreadsheet does not run them. Shelves with no stock are left out.
 
 Not covered: valuation, other formats, scheduled or emailed reports, report history.
+
+## Dispatch notifications (NTF-001, minimal)
+
+- `set_notifications` (POST) `{company_id, notify_dispatch}`: needs `manage_company_profile` (Owner or Administrator). Opts the company in or out of the dispatch message. Writes an audit entry. Returns `{company_id, notify_dispatch, recipient}` where the recipient is the company contact email.
+- When an order is dispatched and the company has opted in and has a contact email, one pending row is written to the outbox (SmartStock Notification) inside the dispatch transaction, keyed by `company_id:order_dispatched:<order>`. A repeated dispatch adds no second row. The message is company-scoped: "Order <reference> was dispatched."
+- The channel is a callable named in site config `smartstock_notification_channel`, called as `channel(event_key, recipient, message)` and returning a reference. It raises `NotificationRejected` when it is sure nothing was sent (the row goes back to pending). Any other error means the outcome is unclear: a channel that enforces the event key sets `idempotent = True` and the same key is tried again; otherwise the row waits as `needs_check` and is never resent, because resending could notify twice. Without a configured channel nothing is sent and rows stay pending.
+- The scheduled job runs `notifications.scan`: stale in-flight rows are settled by the same rule and pending rows are delivered in order, each at most once.
+- Statuses: `pending` (waiting or retryable), `in_flight` (being sent), `sent` (acknowledged), `needs_check` (outcome unclear, no automatic resend).
