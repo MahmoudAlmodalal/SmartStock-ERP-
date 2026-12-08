@@ -127,3 +127,8 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 ## Import review on the Orders screen
 
 - The Orders screen shows the open import review rows from `list_import_reviews` (existing API) under the import form: order reference, file row, a translated reason label and the server detail. Reasons: `malformed`, `unmapped_sku`, `archived_sku`, `over_limit`.
+
+## Resolving an import review row
+
+- `resolve_import_review` (POST) `{company_id, review_id}`: needs `manage_orders`. Closes one open review row by hand, for example after the file was fixed outside the import. A repeat returns the current status. Writes an audit entry. Errors: `review_not_found` when the row is not in this company.
+- Each review row on the Orders screen has a "Mark resolved" button (EN, DE, AR) that calls it.

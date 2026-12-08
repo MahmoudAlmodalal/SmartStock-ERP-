@@ -51,3 +51,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - The Orders screen lists open import review rows, so over_limit lines from ADM-001 are visible. CI run 48182227900: 130 backend tests, OK, on ERPNext; frontend and unit green. The mock records review rows on import; the e2e checks the panel lists the bad line (83 checks).
 - The screen was checked on the mock server only.
+
+## Evidence: resolving an import review row
+
+- `resolve_import_review` with authorization, a not-found error and an audit entry, plus a "Mark resolved" button per row. CI run 48184173502: 131 backend tests, OK, on ERPNext. One new test: resolving closes the row once, a repeat is harmless, the audit entry exists, a wrong id is not found and a Viewer is denied. The e2e checks the panel clears after resolving (84 checks).
+- The button was checked on the mock server only.
