@@ -38,6 +38,20 @@ def balance():
     return str(on_hand), str(reserved), str(on_hand - reserved)
 
 
+HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
+
+
+def code(test, call):
+    with test.assertRaises(AccessError) as caught:
+        call()
+    return caught.exception.code
+
+
+def run(*rows, seller="Seller A", marketplace="DE", **extra):
+    text = "\n".join([HEADER, *rows])
+    return import_orders({"company_id": COMPANY_A, "seller_account": seller, "marketplace": marketplace, "file_text": text, **extra})
+
+
 class TestOrders(IntegrationTestCase):
     def test_the_same_file_twice_gives_one_order(self):
         with signed_in_as(ADMINISTRATOR):
