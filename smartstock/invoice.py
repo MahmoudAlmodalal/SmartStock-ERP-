@@ -159,3 +159,14 @@ def _returned(order) -> dict[str, Any]:
         "credit_note": order.credit_note or None,
         "credit_total": str(credit.grand_total) if credit else None,
     }
+
+
+def print_invoice(company_id: str, order_id: str, format: str = "html") -> dict[str, Any]:
+    """The invoice of an order as a printout. Reads only."""
+    data = get_invoice(company_id, order_id)
+    from smartstock.picking import _document, _page
+
+    rows = [[frappe.db.get_value("Item", l["item_code"], "item_name"), l["quantity"], l["rate"], l["amount"]] for l in data["lines"]]
+    rows.append(["", "", data["currency"], data["total"]])
+    html = _page("Rechnung", f"{data['invoice']}, Lieferschein {data['delivery_note']}", ["Bezeichnung", "Menge", "Preis", "Betrag"], rows)
+    return _document(data["order_id"], "invoice", html, format)

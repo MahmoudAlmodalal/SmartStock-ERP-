@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type ImportResult, type Order, type PickLine } from "./api";
+import { api, ApiError, type ImportResult, type Invoice, type Order, type PickLine } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -18,8 +18,8 @@ const collect = ref<Record<string, number>>({});
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", cancelled: "statusCancelled" };
-const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", cancelled: "– " };
+const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", returned: "statusReturned", cancelled: "statusCancelled" };
+const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 
 async function load() {
   try {
@@ -51,6 +51,25 @@ const send = (dry: boolean) =>
     });
     if (!dry) fileText.value = "";
   });
+const invoicePanel = ref<{ order_id: string; data: Invoice } | null>(null);
+const issueInvoice = (o: Order) =>
+  run(async () => {
+    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID() });
+    invoicePanel.value = { order_id: o.order_id, data };
+  });
+const showInvoice = (o: Order) =>
+  run(async () => {
+    invoicePanel.value = invoicePanel.value?.order_id === o.order_id ? null : { order_id: o.order_id, data: await api.getInvoice(props.companyId, o.order_id) };
+  });
+const returnShipment = (o: Order) => run(() => api.returnShipment({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID() }));
+async function printInvoice(o: Order) {
+  error.value = null;
+  try {
+    window.open(URL.createObjectURL(new Blob([await api.printInvoice(props.companyId, o.order_id)], { type: "text/html" })), "_blank");
+  } catch (e) {
+    error.value = e as ApiError;
+  }
+}
 const buildShort = ref<{ order_id: string; count: number } | null>(null);
 const assemble = (o: Order) =>
   run(async () => {
@@ -144,6 +163,10 @@ onMounted(load);
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.sales_invoice" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="issueInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
+                <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
+                <button v-if="o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t("shipmentReturn") }}</button>
                 <button v-if="o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
@@ -160,6 +183,11 @@ onMounted(load);
                 <td class="ps-3"><label>{{ t("orderCollected") }} <input v-model.number="collect[l.location_id + l.sku]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label></td></tr>
             </table>
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
+            <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
+              <p><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p v-for="l in invoicePanel.data.lines" :key="l.item_code">{{ l.quantity }} × {{ l.rate }} = {{ l.amount }}</p>
+            </div>
+            <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>
             <p v-if="buildShort?.order_id === o.order_id && o.status !== 'assembling'" role="status" class="mt-2 text-sm" data-test="build-short">! {{ t("buildShort") }}: {{ buildShort.count }}</p>
             <p v-for="l in o.status === 'picking' ? picklist?.picked ?? [] : []" :key="'p' + l.location_id + l.sku" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>

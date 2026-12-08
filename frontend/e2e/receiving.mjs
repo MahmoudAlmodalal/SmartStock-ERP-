@@ -443,6 +443,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await build.locator('[data-test="build-complete"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
+  await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  await admin.click('[data-test="import-run"]');
+  for (const ref of ["400-1", "400-2"]) {
+    const row = admin.locator('[data-test="order"]').filter({ hasText: ref });
+    await row.locator('[data-test="order-confirm"]').click();
+    await admin.waitForFunction((r) => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes(r) && e.querySelector('[data-status="confirmed"]')), ref);
+    await row.locator('[data-test="order-pick"]').click();
+    await admin.waitForFunction((r) => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes(r) && e.querySelector('[data-status="picked"]')), ref);
+    await row.locator('[data-test="order-dispatch"]').click();
+    await admin.waitForFunction((r) => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes(r) && e.querySelector('[data-status="dispatched"]')), ref);
+  }
+  const sold = admin.locator('[data-test="order"]').filter({ hasText: "400-1" });
+  check("a dispatched order offers an invoice and a return but no print yet", (await sold.locator('[data-test="invoice-issue"]').count()) === 1 && (await sold.locator('[data-test="invoice-print"]').count()) === 0);
+  await sold.locator('[data-test="invoice-issue"]').click();
+  await admin.waitForSelector('[data-test="invoice-panel"]');
+  check("the invoice shows its number, total and that it waits for accounting", (await sold.locator('[data-test="invoice-panel"]').innerText()).includes("20.00") && (await sold.locator('[data-test="invoice-sync"]').innerText()).includes("Waiting"));
+  await shot(admin, "erp-orders-invoice");
+  const [bill] = await Promise.all([admin.context().waitForEvent("page"), sold.locator('[data-test="invoice-print"]').click()]);
+  await bill.waitForLoadState();
+  check("the invoice print opens the Rechnung", (await bill.content()).includes("Rechnung"));
+  await bill.close();
+  await sold.locator('[data-test="shipment-return"]').click();
+  await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-1") && e.querySelector('[data-status="returned"]')));
+  check("returning an invoiced shipment shows the credit note", (await sold.locator('[data-test="credit-note"]').count()) === 1);
+  await shot(admin, "erp-orders-returned");
+  const plain = admin.locator('[data-test="order"]').filter({ hasText: "400-2" });
+  await plain.locator('[data-test="shipment-return"]').click();
+  await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-2") && e.querySelector('[data-status="returned"]')));
+  check("an uninvoiced shipment returns without a credit note", (await plain.locator('[data-test="credit-note"]').count()) === 0);
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
 }

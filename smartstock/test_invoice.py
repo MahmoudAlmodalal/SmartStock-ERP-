@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock.assembly import assemble_order, complete_build, pick_build
 from smartstock.catalog import create_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, VIEWER
-from smartstock.invoice import get_invoice, issue_invoice, return_shipment
+from smartstock.invoice import get_invoice, issue_invoice, print_invoice, return_shipment
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
 from smartstock.picking import confirm_pick, dispatch_order
@@ -46,6 +46,11 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(frappe.db.count("SmartStock Accounting Transfer", {"invoice": first["invoice"]}), 1)
             self.assertEqual(frappe.db.count("Sales Invoice"), sales)
             self.assertEqual(get_invoice(COMPANY_A, order), first)
+            page = print_invoice(COMPANY_A, order)["html"]
+            for text in ("Rechnung", first["invoice"], "20.0", "<td>2</td>"):
+                self.assertIn(text, page)
+            self.assertEqual(ledger(), moves)
+            self.assertEqual(print_invoice(COMPANY_A, order, "pdf")["document"], "invoice")
 
     def test_only_a_dispatched_order_can_be_invoiced(self):
         with signed_in_as(ADMINISTRATOR):

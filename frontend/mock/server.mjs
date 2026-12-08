@@ -253,6 +253,30 @@ createServer(async (req, res) => {
       if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
       return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
     }
+    case "issue_invoice":
+    case "get_invoice":
+    case "print_invoice":
+    case "return_shipment": {
+      if (company(m[1] === "get_invoice" || m[1] === "print_invoice" ? companyId : body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
+      const o = state.orders.find((x) => x.order_id === (q.get("order_id") ?? body.order_id));
+      if (!o) return fail(res, 404, "order_not_found", "Not found.");
+      const qty = o.lines.reduce((n, l) => n + l.quantity, 0);
+      const inv = () => ({ order_id: o.order_id, invoice: o.sales_invoice, delivery_note: "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: "pending", destination: "default" }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
+      if (m[1] === "issue_invoice") {
+        if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
+        o.sales_invoice = o.sales_invoice ?? "ACC-SINV-MOCK-" + (state.orders.indexOf(o) + 1);
+        return send(res, 200, { message: inv() });
+      }
+      if (m[1] === "return_shipment") {
+        if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
+        o.status = "returned"; o.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR" : null;
+        return send(res, 200, { message: { status: "returned", credit_note: o.credit_note } });
+      }
+      if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
+      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: "<h1>Rechnung</h1><p>" + o.sales_invoice + "</p>" } });
+      return send(res, 200, { message: inv() });
+    }
     case "get_pick_list": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
