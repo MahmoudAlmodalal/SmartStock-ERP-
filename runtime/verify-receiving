@@ -230,6 +230,42 @@ def verify_orders(site, port, cookies, password):
     print("PASS order import, preview, repeat, role refusals, shortage, cancel and company scope over HTTPS", flush=True)
 
 
+def verify_fulfilment(site, port, cookies, password):
+    from smartstock import fixture_data as d
+
+    admin_jar, owner_jar = (cookies / n for n in ("f-admin", "f-owner"))
+    csrf_admin = sign_in(site, port, admin_jar, d.ADMINISTRATOR, password)
+    csrf_owner = sign_in(site, port, owner_jar, d.OWNER, password)
+    company = {"company_id": d.COMPANY_A}
+    header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
+    rows = [header, "HTTPS-3\ti1\t2026-12-01\tRAM-001\t1", "HTTPS-4\ti1\t2026-12-01\tRAM-001\t1"]
+    ok(api(site, port, "import_orders", admin_jar, csrf=csrf_admin, post={**company, "seller_account": "Seller F", "marketplace": "DE", "file_text": "\n".join(rows)}))
+    orders = {o["external_order_id"]: o for o in ok(api(site, port, "list_orders", admin_jar, company))["orders"] if o["seller_account"] == "Seller F"}
+    keep, ship = ({**company, "order_id": orders[ref]["order_id"]} for ref in ("HTTPS-3", "HTTPS-4"))
+    for order in (keep, ship):
+        done = ok(api(site, port, "confirm_order", admin_jar, csrf=csrf_admin, post=order))
+        require(done["status"] == "confirmed", f"Expected confirmed, got {done}")
+    err(api(site, port, "get_pick_list", owner_jar, {**ship}), 403, "permission_denied")
+    err(api(site, port, "confirm_pick", owner_jar, csrf=csrf_owner, post=ship), 403, "permission_denied")
+    err(api(site, port, "dispatch_order", admin_jar, csrf=csrf_admin, post=ship), 409, "order_state")
+    lines = ok(api(site, port, "get_pick_list", admin_jar, ship))["lines"]
+    require(len(lines) == 1 and lines[0]["sku"] == "RAM-001" and lines[0]["quantity"] == 1, f"Unexpected pick list {lines}")
+    for order in (keep, ship):
+        picked = ok(api(site, port, "confirm_pick", admin_jar, csrf=csrf_admin, post=order))
+        require(picked["status"] == "picked", f"Expected picked, got {picked}")
+    require(ok(api(site, port, "confirm_pick", admin_jar, csrf=csrf_admin, post=ship))["status"] == "picked", "A repeated pick changed state")
+    sent = ok(api(site, port, "dispatch_order", admin_jar, csrf=csrf_admin, post=ship))
+    again = ok(api(site, port, "dispatch_order", admin_jar, csrf=csrf_admin, post=ship))
+    require(sent["status"] == "dispatched" and again == sent, f"Dispatch was not repeatable: {sent} {again}")
+    require(bench_count(site, "Delivery Note", {"po_no": "HTTPS-4", "docstatus": 1}) == 1, "Expected exactly one Delivery Note")
+    err(api(site, port, "cancel_order", admin_jar, csrf=csrf_admin, post=ship), 409, "order_state")
+    held = ok(api(site, port, "cancel_order", admin_jar, csrf=csrf_admin, post=keep))
+    require(held["status"] == "return_pending", f"Expected return_pending, got {held}")
+    back = ok(api(site, port, "confirm_return", admin_jar, csrf=csrf_admin, post=keep))
+    require(back["status"] == "cancelled", f"Expected cancelled, got {back}")
+    print("PASS pick, repeat pick, dispatch with one Delivery Note, cancel after pick and confirmed return over HTTPS", flush=True)
+
+
 def bench_count(site, doctype, filters):
     out = subprocess.run(
         [str(RUNTIME / "compose"), "exec", "-T", "backend", "bench", "--site", site, "execute",
@@ -348,6 +384,7 @@ def main():
         site = f"fixture-{run}-a.smartstock.localhost"
         verify(site, port, Path(temp), password)
         verify_orders(site, port, Path(temp), password)
+        verify_fulfilment(site, port, Path(temp), password)
         verify_memberships(site, port, Path(temp), password)
         verify_onboarding(site)
 
