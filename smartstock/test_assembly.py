@@ -70,8 +70,8 @@ def shelf_and_wip(work_order):
     return (int(bin_.actual_qty), int(bin_.reserved_stock or 0)) if bin_ else (0, 0)
 
 
-def device_qty():
-    return int(frappe.db.sql("select coalesce(sum(actual_qty),0) from `tabBin` where item_code='SS-DEVICE-1'")[0][0])
+def device_qty(item="SS-DEVICE-1"):
+    return int(frappe.db.sql("select coalesce(sum(actual_qty),0) from `tabBin` where item_code=%s", item)[0][0])
 
 
 class TestAssemblyFlow(IntegrationTestCase):
@@ -156,7 +156,7 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertTrue(sales_order)
             shipped = dispatch_order({"company_id": COMPANY_A, "order_id": order})
             self.assertEqual(shipped["status"], "dispatched")
-            self.assertEqual(device_qty(), 0)
+            self.assertEqual(device_qty(device), 0)
             self.assertEqual(balance(), ("3", "0", "3"))
             note = frappe.get_doc("Delivery Note", shipped["delivery_note"])
             self.assertEqual((note.items[0].item_code, int(note.items[0].qty), note.items[0].against_sales_order), (device, 1, sales_order))
@@ -184,7 +184,7 @@ class TestAssemblyToOrder(IntegrationTestCase):
             complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c"})
             self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": order})["status"], "return_pending")
             self.assertEqual(confirm_return({"company_id": COMPANY_A, "order_id": order})["status"], "cancelled")
-            self.assertEqual(device_qty(), 1)
+            self.assertEqual(device_qty(device), 1)
             reserved = frappe.db.sql("select coalesce(sum(reserved_stock),0) from `tabBin` where item_code=%s", device)[0][0]
             self.assertEqual(int(reserved), 0)
             self.assertEqual(balance(), ("0", "0", "0"))
