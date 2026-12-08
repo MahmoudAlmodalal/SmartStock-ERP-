@@ -56,3 +56,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - `resolve_import_review` with authorization, a not-found error and an audit entry, plus a "Mark resolved" button per row. CI run 48184173502: 131 backend tests, OK, on ERPNext. One new test: resolving closes the row once, a repeat is harmless, the audit entry exists, a wrong id is not found and a Viewer is denied. The e2e checks the panel clears after resolving (84 checks).
 - The button was checked on the mock server only.
+
+## Evidence: supplier list (BUY-001, first step)
+
+- smartstock/suppliers.py with doctype SmartStock Supplier, the APIs `add_supplier` and `list_suppliers`, and a Suppliers section on the Catalog screen. CI runs 48185702374 (backend) and 48187440163 (UI): 134 tests, OK, on ERPNext. Three new tests: add and list with an audit entry, duplicates and bad values refused, other roles cannot add while a Viewer can list. The e2e adds a supplier and checks the list (85 checks).
+- The screen was checked on the mock server only. Suppliers use `manage_catalog`, chosen by me, not by the owner. This is only the supplier list; the supplier order, receipt and payable workflow of BUY-001 is not started and needs the owner's scope decision.

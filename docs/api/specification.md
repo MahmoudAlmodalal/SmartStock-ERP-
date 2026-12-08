@@ -132,3 +132,9 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 - `resolve_import_review` (POST) `{company_id, review_id}`: needs `manage_orders`. Closes one open review row by hand, for example after the file was fixed outside the import. A repeat returns the current status. Writes an audit entry. Errors: `review_not_found` when the row is not in this company.
 - Each review row on the Orders screen has a "Mark resolved" button (EN, DE, AR) that calls it.
+
+## Suppliers (BUY-001, first step)
+
+- `list_suppliers` (GET) `{company_id}`: needs `view_catalog`. Returns the company's active suppliers as `{supplier_id, name, email, active}`.
+- `add_supplier` (POST) `{company_id, name, email?}`: needs `manage_catalog`. Adds a supplier with a company-unique name, an optional email and an audit entry. Duplicates and bad values are refused with `validation_error`.
+- The Catalog screen has a Suppliers section with the list and an add form (EN, DE, AR).
