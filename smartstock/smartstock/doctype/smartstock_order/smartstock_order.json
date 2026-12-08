@@ -18,6 +18,7 @@
   "pick_record",
   "delivery_note",
   "work_order",
+  "sales_invoice",
   "lines"
  ],
  "fields": [
@@ -119,6 +120,11 @@
    "fieldname": "work_order",
    "fieldtype": "Data",
    "label": "Work Order"
+  },
+  {
+   "fieldname": "sales_invoice",
+   "fieldtype": "Data",
+   "label": "Sales Invoice"
   },
   {
    "fieldname": "lines",

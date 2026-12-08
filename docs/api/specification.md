@@ -20,7 +20,7 @@ Use UUIDs for public entity IDs and operation references. Send exact decimal str
 | Membership role | Capabilities |
 |---|---|
 | Owner | `view_catalog`, `view_stock`, `manage_company_profile`, `manage_memberships`, `manage_owner_assignments` |
-| Administrator | `view_catalog`, `view_stock`, `manage_company_profile`, `manage_non_owner_memberships`, `manage_catalog`, `manage_locations`, `manage_orders` |
+| Administrator | `view_catalog`, `view_stock`, `manage_company_profile`, `manage_non_owner_memberships`, `manage_catalog`, `manage_locations`, `manage_orders`, `manage_invoices` |
 | Warehouse Employee | `view_catalog`, `view_stock` |
 | Viewer | `view_catalog`, `view_stock` |
 

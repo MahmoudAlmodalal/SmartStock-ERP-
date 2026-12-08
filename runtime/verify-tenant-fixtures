@@ -19,7 +19,7 @@ LOGIN = "/api/method/login"
 READY = "/api/method/smartstock.runtime.ready"
 READ = {"view_catalog", "view_stock"}
 OWNER_CAPABILITIES = READ | {"manage_company_profile", "manage_memberships", "manage_owner_assignments"}
-ADMIN_CAPABILITIES = READ | {"manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders"}
+ADMIN_CAPABILITIES = READ | {"manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices"}
 
 
 def require(condition, message):

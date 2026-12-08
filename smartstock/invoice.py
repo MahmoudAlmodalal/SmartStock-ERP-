@@ -1,0 +1,81 @@
+"""Invoice issuance: one Sales Invoice per dispatched order, without a second stock movement."""
+
+from typing import Any
+
+import frappe
+
+from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
+from smartstock.members import _record_audit
+from smartstock.orders import ORDER, _as_erpnext, _invalid, _locked_order
+
+
+def _finance(company_id: str):
+    access = require_company_access(company_id)
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Invoice changes are not allowed.")
+    return access
+
+
+def _reference(payload: dict[str, Any]) -> str:
+    ref = payload.get("operation_reference")
+    if not isinstance(ref, str) or not 1 <= len(ref.strip()) <= 100:
+        raise _invalid("operation_reference", "Send a reference of 1 to 100 characters.")
+    return ref.strip()
+
+
+def _view(order, invoice) -> dict[str, Any]:
+    return {
+        "order_id": order.name,
+        "invoice": invoice.name,
+        "delivery_note": order.delivery_note,
+        "sales_order": order.sales_order,
+        "currency": invoice.currency,
+        "total": str(invoice.grand_total),
+        "lines": [{"item_code": r.item_code, "quantity": int(r.qty), "rate": str(r.rate), "amount": str(r.amount)} for r in invoice.items],
+    }
+
+
+def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
+    """Create the Sales Invoice from the Delivery Note with Update Stock off. A repeat returns the original invoice."""
+    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _finance(public_uuid(payload.get("company_id"), "company_id"))
+    ref = _reference(payload)
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    if order.sales_invoice:
+        return _view(order, frappe.get_doc("Sales Invoice", order.sales_invoice))
+    if status != "dispatched" or not order.delivery_note:
+        raise AccessError("order_state", 409, "Only a dispatched order can be invoiced.")
+    # Amounts come from the approved rate of each product until Finance supplies selling prices.
+    rates = {}
+    note = frappe.get_doc("Delivery Note", order.delivery_note)
+    for row in note.items:
+        rate = frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": row.item_code}, "approved_rate")
+        if not rate or rate <= 0:
+            raise AccessError("invoice_rate_missing", 409, "A product of this order has no approved rate.", {"item": row.item_code})
+        rates[row.item_code] = rate
+    from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_invoice
+
+    with _as_erpnext():
+        invoice = make_sales_invoice(order.delivery_note)
+        invoice.update_stock = 0
+        invoice.remarks = f"SmartStock invoice of order {order.external_order_id} [{ref}] by {access.actor}"
+        for row in invoice.items:
+            row.rate = rates[row.item_code]
+        invoice.flags.ignore_permissions = True
+        invoice.insert()
+        invoice.submit()
+    frappe.db.set_value(ORDER, order.name, {"sales_invoice": invoice.name})
+    order.reload()
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "invoice_issued", {}, {"invoice": invoice.name, "delivery_note": order.delivery_note, "reference": ref})
+    return _view(order, invoice)
+
+
+def get_invoice(company_id: str, order_id: str) -> dict[str, Any]:
+    access = _finance(public_uuid(company_id, "company_id"))
+    order, _status = _locked_order(access, order_id)
+    if not order.sales_invoice:
+        raise AccessError("invoice_not_found", 404, "This order has no invoice yet.")
+    return _view(order, frappe.get_doc("Sales Invoice", order.sales_invoice))
