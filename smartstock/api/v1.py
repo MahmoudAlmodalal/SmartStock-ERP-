@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import accounting, assembly, notifications, settings, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
+from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -339,3 +339,13 @@ def set_notifications():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def set_order_limit():
     return _guard(lambda: settings.set_order_limit(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_suppliers(company_id: str):
+    return _guard(lambda: suppliers.list_suppliers(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def add_supplier():
+    return _guard(lambda: suppliers.add_supplier(_body()))
