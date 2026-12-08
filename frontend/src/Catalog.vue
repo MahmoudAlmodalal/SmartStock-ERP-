@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Warehouse } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -17,6 +17,20 @@ const barcode = ref("");
 const shelfCode = ref("");
 const shelfLabel = ref("");
 const fieldError = ref("");
+const countProduct = ref("");
+const countShelf = ref("");
+const countQty = ref("");
+const counts = ref<StockCount[]>([]);
+const countInvalid = ref(false);
+async function saveCount() {
+  countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !countShelf.value;
+  if (countInvalid.value) return;
+  await run(async () => {
+    await api.countStock({ company_id: props.companyId, location_id: countShelf.value, product_id: countProduct.value, counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() });
+    countQty.value = "";
+    counts.value = (await api.listCounts(props.companyId)).counts;
+  });
+}
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string } | null>(null);
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
@@ -30,6 +44,7 @@ async function load() {
     warehouses.value = w.warehouses;
     if (!warehouses.value.some((x) => x.warehouse_id === warehouseId.value)) warehouseId.value = warehouses.value[0]?.warehouse_id ?? "";
     shelves.value = warehouseId.value ? (await api.shelves(props.companyId, warehouseId.value)).locations : [];
+    counts.value = (await api.listCounts(props.companyId)).counts;
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -143,6 +158,27 @@ onMounted(load);
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !warehouseId" data-test="shelf-add">{{ t("shelfAdd") }}</button>
         </form>
       </div>
+      <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
+        <h2 class="text-lg font-semibold">{{ t("countTitle") }}</h2>
+        <p class="text-sm">{{ t("countHelp") }}</p>
+        <label class="block"><span class="font-medium">{{ t("product") }}</span>
+          <select v-model="countProduct" :class="input" data-test="count-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
+        </label>
+        <label class="block"><span class="font-medium">{{ t("colShelf") }} ({{ warehouses.find((w) => w.warehouse_id === warehouseId)?.name }})</span>
+          <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+        </label>
+        <label class="block"><span class="font-medium">{{ t("countCounted") }}</span>
+          <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
+        </label>
+        <p v-if="countInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="count-invalid">✕ {{ t("countInvalid") }}</p>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="count-save">{{ t("countSave") }}</button>
+        <ul class="text-sm" data-test="count-list">
+          <li v-for="c in counts" :key="c.count_id" data-test="count-row">
+            {{ products.find((p) => p.product_id === c.product_id)?.sku }} · {{ shelves.find((s) => s.location_id === c.location_id)?.location_code }}:
+            {{ c.system_quantity }} → {{ c.counted_quantity }} ({{ c.difference > 0 ? "+" : "" }}{{ c.difference }})
+          </li>
+        </ul>
+      </form>
     </template>
     <p v-else-if="loaded && error?.code === 'permission_denied'" data-test="catalog-denied">{{ t("noCatalogAccess") }}</p>
   </section>

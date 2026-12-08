@@ -21,6 +21,8 @@ export type ApiErrorCode =
   | "network"
   | "invoice_rate_missing"
   | "invoice_not_found"
+  | "count_below_reserved"
+  | "count_rate_missing"
   | "transfer_not_found"
   | "transfer_not_retryable"
   | "bom_not_found"
@@ -49,6 +51,8 @@ export class ApiError extends Error {
 const KNOWN: ApiErrorCode[] = [
   "invoice_rate_missing",
   "invoice_not_found",
+  "count_below_reserved",
+  "count_rate_missing",
   "transfer_not_found",
   "transfer_not_retryable",
   "bom_not_found",
@@ -144,6 +148,7 @@ export interface Invoice { order_id: string; invoice: string; delivery_note: str
 export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
+export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
 export interface Balance {
@@ -242,6 +247,9 @@ export const api = {
   getInvoice: (company_id: string, order_id: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id }).then((r) => r.data),
   printInvoice: (company_id: string, order_id: string) =>
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id }).then((r) => r.data.html),
+  countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
+    call<StockCount>("POST", "count_stock", body).then((r) => r.data),
+  listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string }) =>

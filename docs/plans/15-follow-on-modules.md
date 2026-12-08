@@ -17,5 +17,5 @@ Plan customer-device repair custody separately after the product owner confirms 
 ## Evidence: INV-003 minimal stock count
 
 - smartstock/stock_count.py with doctype SmartStock Stock Count and the API `count_stock` and `list_counts`. CI run 48159084132: 111 tests, OK, on ERPNext. Five new tests cover surplus and shortage with balance equals count, no posting on a match, replay, empty shelf and reserved-quantity refusal, bad input and roles.
-- No screen yet. Administrators are assigned no shelves, so the stock screen shows them no balances. A count screen needs a decision on where administrators pick a shelf and product.
+- Screen: a "Count stock" panel on the Catalog screen (administrators pick product and shelf there, because they have no assigned shelves on the stock screen). Checked on the mock server only (79 e2e checks).
 - Chosen by me as the only package whose prerequisites exist. Not chosen by the owner.

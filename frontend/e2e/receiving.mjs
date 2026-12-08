@@ -334,6 +334,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="catalog-error"]');
   check("a repeated shelf code is refused", (await admin.locator('[data-test="catalog-error"]').innerText()).includes("already used in this warehouse"));
   await shot(admin, "erp-catalog-shelves");
+  await admin.selectOption('[data-test="warehouse"]', { index: 0 });
+  await admin.click('[data-test="count-save"]');
+  check("a count without a product, shelf and number is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
+  await admin.selectOption('[data-test="count-product"]', { index: 1 });
+  await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
+  await admin.fill('[data-test="count-qty"]', "7");
+  await admin.click('[data-test="count-save"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 1);
+  await admin.fill('[data-test="count-qty"]', "5");
+  await admin.click('[data-test="count-save"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 2);
+  const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();
+  check("the counts list shows system, counted and difference, newest first", rows[0].includes("7 → 5 (-2)") && rows[1].includes("0 → 7 (+7)"));
+  await shot(admin, "erp-catalog-count");
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

@@ -253,6 +253,24 @@ createServer(async (req, res) => {
       if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
       return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
     }
+    case "count_stock": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");
+      const sk = `${body.product_id}|${body.location_id}`;
+      state.counts = state.counts ?? new Map();
+      const done = state.counts.get(body.operation_reference);
+      if (done) return send(res, 200, { message: { ...done, replayed: true } });
+      const system = state.stock.get(sk) ?? 0;
+      const row = { count_id: randomUUID(), location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity, difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
+      state.stock.set(sk, body.counted_quantity);
+      state.counts.set(body.operation_reference, row);
+      return send(res, 200, { message: row });
+    }
+    case "list_counts": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");
+      return send(res, 200, { message: { counts: [...(state.counts ?? new Map()).values()].reverse() } });
+    }
     case "retry_transfer": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
