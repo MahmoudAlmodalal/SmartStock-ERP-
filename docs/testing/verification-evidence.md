@@ -120,3 +120,13 @@ Not proven yet: the printouts are plain HTML, not PDFs, and the warehouse operat
 | Parts list and UI | [48088827264](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48088827264) | The parts list prints before and after picking and changes no stock (86 ERPNext tests). The assembly buttons run against the mock server only (69/69 mock checks). |
 
 Not proven yet: the assembly UI against a real ERPNext, and a warehouse operator check of the printouts.
+
+## ERP-002 phase 11 invoice issuance, 8 December 2026
+
+| Check | Run | Result |
+| --- | --- | --- |
+| Invoice from a Delivery Note | [48108901350](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48108901350) | On ERPNext 16.62.0: 2 pcs at EUR 10 give an invoice of 20 linked to its Delivery Note, with no new stock ledger entries and unchanged balances. A repeat returns the same invoice. An undispatched order, other roles and a product without rate are refused. An assembled-device shipment (rate 25.50) is invoiced and traces back to the build's Sales Order. |
+| Pending accounting transfer | [48110804020](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48110804020) | One pending transfer per invoice and destination is created with the invoice and holds the approved data. A failed invoice leaves none. |
+| Return and credit note | [48112646551](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48112646551) | A return gives a credit note of -20 against the original invoice and a Delivery Note return against the original note, one stock ledger entry, 2 pieces in staging. A repeat creates nothing. |
+
+Not proven: Finance-reviewed accounts, taxes and amounts (rates are the product approved rate, no tax is set up), partial returns, return of an assembled device, the return of the goods to a shelf, sending of the transfer (phase 12), the invoice screen and print, and a Finance check of the invoice print.
