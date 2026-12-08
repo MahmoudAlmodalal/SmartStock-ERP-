@@ -3,6 +3,8 @@
 import uuid
 from typing import Any
 
+import contextlib
+
 import frappe
 
 from smartstock import order_import_rules as rules
@@ -226,6 +228,21 @@ def _locked_order(access, order_id: str):
     return frappe.get_doc(ORDER, row.name), row.status
 
 
+@contextlib.contextmanager
+def _as_erpnext():
+    """ERPNext checks Item read rights while it fills a Sales Order. The caller was already authorised above."""
+    previous = (frappe.session.user, frappe.session.sid, frappe.session.data, frappe.local.form_dict)
+    frappe.set_user("Administrator")
+    try:
+        yield
+    finally:
+        user, sid, data, form_dict = previous
+        frappe.set_user(user)
+        frappe.session.sid = sid
+        frappe.session.data = data
+        frappe.local.form_dict = form_dict
+
+
 def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
     unknown = sorted(set(payload) - {"company_id", "order_id"})
     if unknown:
@@ -272,13 +289,15 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     )
-    so.flags.ignore_permissions = True
-    so.insert()
-    so.submit()
+    with _as_erpnext():
+        so.flags.ignore_permissions = True
+        so.insert()
+        so.submit()
     reserved = frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1})
     if not reserved:
         so.reload()
-        so._create_stock_reservation_entries(notify=False)
+        with _as_erpnext():
+            so._create_stock_reservation_entries(notify=False)
     entries = frappe.get_all(
         "Stock Reservation Entry",
         {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1},
@@ -308,11 +327,12 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
     if status == "confirmed" and order.sales_order:
         from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
 
-        cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)
-        so = frappe.get_doc("Sales Order", order.sales_order)
-        if so.docstatus == 1:
-            so.flags.ignore_permissions = True
-            so.cancel()
+        with _as_erpnext():
+            cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)
+            so = frappe.get_doc("Sales Order", order.sales_order)
+            if so.docstatus == 1:
+                so.flags.ignore_permissions = True
+                so.cancel()
     frappe.db.set_value(ORDER, order.name, {"status": "cancelled", "shortage": None})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_cancelled", {"status": status}, {"status": "cancelled"})
     return {"order_id": order.name, "status": "cancelled"}
