@@ -1,0 +1,205 @@
+"""Catalog management: products with company-unique SKUs, barcode lookup, archive and unit lock."""
+
+import re
+import uuid
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import frappe
+
+from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
+from smartstock.members import _record_audit
+
+PRODUCT = "SmartStock Company Product"
+UNIT_UOM = {"pcs": "Nos"}  # approved pilot units and the ERPNext UOM each one maps to
+SKU_LIMIT = 64
+NAME_LIMIT = 140
+BARCODE = re.compile(r"^[0-9A-Za-z\-._/]{1,64}$")
+ALLOWED = {"company_id", "sku", "name", "unit_code", "approved_rate", "barcode"}
+
+
+def _invalid(field: str, message: str) -> AccessError:
+    return AccessError("validation_error", 400, "Invalid request.", {field: message})
+
+
+def _manager(company_id: str):
+    access = require_company_access(company_id)
+    if "manage_catalog" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Catalog changes are not allowed.")
+    return access
+
+
+def canonical_sku(value: Any) -> str:
+    if not isinstance(value, str):
+        raise _invalid("sku", "Enter a SKU.")
+    sku = value.strip().upper()
+    if not sku or len(sku) > SKU_LIMIT:
+        raise _invalid("sku", f"Use 1 to {SKU_LIMIT} characters.")
+    return sku
+
+
+def _name(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > NAME_LIMIT:
+        raise _invalid("name", f"Use 1 to {NAME_LIMIT} characters.")
+    return value.strip()
+
+
+def _unit(value: Any) -> str:
+    if value not in UNIT_UOM:
+        raise _invalid("unit_code", "Choose an approved unit.")
+    return value
+
+
+def _rate(value: Any) -> Decimal:
+    try:
+        rate = Decimal(str(value))
+    except InvalidOperation:
+        raise _invalid("approved_rate", "Enter a number.") from None
+    if not rate.is_finite() or rate <= 0 or rate >= Decimal("1000000000") or rate != rate.quantize(Decimal("0.01")):
+        raise _invalid("approved_rate", "Use a positive amount with at most two decimals.")
+    return rate.quantize(Decimal("0.01"))
+
+
+def _barcode(value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not BARCODE.match(value.strip()):
+        raise _invalid("barcode", "Use letters, digits and - . _ / up to 64 characters.")
+    return value.strip()
+
+
+def _lock_company(company_id: str) -> None:
+    # Catalog writes take turns per company, so SKU and barcode checks cannot race.
+    frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
+
+
+def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
+    row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "active"], as_dict=True)
+    out = {
+        "product_id": name,
+        "sku": row.sku,
+        "barcode": row.barcode or "",
+        "name": frappe.db.get_value("Item", row.item, "item_name"),
+        "unit_code": row.unit_code,
+        "active": bool(row.active),
+        "has_movements": _has_movements(row.item),
+    }
+    if with_rate:
+        out["approved_rate"] = None if row.approved_rate is None else f"{Decimal(str(row.approved_rate)):.2f}"
+    return out
+
+
+def _has_movements(item: str) -> bool:
+    return bool(frappe.db.exists("Stock Ledger Entry", {"item_code": item}))
+
+
+def _check_unique(company: str, field: str, value: str, ignore: str | None) -> None:
+    if not value:
+        return
+    rows = frappe.get_all(PRODUCT, {"company": company, field: value}, ["name"])
+    if any(r.name != ignore for r in rows):
+        raise AccessError("duplicate_product", 409, "Already used in this company.", {field: "Already used in this company, including archived products."})
+
+
+def _audit(access, product: str, sku: str, action: str, before: dict, after: dict) -> None:
+    _record_audit(access.company_id, product, sku, access.actor, action, before, after)
+
+
+def create_product(payload: dict[str, Any]) -> dict[str, Any]:
+    unknown = sorted(set(payload) - ALLOWED)
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    company_id = public_uuid(payload.get("company_id"), "company_id")
+    sku, name, unit = canonical_sku(payload.get("sku")), _name(payload.get("name")), _unit(payload.get("unit_code"))
+    rate = _rate(payload["approved_rate"]) if payload.get("approved_rate") not in (None, "") else None
+    barcode = _barcode(payload.get("barcode"))
+    access = _manager(company_id)
+    _lock_company(access.company_id)
+    _check_unique(access.company_id, "sku", sku, None)
+    _check_unique(access.company_id, "barcode", barcode, None)
+    item = str(uuid.uuid4())
+    frappe.get_doc(
+        {
+            "doctype": "Item",
+            "item_code": item,
+            "item_name": name,
+            "item_group": frappe.db.get_value("Item Group", {"is_group": 0}),
+            "stock_uom": UNIT_UOM[unit],
+            "is_stock_item": 1,
+            "disabled": 0,
+        }
+    ).insert(ignore_permissions=True)
+    doc = frappe.get_doc(
+        {"doctype": PRODUCT, "company": access.company_id, "sku": sku, "barcode": barcode or None, "item": item, "unit_code": unit, "approved_rate": rate, "active": 1}
+    ).insert(ignore_permissions=True)
+    result = _view(doc.name, with_rate=True)
+    _audit(access, doc.name, sku, "product_created", {}, {k: v for k, v in result.items() if k != "has_movements"})
+    return result
+
+
+def update_product(payload: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "barcode", "active"}
+    unknown = sorted(set(payload) - allowed)
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    company_id = public_uuid(payload.get("company_id"), "company_id")
+    product_id = public_uuid(payload.get("product_id"), "product_id")
+    changes: dict[str, Any] = {}
+    if "name" in payload:
+        changes["name"] = _name(payload["name"])
+    if "unit_code" in payload:
+        changes["unit_code"] = _unit(payload["unit_code"])
+    if "approved_rate" in payload:
+        changes["approved_rate"] = _rate(payload["approved_rate"])
+    if "barcode" in payload:
+        changes["barcode"] = _barcode(payload["barcode"])
+    if "active" in payload:
+        if str(payload["active"]) not in ("0", "1"):
+            raise _invalid("active", "Use 0 or 1.")
+        changes["active"] = int(payload["active"])
+    if not changes:
+        raise _invalid("name", "Send a change.")
+    access = _manager(company_id)
+    _lock_company(access.company_id)
+    row = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, ["name", "item", "unit_code", "sku"], as_dict=True, for_update=True)
+    if not row:
+        raise AccessError("product_not_found", 404, "The product was not found in this company.")
+    before = _view(product_id, with_rate=True)
+    if "unit_code" in changes and changes["unit_code"] != row.unit_code:
+        if _has_movements(row.item):
+            raise AccessError("unit_locked", 409, "The unit cannot change after stock moved.", {"unit_code": "Locked after the first stock movement."})
+        if "approved_rate" not in changes:
+            raise AccessError("receipt_rate_missing", 409, "Approve a receipt rate for the new unit.", {"approved_rate": "Required with a unit change."})
+    _check_unique(access.company_id, "barcode", changes.get("barcode", ""), product_id)
+    if "name" in changes:
+        frappe.db.set_value("Item", row.item, "item_name", changes["name"])
+    if changes.get("unit_code") and changes["unit_code"] != row.unit_code:
+        frappe.db.set_value("Item", row.item, "stock_uom", UNIT_UOM[changes["unit_code"]])
+    fields = {k: (v or None if k == "barcode" else v) for k, v in changes.items() if k in ("unit_code", "approved_rate", "barcode", "active")}
+    if fields:
+        frappe.db.set_value(PRODUCT, product_id, fields)
+    after = _view(product_id, with_rate=True)
+    action = "product_archived" if changes.get("active") == 0 else "product_restored" if changes.get("active") == 1 else "product_updated"
+    _audit(access, product_id, row.sku, action, before, after)
+    return after
+
+
+def get_product(company_id: str, product_id: str) -> dict[str, Any]:
+    access = _manager(public_uuid(company_id, "company_id"))
+    product_id = public_uuid(product_id, "product_id")
+    if not frappe.db.exists(PRODUCT, {"name": product_id, "company": access.company_id}):
+        raise AccessError("product_not_found", 404, "The product was not found in this company.")
+    return _view(product_id, with_rate=True)
+
+
+def find_by_barcode(company_id: str, barcode: str) -> dict[str, Any]:
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "view_catalog" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "This view is forbidden.")
+    code = _barcode(barcode)
+    if not code:
+        raise _invalid("barcode", "Enter a barcode.")
+    name = frappe.db.get_value(PRODUCT, {"company": access.company_id, "barcode": code}, "name")
+    if not name:
+        raise AccessError("product_not_found", 404, "The product was not found in this company.")
+    return _view(name, with_rate=False)
