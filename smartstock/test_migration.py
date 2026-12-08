@@ -12,12 +12,15 @@ from smartstock.migration import MigrationRefused, rehearse
 TABLES = ("SmartStock Company", "SmartStock Warehouse", "SmartStock Location", "SmartStock Company Membership", "SmartStock Company Product", "SmartStock Warehouse Assignment", "Item", "User")
 
 
+COMPANY_ID = str(uuid.uuid5(uuid.NAMESPACE_URL, "smartstock-migration-test-company"))
+
+
 def u():
     return str(uuid.uuid4())
 
 
 def synthetic():
-    company, hall, owner, viewer, worker = u(), u(), u(), u(), u()
+    company, hall, owner, viewer, worker = COMPANY_ID, u(), u(), u(), u()
     return {
         "users": [{"id": owner, "email": "rehearsal-owner@example.test"}, {"id": viewer, "email": "rehearsal-viewer@example.test"}, {"id": worker, "email": "rehearsal-worker@example.test"}],
         "companies": [{"id": company, "name": "Rehearsal Co", "abbr": "RHC", "legal_name": "Rehearsal GmbH"}],
@@ -40,6 +43,13 @@ def counts():
 
 
 class TestMigration(IntegrationTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Creating an ERPNext company commits, so it is made once here and not inside a test.
+        fixtures._company("Rehearsal Co", "RHC", initialize=False)
+        frappe.db.commit()
+
     def setUp(self):
         frappe.conf.smartstock_migration_target = True
         frappe.conf.pop("smartstock_accounting_destination", None)
