@@ -123,3 +123,7 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 - `get_company_profile` and `update_company_profile` now include `max_line_quantity` (read-only there). The value changes only through `set_order_limit`.
 - The company profile form has a "Maximum pieces per order line" number field (EN, DE, AR) with a hint that 0 means no limit and over-limit lines go to review at import. Saving the profile also saves the limit.
+
+## Import review on the Orders screen
+
+- The Orders screen shows the open import review rows from `list_import_reviews` (existing API) under the import form: order reference, file row, a translated reason label and the server detail. Reasons: `malformed`, `unmapped_sku`, `archived_sku`, `over_limit`.

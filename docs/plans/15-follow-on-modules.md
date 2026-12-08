@@ -46,3 +46,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - The profile read exposes `max_line_quantity`, and the company profile form saves it through `set_order_limit`. CI run 48180019177: 130 backend tests, OK, on ERPNext; frontend and unit green. The mock server implements `set_order_limit`; the e2e checks the limit survives a reload (82 checks).
 - The screen was checked on the mock server only.
+
+## Evidence: import review on the Orders screen
+
+- The Orders screen lists open import review rows, so over_limit lines from ADM-001 are visible. CI run 48182227900: 130 backend tests, OK, on ERPNext; frontend and unit green. The mock records review rows on import; the e2e checks the panel lists the bad line (83 checks).
+- The screen was checked on the mock server only.
