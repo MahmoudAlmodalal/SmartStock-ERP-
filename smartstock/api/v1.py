@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import accounting, assembly, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
+from smartstock import accounting, assembly, stock_count, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -309,3 +309,13 @@ def print_invoice(company_id: str, order_id: str, format: str = "html"):
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def retry_transfer():
     return _guard(lambda: accounting.retry_transfer(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def count_stock():
+    return _guard(lambda: stock_count.count_stock(_body()))
+
+
+@frappe.whitelist(allow_guest=True)
+def list_counts(company_id: str, location_id: str | None = None):
+    return _guard(lambda: stock_count.list_counts(company_id, location_id))

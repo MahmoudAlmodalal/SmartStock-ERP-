@@ -115,7 +115,7 @@ createServer(async (req, res) => {
       if (companyId) {
         if (company(companyId) !== true) return;
         out.company_id = companyId;
-        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
+        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices", "manage_stock_counts"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
       }
       return send(res, 200, { message: out });
     }

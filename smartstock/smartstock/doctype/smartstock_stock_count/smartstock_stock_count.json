@@ -1,0 +1,98 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "location",
+    "product",
+    "count_key",
+    "operation_reference",
+    "system_quantity",
+    "counted_quantity",
+    "difference",
+    "stock_entry",
+    "counted_by"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "location",
+      "fieldtype": "Link",
+      "label": "Location",
+      "options": "SmartStock Location",
+      "reqd": 1
+    },
+    {
+      "fieldname": "product",
+      "fieldtype": "Link",
+      "label": "Product",
+      "options": "SmartStock Company Product",
+      "reqd": 1
+    },
+    {
+      "fieldname": "count_key",
+      "fieldtype": "Data",
+      "label": "Count key",
+      "length": 240,
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "operation_reference",
+      "fieldtype": "Data",
+      "label": "Operation reference",
+      "length": 100,
+      "reqd": 1
+    },
+    {
+      "fieldname": "system_quantity",
+      "fieldtype": "Int",
+      "label": "System quantity",
+      "reqd": 1
+    },
+    {
+      "fieldname": "counted_quantity",
+      "fieldtype": "Int",
+      "label": "Counted quantity",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "difference",
+      "fieldtype": "Int",
+      "label": "Difference",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "stock_entry",
+      "fieldtype": "Data",
+      "label": "Stock Entry",
+      "length": 140
+    },
+    {
+      "fieldname": "counted_by",
+      "fieldtype": "Data",
+      "label": "Counted by",
+      "length": 140
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Stock Count",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

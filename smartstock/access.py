@@ -25,6 +25,7 @@ ROLE_CAPABILITIES = {
         "manage_locations",
         "manage_orders",
         "manage_invoices",
+        "manage_stock_counts",
     ),
     "Warehouse Employee": READ_CAPABILITIES,
     "Viewer": READ_CAPABILITIES,
