@@ -7,6 +7,7 @@ import {
 import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
 import SignIn from "./SignIn.vue";
 import Members from "./Members.vue";
+import Catalog from "./Catalog.vue";
 import { formatRoute, parseRoute, VIEWS, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
@@ -39,6 +40,7 @@ const pending = ref<ReceiptRequest | null>(null);
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const canManageMembers = computed(() => caps.value.includes("manage_memberships") || caps.value.includes("manage_non_owner_memberships"));
+const canManageCatalog = computed(() => caps.value.includes("manage_catalog"));
 const canReceive = computed(() => caps.value.includes("receive_stock"));
 const product = computed(() => products.value.find((p) => p.product_id === productId.value));
 const selectedShelf = computed(() => locations.value.find((l) => l.location_id === locationId.value));
@@ -267,10 +269,10 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         </select>
       </label>
       <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex gap-1">
-        <a v-for="v in VIEWS.filter((x) => x !== 'members' || canManageMembers)" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
+        <a v-for="v in VIEWS.filter((x) => (x !== 'members' || canManageMembers) && (x !== 'catalog' || canManageCatalog))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
-          {{ t(v === "receiving" ? "navReceiving" : v === "stock" ? "navStock" : "navMembers") }}
+          {{ t(v === "receiving" ? "navReceiving" : v === "stock" ? "navStock" : v === "catalog" ? "navCatalog" : "navMembers") }}
         </a>
       </nav>
       <div class="ms-auto flex flex-wrap items-center gap-3 text-sm">
@@ -315,6 +317,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <template v-else-if="ctx">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
+        <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
@@ -394,7 +397,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
           </form>
         </section>
 
-        <section v-if="view !== 'members'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
           <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
           <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
@@ -411,7 +414,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
           </div>
         </section>
 
-        <section v-if="view !== 'members'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ t("movements") }}</h2>
           <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
           <table v-else class="w-full text-sm">

@@ -14,6 +14,10 @@ export type ApiErrorCode =
   | "already_member"
   | "invitation_invalid"
   | "invitation_not_found"
+  | "duplicate_product"
+  | "duplicate_location"
+  | "unit_locked"
+  | "location_not_empty"
   | "network"
   | "server"
   | "unknown";
@@ -48,6 +52,10 @@ const KNOWN: ApiErrorCode[] = [
   "already_member",
   "invitation_invalid",
   "invitation_not_found",
+  "duplicate_product",
+  "duplicate_location",
+  "unit_locked",
+  "location_not_empty",
 ];
 
 const BASE = "/api/method/smartstock.api.v1.";
@@ -112,7 +120,9 @@ export interface Context {
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
-export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean }
+export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
+export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
+export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
 export interface Balance {
   product_id: string; sku: string; unit_code: string; total_quantity: string;
@@ -191,6 +201,20 @@ export const api = {
     call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
   updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number }) =>
     call<Member>("POST", "update_member", body).then((r) => r.data),
+  catalog: (company_id: string, search?: string) =>
+    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, page_size: 100 }).then((r) => r.data),
+  createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string }) =>
+    call<Product>("POST", "create_product", body).then((r) => r.data),
+  updateProduct: (body: { company_id: string; product_id: string; name?: string; active?: number }) =>
+    call<Product>("POST", "update_product", body).then((r) => r.data),
+  warehouses: (company_id: string) =>
+    call<{ warehouses: Warehouse[] }>("GET", "list_warehouses", { company_id }).then((r) => r.data),
+  shelves: (company_id: string, warehouse_id: string) =>
+    call<{ locations: ShelfRow[] }>("GET", "list_company_locations", { company_id, warehouse_id }).then((r) => r.data),
+  createShelf: (body: { company_id: string; warehouse_id: string; location_code: string; label?: string }) =>
+    call<ShelfRow>("POST", "create_location", body).then((r) => r.data),
+  updateShelf: (body: { company_id: string; location_id: string; label?: string; active?: number }) =>
+    call<ShelfRow>("POST", "update_location", body).then((r) => r.data),
   profile: (company_id: string) =>
     call<CompanyProfile>("GET", "get_company_profile", { company_id }).then((r) => r.data),
   saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string }) =>

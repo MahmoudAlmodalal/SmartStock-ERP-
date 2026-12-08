@@ -293,7 +293,36 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     (await admin.locator('[data-test="member"][data-user^="owner@"] [data-test="role"]').isDisabled()) &&
     (await admin.locator('[data-test="invite-role"] option[value="Owner"]').count()) === 0);
 
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.waitForSelector('[data-test="product"]');
+  await admin.fill('[data-test="product-sku"]', "ram-002");
+  await admin.fill('[data-test="product-name"]', "Second module");
+  await admin.click('[data-test="product-add"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="product"]').length === 2);
+  await admin.fill('[data-test="product-sku"]', "RAM-002");
+  await admin.fill('[data-test="product-name"]', "Again");
+  await admin.click('[data-test="product-add"]');
+  await admin.waitForSelector('[data-test="catalog-error"]');
+  check("a duplicate SKU is refused in plain words", (await admin.locator('[data-test="catalog-error"]').innerText()).includes("already used in this company"));
+  await admin.locator('[data-test="product"]').first().locator('[data-test="toggle-product"]').click();
+  await admin.waitForTimeout(300);
+  await shot(admin, "erp-catalog-products");
+  await admin.fill('[data-test="shelf-code"]', "40-10-2");
+  await admin.click('[data-test="shelf-add"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="shelf"]').length === 3);
+  await admin.selectOption('[data-test="warehouse"]', { index: 1 });
+  await admin.fill('[data-test="shelf-code"]', "40-10-2");
+  await admin.click('[data-test="shelf-add"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="shelf"]').length === 2);
+  check("the same shelf code works in a second warehouse", true);
+  await admin.fill('[data-test="shelf-code"]', "40-10-2");
+  await admin.click('[data-test="shelf-add"]');
+  await admin.waitForSelector('[data-test="catalog-error"]');
+  check("a repeated shelf code is refused", (await admin.locator('[data-test="catalog-error"]').innerText()).includes("already used in this warehouse"));
+  await shot(admin, "erp-catalog-shelves");
+
   const viewer = await open("viewer");
+  check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);
   check("viewer has no members navigation", (await viewer.locator('[data-test="nav-members"]').count()) === 0);
 
   await scenario({ reset: true });

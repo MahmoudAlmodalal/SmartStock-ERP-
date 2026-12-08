@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], profile: { legal_name: "", contact_email: "", address: "" }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "" }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -115,7 +115,7 @@ createServer(async (req, res) => {
       if (companyId) {
         if (company(companyId) !== true) return;
         out.company_id = companyId;
-        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
+        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
       }
       return send(res, 200, { message: out });
     }
@@ -190,10 +190,71 @@ createServer(async (req, res) => {
     }
     case "list_products": {
       if (company(companyId) !== true) return;
-      const items = Object.entries(PRODUCTS).filter(([, p]) => p.company === companyId)
-        .map(([id, p]) => ({ product_id: id, sku: p.sku, name: p.name, unit_code: p.unit, active: true }));
+      const base = Object.entries(PRODUCTS).filter(([, p]) => p.company === companyId).map(([id, p]) => ({ product_id: id, sku: p.sku, name: p.name, unit_code: p.unit, barcode: "", active: true }));
+      const extra = companyId === A ? state.catalog.map((p) => ({ ...p })) : [];
+      let items = [...base, ...extra].map((p) => ({ ...p, ...(state.pOver[p.product_id] ?? {}) }));
+      const needle = (q.get("search") ?? "").toUpperCase();
+      if (needle) items = items.filter((p) => p.sku.includes(needle));
+      if (q.get("active") !== null && q.get("active") !== "") items = items.filter((p) => p.active === (q.get("active") === "1"));
+      items.sort((x, y) => x.sku.localeCompare(y.sku));
       const r = page(items, q);
       return send(res, 200, { message: { products: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
+    }
+    case "create_product": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Catalog changes are not allowed.");
+      const sku = String(body.sku ?? "").trim().toUpperCase();
+      if (!sku || sku.length > 64) return fail(res, 400, "validation_error", "Invalid request.", { sku: "Use 1 to 64 characters." });
+      if (!String(body.name ?? "").trim()) return fail(res, 400, "validation_error", "Invalid request.", { name: "Use 1 to 140 characters." });
+      const all = [...Object.values(PRODUCTS).filter((p) => p.company === A), ...state.catalog];
+      if (all.some((p) => p.sku === sku)) return fail(res, 409, "duplicate_product", "Already used in this company.", { sku: "Already used in this company, including archived products." });
+      const row = { product_id: randomUUID(), sku, name: String(body.name).trim(), unit_code: body.unit_code || "pcs", barcode: body.barcode ?? "", active: true };
+      state.catalog.push(row);
+      return send(res, 200, { message: row });
+    }
+    case "update_product": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Catalog changes are not allowed.");
+      const known = state.catalog.some((p) => p.product_id === body.product_id) || body.product_id in PRODUCTS;
+      if (!known) return fail(res, 404, "product_not_found", "The product was not found in this company.");
+      const o = (state.pOver[body.product_id] ??= {});
+      if ("name" in body) o.name = body.name;
+      if ("active" in body) o.active = !!Number(body.active);
+      return send(res, 200, { message: { product_id: body.product_id, ...o } });
+    }
+    case "list_warehouses": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Location changes are not allowed.");
+      const rows = Object.entries(WAREHOUSES).filter(([, w]) => w.company === companyId).map(([id, w]) => ({ warehouse_id: id, name: w.name, active: true, locations: LOCATIONS.filter((l) => l.wh === id).length + state.newLocs.filter((l) => l.wh === id).length }));
+      return send(res, 200, { message: { warehouses: rows, total: rows.length } });
+    }
+    case "list_company_locations": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Location changes are not allowed.");
+      const wh = q.get("warehouse_id");
+      if (WAREHOUSES[wh]?.company !== companyId) return fail(res, 403, "permission_denied", "This warehouse is forbidden.");
+      const rows = [...LOCATIONS, ...state.newLocs].filter((l) => l.wh === wh).map((l) => ({ location_id: l.id, warehouse_id: wh, location_code: l.code, label: l.label ?? "", active: state.lOver[l.id] ?? true }));
+      rows.sort((x, y) => x.location_code.localeCompare(y.location_code));
+      return send(res, 200, { message: { warehouse_id: wh, locations: rows, total: rows.length } });
+    }
+    case "create_location": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Location changes are not allowed.");
+      if (WAREHOUSES[body.warehouse_id]?.company !== body.company_id) return fail(res, 403, "permission_denied", "This warehouse is forbidden.");
+      const code = String(body.location_code ?? "").trim();
+      if (!/^[0-9A-Za-z][0-9A-Za-z\-._/]{0,31}$/.test(code)) return fail(res, 400, "validation_error", "Invalid request.", { location_code: "Use letters, digits and - . _ / up to 32 characters." });
+      if ([...LOCATIONS, ...state.newLocs].some((l) => l.wh === body.warehouse_id && l.code.toUpperCase() === code.toUpperCase())) return fail(res, 409, "duplicate_location", "Already used in this warehouse.", { location_code: "Already used in this warehouse." });
+      const row = { id: randomUUID(), wh: body.warehouse_id, code, label: body.label ?? "" };
+      state.newLocs.push(row);
+      return send(res, 200, { message: { location_id: row.id, warehouse_id: row.wh, location_code: code, label: row.label, active: true } });
+    }
+    case "update_location": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Location changes are not allowed.");
+      const l = [...LOCATIONS, ...state.newLocs].find((x) => x.id === body.location_id);
+      if (!l || WAREHOUSES[l.wh].company !== body.company_id) return fail(res, 404, "location_not_found", "The shelf was not found in this warehouse.");
+      if ("active" in body) state.lOver[l.id] = !!Number(body.active);
+      return send(res, 200, { message: { location_id: l.id, warehouse_id: l.wh, location_code: l.code, label: l.label ?? "", active: state.lOver[l.id] ?? true } });
     }
     case "list_locations": {
       if (company(companyId) !== true) return;
