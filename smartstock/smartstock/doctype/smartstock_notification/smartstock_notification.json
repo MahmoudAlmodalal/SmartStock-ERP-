@@ -1,0 +1,77 @@
+{
+  "autoname": "field:event_key",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "event",
+    "event_key",
+    "recipient",
+    "message",
+    "status",
+    "channel_reference"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "event",
+      "fieldtype": "Data",
+      "label": "Event",
+      "length": 60,
+      "reqd": 1
+    },
+    {
+      "fieldname": "event_key",
+      "fieldtype": "Data",
+      "label": "Event key",
+      "length": 240,
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "recipient",
+      "fieldtype": "Data",
+      "label": "Recipient",
+      "length": 140,
+      "reqd": 1
+    },
+    {
+      "fieldname": "message",
+      "fieldtype": "Small Text",
+      "label": "Message",
+      "reqd": 1
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Status",
+      "options": "pending\nin_flight\nsent\nneeds_check",
+      "default": "pending",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "channel_reference",
+      "fieldtype": "Data",
+      "label": "Channel reference",
+      "length": 140
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Notification",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

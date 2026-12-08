@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import accounting, assembly, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
+from smartstock import accounting, assembly, notifications, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -324,3 +324,8 @@ def list_counts(company_id: str, location_id: str | None = None):
 @frappe.whitelist(allow_guest=True)
 def stock_report_csv(company_id: str):
     return _guard(lambda: stock_report.stock_report(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def set_notifications():
+    return _guard(lambda: notifications.set_notifications(_body()))

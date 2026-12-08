@@ -5,6 +5,7 @@ from typing import Any
 import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid
+from smartstock import notifications
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _as_erpnext, _invalid, _locked_order, _manager, _shelves
 
@@ -211,6 +212,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     if note.docstatus != 1 or left < 0:
         raise AccessError("reservation_failed", 409, "The delivery did not match the staged stock.")
     frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
+    notifications.queue_dispatched(access.company_id, order)
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name})
     return {"order_id": order.name, "status": "dispatched", "delivery_note": note.name}
 

@@ -1,0 +1,109 @@
+"""Notification tests with a synthetic channel. Nothing real is sent."""
+
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, VIEWER
+from smartstock.notifications import NOTIFICATION, NotificationRejected, deliver, scan, set_notifications
+from smartstock.test_invitations import acting_as
+from smartstock.test_invoice import TestReturn
+from smartstock.test_orders import code
+from smartstock.test_receiving import signed_in_as
+
+SENT = []
+
+
+def channel(key, recipient, message):
+    mode = frappe.conf.get("synthetic_channel_mode")
+    if mode == "reject":
+        raise NotificationRejected()
+    if not any(k == key for k, _, _ in SENT):
+        SENT.append((key, recipient, message))
+    if mode == "lose_ack":
+        raise RuntimeError("acknowledgement lost")
+    return f"MSG-{len(SENT)}"
+
+
+class TestNotifications(IntegrationTestCase):
+    def setUp(self):
+        SENT.clear()
+        session = signed_in_as(ADMINISTRATOR)
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
+        patcher = patch("smartstock.notifications.commit", lambda: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        frappe.conf.smartstock_notification_channel = "smartstock.test_notifications.channel"
+        frappe.conf.pop("synthetic_channel_mode", None)
+        channel.idempotent = False
+        frappe.db.set_value("SmartStock Company", COMPANY_A, "contact_email", "ops@example.test")
+        self.addCleanup(lambda: [frappe.conf.pop(k, None) for k in ("smartstock_notification_channel", "synthetic_channel_mode")])
+
+    def dispatched(self, ref):
+        order, _ = TestReturn("shipped").shipped(ref, invoiced=False)
+        return order, frappe.get_all(NOTIFICATION, filters={"event_key": f"{COMPANY_A}:order_dispatched:{order}"}, pluck="name")
+
+    def test_a_company_that_did_not_opt_in_gets_no_message(self):
+        _order, rows = self.dispatched("N-1")
+        self.assertEqual(rows, [])
+
+    def test_opting_in_queues_one_company_scoped_message_at_dispatch_and_the_scan_sends_it_once(self):
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
+        _order, rows = self.dispatched("N-2")
+        (key,) = rows
+        self.assertEqual(frappe.db.get_value(NOTIFICATION, key, "status"), "pending")
+        self.assertGreaterEqual(scan()["sent"], 1)
+        self.assertEqual(frappe.db.get_value(NOTIFICATION, key, ["status", "recipient"], as_dict=True).recipient, "ops@example.test")
+        self.assertEqual(scan()["sent"], 0)
+        self.assertEqual(deliver(key), "skipped")
+        mine = [m for k, _r, m in SENT if k == key]
+        self.assertEqual(mine, ["Order N-2 was dispatched."])
+
+    def test_no_contact_email_or_no_channel_sends_nothing(self):
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
+        frappe.db.set_value("SmartStock Company", COMPANY_A, "contact_email", "")
+        self.assertEqual(self.dispatched("N-3")[1], [])
+        frappe.db.set_value("SmartStock Company", COMPANY_A, "contact_email", "ops@example.test")
+        (key,) = self.dispatched("N-4")[1]
+        frappe.conf.pop("smartstock_notification_channel")
+        self.assertEqual(deliver(key), "not_configured")
+        self.assertEqual((SENT, frappe.db.get_value(NOTIFICATION, key, "status")), ([], "pending"))
+
+    def test_a_lost_acknowledgement_is_never_resent_on_a_channel_without_a_key(self):
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
+        (key,) = self.dispatched("N-5")[1]
+        frappe.conf.synthetic_channel_mode = "lose_ack"
+        self.assertEqual(deliver(key), "needs_check")
+        frappe.conf.pop("synthetic_channel_mode")
+        self.assertEqual((deliver(key), scan()["sent"]), ("skipped", 0))
+        self.assertEqual([k for k, _r, _m in SENT].count(key), 1)
+
+    def test_an_idempotent_channel_is_tried_again_with_the_same_key_and_a_rejection_waits(self):
+        channel.idempotent = True
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
+        (key,) = self.dispatched("N-6")[1]
+        frappe.conf.synthetic_channel_mode = "reject"
+        self.assertEqual(deliver(key), "pending")
+        frappe.conf.synthetic_channel_mode = "lose_ack"
+        self.assertEqual(deliver(key), "pending")
+        frappe.conf.pop("synthetic_channel_mode")
+        self.assertEqual(deliver(key), "sent")
+        self.assertEqual([k for k, _r, _m in SENT].count(key), 1)
+
+    def test_a_repeated_dispatch_queues_no_second_message(self):
+        set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
+        order, rows = self.dispatched("N-7")
+        from smartstock.picking import dispatch_order
+
+        dispatch_order({"company_id": COMPANY_A, "order_id": order})
+        self.assertEqual(frappe.db.count(NOTIFICATION, {"event_key": rows[0]}), 1)
+
+    def test_only_those_who_manage_the_profile_can_change_the_opt_in(self):
+        with acting_as(OWNER):
+            self.assertTrue(set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})["notify_dispatch"])
+            self.assertEqual(code(self, lambda: set_notifications({"company_id": COMPANY_A, "notify_dispatch": "yes"})), "validation_error")
+        with acting_as(VIEWER):
+            self.assertEqual(code(self, lambda: set_notifications({"company_id": COMPANY_A, "notify_dispatch": False})), "permission_denied")
+        self.assertEqual(frappe.db.get_value("SmartStock Company", COMPANY_A, "notify_dispatch"), 1)

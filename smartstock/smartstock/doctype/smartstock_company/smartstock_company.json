@@ -7,7 +7,8 @@
     "active",
     "legal_name",
     "contact_email",
-    "address"
+    "address",
+    "notify_dispatch"
   ],
   "fields": [
     {
@@ -41,6 +42,12 @@
       "fieldname": "address",
       "fieldtype": "Small Text",
       "label": "Address"
+    },
+    {
+      "fieldname": "notify_dispatch",
+      "fieldtype": "Check",
+      "label": "Notify when an order is dispatched",
+      "default": "0"
     }
   ],
   "module": "SmartStock",
