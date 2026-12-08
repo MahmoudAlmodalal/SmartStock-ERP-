@@ -54,23 +54,28 @@ class TestCatalog(IntegrationTestCase):
             self.assertEqual(code(self, lambda: new(company=COMPANY_B)), "permission_denied")
             self.assertEqual(code(self, lambda: update_product({"company_id": COMPANY_A, "product_id": PRODUCT_B, "name": "x"})), "product_not_found")
 
-    def test_update_archive_and_barcode_lookup_with_scoped_read(self):
+    # signed_in_as rolls back when it exits, so each test keeps its data inside one outer block
+    # and ends with the nested viewer read.
+    def test_update_and_barcode_lookup_with_scoped_read(self):
         with signed_in_as(ADMINISTRATOR):
-            made = new(barcode="ABC-1")
-            pid = made["product_id"]
+            pid = new(barcode="ABC-1")["product_id"]
             update_product({"company_id": COMPANY_A, "product_id": pid, "name": "Renamed", "approved_rate": "13.00"})
             self.assertEqual(get_product(COMPANY_A, pid)["name"], "Renamed")
-        with signed_in_as(VIEWER):
-            found = find_by_barcode(COMPANY_A, "ABC-1")
-            self.assertEqual(found["product_id"], pid)
-            self.assertNotIn("approved_rate", found)
-            self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "NOPE")), "product_not_found")
+            self.assertEqual(get_product(COMPANY_A, pid)["approved_rate"], "13.00")
+            with signed_in_as(VIEWER):
+                found = find_by_barcode(COMPANY_A, "ABC-1")
+                self.assertEqual(found["product_id"], pid)
+                self.assertNotIn("approved_rate", found)
+                self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "NOPE")), "product_not_found")
+
+    def test_archive_hides_the_barcode_and_is_audited(self):
         with signed_in_as(ADMINISTRATOR):
+            pid = new(barcode="ABC-2")["product_id"]
             update_product({"company_id": COMPANY_A, "product_id": pid, "active": 0})
             self.assertEqual(get_product(COMPANY_A, pid)["active"], False)
-            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid}), 3)
-        with signed_in_as(VIEWER):
-            self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "ABC-1")), "product_not_found")
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid}), 2)
+            with signed_in_as(VIEWER):
+                self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "ABC-2")), "product_not_found")
 
     def test_same_unit_write_is_accepted_and_movement_flag_matches_the_ledger(self):
         # Only "pcs" is approved, so a real unit change cannot be exercised until a second unit is approved.
