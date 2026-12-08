@@ -20,7 +20,7 @@ def synthetic():
     company, hall, owner, viewer, worker = u(), u(), u(), u(), u()
     return {
         "users": [{"id": owner, "email": "rehearsal-owner@example.test"}, {"id": viewer, "email": "rehearsal-viewer@example.test"}, {"id": worker, "email": "rehearsal-worker@example.test"}],
-        "companies": [{"id": company, "name": "Fixture Company A", "abbr": "SSA", "legal_name": "Rehearsal GmbH"}],
+        "companies": [{"id": company, "name": "Rehearsal Co", "abbr": "RHC", "legal_name": "Rehearsal GmbH"}],
         "memberships": [
             {"company_id": company, "user_id": owner, "role": "Owner", "active": True},
             {"company_id": company, "user_id": viewer, "role": "Viewer", "active": True},
