@@ -36,3 +36,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - smartstock/settings.py with the API `set_order_limit`, a `max_line_quantity` field on the company, and enforcement in the order import. CI run 48175986010: 130 tests, OK, on ERPNext. Four new tests: Owner and Administrator can change the limit and each change is audited, bad values and other roles are rejected, a line over the limit goes to review and nothing is imported while a line at the limit imports, and 0 means no limit.
 - The import review reason list gained `over_limit`. Chosen by me as the smallest useful company rule, not by the owner.
+
+## Evidence: notification opt-in on the company profile screen
+
+- The profile read exposes `notify_dispatch`, and the company profile form saves it through `set_notifications`. CI run 48178081144: 130 backend tests, OK, on ERPNext; frontend and unit green. The mock server implements `set_notifications`; the e2e checks the opt-in survives a reload (81 checks).
+- The screen was checked on the mock server only. The checkbox is mock-verified, not verified against the real backend.

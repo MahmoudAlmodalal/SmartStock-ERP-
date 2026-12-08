@@ -113,3 +113,8 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 - `set_order_limit` (POST) `{company_id, max_line_quantity}`: needs `manage_company_profile` (Owner or Administrator). Sets the maximum pieces allowed on one imported order line; 0 means no limit, the maximum is 100000. Every change writes an audit entry with the old and new value.
 - Order import enforces the limit: a line over it goes to import review with the reason `over_limit` and the order is not created, exactly like an unmapped SKU. Lines at or under the limit import as before.
+
+## Notification opt-in on the company profile screen
+
+- `get_company_profile` and `update_company_profile` now include `notify_dispatch` (read-only there). The flag itself changes only through `set_notifications`.
+- The company profile form on the Members screen has an "Email the contact address when an order is dispatched" checkbox (EN, DE, AR). Saving the profile also saves the opt-in. Owners and Administrators see it; other roles do not see the profile form.
