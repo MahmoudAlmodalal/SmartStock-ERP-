@@ -23,6 +23,7 @@ ROLE_CAPABILITIES = {
         "manage_non_owner_memberships",
         "manage_catalog",
         "manage_locations",
+        "manage_orders",
     ),
     "Warehouse Employee": READ_CAPABILITIES,
     "Viewer": READ_CAPABILITIES,

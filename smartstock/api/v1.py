@@ -1,6 +1,6 @@
 import frappe
 
-from smartstock import catalog, company_profile, invitations, locations, members, receipts
+from smartstock import catalog, company_profile, invitations, locations, members, orders, receipts
 from smartstock import stock_reads as reads
 from smartstock.access import AccessError, CompanyContext, get_context
 
@@ -189,3 +189,18 @@ def update_location():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def validate_catalog_import():
     return _guard(lambda: catalog.validate_import(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def import_orders():
+    return _guard(lambda: orders.import_orders(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_orders(company_id: str, page=None, page_size=None):
+    return _guard(lambda: orders.list_orders(company_id, page, page_size))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_import_reviews(company_id: str, status: str = "open"):
+    return _guard(lambda: orders.list_import_reviews(company_id, status))

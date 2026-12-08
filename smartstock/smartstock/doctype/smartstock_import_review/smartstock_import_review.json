@@ -1,0 +1,21 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "dedupe_key", "external_order_id", "row_number", "reason", "detail", "source_ref", "status"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "dedupe_key", "fieldtype": "Data", "label": "Dedupe key", "length": 64},
+    {"fieldname": "external_order_id", "fieldtype": "Data", "label": "External order ID", "length": 60, "in_list_view": 1},
+    {"fieldname": "row_number", "fieldtype": "Int", "label": "Row"},
+    {"fieldname": "reason", "fieldtype": "Select", "label": "Reason", "options": "malformed\nunmapped_sku\narchived_sku", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "detail", "fieldtype": "Data", "label": "Detail", "length": 200},
+    {"fieldname": "source_ref", "fieldtype": "Data", "label": "Import batch", "length": 40, "reqd": 1},
+    {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "open\nresolved", "default": "open", "reqd": 1}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Import Review",
+  "permissions": [{"role": "System Manager", "read": 1}],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}
