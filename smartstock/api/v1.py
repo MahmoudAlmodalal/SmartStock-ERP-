@@ -367,5 +367,10 @@ def receive_supplier_order():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def reverse_supplier_order():
+    return _guard(lambda: suppliers.reverse_supplier_order(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))

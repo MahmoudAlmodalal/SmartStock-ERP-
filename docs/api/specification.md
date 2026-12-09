@@ -141,6 +141,7 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 ## Supplier orders (BUY-001, drafts)
 
+- `reverse_supplier_order` (POST) `{company_id, order_id}`: needs `manage_catalog`. A draft becomes `cancelled`. A received order without a supplier invoice becomes `returned`: one Material Issue takes the goods off the shelf they were received onto, with an audit entry; it is refused with `stock_in_use` (409) when the goods are no longer free on that shelf. An invoiced order is refused with `order_state` (409). A repeat returns the same row and posts nothing. Backend only so far; no screen yet.
 - `list_supplier_orders` (GET) `{company_id}`: needs `view_catalog`. Returns `{order_id, supplier_id, supplier, product_id, quantity, status}`.
 - `create_supplier_order` (POST) `{company_id, supplier_id, product_id, quantity}`: needs `manage_catalog`. Creates a draft supplier order for one active supplier and one active product of the company, quantity 1 to 1000000, with an audit entry. Nothing is received or billed; there is no receipt or payable yet.
 - The Catalog screen has a Supplier orders section with the list and a create form (EN, DE, AR).

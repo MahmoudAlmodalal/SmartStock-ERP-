@@ -187,3 +187,49 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"invoice_amount": float(amount), "invoice_reference": reference})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_recorded", {}, {"amount": str(amount), "reference": reference})
     return _order_row(order.name)
+
+
+def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
+    """Roll a supplier order back. A draft is cancelled. A received order without an invoice is returned:
+    one Material Issue takes the goods off the shelf they were received onto. A repeat changes nothing."""
+    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    if order.status in ("cancelled", "returned"):
+        return _order_row(order.name)
+    if order.invoice_amount and float(order.invoice_amount) != 0:
+        raise AccessError("order_state", 409, "An order with a supplier invoice cannot be rolled back here.")
+    if order.status == "draft":
+        frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
+        _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
+        return _order_row(order.name)
+    location = frappe.db.get_value(SUPPLIER_ORDER, order.name, "location")
+    shelf = frappe.db.get_value(LOCATION, location, ["erpnext_warehouse", "location_code"], as_dict=True)
+    item = frappe.db.get_value(PRODUCT, order.product, "item")
+    bins = frappe.qb.DocType("Bin")
+    rows = (
+        frappe.qb.from_(bins).select(bins.actual_qty, bins.reserved_stock)
+        .where((bins.warehouse == shelf.erpnext_warehouse) & (bins.item_code == item)).for_update().run(as_dict=True)
+    )
+    free = int(rows[0].actual_qty - (rows[0].reserved_stock or 0)) if rows else 0
+    if free < int(order.quantity):
+        raise AccessError("stock_in_use", 409, "The received goods are no longer free on the shelf, so the order cannot be returned.")
+    with _as_erpnext():
+        entry = frappe.get_doc(
+            {
+                "doctype": "Stock Entry",
+                "stock_entry_type": "Material Issue",
+                "company": frappe.db.get_value("Warehouse", shelf.erpnext_warehouse, "company"),
+                "remarks": f"SmartStock supplier order return [{order.name}] by {access.actor}",
+                "items": [{"item_code": item, "qty": int(order.quantity), "s_warehouse": shelf.erpnext_warehouse}],
+            }
+        )
+        entry.flags.ignore_permissions = True
+        entry.insert()
+        entry.submit()
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned"})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_returned", {"status": "received"}, {"status": "returned", "quantity": int(order.quantity), "location": shelf.location_code, "stock_entry": entry.name})
+    return _order_row(order.name)

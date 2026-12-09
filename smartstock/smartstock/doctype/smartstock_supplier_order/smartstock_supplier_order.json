@@ -47,7 +47,7 @@
       "fieldname": "status",
       "fieldtype": "Select",
       "label": "Status",
-      "options": "draft\nreceived\ncancelled",
+      "options": "draft\nreceived\ncancelled\nreturned",
       "default": "draft",
       "reqd": 1,
       "in_list_view": 1
