@@ -1,7 +1,7 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import carrier_labels, inventory_trace, manufacturing, replenishment
+from smartstock import carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
@@ -181,6 +181,51 @@ def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def find_product_by_barcode(company_id: str, barcode: str):
     return _guard(lambda: catalog.find_by_barcode(company_id, barcode))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_accounts():
+    return _guard(customer_portal.accounts)
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_orders(account_id: str, page=None, page_size=None):
+    return _guard(lambda: customer_portal.list_orders(account_id, page, page_size))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_document(account_id: str, order_id: str, kind: str, shipment_id=None, format="html"):
+    return _guard(lambda: customer_portal.document(account_id, order_id, kind, shipment_id, format))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_warranties(account_id: str, order_id: str, shipment_id=None):
+    return _guard(lambda: customer_portal.warranties(account_id, order_id, shipment_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def request_portal_return():
+    return _guard(lambda: customer_portal.request_return(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_staff_access(company_id: str, customer_id: str):
+    return _guard(lambda: customer_portal.staff_access(company_id, customer_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def set_portal_access():
+    return _guard(lambda: customer_portal.set_access(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_staff_returns(company_id: str, order_id: str):
+    return _guard(lambda: customer_portal.staff_returns(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def decide_portal_return():
+    return _guard(lambda: customer_portal.decide_return(_body()))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

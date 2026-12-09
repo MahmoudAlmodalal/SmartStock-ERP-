@@ -370,6 +370,10 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
     access = _manager(public_uuid(company_id, "company_id"))
     order, _status = _locked_order(access, order_id)
     shipment = shipments.locate(order, shipment_id)
+    return render_delivery_note(order, shipment, format)
+
+
+def render_delivery_note(order, shipment, format):
     reference = (shipment or order).delivery_note
     if not reference:
         raise AccessError("order_state", 409, "Only a dispatched order has a Lieferschein.")
@@ -379,7 +383,7 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
     for row in note.items:
         totals[row.item_code] = totals.get(row.item_code, 0) + int(row.qty)
         names[row.item_code] = row.item_name
-    skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": i}, "sku") for i in totals}
+    skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": order.company, "item": i}, "sku") for i in totals}
     rows = [[skus[i], names[i], totals[i]] for i in totals]
     details = ""
     if order.shipping_address:
@@ -387,7 +391,7 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
         details = f"<h2>Lieferadresse</h2>{lines}"
     from smartstock.carrier_labels import tracking_for_delivery
 
-    tracking = tracking_for_delivery(access.company_id, note.name)
+    tracking = tracking_for_delivery(order.company, note.name)
     if tracking:
         label = "Test-Sendungsnummer" if tracking.credential_id == "test" else "Sendungsnummer"
         details += f"<p>{label} {frappe.utils.escape_html(tracking.carrier)} · {frappe.utils.escape_html(tracking.tracking_number)}</p>"

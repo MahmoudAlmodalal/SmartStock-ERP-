@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type ReturnLine, type ShipmentReturn } from "./api";
+import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
 
@@ -19,6 +19,7 @@ const collect = ref<Record<string, number>>({});
 const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
 const selectedReturnShelf = ref<Record<string, string>>({});
 const carrierTarget = ref("");
+const portalReturns = ref<{ orderId: string; rows: PortalReturn[] } | null>(null);
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
@@ -62,6 +63,18 @@ const send = (dry: boolean) =>
     if (!dry) fileText.value = "";
   });
 const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
+async function loadPortalReturns(order: Order) {
+  const { returns } = await api.portalStaffReturns(props.companyId, order.order_id);
+  portalReturns.value = { orderId: order.order_id, rows: returns };
+}
+const showPortalReturns = (order: Order) => run(async () => {
+  if (portalReturns.value?.orderId === order.order_id) portalReturns.value = null;
+  else await loadPortalReturns(order);
+});
+const decidePortalReturn = (order: Order, entry: PortalReturn, status: "authorized" | "rejected") => run(async () => {
+  await api.decidePortalReturn({ company_id: props.companyId, order_id: order.order_id, request_id: entry.name, status });
+  await loadPortalReturns(order);
+});
 const invoicePanel = ref<{ order_id: string; shipmentId?: string; data: Invoice } | null>(null);
 const billingReview = ref<{ orderId: string; shipment?: OrderShipment; details: BillingDetails } | null>(null);
 const issueInvoice = (o: Order, billing?: BillingDetails, shipmentId?: string) =>
@@ -118,6 +131,7 @@ const returnShipment = (o: Order, lines?: ReturnLine[], shipment?: OrderShipment
   returnReferences.delete(key);
   returnSelection.value = null;
   if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
+  if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
 });
 const chosenQuantities = (lines: QuantityChoice[]) => lines.filter((line) => Number(line.selected) > 0)
   .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
@@ -138,6 +152,7 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
     location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
   });
   if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
+  if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
 });
 async function printInvoice(o: Order, shipmentId?: string) {
   error.value = null;
@@ -270,6 +285,7 @@ onMounted(load);
                 <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
                 <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
                 <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
+                <button v-if="o.channel === 'direct'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="portalReturns?.orderId === o.order_id" @click="showPortalReturns(o)">{{ t("portalCustomerReturns") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
@@ -285,6 +301,17 @@ onMounted(load);
               <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
             <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
+            <section v-if="portalReturns?.orderId === o.order_id" class="mt-2 space-y-2">
+              <p v-if="!portalReturns.rows.length">{{ t("portalNoRequests") }}</p>
+              <div v-for="entry in portalReturns.rows" :key="entry.name" class="rounded border border-slate-300 p-2 dark:border-slate-600">
+                <p><span class="code">{{ entry.delivery_note }}</span> · {{ t("portalReturnStatus." + entry.status) }}</p>
+                <p class="break-words">{{ entry.reason }}</p>
+                <template v-if="entry.status === 'requested'">
+                  <button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" @click="decidePortalReturn(o, entry, 'authorized')">{{ t("portalAuthorize") }}</button>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="decidePortalReturn(o, entry, 'rejected')">{{ t("portalReject") }}</button>
+                </template>
+              </div>
+            </section>
             <CarrierLabel v-if="carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">

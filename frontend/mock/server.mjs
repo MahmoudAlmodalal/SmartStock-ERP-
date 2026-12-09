@@ -258,7 +258,7 @@ createServer(async (req, res) => {
       if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
       if (!quote.order_id) {
         quote.order_id = randomUUID();
-        state.orders.push({ order_id: quote.order_id, external_order_id: quote.quote_id, seller_account: "SmartStock", marketplace: "DIRECT", status: "imported", sales_order: null, shortages: [], lines: quote.lines.map(row => ({ seller_sku: row.sku, quantity: row.quantity })) });
+        state.orders.push({ order_id: quote.order_id, external_order_id: quote.quote_id, customer_id: quote.customer_id, channel: "direct", seller_account: "SmartStock", marketplace: "DIRECT", status: "imported", sales_order: null, shortages: [], lines: quote.lines.map(row => ({ seller_sku: row.sku, quantity: row.quantity })) });
       }
       return send(res, 200, { message: quote });
     }
@@ -266,6 +266,36 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       return send(res, 200, { message: { orders: state.orders, total: state.orders.length, page: 1, page_size: 100 } });
+    }
+    case "portal_staff_access":
+    case "set_portal_access": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Portal access changes are not allowed.");
+      const customerId = q.get("customer_id") ?? body.customer_id;
+      const contacts = state.portalContacts ??= [];
+      if (m[1] === "portal_staff_access") return send(res, 200, { message: { contacts: contacts.filter((row) => row.customer_id === customerId) } });
+      let row = contacts.find((entry) => entry.customer_id === customerId && entry.user === body.user);
+      if (!row) {
+        row = { grant_id: randomUUID(), customer_id: customerId, user: body.user, active: false };
+        contacts.push(row);
+      }
+      row.active = body.active;
+      return send(res, 200, { message: row });
+    }
+    case "portal_accounts":
+    case "portal_orders": {
+      const contacts = (state.portalContacts ?? []).filter((entry) => entry.active && entry.user === u.login);
+      const customerOf = (id) => state.sales.customers.find((row) => row.customer_id === id);
+      if (m[1] === "portal_accounts") return send(res, 200, { message: { accounts: contacts.map((contact) => ({
+        account_id: contact.grant_id, company: "Fixture Company A", customer: customerOf(contact.customer_id)?.display_name,
+      })) } });
+      const grant = contacts.find((entry) => entry.grant_id === q.get("account_id"));
+      if (!grant) return fail(res, 404, "portal_not_found", "Portal account not found.");
+      const orders = state.orders.filter((order) => order.customer_id === grant.customer_id).map((order) => ({
+        order_id: order.order_id, reference: order.external_order_id, status: order.status,
+        lines: order.lines.map(({ seller_sku, quantity }) => ({ sku: seller_sku, quantity })), shipments: [], return_requests: [],
+      }));
+      return send(res, 200, { message: { orders, page: 1, has_more: false } });
     }
     case "import_orders": {
       if (company(body.company_id) !== true) return;

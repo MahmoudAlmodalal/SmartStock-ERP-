@@ -28,6 +28,7 @@ export type ApiErrorCode =
   | "carrier_unavailable"
   | "carrier_review"
   | "tracking_setup"
+  | "portal_not_found"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -75,6 +76,7 @@ const KNOWN: ApiErrorCode[] = [
   "carrier_unavailable",
   "carrier_review",
   "tracking_setup",
+  "portal_not_found",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
@@ -182,10 +184,16 @@ export interface Invitation { invitation_id: string; email: string; role: string
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
 export interface InventoryTrace { sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean; movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[] }
+export interface PortalAccount { account_id: string; company: string; customer: string }
+export interface PortalShipment { shipment_id: string | null; delivery_note: string; invoice: string | null; status: string }
+export interface PortalOrder { order_id: string; reference: string; status: string; lines: { sku: string; quantity: number }[]; shipments: PortalShipment[]; return_requests: { request_id: string; delivery_note: string; status: string }[] }
+export interface PortalContact { grant_id: string; user: string; active: boolean }
+export interface PortalReturn { name: string; delivery_note: string; reason: string; status: string }
+type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
-export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
@@ -292,6 +300,23 @@ async function requestReset(user: string): Promise<void> {
 }
 
 export const api = {
+  portalAccounts: () => call<{ accounts: PortalAccount[] }>("GET", "portal_accounts", {}).then((r) => r.data),
+  portalOrders: (account_id: string, page: number) =>
+    call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page }).then((r) => r.data),
+  portalDocument: (scope: PortalScope, kind: "invoice" | "delivery_note") =>
+    call<{ pdf_base64: string }>("GET", "portal_document", { ...scope, kind, format: "pdf" }).then((r) => r.data),
+  portalWarranties: (scope: PortalScope) =>
+    call<{ devices: { serial: string; warranty_expiry: string | null }[] }>("GET", "portal_warranties", scope).then((r) => r.data),
+  requestPortalReturn: (payload: PortalScope & { reason: string }) =>
+    call<{ request_id: string; status: string }>("POST", "request_portal_return", payload).then((r) => r.data),
+  portalStaffAccess: (company_id: string, customer_id: string) =>
+    call<{ contacts: PortalContact[] }>("GET", "portal_staff_access", { company_id, customer_id }).then((r) => r.data),
+  setPortalAccess: (payload: { company_id: string; customer_id: string; user: string; active: boolean }) =>
+    call<{ grant_id: string; active: boolean }>("POST", "set_portal_access", payload).then((r) => r.data),
+  portalStaffReturns: (company_id: string, order_id: string) =>
+    call<{ returns: PortalReturn[] }>("GET", "portal_staff_returns", { company_id, order_id }).then((r) => r.data),
+  decidePortalReturn: (payload: { company_id: string; order_id: string; request_id: string; status: "authorized" | "rejected" }) =>
+    call<{ request_id: string; status: string }>("POST", "decide_portal_return", payload).then((r) => r.data),
   login,
   requestReset,
   logout,

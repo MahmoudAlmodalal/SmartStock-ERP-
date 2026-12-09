@@ -1,0 +1,44 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "customer",
+    "user",
+    "active"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "customer",
+      "label": "Customer",
+      "fieldtype": "Link",
+      "options": "SmartStock Sales Customer"
+    },
+    {
+      "fieldname": "user",
+      "label": "Website user",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "active",
+      "label": "Active",
+      "fieldtype": "Check"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Portal Access",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

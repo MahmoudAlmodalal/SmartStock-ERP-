@@ -1,0 +1,72 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "customer",
+    "order",
+    "shipment",
+    "delivery_note",
+    "reason",
+    "status",
+    "requested_by"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "customer",
+      "label": "Customer",
+      "fieldtype": "Link",
+      "options": "SmartStock Sales Customer"
+    },
+    {
+      "fieldname": "order",
+      "label": "Order",
+      "fieldtype": "Link",
+      "options": "SmartStock Order"
+    },
+    {
+      "fieldname": "shipment",
+      "label": "Shipment",
+      "fieldtype": "Link",
+      "options": "SmartStock Shipment"
+    },
+    {
+      "fieldname": "delivery_note",
+      "label": "Delivery note",
+      "fieldtype": "Link",
+      "options": "Delivery Note"
+    },
+    {
+      "fieldname": "reason",
+      "label": "Customer reason",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "requested\nauthorized\nrejected\nreceived\ncompleted"
+    },
+    {
+      "fieldname": "requested_by",
+      "label": "Requested by",
+      "fieldtype": "Link",
+      "options": "User"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Portal Return",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

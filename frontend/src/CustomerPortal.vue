@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { api, type ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
+import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
+import SignIn from "./SignIn.vue";
+
+const accounts = ref<PortalAccount[] | null>(null);
+const accountId = ref("");
+const view = ref<Awaited<ReturnType<typeof api.portalOrders>> | null>(null);
+const returned = ref<{ order: PortalOrder; shipment: PortalShipment; reason: string } | null>(null);
+const devices = ref<{ delivery: string; rows: Awaited<ReturnType<typeof api.portalWarranties>>["devices"] } | null>(null);
+const error = ref<ApiError | null>(null);
+const signIn = ref(false);
+const busy = ref(false);
+const button = "min-h-11 rounded border border-slate-500 px-3 disabled:opacity-50";
+const input = "block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
+const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
+const scope = (order: PortalOrder, shipment: PortalShipment) => ({
+  account_id: accountId.value, order_id: order.order_id, shipment_id: shipment.shipment_id ?? undefined,
+});
+
+async function run(action: () => Promise<void>) {
+  error.value = null;
+  busy.value = true;
+  try {
+    await action();
+  } catch (e) {
+    const failure = e as ApiError;
+    if (failure.code === "authentication_required") {
+      accounts.value = null;
+      view.value = null;
+      signIn.value = true;
+    } else error.value = failure;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function load(page = 1) {
+  view.value = await api.portalOrders(accountId.value, page);
+  returned.value = devices.value = null;
+}
+
+onMounted(() => run(async () => {
+  accounts.value = (await api.portalAccounts()).accounts;
+  accountId.value = accounts.value[0]?.account_id ?? "";
+  if (accountId.value) await load();
+}));
+
+const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") => run(async () => {
+  const result = await api.portalDocument(scope(order, shipment), kind);
+  const bytes = Uint8Array.from(atob(result.pdf_base64), (char) => char.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = (kind === "invoice" ? shipment.invoice : shipment.delivery_note) + ".pdf";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () => {
+  const data = await api.portalWarranties(scope(order, shipment));
+  devices.value = { delivery: shipment.delivery_note, rows: data.devices };
+});
+const requestReturn = () => run(async () => {
+  if (!returned.value) return;
+  const { order, shipment, reason } = returned.value;
+  await api.requestPortalReturn({ ...scope(order, shipment), reason });
+  await load(view.value?.page ?? 1);
+});
+const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.return_requests
+  .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
+const switchAccount = () => run(async () => {
+  view.value = null;
+  await load();
+});
+const signOut = () => run(async () => {
+  await api.logout();
+  location.reload();
+});
+function selectLanguage(event: Event) {
+  applyLocale((event.target as HTMLSelectElement).value as Locale, document, localStorage);
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <main class="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h1 class="text-2xl font-semibold">{{ t("portalTitle") }}</h1>
+        <div class="flex gap-2">
+          <select :aria-label="t('language')" :value="locale" :class="button"
+            @change="selectLanguage">
+            <option v-for="language in LOCALES" :key="language.code" :value="language.code">{{ language.label }}</option>
+          </select>
+          <button v-if="accounts" type="button" :class="button" :disabled="busy" @click="signOut">{{ t("signOut") }}</button>
+        </div>
+      </header>
+      <SignIn v-if="signIn" />
+      <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
+      <template v-if="accounts">
+        <p v-if="!accounts.length" :class="card">{{ t("portalNoAccess") }}</p>
+        <label v-else>{{ t("portalAccount") }}
+          <select v-model="accountId" :class="input" :disabled="busy" @change="switchAccount">
+            <option v-for="account in accounts" :key="account.account_id" :value="account.account_id">{{ account.company }} · {{ account.customer }}</option>
+          </select>
+        </label>
+      </template>
+      <template v-if="view">
+        <h2 class="text-lg font-semibold">{{ t("ordersTitle") }}</h2>
+        <p v-if="!view.orders.length">{{ t("ordersEmpty") }}</p>
+        <ul class="space-y-3">
+          <li v-for="order in view.orders" :key="order.order_id" :class="card" data-test="portal-order">
+            <p class="font-medium"><span class="code">{{ order.reference }}</span> · {{ t("portalOrderState." + order.status) }}</p>
+            <p class="mt-2">{{ order.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
+            <ul class="mt-2 space-y-2">
+              <li v-for="shipment in order.shipments" :key="shipment.delivery_note" class="border-t border-slate-300 py-2 dark:border-slate-600">
+                <p class="code">{{ shipment.delivery_note }}</p>
+                <div class="mt-2 flex flex-wrap gap-2">
+                  <button type="button" :class="button" :disabled="busy" @click="download(order, shipment, 'delivery_note')">{{ t("portalDownloadDelivery") }}</button>
+                  <button v-if="shipment.invoice" type="button" :class="button" :disabled="busy" @click="download(order, shipment, 'invoice')">{{ t("portalDownloadInvoice") }}</button>
+                  <button type="button" :class="button" :disabled="busy" @click="warranty(order, shipment)">{{ t("portalWarranty") }}</button>
+                  <button v-if="['dispatched', 'partially_returned'].includes(shipment.status) && !activeRequest(order, shipment)" type="button" :class="button" :disabled="busy"
+                    @click="returned = { order, shipment, reason: '' }">{{ t("portalRequestReturn") }}</button>
+                </div>
+                <div v-if="devices?.delivery === shipment.delivery_note" class="mt-2 text-sm">
+                  <p v-if="!devices.rows.length">{{ t("portalNoWarranty") }}</p>
+                  <p v-for="row in devices.rows" :key="row.serial"><span class="code">{{ row.serial }}</span> · {{ row.warranty_expiry || t("portalWarrantyMissing") }}</p>
+                </div>
+                <form v-if="returned?.shipment.delivery_note === shipment.delivery_note" class="mt-2 space-y-2" @submit.prevent="requestReturn">
+                  <label>{{ t("portalReturnReason") }}<textarea v-model="returned.reason" :class="input" maxlength="500" required></textarea></label>
+                  <button :class="button" :disabled="busy">{{ t("portalRequestReturn") }}</button>
+                </form>
+                <p v-for="entry in order.return_requests.filter((request) => request.delivery_note === shipment.delivery_note)" :key="entry.request_id" class="mt-2 text-sm">
+                  {{ t("portalRequestReturn") }} · {{ t("portalReturnStatus." + entry.status) }}
+                </p>
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <div class="flex gap-2">
+          <button v-if="view.page > 1" type="button" :class="button" :disabled="busy" @click="run(() => load(view!.page - 1))">{{ t("reportPrevious") }}</button>
+          <button v-if="view.has_more" type="button" :class="button" :disabled="busy" @click="run(() => load(view!.page + 1))">{{ t("reportNext") }}</button>
+        </div>
+      </template>
+    </main>
+  </div>
+</template>

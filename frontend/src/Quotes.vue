@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type Product, type SalesPriceList, type SalesQuote } from "./api";
+import { api, ApiError, type PortalContact, type Product, type SalesPriceList, type SalesQuote } from "./api";
 import { t } from "./i18n";
 import { formatRoute } from "./route";
 
@@ -27,9 +27,21 @@ const quoteList = ref("");
 const validUntil = ref(today);
 const quoteProduct = ref("");
 const quoteQuantity = ref(1);
+const portalCustomer = ref("");
+const portalUser = ref("");
+const portalContacts = ref<PortalContact[]>([]);
 const lines = ref<{ product_id: string; quantity: number }[]>([]);
 const skuOf = (id: string) => products.value.find(p => p.product_id === id)?.sku ?? id;
 const customerOf = (id: string) => data.value?.customers.find(row => row.customer_id === id)?.display_name ?? "";
+async function loadPortalContacts() {
+  portalContacts.value = [];
+  if (portalCustomer.value) portalContacts.value = (await api.portalStaffAccess(props.companyId, portalCustomer.value)).contacts;
+}
+const savePortalContact = (user: string, active: boolean) => run(async () => {
+  await api.setPortalAccess({ company_id: props.companyId, customer_id: portalCustomer.value, user, active });
+  portalUser.value = "";
+  await loadPortalContacts();
+});
 
 async function run(action: () => Promise<void>) {
   busy.value = true;
@@ -119,6 +131,26 @@ const download = (quote: SalesQuote) => run(async () => {
           <label>{{ t("billingCountry") }}<input v-model="country" :class="input" maxlength="2" pattern="[A-Za-z]{2}" required data-test="quote-customer-country"></label>
         </div>
         <button :class="button" :disabled="busy" data-test="quote-customer-save">{{ t("save") }}</button>
+      </form>
+
+      <form v-if="data.customers.length" :class="card" data-test="portal-contacts" @submit.prevent="savePortalContact(portalUser.trim(), true)">
+        <h3 class="font-semibold">{{ t("portalManageAccess") }}</h3>
+        <label>{{ t("quoteCustomer") }}
+          <select v-model="portalCustomer" :class="input" :disabled="busy" required @change="run(loadPortalContacts)">
+            <option value="">–</option>
+            <option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }}</option>
+          </select>
+        </label>
+        <template v-if="portalCustomer">
+          <label>{{ t("portalWebsiteUser") }}<input v-model="portalUser" type="email" :class="input" maxlength="140" required></label>
+          <button :class="button" :disabled="busy">{{ t("portalGrant") }}</button>
+          <ul class="space-y-2">
+            <li v-for="contact in portalContacts" :key="contact.grant_id" class="flex flex-wrap items-center gap-2">
+              <span>{{ contact.user }}</span>
+              <button type="button" :class="button" :disabled="busy" @click="savePortalContact(contact.user, !contact.active)">{{ t(contact.active ? "portalRevoke" : "portalGrant") }}</button>
+            </li>
+          </ul>
+        </template>
       </form>
 
       <div :class="card">

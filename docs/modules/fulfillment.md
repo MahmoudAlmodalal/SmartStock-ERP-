@@ -43,6 +43,12 @@ In Reports, choose **Schedule a build**, select the approved bill of materials a
 
 The report shows the work orders and job card slots in the selected period. Daily workstation load uses the scheduled minutes from those slots and the workstation's working hours and parallel capacity. Each work order compares BOM material estimates and planned operating costs with material consumption posted to its stock ledger, actual job card costs and any additional costs. Costs cover the work order as a whole. [Work Order](https://docs.frappe.io/erpnext/work-order) · [Workstation](https://docs.frappe.io/erpnext/workstation) · [Job Card](https://docs.frappe.io/erpnext/job-card)
 
+## Customer portal
+
+Provision an active ERPNext Website User for the customer's contact. In Quotes, grant this user portal access for the specific SmartStock customer. The contact signs in at `/smartstock-portal` on the same tenant site and sees the direct orders linked to that customer. For dispatched shipments, they can download the delivery note and invoice, look up the delivered serials and recorded warranty expiry, and request a return.
+
+In Orders, review the customer request and authorize or reject it. Authorization gives the customer a status update in the portal. Receive and inspect the physical return through the warehouse workflow. The portal updates as the shipment is received and inspected. Revoke access in Quotes when a contact leaves. [ERPNext users](https://docs.frappe.io/erpnext/adding-users)
+
 ## Inventory and corrections
 
 - Reserving 1 of 5 pieces at `40-10-2` leaves 5 on hand and 4 available. Picking leaves 4 on the shelf and 1 allocated in staging. Dispatch leaves 4 on hand across the company. Printed documents and read requests have zero stock effect.

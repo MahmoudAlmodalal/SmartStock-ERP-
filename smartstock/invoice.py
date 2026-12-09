@@ -288,6 +288,9 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
     })
     source.reload()
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "shipment_return_received", {"status": status}, {"delivery_return": back.name, "reference": ref})
+    from smartstock.customer_portal import return_progress
+
+    return_progress(order, source.delivery_note, "authorized", "received")
     return _returned(order, installment, shipment)
 
 
@@ -378,6 +381,9 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
     })
     source.reload()
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "shipment_return_inspected", {"status": status}, {"disposition": disposition, "location": location, "stock_entry": source.return_stock_entry, "credit_note": source.credit_note, "reference": ref})
+    from smartstock.customer_portal import return_progress
+
+    return_progress(order, source.delivery_note, "received", "completed")
     return _returned(order, shipment=shipment)
 
 
@@ -402,6 +408,10 @@ def _returned(order, installment=None, shipment=None) -> dict[str, Any]:
 def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None) -> dict[str, Any]:
     """The invoice of an order as a printout. Reads only."""
     data = get_invoice(company_id, order_id, shipment_id)
+    return render_invoice(data, shipment_id, format)
+
+
+def render_invoice(data, shipment_id, format):
     from smartstock.picking import _document, _page
 
     rows = []
