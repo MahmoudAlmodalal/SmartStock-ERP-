@@ -7,6 +7,7 @@ import frappe
 from smartstock import shipment_returns, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
 from smartstock.billing_rules import BillingReview, resolve_billing
+from smartstock.inventory_trace import delivery_identities
 from smartstock.members import _record_audit
 from smartstock.orders import PRODUCT, _as_erpnext, _invalid, _locked_order, _shelves
 from smartstock.stock_reads import LOCATION, QUARANTINE
@@ -72,6 +73,7 @@ def _sync(company_id: str, invoice_name: str) -> dict[str, Any]:
 
 def _view(order, invoice, shipment=None) -> dict[str, Any]:
     source = shipment or order
+    tracking = delivery_identities(invoice.company, source.delivery_note)
     return {
         "synchronization": _sync(order.company, invoice.name),
         "order_id": order.name,
@@ -83,7 +85,8 @@ def _view(order, invoice, shipment=None) -> dict[str, Any]:
         "net_total": str(invoice.net_total),
         "tax_total": str(invoice.total_taxes_and_charges),
         "billing": frappe.parse_json(source.billing_snapshot) if source.billing_snapshot else None,
-        "lines": [{"item_code": r.item_code, "quantity": int(r.qty), "rate": str(r.rate), "amount": str(r.amount)} for r in invoice.items],
+        "lines": [{"item_code": r.item_code, "quantity": int(r.qty), "rate": str(r.rate), "amount": str(r.amount),
+                   **tracking.get(r.dn_detail, {})} for r in invoice.items],
     }
 
 
@@ -263,6 +266,12 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
         back.set_warehouse = quarantine
         for row in [*back.items, *(back.packed_items or [])]:
             row.warehouse = quarantine
+        for row in back.items:
+            if row.dn_detail and frappe.db.get_value("Delivery Note Item", row.dn_detail, "serial_and_batch_bundle"):
+                # Let ERPNext construct the inbound bundle from the original delivery's outbound bundle.
+                row.use_serial_batch_fields = 0
+                row.serial_no = None
+                row.batch_no = None
         back.remarks = f"SmartStock return of order {order.external_order_id} [{ref}] by {access.actor}"
         back.flags.ignore_permissions = True
         back.insert()
@@ -336,8 +345,8 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
             "company": access.erpnext_company,
             "remarks": f"SmartStock inspection of return {back.name} [{ref}] by {access.actor}",
             "items": [
-                {"item_code": row.item_code, "qty": abs(row.get("stock_qty") or row.qty), "s_warehouse": row.warehouse, "t_warehouse": target}
-                for row in stock_rows
+                {"item_code": row.item_code, "s_warehouse": row.warehouse, "t_warehouse": target, **quantity}
+                for row in stock_rows for quantity in shipment_returns.inspection_quantities(row)
             ],
         })
         if entry.items:
@@ -395,7 +404,14 @@ def print_invoice(company_id: str, order_id: str, format: str = "html", shipment
     data = get_invoice(company_id, order_id, shipment_id)
     from smartstock.picking import _document, _page
 
-    rows = [[frappe.db.get_value("Item", l["item_code"], "item_name"), l["quantity"], l["rate"], l["amount"]] for l in data["lines"]]
+    rows = []
+    for line in data["lines"]:
+        name = frappe.db.get_value("Item", line["item_code"], "item_name")
+        if line.get("serial_numbers"):
+            name += " · Seriennummern " + ", ".join(line["serial_numbers"])
+        if line.get("batch_numbers"):
+            name += " · Chargen " + ", ".join(line["batch_numbers"])
+        rows.append([name, line["quantity"], line["rate"], line["amount"]])
     if data["billing"]:
         rows.extend([["Netto", "", data["currency"], data["net_total"]], ["Umsatzsteuer", "", data["currency"], data["tax_total"]]])
     rows.append(["", "", data["currency"], data["total"]])

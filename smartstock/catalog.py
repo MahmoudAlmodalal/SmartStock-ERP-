@@ -15,7 +15,8 @@ UNIT_UOM = {"pcs": "Nos"}  # approved pilot units and the ERPNext UOM each one m
 SKU_LIMIT = 64
 NAME_LIMIT = 140
 BARCODE = re.compile(r"^[0-9A-Za-z\-._/]{1,64}$")
-ALLOWED = {"company_id", "sku", "name", "unit_code", "approved_rate", "sales_rate", "barcode"}
+ALLOWED = {"company_id", "sku", "name", "unit_code", "approved_rate", "sales_rate", "barcode", "tracking"}
+TRACKING = {"none": (0, 0), "serial": (1, 0), "batch": (0, 1), "serial_batch": (1, 1)}
 
 
 def _invalid(field: str, message: str) -> AccessError:
@@ -75,19 +76,25 @@ def _lock_company(company_id: str) -> None:
 
 def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
     row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "sales_rate", "active"], as_dict=True)
+    item = frappe.db.get_value("Item", row.item, ["item_name", "has_serial_no", "has_batch_no"], as_dict=True)
     out = {
         "product_id": name,
         "sku": row.sku,
         "barcode": row.barcode or "",
-        "name": frappe.db.get_value("Item", row.item, "item_name"),
+        "name": item.item_name,
         "unit_code": row.unit_code,
         "active": bool(row.active),
+        "tracking": tracking_mode(item),
         "has_movements": _has_movements(row.item),
     }
     if with_rate:
         out["approved_rate"] = None if not row.approved_rate else f"{Decimal(str(row.approved_rate)):.2f}"
         out["sales_rate"] = None if not row.sales_rate else f"{Decimal(str(row.sales_rate)):.2f}"
     return out
+
+
+def tracking_mode(item):
+    return next(mode for mode, flags in TRACKING.items() if flags == (int(item.has_serial_no or 0), int(item.has_batch_no or 0)))
 
 
 def _has_movements(item: str) -> bool:
@@ -115,8 +122,14 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
     rate = _rate(payload["approved_rate"]) if payload.get("approved_rate") not in (None, "") else None
     sales_rate = _rate(payload["sales_rate"], "sales_rate") if payload.get("sales_rate") not in (None, "") else None
     barcode = _barcode(payload.get("barcode"))
+    tracking = payload.get("tracking", "none")
+    if not isinstance(tracking, str) or tracking not in TRACKING:
+        raise _invalid("tracking", "Choose a supported tracking mode.")
+    serial, batch = TRACKING[tracking]
     access = _manager(company_id)
     _lock_company(access.company_id)
+    if tracking != "none" and not frappe.db.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item"):
+        raise AccessError("tracking_setup", 409, "Activate serial and batch numbers in ERPNext Stock Settings.")
     _check_unique(access.company_id, "sku", sku, None)
     _check_unique(access.company_id, "barcode", barcode, None)
     item = str(uuid.uuid4())
@@ -128,6 +141,8 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
             "item_group": frappe.db.get_value("Item Group", {"is_group": 0}),
             "stock_uom": UNIT_UOM[unit],
             "is_stock_item": 1,
+            "has_serial_no": serial,
+            "has_batch_no": batch,
             "disabled": 0,
         }
     ).insert(ignore_permissions=True)

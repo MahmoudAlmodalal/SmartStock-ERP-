@@ -10,7 +10,7 @@ from frappe.permissions import add_permission, add_user_permission, get_rights
 from frappe.utils.password import check_password, remove_encrypted_password
 
 from smartstock import fixture_data as data
-from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_ROLE, POSTING_USER
+from smartstock.posting import BUNDLE, POSTING_ENTRY_TYPE, POSTING_ROLE, POSTING_USER, ensure_bundle_permissions
 
 
 def seed() -> dict[str, int]:
@@ -271,10 +271,9 @@ def _posting_identity() -> None:
         "if_owner": 0,
     }
     rule = frappe.db.exists("Custom DocPerm", stock_rule)
-    custom_grants = frappe.db.count("Custom DocPerm", {"role": POSTING_ROLE})
-    if custom_grants != int(bool(rule)) or frappe.db.exists(
-        "DocPerm", {"role": POSTING_ROLE}
-    ):
+    allowed_grants = {"Stock Entry", BUNDLE}
+    custom_grants = frappe.get_all("Custom DocPerm", {"role": POSTING_ROLE}, pluck="parent")
+    if len(custom_grants) != len(set(custom_grants)) or set(custom_grants) - allowed_grants or frappe.db.exists("DocPerm", {"role": POSTING_ROLE}):
         raise ValueError(
             "The fixture posting role has an unexpected document permission."
         )
@@ -285,6 +284,7 @@ def _posting_identity() -> None:
         for right in get_rights("Stock Entry")
     }
     _record("Custom DocPerm", rule, **rights)
+    ensure_bundle_permissions()
 
     _user(POSTING_USER, enabled=False, role=POSTING_ROLE)
     remove_encrypted_password("User", POSTING_USER)

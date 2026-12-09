@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type TrackingMode, type Warehouse } from "./api";
+import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
 
@@ -16,6 +17,7 @@ const loaded = ref(false);
 const sku = ref("");
 const name = ref("");
 const barcode = ref("");
+const tracking = ref<TrackingMode>("none");
 const shelfCode = ref("");
 const shelfLabel = ref("");
 const fieldError = ref("");
@@ -177,8 +179,9 @@ async function run(action: () => Promise<unknown>) {
 
 const addProduct = () =>
   run(async () => {
-    await api.createProduct({ company_id: props.companyId, sku: sku.value, name: name.value, unit_code: "pcs", barcode: barcode.value.trim() || undefined });
+    await api.createProduct({ company_id: props.companyId, sku: sku.value, name: name.value, unit_code: "pcs", barcode: barcode.value.trim() || undefined, tracking: tracking.value });
     sku.value = name.value = barcode.value = "";
+    tracking.value = "none";
   });
 async function edit(p: Product) {
   error.value = null;
@@ -258,9 +261,18 @@ onMounted(load);
         <label class="block"><span class="font-medium">SKU</span><input v-model="sku" autocomplete="off" :class="input" :aria-invalid="fieldError === 'sku'" data-test="product-sku" /></label>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="name" autocomplete="off" :class="input" data-test="product-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="barcode" autocomplete="off" :class="input" data-test="product-barcode" /></label>
+        <label class="block">{{ t("trackingMode") }}
+          <select v-model="tracking" :class="input" data-test="product-tracking">
+            <option value="none">{{ t("trackingNone") }}</option>
+            <option value="serial">{{ t("trackingSerialNumber") }}</option>
+            <option value="batch">{{ t("trackingBatchNumber") }}</option>
+            <option value="serial_batch">{{ t("trackingBoth") }}</option>
+          </select>
+        </label>
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="product-add">{{ t("productAdd") }}</button>
       </form>
 
+      <InventoryTrace :class="card" :company-id="companyId" :products="products" :input="input" :button="button" />
       <form :class="card" @submit.prevent="addWarehouse">
         <label class="block">{{ t("warehouseName") }}<input v-model="warehouseName" maxlength="60" :class="input" required data-test="warehouse-name"></label>
         <button type="submit" :class="[button, 'mt-3 bg-blue-700 text-white']" :disabled="busy || !warehouseName.trim()" data-test="warehouse-add">{{ t("warehouseAdd") }}</button>

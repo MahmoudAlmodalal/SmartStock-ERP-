@@ -383,7 +383,11 @@ onMounted(load);
                 </template>
                 <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="busy" data-test="transfer-retry" @click="retryTransfer(o)">{{ t("syncRetry") }}</button>
               </div>
-              <p v-for="l in invoicePanel.data.lines" :key="l.item_code">{{ l.quantity }} × {{ l.rate }} = {{ l.amount }}</p>
+              <div v-for="(line, index) in invoicePanel.data.lines" :key="index">
+                <p>{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</p>
+                <p v-if="line.serial_numbers?.length" class="break-words">{{ t("trackingSerialNumber") }} · <span class="code">{{ line.serial_numbers.join(", ") }}</span></p>
+                <p v-if="line.batch_numbers?.length" class="break-words">{{ t("trackingBatchNumber") }} · <span class="code">{{ line.batch_numbers.join(", ") }}</span></p>
+              </div>
             </div>
             <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>
             <p v-if="buildShort?.order_id === o.order_id && o.status !== 'assembling'" role="status" class="mt-2 text-sm" data-test="build-short">! {{ t("buildShort") }}: {{ buildShort.count }}</p>

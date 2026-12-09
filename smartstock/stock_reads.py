@@ -84,6 +84,7 @@ def _locations(company, assigned, warehouse_ids, *, search=None, location_id=Non
 
 
 def list_products(company_id, search=None, active=None, page=None, page_size=None):
+    from smartstock.catalog import tracking_mode
     company = _require(company_id, "view_catalog")
     page, size, offset = page_window(page, page_size)
     filters: dict[str, Any] = {"company": company.company_id}
@@ -104,15 +105,17 @@ def list_products(company_id, search=None, active=None, page=None, page_size=Non
         limit_start=offset,
         limit_page_length=size,
     )
-    names = {r.item: frappe.db.get_value("Item", r.item, "item_name") for r in rows}
+    items = {r.name: r for r in frappe.get_all("Item", {"name": ["in", [p.item for p in rows]]},
+                                              ["name", "item_name", "has_serial_no", "has_batch_no"])} if rows else {}
     return {
         "products": [
             {
                 "product_id": r.name,
                 "sku": r.sku,
-                "name": names[r.item],
+                "name": items[r.item].item_name,
                 "unit_code": r.unit_code,
                 "active": bool(r.active),
+                "tracking": tracking_mode(items[r.item]),
             }
             for r in rows
         ],

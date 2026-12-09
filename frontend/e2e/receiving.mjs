@@ -742,6 +742,36 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("viewer has no sales quote navigation", (await viewer.locator('[data-test="nav-quotes"]').count()) === 0);
 }
 
+{
+  const admin = await open("admin");
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.fill('[data-test="product-sku"]', "TRACE-001");
+  await admin.fill('[data-test="product-name"]', "Tracked device");
+  await admin.locator('[data-test="product-tracking"]').selectOption("serial_batch");
+  await admin.click('[data-test="product-add"]');
+  await admin.locator('[data-test="inventory-trace"]').waitFor();
+
+  const receiver = await open("both", "en", false);
+  await receiver.selectOption('[data-test="product"]', { label: "TRACE-001 · Tracked device" });
+  await receiver.fill('[data-test="shelf-search"]', "A-01");
+  await receiver.getByRole("radio").first().check();
+  await receiver.fill('[data-test="quantity"]', "2");
+  await receiver.locator('[data-test="receipt-serials"]').fill("TEST-A\nTEST-B");
+  await receiver.locator('[data-test="receipt-batch"]').fill("TEST-LOT");
+  await receiver.click('[data-test="review"]');
+  await receiver.getByText("TEST-A, TEST-B", { exact: true }).waitFor();
+  await receiver.click('[data-test="confirm"]');
+  await receiver.locator('[data-test="done"]').getByText(/MOCK-SLE-/).waitFor();
+
+  await scenario({ user: "admin" });
+  const trace = admin.locator('[data-test="inventory-trace"]');
+  await trace.getByRole("combobox").first().selectOption({ label: "TRACE-001" });
+  await trace.locator('[data-test="trace-identifier"]').fill("TEST-B");
+  await trace.getByRole("button", { name: "Find movements" }).click();
+  await trace.getByText(/MOCK-SLE-/).waitFor();
+  check("serials and batch are captured on a receipt and traced in Catalog", true);
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

@@ -35,10 +35,12 @@ const productId = ref("");
 const locationId = ref("");
 const shelfSearch = ref("");
 const quantity = ref("");
+const serialText = ref("");
+const batchNumber = ref("");
 const step = ref<"form" | "review" | "done">("form");
 const busy = ref(false);
 const error = ref<ApiError | null>(null);
-const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean }>({});
+const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean; serials?: boolean; batch?: boolean }>({});
 const result = ref<ReceiptResult | null>(null);
 const replayed = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
@@ -50,6 +52,10 @@ const canManageOrders = computed(() => caps.value.includes("manage_orders"));
 const canManageFinance = computed(() => caps.value.includes("manage_invoices"));
 const canReceive = computed(() => caps.value.includes("receive_stock"));
 const product = computed(() => products.value.find((p) => p.product_id === productId.value));
+const needsSerial = computed(() => ["serial", "serial_batch"].includes(product.value?.tracking ?? "none"));
+const needsBatch = computed(() => ["batch", "serial_batch"].includes(product.value?.tracking ?? "none"));
+const serialNumbers = computed(() => serialText.value.split(/[\r\n,]+/).map((value) => value.trim()).filter(Boolean));
+const stockIdentifier = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
 const selectedShelf = computed(() => locations.value.find((l) => l.location_id === locationId.value));
 const shelves = computed(() => {
   const needle = shelfSearch.value.trim().toLowerCase();
@@ -188,6 +194,10 @@ function validate(): boolean {
     product: !product.value,
     shelf: !selectedShelf.value,
     quantity: !/^[1-9]\d{0,8}$/.test(quantity.value.trim()),
+    serials: needsSerial.value && (serialNumbers.value.length !== Number(quantity.value) || serialNumbers.value.length > 1000
+      || serialNumbers.value.some((value) => !stockIdentifier.test(value))
+      || new Set(serialNumbers.value.map((value) => value.toLowerCase())).size !== serialNumbers.value.length),
+    batch: needsBatch.value && !stockIdentifier.test(batchNumber.value.trim()),
   };
   return !Object.values(fieldErrors.value).some(Boolean);
 }
@@ -239,6 +249,8 @@ function confirm() {
     operation_ref: newOperationRef(),
     quantity: quantity.value.trim(),
     expected_unit_code: product.value!.unit_code,
+    ...(needsSerial.value ? { serial_numbers: serialNumbers.value } : {}),
+    ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
   };
   // Keep the reference before sending so a reload can retry the same one.
   savePending(localStorage, key.value, request);
@@ -256,11 +268,13 @@ function again() {
   step.value = "form";
   result.value = null;
   quantity.value = "";
+  serialText.value = batchNumber.value = "";
   locationId.value = "";
   error.value = null;
 }
 
 watch(companyId, (next, previous) => previous && next && ctx.value && loadCompany());
+watch(productId, () => { serialText.value = batchNumber.value = ""; });
 watch(view, syncHash);
 onMounted(() => {
   window.addEventListener("hashchange", onHashChange);
@@ -407,6 +421,16 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
                 <input v-model="quantity" inputmode="numeric" autocomplete="off" :class="[input, 'num']" :aria-invalid="!!fieldErrors.quantity" aria-describedby="e-qty" data-test="quantity" />
                 <span v-if="fieldErrors.quantity" id="e-qty" class="text-sm text-red-700">✕ {{ t("fieldErrors.quantity") }}</span>
               </label>
+              <label v-if="needsSerial" class="block">
+                <span class="font-medium">{{ t("receiptSerials") }}</span>
+                <textarea v-model="serialText" :class="input" rows="3" :aria-invalid="!!fieldErrors.serials" data-test="receipt-serials"></textarea>
+                <span v-if="fieldErrors.serials" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptSerialError") }}</span>
+              </label>
+              <label v-if="needsBatch" class="block">
+                <span class="font-medium">{{ t("trackingBatchNumber") }}</span>
+                <input v-model="batchNumber" :class="input" maxlength="80" :aria-invalid="!!fieldErrors.batch" data-test="receipt-batch">
+                <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
+              </label>
 
               <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired" data-test="review">{{ t("review") }}</button>
             </template>
@@ -415,6 +439,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
               <p class="rounded bg-slate-100 p-3 dark:bg-slate-700" data-test="review-line">
                 {{ t("reviewLine", { quantity: fmt(quantity), unit: product?.unit_code ?? "", sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
               </p>
+              <p v-if="needsBatch" class="text-sm">{{ t("trackingBatchNumber") }} · <span class="code">{{ batchNumber }}</span></p>
+              <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
               <div class="flex gap-3">
                 <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>

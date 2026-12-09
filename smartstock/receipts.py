@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import frappe
@@ -9,6 +10,7 @@ import frappe
 from smartstock.access import AccessError
 from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_USER
 from smartstock.receipt_rules import (
+    batch_name,
     canonical_request,
     parse_rate,
     request_hash,
@@ -63,6 +65,7 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
             {"product_id": "no_rate"},
         )
 
+    tracking = _tracking_fields(access.product.erpnext_item, request)
     receipt = frappe.get_doc(
         {
             "doctype": RECEIPT,
@@ -87,7 +90,7 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
             "idempotency_conflict", 409, "This operation is already in progress."
         ) from None
 
-    entry = _submit_material_receipt(access, location, request, rate)
+    entry = _submit_material_receipt(access, location, request, rate, tracking)
     movement = frappe.db.get_value(
         "Stock Ledger Entry",
         {"voucher_type": "Stock Entry", "voucher_no": entry.name, "is_cancelled": 0},
@@ -106,6 +109,7 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
         "quantity": request["quantity"],
         "unit": product.unit_code,
         "posted_at": posted_at,
+        **{key: request[key] for key in ("serial_numbers", "batch_number") if key in request},
     }
     receipt.db_set(
         {
@@ -152,7 +156,30 @@ def _saved_receipt(company_id: str, operation_ref: str):
     )
 
 
-def _submit_material_receipt(access, location, request, rate):
+def _tracking_fields(item, request):
+    details = frappe.db.get_value("Item", item, ["has_serial_no", "has_batch_no"], as_dict=True)
+    serials = request.get("serial_numbers")
+    batch = request.get("batch_number")
+    if bool(serials) != bool(details.has_serial_no) or (serials and len(serials) != Decimal(request["quantity"])):
+        raise AccessError("validation_error", 400, "Serials must match the received units.", {"serial_numbers": "invalid"})
+    if bool(batch) != bool(details.has_batch_no):
+        raise AccessError("validation_error", 400, "Check the product's batch requirements.", {"batch_number": "invalid"})
+    fields = {}
+    if serials:
+        if frappe.db.exists("Serial No", {"name": ["in", serials]}):
+            raise AccessError("validation_error", 400, "A serial number is already registered.", {"serial_numbers": "already_registered"})
+        fields["serial_no"] = "\n".join(serials)
+    if batch:
+        name = batch_name(item, batch)
+        if not frappe.db.exists("Batch", {"name": name, "item": item}):
+            frappe.get_doc({"doctype": "Batch", "batch_id": name, "item": item}).insert(ignore_permissions=True)
+        fields["batch_no"] = name
+    if fields:
+        fields["use_serial_batch_fields"] = 1
+    return fields
+
+
+def _submit_material_receipt(access, location, request, rate, tracking):
     # frappe.set_user also replaces the session ID and clears form_dict. Restore both so
     # the browser session check still passes for the rest of the request.
     previous = (
@@ -183,6 +210,7 @@ def _submit_material_receipt(access, location, request, rate):
                         "basic_rate": float(rate),
                         # Without this flag ERPNext replaces the rate with its own valuation.
                         "set_basic_rate_manually": 1,
+                        **tracking,
                     }
                 ],
             }

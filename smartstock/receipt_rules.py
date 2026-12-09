@@ -20,6 +20,7 @@ WHOLE_UNITS = ("pcs",)
 MAX_QUANTITY = Decimal(999999)
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
+IDENTITY_FIELDS = ("serial_numbers", "batch_number")
 
 
 def _invalid(field: str, reason: str) -> AccessError:
@@ -29,7 +30,7 @@ def _invalid(field: str, reason: str) -> AccessError:
 def check_receipt_fields(payload: dict) -> None:
     """Reject a caller-supplied rate and any field the contract does not define."""
     for key in payload:
-        if key not in RECEIPT_FIELDS:
+        if key not in (*RECEIPT_FIELDS, *IDENTITY_FIELDS):
             raise _invalid(str(key), "Not accepted. The server sets the rate.")
     for key in RECEIPT_FIELDS:
         if payload.get(key) in (None, ""):
@@ -71,10 +72,22 @@ def parse_rate(value: object) -> Decimal | None:
     return rate if rate.is_finite() and rate > 0 else None
 
 
-def canonical_request(payload: dict) -> dict[str, str]:
+def stock_identity(value: object, field: str) -> str:
+    if not isinstance(value, str) or not fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,79}", value.strip()):
+        raise _invalid(field, "Use 1 to 80 letters, digits or . _ / -.")
+    return value.strip()
+
+
+def batch_name(item: str, batch: str) -> str:
+    # ERPNext batches are site-wide, so namespace each supplier lot by the native item.
+    prefix = hashlib.sha256(item.encode()).hexdigest()[:20]
+    return f"SS-{prefix}-{batch}"
+
+
+def canonical_request(payload: dict) -> dict:
     check_receipt_fields(payload)
     unit = parse_unit(payload["expected_unit_code"])
-    return {
+    request = {
         "company_id": public_uuid(payload["company_id"], "company_id"),
         "product_id": public_uuid(payload["product_id"], "product_id"),
         "warehouse_id": public_uuid(payload["warehouse_id"], "warehouse_id"),
@@ -83,9 +96,20 @@ def canonical_request(payload: dict) -> dict[str, str]:
         "quantity": format_quantity(parse_quantity(payload["quantity"], unit)),
         "expected_unit_code": unit,
     }
+    if "serial_numbers" in payload:
+        raw = payload["serial_numbers"]
+        if not isinstance(raw, list) or not 1 <= len(raw) <= 1000:
+            raise _invalid("serial_numbers", "Supply a serial number per unit, up to 1000.")
+        serials = [stock_identity(value, "serial_numbers") for value in raw]
+        if len({value.casefold() for value in serials}) != len(serials):
+            raise _invalid("serial_numbers", "Each serial number must be unique.")
+        request["serial_numbers"] = sorted(serials)
+    if "batch_number" in payload:
+        request["batch_number"] = stock_identity(payload["batch_number"], "batch_number")
+    return request
 
 
-def request_hash(canonical: dict[str, str]) -> str:
+def request_hash(canonical: dict) -> str:
     """Hash the input that identifies a receipt. The operation reference is the key."""
     body = {k: v for k, v in canonical.items() if k != "operation_ref"}
     return hashlib.sha256(

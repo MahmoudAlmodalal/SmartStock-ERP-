@@ -1,0 +1,106 @@
+"""Trace native serial and batch ledger entries inside one company."""
+
+from collections import defaultdict
+from decimal import Decimal
+
+import frappe
+from frappe.query_builder.functions import Sum
+from pypika.enums import Order
+
+from smartstock.access import public_uuid
+from smartstock.catalog import PRODUCT, _manager
+from smartstock.orders import _invalid
+from smartstock.receipt_rules import batch_name, format_quantity, page_window, stock_identity
+
+
+def delivery_identities(company, delivery_note):
+    ledger = frappe.qb.DocType("Stock Ledger Entry")
+    entry = frappe.qb.DocType("Serial and Batch Entry")
+    rows = (
+        frappe.qb.from_(ledger).join(entry).on(entry.parent == ledger.serial_and_batch_bundle)
+        .select(ledger.voucher_detail_no, ledger.item_code, entry.serial_no, entry.batch_no)
+        .where((ledger.company == company) & (ledger.voucher_type == "Delivery Note")
+               & (ledger.voucher_no == delivery_note) & (ledger.is_cancelled == 0))
+        .run(as_dict=True)
+    )
+    collected = defaultdict(lambda: {"serial_numbers": set(), "batch_numbers": set()})
+    for row in rows:
+        fields = collected[row.voucher_detail_no]
+        if row.serial_no:
+            fields["serial_numbers"].add(row.serial_no)
+        if row.batch_no:
+            fields["batch_numbers"].add(row.batch_no.removeprefix(batch_name(row.item_code, "")))
+    return {name: {field: sorted(values) for field, values in fields.items() if values} for name, fields in collected.items()}
+
+
+def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
+    access = _manager(public_uuid(company_id, "company_id"))
+    product_id = public_uuid(product_id, "product_id")
+    product = frappe.db.get_value(PRODUCT, {"company": access.company_id, "name": product_id}, ["item", "sku"], as_dict=True)
+    if not product:
+        raise _invalid("product_id", "Choose a product from this company.")
+    if kind not in ("serial", "batch"):
+        raise _invalid("kind", "Choose serial or batch.")
+    identifier = stock_identity(identifier, "identifier")
+    page, size, offset = page_window(page, page_size)
+    ledger = frappe.qb.DocType("Stock Ledger Entry")
+    entry = frappe.qb.DocType("Serial and Batch Entry")
+    condition = entry.serial_no == identifier if kind == "serial" else entry.batch_no.isin([identifier, batch_name(product.item, identifier)])
+    query = (
+        frappe.qb.from_(ledger).join(entry).on(entry.parent == ledger.serial_and_batch_bundle)
+        .where((ledger.company == access.erpnext_company) & (ledger.item_code == product.item)
+               & (ledger.is_cancelled == 0) & condition)
+    )
+    movement_fields = (ledger.name, ledger.posting_date, ledger.posting_datetime, ledger.creation, ledger.warehouse,
+                       ledger.voucher_type, ledger.voucher_no, ledger.voucher_detail_no)
+    movements = (
+        query.select(*movement_fields, Sum(entry.qty).as_("quantity"))
+        .groupby(*movement_fields).orderby(ledger.posting_datetime, ledger.creation, ledger.name, order=Order.desc)
+        .limit(size + 1).offset(offset).run(as_dict=True)
+    )
+    has_more = len(movements) > size
+    movements = movements[:size]
+    invoices = _invoices(access.erpnext_company, movements)
+    works = _work_orders(access.erpnext_company, movements)
+    warranty = None
+    if kind == "serial" and movements:
+        expiry = frappe.db.get_value("Serial No", {"name": identifier, "item_code": product.item}, "warranty_expiry_date")
+        warranty = str(expiry) if expiry else None
+    return {
+        "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
+        "movements": [{
+            "movement_id": row.name, "posting_date": str(row.posting_date), "warehouse": row.warehouse,
+            "voucher_type": row.voucher_type, "voucher_no": row.voucher_no, "quantity": format_quantity(Decimal(str(row.quantity))),
+            "invoices": invoices.get(row.voucher_detail_no, []), "work_order": works.get(row.voucher_no),
+        } for row in movements],
+    }
+
+
+def _invoices(company, movements):
+    rows = {row.voucher_detail_no for row in movements if row.voucher_type == "Delivery Note"}
+    if not rows:
+        return {}
+    invoice = frappe.qb.DocType("Sales Invoice")
+    detail = frappe.qb.DocType("Sales Invoice Item")
+    delivery = frappe.qb.DocType("Delivery Note Item")
+    billed = (
+        frappe.qb.from_(detail).join(invoice).on(invoice.name == detail.parent)
+        .join(delivery).on(delivery.name == detail.dn_detail)
+        .select(invoice.name, detail.dn_detail)
+        .where(detail.dn_detail.isin(rows) & (invoice.company == company) & (invoice.docstatus == 1)
+               & (invoice.is_return == 0) & (detail.stock_qty == delivery.stock_qty))
+        .distinct().orderby(invoice.name).run(as_dict=True)
+    )
+    out = defaultdict(list)
+    for row in billed:
+        out[row.dn_detail].append(row.name)
+    return out
+
+
+def _work_orders(company, movements):
+    vouchers = {row.voucher_no for row in movements if row.voucher_type == "Stock Entry"}
+    if not vouchers:
+        return {}
+    return {row.name: row.work_order for row in frappe.get_all(
+        "Stock Entry", {"name": ["in", list(vouchers)], "company": company, "docstatus": 1}, ["name", "work_order"],
+    )}

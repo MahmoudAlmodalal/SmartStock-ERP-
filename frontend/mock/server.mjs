@@ -709,7 +709,7 @@ createServer(async (req, res) => {
       if (!String(body.name ?? "").trim()) return fail(res, 400, "validation_error", "Invalid request.", { name: "Use 1 to 140 characters." });
       const all = [...Object.values(PRODUCTS).filter((p) => p.company === A), ...state.catalog];
       if (all.some((p) => p.sku === sku)) return fail(res, 409, "duplicate_product", "Already used in this company.", { sku: "Already used in this company, including archived products." });
-      const row = { product_id: randomUUID(), sku, name: String(body.name).trim(), unit_code: body.unit_code || "pcs", barcode: body.barcode ?? "", active: true };
+      const row = { product_id: randomUUID(), sku, name: String(body.name).trim(), unit_code: body.unit_code || "pcs", barcode: body.barcode ?? "", active: true, tracking: body.tracking ?? "none" };
       state.catalog.push(row);
       return send(res, 200, { message: row });
     }
@@ -847,39 +847,60 @@ createServer(async (req, res) => {
     case "list_movements": {
       if (company(companyId) !== true) return;
       const ids = scope(state.user).map((l) => l.id);
-      const items = state.movements.filter((x) => ids.includes(x.location_id) && PRODUCTS[x.product_id].company === companyId).slice().reverse();
+      const items = state.movements.filter((x) => ids.includes(x.location_id) && WAREHOUSES[x.warehouse_id]?.company === companyId).slice().reverse();
       const r = page(items, q);
       return send(res, 200, { message: { movements: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
     }
+    case "trace_inventory": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Trace is not allowed.");
+      const product = state.catalog.find((p) => p.product_id === q.get("product_id"));
+      if (!product) return fail(res, 404, "product_not_found", "Unknown product.");
+      const identifier = q.get("identifier");
+      const bySerial = q.get("kind") === "serial";
+      const movements = [...state.receipts.values()].map((record) => record.body).filter((row) => row.product_id === product.product_id
+        && (bySerial ? row.serial_numbers?.includes(identifier) : row.batch_number === identifier)).map((row) => ({
+        movement_id: row.movement_id, posting_date: row.posted_at.slice(0, 10), warehouse: WAREHOUSES[row.warehouse_id].name,
+        voucher_type: "Stock Entry", voucher_no: row.movement_id, quantity: bySerial ? "1" : row.quantity, invoices: [], work_order: null,
+      }));
+      return send(res, 200, { message: { sku: product.sku, identifier, page: 1, has_more: false, warranty_expiry: null, movements } });
+    }
     case "post_receipt": {
       if (req.method !== "POST") return send(res, 405, {});
-      const allowed = ["company_id", "product_id", "warehouse_id", "location_id", "operation_ref", "quantity", "expected_unit_code"];
+      const allowed = ["company_id", "product_id", "warehouse_id", "location_id", "operation_ref", "quantity", "expected_unit_code", "serial_numbers", "batch_number"];
       for (const k of Object.keys(body)) if (!allowed.includes(k)) return fail(res, 400, "validation_error", "Invalid request.", { [k]: "Not accepted. The server sets the rate." });
       if (company(body.company_id) !== true) return;
       if (!u.receive || body.company_id !== A) return fail(res, 403, "permission_denied", "Receiving is forbidden for this company.");
       const loc = LOCATIONS.find((l) => l.id === body.location_id);
       if (!u.warehouses.includes(body.warehouse_id)) return fail(res, 403, "permission_denied", "Receiving is forbidden for this warehouse.");
       if (!loc || loc.wh !== body.warehouse_id) return fail(res, 404, "location_not_found", "The location was not found in the selected warehouse.");
-      const product = PRODUCTS[body.product_id];
-      if (!product || product.company !== body.company_id) return fail(res, 404, "product_not_found", "The product was not found in the selected company.");
-      const key = JSON.stringify([body.product_id, body.warehouse_id, body.location_id, body.quantity, body.expected_unit_code]);
+      const product = PRODUCTS[body.product_id] ?? state.catalog.find((p) => p.product_id === body.product_id);
+      if (!product || (product.company ?? A) !== body.company_id) return fail(res, 404, "product_not_found", "The product was not found in the selected company.");
+      const unit = product.unit ?? product.unit_code;
+      const serials = Array.isArray(body.serial_numbers) ? [...body.serial_numbers].sort() : undefined;
+      const key = JSON.stringify([body.product_id, body.warehouse_id, body.location_id, body.quantity, body.expected_unit_code, serials, body.batch_number]);
       const saved = state.receipts.get(body.operation_ref);
       if (saved) {
         if (saved.key !== key) return fail(res, 409, "idempotency_conflict", "This operation reference was used with different input.");
         return send(res, 200, { message: saved.body });
       }
-      if (body.expected_unit_code !== product.unit) return fail(res, 409, "unit_mismatch", "The product unit changed.");
+      if (body.expected_unit_code !== unit) return fail(res, 409, "unit_mismatch", "The product unit changed.");
       if (!/^[1-9]\d{0,8}$/.test(String(body.quantity))) return fail(res, 400, "validation_error", "Invalid request.", { quantity: "Send an exact decimal string." });
       const qty = Number(body.quantity);
+      if ((["serial", "serial_batch"].includes(product.tracking) && new Set(serials).size !== qty)
+          || (["batch", "serial_batch"].includes(product.tracking) && !body.batch_number)) {
+        return fail(res, 400, "validation_error", "Enter serial numbers or a batch for the tracked stock.");
+      }
       const out = {
         movement_id: `MOCK-SLE-${String(++state.seq).padStart(4, "0")}`, operation_ref: body.operation_ref, product_id: body.product_id,
-        warehouse_id: body.warehouse_id, location_id: body.location_id, quantity: body.quantity, unit: product.unit,
+        warehouse_id: body.warehouse_id, location_id: body.location_id, quantity: body.quantity, unit,
         posted_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+        serial_numbers: serials, batch_number: body.batch_number,
       };
       state.receipts.set(body.operation_ref, { key, body: out });
       const sk = `${body.product_id}|${body.location_id}`;
       state.stock.set(sk, (state.stock.get(sk) ?? 0) + qty);
-      state.movements.push({ movement_id: out.movement_id, posted_at: out.posted_at, type: "receipt", operation_ref: body.operation_ref, actor: u.login, product_id: body.product_id, warehouse_id: body.warehouse_id, location_id: body.location_id, unit: product.unit, quantity: body.quantity });
+      state.movements.push({ movement_id: out.movement_id, posted_at: out.posted_at, type: "receipt", operation_ref: body.operation_ref, actor: u.login, product_id: body.product_id, warehouse_id: body.warehouse_id, location_id: body.location_id, unit, quantity: body.quantity });
       if (state.dropNext) { state.dropNext = false; return req.socket.destroy(); }
       res.writeHead(201, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ message: out }));

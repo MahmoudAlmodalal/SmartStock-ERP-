@@ -1,7 +1,7 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import carrier_labels, replenishment
+from smartstock import carrier_labels, inventory_trace, replenishment
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
@@ -171,6 +171,11 @@ def update_product():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_product(company_id: str, product_id: str):
     return _guard(lambda: catalog.get_product(company_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str, page=None, page_size=None):
+    return _guard(lambda: inventory_trace.trace(company_id, product_id, kind, identifier, page, page_size))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

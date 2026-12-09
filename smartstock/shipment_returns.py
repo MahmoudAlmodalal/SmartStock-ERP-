@@ -29,6 +29,8 @@ def available(order):
     original, counts = remaining(order)
     if original.packed_items or any(row.conversion_factor != 1 for row in original.items):
         raise AccessError("order_state", 409, "Installment returns require individually shipped items in their stock units.")
+    if any(row.serial_and_batch_bundle for row in original.items):
+        raise AccessError("order_state", 409, "Tracked items require a return of the delivery's original serials and batches.")
     labels = {row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": order.company}, ["item", "sku"])}
     if any(qty != int(qty) for qty in counts.values()):
         raise AccessError("order_state", 409, "Installment returns require whole quantities.")
@@ -69,3 +71,20 @@ def restrict_document(doc, wanted):
 
 def credit_notes(company_id):
     return frappe.get_all(SHIPMENT_RETURN, {"company": company_id, "credit_note": ["is", "set"]}, ["order", "shipment", "credit_note"])
+
+
+def inspection_quantities(row):
+    if not row.get("serial_and_batch_bundle"):
+        return [{"qty": abs(row.get("stock_qty") or row.qty)}]
+    entries = frappe.get_all("Serial and Batch Entry", {"parent": row.serial_and_batch_bundle}, ["serial_no", "batch_no", "qty"],
+                             order_by="idx asc")
+    batches = {}
+    for entry in entries:
+        line = batches.setdefault(entry.batch_no, {"qty": 0, "serials": []})
+        line["qty"] += abs(entry.qty)
+        if entry.serial_no:
+            line["serials"].append(entry.serial_no)
+    if not batches:
+        raise AccessError("order_state", 409, "The return's original serial or batch entries are missing.")
+    return [{"qty": line["qty"], "serial_no": "\n".join(line["serials"]), "batch_no": batch,
+             "use_serial_batch_fields": 1} for batch, line in batches.items()]

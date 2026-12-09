@@ -27,6 +27,7 @@ export type ApiErrorCode =
   | "carrier_configuration"
   | "carrier_unavailable"
   | "carrier_review"
+  | "tracking_setup"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -73,6 +74,7 @@ const KNOWN: ApiErrorCode[] = [
   "carrier_configuration",
   "carrier_unavailable",
   "carrier_review",
+  "tracking_setup",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
@@ -177,7 +179,9 @@ export interface Context {
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
-export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
+export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
+export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
+export interface InventoryTrace { sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean; movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[] }
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
@@ -188,7 +192,7 @@ type ShipmentScope = { company_id: string; order_id: string; shipment_id?: strin
 export interface ReturnLine { item_code: string; quantity: number }
 export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
-export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
+export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
 export interface OperationsSummary { sales: { currency: string; total: string }[]; purchases: { currency: string; total: string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
 export interface AuditRow { name: string; creation: string; action: string; actor: string; target_user: string }
@@ -228,11 +232,11 @@ export interface Movement {
 export interface Page<K extends string, T> { page: number; page_size: number; total: number; items?: T; [key: string]: unknown }
 export interface ReceiptRequest {
   company_id: string; product_id: string; warehouse_id: string; location_id: string;
-  operation_ref: string; quantity: string; expected_unit_code: string;
+  operation_ref: string; quantity: string; expected_unit_code: string; serial_numbers?: string[]; batch_number?: string;
 }
 export interface ReceiptResult {
   movement_id: string; operation_ref: string; product_id: string; warehouse_id: string;
-  location_id: string; quantity: string; unit: string; posted_at: string;
+  location_id: string; quantity: string; unit: string; posted_at: string; serial_numbers?: string[]; batch_number?: string;
 }
 
 /** Frappe's logout method ends the site session. Unverified against a live site until CI runs it. */
@@ -298,8 +302,10 @@ export const api = {
     call<Member>("POST", "update_member", body).then((r) => r.data),
   catalog: (company_id: string, search?: string) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, page_size: 100 }).then((r) => r.data),
-  createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string }) =>
+  createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
+  traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number) =>
+    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page }).then((r) => r.data),
   product: (company_id: string, product_id: string) =>
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
   updateProduct: (body: { company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>

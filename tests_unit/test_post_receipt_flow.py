@@ -75,9 +75,14 @@ def make(product_rate="10.00", unit="pcs", saved=None):
     for p in patches:
         p.start()
         self_cleanup.append(p)
-    receipts.frappe.db.get_value.side_effect = lambda doctype, *a, **k: (
-        product if doctype == receipts.PRODUCT else "SLE-1"
-    )
+    def get_value(doctype, reference, fields, **kwargs):
+        if doctype == receipts.PRODUCT:
+            return product
+        if doctype == "Item":
+            return NS(has_serial_no=0, has_batch_no=0) if kwargs.get("as_dict") else "Nos"
+        return "SLE-1"
+
+    receipts.frappe.db.get_value.side_effect = get_value
     return docs
 
 

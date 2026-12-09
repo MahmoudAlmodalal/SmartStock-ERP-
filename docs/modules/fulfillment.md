@@ -31,6 +31,12 @@ Companies can connect DHL, DPD Germany or UPS through Shippo. Enable the company
 
 In Orders, open Shipping label on the delivery note, enter the recipient and one parcel, and request a quote. Buy the label after checking the displayed rate. SmartStock records the tracking number on that delivery note and includes it on the printout. Load the PDF from Shippo when needed. If a purchase outcome is unclear, locate the reference in Shippo and check its transaction from the same order screen. A purchase in this state cannot be repeated from SmartStock. The label flow has been exercised against a synthetic Shippo API. Confirm actual rates, labels and tracking with each connected carrier before live use. [Shippo carriers](https://goshippo.com/carriers/) · [Shippo API](https://docs.goshippo.com/)
 
+## Inventory traceability
+
+Enable **Activate Serial / Batch No for Item** and automatic outbound serial and batch bundle creation in ERPNext Stock Settings before onboarding tracked products. Set a tracking mode when creating a product in Catalog. Receiving accepts a serial number per unit and the supplier's lot number where required. SmartStock posts those identities to the ERPNext stock ledger. Use **Serial and batch trace** in Catalog to view movements, the linked sales invoices and work order references, and the native warranty expiry when present.
+
+Invoice printouts include the serials and lots recorded on the delivery note. For a complete return, ERPNext copies the original shipment identities into quarantine. Inspection posts the same identities to the selected shelf or to scrap. Split returns for tracked goods still require a way to confirm the specific returned identities. Native automatic outbound selection also requires matching the selected physical units during picking and dispatch. The receiving screen supports one supplier lot per receipt. [Serial and Batch Bundle](https://docs.frappe.io/erpnext/serial-and-batch-bundle/)
+
 ## Inventory and corrections
 
 - Reserving 1 of 5 pieces at `40-10-2` leaves 5 on hand and 4 available. Picking leaves 4 on the shelf and 1 allocated in staging. Dispatch leaves 4 on hand across the company. Printed documents and read requests have zero stock effect.
