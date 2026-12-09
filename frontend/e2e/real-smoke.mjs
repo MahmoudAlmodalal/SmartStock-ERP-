@@ -223,8 +223,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
     await bill.close();
     await ord.locator('[data-test="shipment-return"]').click();
-    await admin.waitForSelector('[data-status="returned"]', { timeout: 60000 });
-    check("real: returning the invoiced shipment shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
+    await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
+    check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
+    await ord.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
+    await ord.locator('[data-test="return-restock"]').click();
+    await ord.locator('[data-status="returned"]').waitFor({ timeout: 60000 });
+    check("real: approving the inspected return shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
     await stage("real-orders-returned");
   } catch (error) {
     console.log("orders flow failed:", String(error).slice(0, 400));
