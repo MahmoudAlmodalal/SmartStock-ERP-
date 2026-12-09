@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
 from smartstock.members import AUDIT
 from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
-from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_suppliers, receive_supplier_order
+from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_suppliers, receive_supplier_order, record_supplier_invoice
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code
 from smartstock.test_receiving import signed_in_as
@@ -103,3 +103,30 @@ class TestSupplierReceipt(IntegrationTestCase):
         product = create_product({"company_id": COMPANY_A, "sku": "NORATE-1", "name": "No rate", "unit_code": "pcs"})["product_id"]
         order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": product, "quantity": 1})["order_id"]
         self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01})), "receipt_rate_missing")
+
+
+class TestSupplierInvoice(IntegrationTestCase):
+    def setUp(self):
+        session = signed_in_as(ADMINISTRATOR)
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
+        self.supplier = add_supplier({"company_id": COMPANY_A, "name": "Acme Parts"})["supplier_id"]
+        self.order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": PRODUCT_A, "quantity": 4})["order_id"]
+
+    def test_the_invoice_must_match_the_order_and_is_recorded_once(self):
+        receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
+        rate = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "approved_rate")
+        expected = float(rate) * 4
+        self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(expected + 1), "reference": "INV-1"})), "validation_error")
+        done = record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(expected), "reference": "INV-1"})
+        self.assertEqual((done["invoice_amount"], done["invoice_reference"]), (str(expected), "INV-1"))
+        again = record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(expected), "reference": "INV-1"})
+        self.assertEqual(again["invoice_reference"], "INV-1")
+        self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(expected), "reference": "INV-2"})), "idempotency_conflict")
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_recorded"}), 1)
+
+    def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
+        self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")
+        receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
+        with acting_as(VIEWER):
+            self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "permission_denied")

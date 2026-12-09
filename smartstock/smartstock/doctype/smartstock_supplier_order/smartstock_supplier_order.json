@@ -9,7 +9,9 @@
     "quantity",
     "status",
     "location",
-    "stock_entry"
+    "stock_entry",
+    "invoice_amount",
+    "invoice_reference"
   ],
   "fields": [
     {
@@ -61,6 +63,17 @@
       "fieldtype": "Link",
       "label": "Stock Entry",
       "options": "Stock Entry"
+    },
+    {
+      "fieldname": "invoice_amount",
+      "fieldtype": "Currency",
+      "label": "Invoice amount"
+    },
+    {
+      "fieldname": "invoice_reference",
+      "fieldtype": "Data",
+      "label": "Invoice reference",
+      "length": 64
     }
   ],
   "module": "SmartStock",

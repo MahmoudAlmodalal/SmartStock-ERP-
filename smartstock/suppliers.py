@@ -1,6 +1,7 @@
 """Suppliers: a company-scoped list, the first step toward purchasing (BUY-001)."""
 
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import frappe
@@ -93,15 +94,15 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _order_row(name: str) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry"], as_dict=True)
-    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status, "location_id": r.location, "stock_entry": r.stock_entry}
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference"], as_dict=True)
+    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status, "location_id": r.location, "stock_entry": r.stock_entry, "invoice_amount": str(r.invoice_amount) if r.invoice_amount is not None else None, "invoice_reference": r.invoice_reference}
 
 
 def _locked_order(company_id: str, order_id: str):
     table = frappe.qb.DocType(SUPPLIER_ORDER)
     rows = (
         frappe.qb.from_(table)
-        .select(table.name, table.company, table.product, table.quantity, table.status, table.stock_entry)
+        .select(table.name, table.company, table.product, table.quantity, table.status, table.stock_entry, table.invoice_amount, table.invoice_reference)
         .where(table.name == order_id)
         .for_update()
         .run(as_dict=True)
@@ -149,4 +150,39 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.submit()
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "received", "location": location.name, "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received", {"status": "draft"}, {"status": "received", "quantity": int(order.quantity), "location": location.location_code, "stock_entry": entry.name})
+    return _order_row(order.name)
+
+
+def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
+    """Record the supplier's invoice against a received order. The amount must match quantity x approved rate."""
+    unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = require_company_access(public_uuid(payload.get("company_id"), "company_id"))
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Invoice changes are not allowed.")
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    reference = payload.get("reference")
+    if not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 64:
+        raise _invalid("reference", "Use 1 to 64 characters.")
+    reference = reference.strip()
+    try:
+        amount = Decimal(str(payload.get("amount"))).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        raise _invalid("amount", "Enter an amount.") from None
+    if amount <= 0:
+        raise _invalid("amount", "Enter an amount above zero.")
+    if order.invoice_amount is not None:
+        if Decimal(str(order.invoice_amount)).quantize(Decimal("0.01")) == amount and order.invoice_reference == reference:
+            return _order_row(order.name)
+        raise AccessError("idempotency_conflict", 409, "This order already has a different invoice.")
+    if order.status != "received":
+        raise AccessError("order_state", 409, "Only a received order can be billed.")
+    product = frappe.db.get_value(PRODUCT, order.product, ["approved_rate"], as_dict=True)
+    expected = (Decimal(str(product.approved_rate)) * int(order.quantity)).quantize(Decimal("0.01"))
+    if amount != expected:
+        raise _invalid("amount", f"The invoice must match the order: {expected}.")
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"invoice_amount": float(amount), "invoice_reference": reference})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_recorded", {}, {"amount": str(amount), "reference": reference})
     return _order_row(order.name)
