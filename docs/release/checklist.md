@@ -1,0 +1,59 @@
+# Production release checklist (9 December 2026)
+
+Status: a preparation document. Nothing here has been deployed. Every item is marked with what CI proves today and what is still open. Deploying needs Mahmoud's separate approval.
+
+## 1. Gate before any release
+
+| Item | State | Evidence |
+|---|---|---|
+| Backend suite on ERPNext 16.62.0 | proven in CI | 146 tests, run 48281177718 |
+| Real-backend browser smoke (sign-in, balances, one receipt) | proven in CI | 7/7, run 48276676477 |
+| Screens other than receiving and sign-in against a real backend | open | mock only (88/88 checks) |
+| Pilot acceptance with real people and devices | open | runbook: docs/pilot/runbook.md |
+| Finance assumptions answered | open | invoices admin-only, rate = approved rate, no tax; also stock counts admin-only and stock report scope |
+| Operator check of printouts | open | pick list and delivery note are plain HTML |
+
+## 2. Configuration and secrets
+
+- All secrets are generated at setup (`runtime/init` writes `runtime/.env` and TLS files, mode 0600). Nothing generated is committed: `.env` and `.local/` are in `.gitignore`.
+- Required values: `DB_ROOT_PASSWORD`, `ADMIN_PASSWORD`, `DEV_SITE`, `HTTPS_PORT`. For production use fresh values, never the development ones, and keep them in a secret store outside the repository.
+- Separate identities per concern: database root, site administrator, background jobs, and each future destination (accounting, notification channels). No destination exists yet; the accounting and notification channels are synthetic, so no external credential is needed today.
+- Each site's `site_config.json` holds its encryption key. Back it up with the site (section 3). Losing it makes stored encrypted fields unreadable.
+- Fixture passwords and fixture users (`*@smartstock.example.com`) exist only on disposable CI sites. Never create them on a production site. Open item: a script check that refuses fixture users on a non-fixture site.
+- Logs must not carry customer PII, session cookies or tokens. The CI smoke prints no passwords; real-smoke reads the password from a file.
+- The repository is public: never commit exports, seller files, credentials or screenshots with real data.
+
+## 3. Backup and restore
+
+What to back up per site: database, public files, private files, `site_config.json`.
+
+    bench --site SITE backup --with-files
+    # copies land in sites/SITE/private/backups/ ; encrypt and move them off the host
+
+Restore to an isolated target, never over a live site:
+
+    bench new-site RESTORE-TARGET ...
+    bench --site RESTORE-TARGET restore DB.sql.gz --with-public-files PUBLIC.tar --with-private-files PRIVATE.tar
+    bench --site RESTORE-TARGET migrate
+
+After a restore check: roles and memberships, a stock balance against the ledger, attachments open, pending accounting transfers and notification rows are intact, and the queue is empty.
+
+State: documented only. A restore rehearsal has NOT been run in CI or anywhere else. Open item: add a CI step that backs up a fixture site, restores it into a second site and compares balances and memberships. Recovery point and time are not agreed with the pilot (open in the runbook).
+
+## 3b. Upgrades
+
+Back up first, run `bench migrate` with the same image version CI tested, then run the smoke checks. The recovery route if migrate fails is the section 3 restore.
+
+## 4. Rollback
+
+- Code: redeploy the previous image tag; the schema is forward-only, so restore the pre-upgrade backup if a migration ran.
+- Data flows with a rollback path today: cancel before pick, cancel after pick with confirmed return, sales return with credit note, count correction, supplier order cancel (draft) and return (received, no invoice), review resolve, accounting transfer retry.
+- Without a rollback path yet: a supplier order that already has an invoice recorded, a partial supplier receipt, credit notes in the accounting transfer.
+
+## 5. Go-live steps (to be approved separately)
+
+1. Mahmoud approves the deploy and the Finance assumptions in writing.
+2. Fresh secrets, fresh site, same image tag as CI.
+3. Back up, migrate, run the real-backend smoke.
+4. Pilot per docs/pilot/runbook.md with the baseline sheet.
+5. Monitor: old queues, failed accounting transfers, stale backups, repeated errors (alerts are not built yet; open).
