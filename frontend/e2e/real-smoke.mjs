@@ -128,6 +128,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a second product is added", true);
     setRateSafe({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
     setRateSafe("a0000000-0000-4000-8002-000000000001", 10);
+    // A reload must bring the suppliers and the earlier order back (they were only loaded after adding one).
+    await admin.reload();
+    await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 45000 });
+    check("real: after a reload the suppliers and earlier orders are listed again", (await admin.locator('[data-test="supplier"]').count()) >= 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "5");
