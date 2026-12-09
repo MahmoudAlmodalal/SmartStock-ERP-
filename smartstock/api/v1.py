@@ -359,3 +359,8 @@ def list_supplier_orders(company_id: str):
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def create_supplier_order():
     return _guard(lambda: suppliers.create_supplier_order(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def receive_supplier_order():
+    return _guard(lambda: suppliers.receive_supplier_order(_body()))

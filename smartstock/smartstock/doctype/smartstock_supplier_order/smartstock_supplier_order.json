@@ -7,7 +7,9 @@
     "supplier",
     "product",
     "quantity",
-    "status"
+    "status",
+    "location",
+    "stock_entry"
   ],
   "fields": [
     {
@@ -47,6 +49,18 @@
       "default": "draft",
       "reqd": 1,
       "in_list_view": 1
+    },
+    {
+      "fieldname": "location",
+      "fieldtype": "Link",
+      "label": "Receiving location",
+      "options": "SmartStock Location"
+    },
+    {
+      "fieldname": "stock_entry",
+      "fieldtype": "Link",
+      "label": "Stock Entry",
+      "options": "Stock Entry"
     }
   ],
   "module": "SmartStock",

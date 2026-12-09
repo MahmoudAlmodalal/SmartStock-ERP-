@@ -218,6 +218,7 @@ const de: typeof en = {
     bom_not_approved: "Die Stückliste ist nicht freigegeben.",
     work_order_not_found: "Die Montage wurde nicht gefunden.",
     work_order_state: "Die Montage kann diesen Schritt jetzt nicht ausführen.",
+    receipt_rate_missing: "Das Produkt hat keinen freigegebenen Preis, der Wareneingang kann nicht bewertet werden.",
     review_not_found: "Die Prüfungszeile wurde in dieser Firma nicht gefunden.",
     order_not_found: "Die Bestellung wurde in diesem Unternehmen nicht gefunden.",
     order_state: "Diese Bestellung kann in ihrem Zustand nicht so geändert werden.",

@@ -31,6 +31,7 @@ export type ApiErrorCode =
   | "work_order_state"
   | "work_order_not_found"
   | "review_not_found"
+  | "receipt_rate_missing"
   | "server"
   | "unknown";
 
@@ -62,6 +63,7 @@ const KNOWN: ApiErrorCode[] = [
   "work_order_state",
   "work_order_not_found",
   "review_not_found",
+  "receipt_rate_missing",
   "authentication_required",
   "permission_denied",
   "company_inactive",

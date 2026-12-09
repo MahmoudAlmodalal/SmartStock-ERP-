@@ -8,7 +8,8 @@ import frappe
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.members import _record_audit
 from smartstock.catalog import PRODUCT
-from smartstock.orders import _invalid
+from smartstock.locations import LOCATION, WAREHOUSE
+from smartstock.orders import _as_erpnext, _invalid
 
 SUPPLIER = "SmartStock Supplier"
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,63}$")
@@ -60,11 +61,6 @@ def add_supplier(payload: dict[str, Any]) -> dict[str, Any]:
 SUPPLIER_ORDER = "SmartStock Supplier Order"
 
 
-def _order_row(name: str) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status"], as_dict=True)
-    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status}
-
-
 def list_supplier_orders(company_id: str) -> dict[str, Any]:
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "view_catalog" not in access.capabilities:
@@ -94,3 +90,63 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     doc = frappe.get_doc({"doctype": SUPPLIER_ORDER, "company": access.company_id, "supplier": supplier_id, "product": product_id, "quantity": quantity, "status": "draft"}).insert(ignore_permissions=True)
     _record_audit(access.company_id, access.membership, f"supplier order {supplier.supplier_name}", access.actor, "supplier_order_created", {}, {"supplier": supplier.supplier_name, "sku": product.sku, "quantity": quantity})
     return _order_row(doc.name)
+
+
+def _order_row(name: str) -> dict[str, Any]:
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry"], as_dict=True)
+    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status, "location_id": r.location, "stock_entry": r.stock_entry}
+
+
+def _locked_order(company_id: str, order_id: str):
+    table = frappe.qb.DocType(SUPPLIER_ORDER)
+    rows = (
+        frappe.qb.from_(table)
+        .select(table.name, table.company, table.product, table.quantity, table.status, table.stock_entry)
+        .where(table.name == order_id)
+        .for_update()
+        .run(as_dict=True)
+    )
+    if not rows or rows[0].company != company_id:
+        raise AccessError("order_not_found", 404, "The supplier order was not found in this company.")
+    return rows[0]
+
+
+def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
+    """Receive a draft onto one shelf: one Material Receipt, posted once. A repeat returns the same receipt."""
+    unknown = sorted(set(payload) - {"company_id", "order_id", "location_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    if order.status == "received":
+        return _order_row(order.name)
+    if order.status != "draft":
+        raise AccessError("order_state", 409, "Only a draft supplier order can be received.")
+    location_id = public_uuid(payload.get("location_id"), "location_id")
+    location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active", "code"], as_dict=True)
+    if not location or not location.active or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
+        raise AccessError("location_not_found", 404, "The location was not found in this company.")
+    product = frappe.db.get_value(PRODUCT, order.product, ["item", "approved_rate", "sku"], as_dict=True)
+    try:
+        rate = frappe.utils.flt(product.approved_rate)
+    except Exception:
+        rate = 0
+    if not rate:
+        raise AccessError("receipt_rate_missing", 409, "The product has no approved rate, so the receipt cannot be valued.")
+    with _as_erpnext():
+        entry = frappe.get_doc(
+            {
+                "doctype": "Stock Entry",
+                "stock_entry_type": "Material Receipt",
+                "company": frappe.db.get_value("Warehouse", location.erpnext_warehouse, "company"),
+                "remarks": f"SmartStock supplier order [{order.name}] by {access.actor}",
+                "items": [{"item_code": product.item, "qty": int(order.quantity), "t_warehouse": location.erpnext_warehouse, "basic_rate": rate, "set_basic_rate_manually": 1}],
+            }
+        )
+        entry.flags.ignore_permissions = True
+        entry.insert()
+        entry.submit()
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "received", "location": location.name, "stock_entry": entry.name})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received", {"status": "draft"}, {"status": "received", "quantity": int(order.quantity), "location": location.code, "stock_entry": entry.name})
+    return _order_row(order.name)

@@ -218,6 +218,7 @@ const ar: typeof en = {
     bom_not_approved: "قائمة المواد مش معتمدة.",
     work_order_not_found: "ما انلقى التجميع.",
     work_order_state: "ما بصير التجميع ينفذ هالخطوة هلأ.",
+    receipt_rate_missing: "المنتج بلا سعر معتمد، لذا لا يمكن تقييم الاستلام.",
     review_not_found: "لم يتم العثور على سطر المراجعة في هذه الشركة.",
     order_not_found: "لم يُعثر على الطلب في هذه الشركة.",
     order_state: "لا يمكن تغيير هذا الطلب في حالته الحالية.",
