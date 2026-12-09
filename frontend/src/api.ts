@@ -173,8 +173,9 @@ export interface Product { product_id: string; sku: string; name: string; unit_c
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
-export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; partial_return_id?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface ReturnLine { item_code: string; quantity: number }
+export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
 export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
@@ -350,6 +351,8 @@ export const api = {
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
   returnableItems: (company_id: string, order_id: string) =>
     call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "returnable_items", { company_id, order_id }).then((r) => r.data),
+  returnHistory: (company_id: string, order_id: string) =>
+    call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id }).then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; lines?: ReturnLine[] }) =>
     call<{ status: string; credit_note: string | null }>("POST", "return_shipment", body).then((r) => r.data),
   returnLocations: (company_id: string) =>

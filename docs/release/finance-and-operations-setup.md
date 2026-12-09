@@ -35,6 +35,8 @@ Record the bill after the order is fully received. Its lines use the recorded re
 
 After the shipment invoice is posted, select the returned items and whole quantities in Orders. This option applies to individually shipped items in their stock units. Receive each installment into quarantine and finish its inspection before receiving the next installment. Approve restocking to an active shelf or scrap the goods. Each approved installment posts a linked sales credit note for its own quantities. DATEV and the operations report include every posted credit note. The order remains partially returned while quantities are still outstanding.
 
+Open Return history on the order to see the receipt date, items, inspection status and credit note for each installment.
+
 ## Stock replenishment
 
 In Catalog, open Stock replenishment and choose the product, preferred supplier, minimum, target and supplier lead time. When saleable shelf stock less reservations plus open supplier quantities reaches the minimum or below, SmartStock suggests the quantity needed to reach the target. Staging and quarantine are excluded. Partial supplier receipts reduce the open quantities. Creating a draft recalculates the suggestion and adds it to Supplier orders. The lead time is recorded for planning, and the draft stays in SmartStock for review.

@@ -12,7 +12,7 @@ from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, re
 from smartstock.catalog import create_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
-from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_shipment, returnable_items
+from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
 from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
@@ -158,6 +158,8 @@ class TestReturn(IntegrationTestCase):
             self.assertEqual(return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r-2"}), done)
             self.assertEqual(inspect_return(approval), done)
             self.assertEqual((frappe.db.count("Delivery Note"), frappe.db.count("Sales Invoice")), (notes, credits))
+            historical = return_history(COMPANY_A, order)["returns"]
+            self.assertEqual([(row["return_id"], row["credit_note"]) for row in historical], [(None, done["credit_note"])])
             self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
 
     def test_an_uninvoiced_shipment_can_be_returned_without_a_credit_note(self):
@@ -196,10 +198,16 @@ class TestReturn(IntegrationTestCase):
             self.assertNotEqual(second["return_id"], first["return_id"])
             self.assertEqual((second["credit_note"], second["disposition"]), (None, None))
             self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "2")
+            history = return_history(COMPANY_A, order)["returns"]
+            self.assertEqual([(row["return_id"], row["disposition"]) for row in history],
+                             [(second["return_id"], None), (first["return_id"], "restock")])
             finished = inspect_return({**next_request, "return_id": second["return_id"], "disposition": "scrap"})
             self.assertEqual((finished["status"], finished["credit_total"]), ("returned", "-20.0"))
             self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "0")
             credits = [done["credit_note"], finished["credit_note"]]
+            history = return_history(COMPANY_A, order)["returns"]
+            self.assertEqual([row["credit_note"] for row in history], credits[::-1])
+            self.assertEqual([row["lines"] for row in history], [[{"sku": "RAM-001", "quantity": 2}], [{"sku": "RAM-001", "quantity": 1}]])
             self.assertEqual(frappe.db.count("Sales Invoice", {"return_against": invoice["invoice"], "name": ["in", credits], "docstatus": 1}), 2)
             self.assertEqual(return_shipment(request)["credit_note"], credits[0])
             profile, period = self.datev_fixture([invoice["invoice"], *credits])
@@ -218,6 +226,7 @@ class TestReturn(IntegrationTestCase):
         for actor in (OWNER, VIEWER):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})), "permission_denied")
+                self.assertEqual(code(self, lambda: return_history(COMPANY_A, order)), "permission_denied")
 
     def test_datev_reserves_postings_in_one_batch_and_records_the_actual_import(self):
         with signed_in_as(ADMINISTRATOR):

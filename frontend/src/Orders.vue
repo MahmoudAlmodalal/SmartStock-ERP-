@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type PickLine, type ReturnLine } from "./api";
+import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type PickLine, type ReturnLine, type ShipmentReturn } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
@@ -90,6 +90,15 @@ const retryTransfer = (o: Order) =>
   });
 const returnSelection = ref<{ orderId: string; lines: (ReturnLine & { sku: string; selected: number | string })[] } | null>(null);
 const returnReferences = new Map<string, string>();
+const returnHistory = ref<{ orderId: string; rows: ShipmentReturn[] } | null>(null);
+async function refreshReturnHistory(o: Order) {
+  const { returns } = await api.returnHistory(props.companyId, o.order_id);
+  returnHistory.value = { orderId: o.order_id, rows: returns };
+}
+const showReturnHistory = (o: Order) => run(async () => {
+  if (returnHistory.value?.orderId === o.order_id) returnHistory.value = null;
+  else await refreshReturnHistory(o);
+});
 const showReturnSelection = (o: Order) => run(async () => {
   const { lines } = await api.returnableItems(props.companyId, o.order_id);
   returnSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
@@ -101,6 +110,7 @@ const returnShipment = (o: Order, lines?: ReturnLine[]) => run(async () => {
   await api.returnShipment({ company_id: props.companyId, order_id: o.order_id, operation_reference: reference, lines });
   returnReferences.delete(key);
   returnSelection.value = null;
+  if (returnHistory.value?.orderId === o.order_id) await refreshReturnHistory(o);
 });
 function submitReturnSelection(o: Order) {
   const lines = returnSelection.value?.lines
@@ -108,14 +118,17 @@ function submitReturnSelection(o: Order) {
     .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
   if (lines?.length) void returnShipment(o, lines);
 }
-const inspectReturn = (o: Order, disposition: "restock" | "scrap") => run(() => api.inspectReturn({
-  company_id: props.companyId,
-  order_id: o.order_id,
-  operation_reference: crypto.randomUUID(),
-  return_id: o.partial_return_id || undefined,
-  disposition,
-  location_id: disposition === "restock" ? selectedReturnShelf.value[o.order_id] : undefined,
-}));
+const inspectReturn = (o: Order, disposition: "restock" | "scrap") => run(async () => {
+  await api.inspectReturn({
+    company_id: props.companyId,
+    order_id: o.order_id,
+    operation_reference: crypto.randomUUID(),
+    return_id: o.partial_return_id || undefined,
+    disposition,
+    location_id: disposition === "restock" ? selectedReturnShelf.value[o.order_id] : undefined,
+  });
+  if (returnHistory.value?.orderId === o.order_id) await refreshReturnHistory(o);
+});
 async function printInvoice(o: Order) {
   error.value = null;
   try {
@@ -232,6 +245,7 @@ onMounted(load);
                 <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
                 <button v-if="['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
                 <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
+                <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
                 <button v-if="o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
@@ -283,6 +297,13 @@ onMounted(load);
               <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !selectedReturnShelf[o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock')">{{ t("returnRestock") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="return-scrap" @click="inspectReturn(o, 'scrap')">{{ t("returnScrap") }}</button>
             </div>
+            <ul v-if="returnHistory?.orderId === o.order_id" class="mt-2 space-y-2" data-test="return-history">
+              <li v-for="entry in returnHistory.rows" :key="entry.delivery_return" class="rounded border border-slate-300 p-2 dark:border-slate-600">
+                <p><span class="code">{{ entry.delivery_return }}</span> · {{ entry.posting_date }} · {{ t(entry.disposition === "restock" ? "returnRestocked" : entry.disposition === "scrap" ? "returnScrapped" : "statusReturnInspection") }}</p>
+                <p>{{ entry.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
+                <p v-if="entry.credit_note">{{ t("creditNote") }} <span class="code">{{ entry.credit_note }}</span></p>
+              </li>
+            </ul>
             <table v-if="picklist?.order_id === o.order_id" class="mt-2 text-sm" data-test="picklist">
               <tr v-for="l in picklist.lines" :key="l.location_id + l.sku"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3"><label>{{ t("orderCollected") }} <input v-model.number="collect[l.location_id + l.sku]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label></td></tr>

@@ -8,7 +8,7 @@ from smartstock import shipment_returns
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
 from smartstock.billing_rules import BillingReview, resolve_billing
 from smartstock.members import _record_audit
-from smartstock.orders import ORDER, _as_erpnext, _invalid, _locked_order, _shelves
+from smartstock.orders import ORDER, PRODUCT, _as_erpnext, _invalid, _locked_order, _shelves
 from smartstock.stock_reads import LOCATION, QUARANTINE
 
 
@@ -172,6 +172,33 @@ def returnable_items(company_id: str, order_id: str) -> dict[str, Any]:
     if status not in ("dispatched", "partially_returned") or not order.delivery_note:
         raise AccessError("order_state", 409, "Only a dispatched order can be returned.")
     return {"lines": shipment_returns.available(order)}
+
+
+def return_history(company_id: str, order_id: str) -> dict[str, Any]:
+    access = _return_access(company_id)
+    order, _status = _locked_order(access, order_id)
+    if not order.delivery_return:
+        return {"returns": []}
+    records = frappe.get_all(
+        shipment_returns.SHIPMENT_RETURN, {"company": access.company_id, "order": order.name},
+        ["name", "delivery_return", "credit_note", "disposition", "stock_entry"], order_by="creation desc, name desc",
+    )
+    if not records:
+        records = [frappe._dict(
+            name=None, delivery_return=order.delivery_return, credit_note=order.credit_note,
+            disposition=order.return_disposition, stock_entry=order.return_stock_entry,
+        )]
+    skus = {row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": access.company_id}, ["item", "sku"])}
+    history = []
+    for record in records:
+        receipt = frappe.get_doc("Delivery Note", record.delivery_return)
+        history.append({
+            "return_id": record.name, "delivery_return": receipt.name, "posting_date": str(receipt.posting_date),
+            "credit_note": record.credit_note or None, "disposition": record.disposition or None,
+            "stock_entry": record.stock_entry or None,
+            "lines": [{"sku": skus.get(row.item_code) or row.item_code, "quantity": abs(row.qty)} for row in receipt.items],
+        })
+    return {"returns": history}
 
 
 def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:

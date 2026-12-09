@@ -532,13 +532,23 @@ createServer(async (req, res) => {
     case "issue_invoice":
     case "get_invoice":
     case "print_invoice":
+    case "return_history":
+    case "returnable_items":
     case "inspect_return":
     case "return_shipment": {
-      if (company(m[1] === "get_invoice" || m[1] === "print_invoice" ? companyId : body.company_id) !== true) return;
+      if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
       const o = state.orders.find((x) => x.order_id === (q.get("order_id") ?? body.order_id));
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
       const qty = o.lines.reduce((n, l) => n + l.quantity, 0);
+      const returns = o.return_history ?? [];
+      const received = new Map();
+      for (const entry of returns) {
+        for (const line of entry.lines) received.set(line.sku, (received.get(line.sku) ?? 0) + line.quantity);
+      }
+      const returnable = o.lines.map((line) => ({
+        item_code: line.seller_sku, sku: line.seller_sku, quantity: line.quantity - (received.get(line.seller_sku) ?? 0),
+      })).filter((line) => line.quantity > 0);
       const inv = () => ({ order_id: o.order_id, invoice: o.sales_invoice, delivery_note: "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
       if (m[1] === "issue_invoice") {
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
@@ -546,9 +556,21 @@ createServer(async (req, res) => {
         o.sync = o.sync ?? (o.external_order_id.endsWith("-3") ? "needs_reconciliation" : "pending");
         return send(res, 200, { message: inv() });
       }
+      if (m[1] === "return_history") return send(res, 200, { message: { returns: [...returns].reverse() } });
+      if (m[1] === "returnable_items") return send(res, 200, { message: { lines: returnable } });
       if (m[1] === "return_shipment") {
         if (["return_inspection", "returned"].includes(o.status)) return send(res, 200, { message: { status: o.status, credit_note: o.credit_note ?? null } });
-        if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
+        if (!["dispatched", "partially_returned"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+        const installment = !!body.lines || o.status === "partially_returned";
+        const entry = {
+          return_id: installment ? randomUUID() : null,
+          delivery_return: "MOCK-DN-RETURN-" + (returns.length + 1),
+          posting_date: "2026-12-01", credit_note: null, disposition: null, stock_entry: null,
+          lines: (body.lines ?? returnable).map((line) => ({ sku: line.item_code, quantity: line.quantity })),
+        };
+        o.return_history = [...returns, entry];
+        o.delivery_return = entry.delivery_return;
+        o.partial_return_id = entry.return_id;
         o.status = "return_inspection";
         return send(res, 200, { message: { status: o.status, credit_note: null } });
       }
@@ -557,9 +579,12 @@ createServer(async (req, res) => {
         if (body.disposition === "restock" && ![...LOCATIONS, ...state.newLocs].some(({ id, wh }) => id === body.location_id && WAREHOUSES[wh]?.company === companyId && state.lOver[id] !== false)) {
           return fail(res, 404, "location_not_found", "Choose an active shelf.");
         }
-        o.status = "returned";
-        o.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR" : null;
-        return send(res, 200, { message: { status: "returned", credit_note: o.credit_note } });
+        const current = returns.at(-1);
+        current.disposition = body.disposition;
+        current.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR-" + returns.length : null;
+        o.status = returnable.length ? "partially_returned" : "returned";
+        o.credit_note = current.credit_note;
+        return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
       if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: "<h1>Rechnung</h1><p>" + o.sales_invoice + "</p>" } });

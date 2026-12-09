@@ -329,6 +329,11 @@ def returnable_items(company_id: str, order_id: str):
     return _guard(lambda: invoice.returnable_items(company_id, order_id))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def return_history(company_id: str, order_id: str):
+    return _guard(lambda: invoice.return_history(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def inspect_return():
     return _guard(lambda: invoice.inspect_return(_body()))
