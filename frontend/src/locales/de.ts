@@ -1,6 +1,7 @@
 import type en from "./en";
 
 const de: typeof en = {
+  pickScanSerials: "Eine Seriennummer pro Zeile scannen oder eingeben",
   appName: "SmartStock ERP",
   language: "Sprache",
   company: "Gesellschaft",

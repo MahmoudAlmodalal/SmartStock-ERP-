@@ -84,6 +84,15 @@ def batch_name(item: str, batch: str) -> str:
     return f"SS-{prefix}-{batch}"
 
 
+def serial_numbers(raw):
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 1000:
+        raise _invalid("serial_numbers", "Supply a serial number per unit, up to 1000.")
+    serials = [stock_identity(value, "serial_numbers") for value in raw]
+    if len({value.casefold() for value in serials}) != len(serials):
+        raise _invalid("serial_numbers", "Each serial number must be unique.")
+    return sorted(serials)
+
+
 def canonical_request(payload: dict) -> dict:
     check_receipt_fields(payload)
     unit = parse_unit(payload["expected_unit_code"])
@@ -97,13 +106,7 @@ def canonical_request(payload: dict) -> dict:
         "expected_unit_code": unit,
     }
     if "serial_numbers" in payload:
-        raw = payload["serial_numbers"]
-        if not isinstance(raw, list) or not 1 <= len(raw) <= 1000:
-            raise _invalid("serial_numbers", "Supply a serial number per unit, up to 1000.")
-        serials = [stock_identity(value, "serial_numbers") for value in raw]
-        if len({value.casefold() for value in serials}) != len(serials):
-            raise _invalid("serial_numbers", "Each serial number must be unique.")
-        request["serial_numbers"] = sorted(serials)
+        request["serial_numbers"] = serial_numbers(payload["serial_numbers"])
     if "batch_number" in payload:
         request["batch_number"] = stock_identity(payload["batch_number"], "batch_number")
     return request

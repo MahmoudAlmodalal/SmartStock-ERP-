@@ -1,6 +1,7 @@
 import type en from "./en";
 
 const ar: typeof en = {
+  pickScanSerials: "امسح أو اكتب سيريال واحد بكل سطر",
   appName: "SmartStock ERP",
   language: "اللغة",
   company: "الشركة",

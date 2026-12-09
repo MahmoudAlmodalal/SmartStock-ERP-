@@ -16,6 +16,9 @@ const result = ref<ImportResult | null>(null);
 const reviews = ref<ImportReview[]>([]);
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const collect = ref<Record<string, number>>({});
+const collectSerials = ref<Record<string, string>>({});
+const lineKey = (line: PickLine) => line.location_id + ":" + line.sku;
+const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
 const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
 const selectedReturnShelf = ref<Record<string, string>>({});
 const carrierTarget = ref("");
@@ -172,6 +175,11 @@ const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.comp
 const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
 const cancel = (o: Order) => run(() => api.cancelOrder({ company_id: props.companyId, order_id: o.order_id }));
+function openPickList(o: Order, data: Awaited<ReturnType<typeof api.pickList>>) {
+  picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
+  collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), line.quantity]));
+  collectSerials.value = {};
+}
 const showPickList = async (o: Order) => {
   error.value = null;
   try {
@@ -179,17 +187,27 @@ const showPickList = async (o: Order) => {
       picklist.value = null;
       return;
     }
-    const data = await api.pickList(props.companyId, o.order_id);
-    picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
-    collect.value = Object.fromEntries(data.lines.map((l) => [l.location_id + l.sku, l.quantity]));
+    openPickList(o, await api.pickList(props.companyId, o.order_id));
   } catch (e) {
     error.value = e as ApiError;
   }
 };
-const pick = (o: Order) => run(async () => { await api.confirmPick({ company_id: props.companyId, order_id: o.order_id }); picklist.value = null; });
+const pick = (o: Order) => run(async () => {
+  const data = await api.pickList(props.companyId, o.order_id);
+  if (data.lines.some((line) => line.requires_serials)) {
+    openPickList(o, data);
+    return;
+  }
+  await api.confirmPick({ company_id: props.companyId, order_id: o.order_id });
+  picklist.value = null;
+});
 const pickCollected = (o: Order) =>
   run(async () => {
-    const picked = (picklist.value?.lines ?? []).map((l) => ({ location_id: l.location_id, sku: l.sku, quantity: Number(collect.value[l.location_id + l.sku] ?? 0) }));
+    const picked = (picklist.value?.lines ?? []).map((line) => {
+      const serials = line.requires_serials ? scans(line) : [];
+      return { location_id: line.location_id, sku: line.sku, quantity: line.requires_serials ? serials.length : Number(collect.value[lineKey(line)] ?? 0),
+        ...(serials.length ? { serial_numbers: serials } : {}) };
+    });
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
     picklist.value = null;
   });
@@ -393,8 +411,14 @@ onMounted(load);
               </li>
             </ul>
             <table v-if="picklist?.order_id === o.order_id" class="mt-2 text-sm" data-test="picklist">
-              <tr v-for="l in picklist.lines" :key="l.location_id + l.sku"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
-                <td class="ps-3"><label>{{ t("orderCollected") }} <input v-model.number="collect[l.location_id + l.sku]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label></td></tr>
+              <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
+                <td class="ps-3">
+                  <label v-if="l.requires_serials">{{ t("pickScanSerials") }}
+                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" data-test="pick-scan-serials"></textarea>
+                    <span>{{ scans(l).length }} / {{ l.quantity }}</span>
+                  </label>
+                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                </td></tr>
             </table>
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">

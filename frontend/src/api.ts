@@ -224,7 +224,7 @@ export interface ManufacturingOverview {
   capacity: { workstation: string; date: string; scheduled_minutes: string; capacity_minutes: string }[];
 }
 export interface AuditRow { name: string; creation: string; action: string; actor: string; target_user: string }
-export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
+export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number; requires_serials?: boolean; serial_numbers?: string[] }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
@@ -475,7 +475,7 @@ export const api = {
     call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
   printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
     call<{ html: string }>("GET", document === "pick_list" ? "print_pick_list" : "print_delivery_note", { company_id, order_id, shipment_id }).then((r) => r.data.html),
-  confirmPick: (body: { company_id: string; order_id: string; picked?: { location_id: string; sku: string; quantity: number }[] }) =>
+  confirmPick: (body: { company_id: string; order_id: string; picked?: { location_id: string; sku: string; quantity: number; serial_numbers?: string[] }[] }) =>
     call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
   shipmentOptions: (company_id: string, order_id: string) =>
     call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "shipment_options", { company_id, order_id }).then((r) => r.data),

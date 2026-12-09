@@ -1,4 +1,5 @@
 export default {
+  pickScanSerials: "Scan or enter one serial per line",
   appName: "SmartStock ERP",
   language: "Language",
   company: "Company",

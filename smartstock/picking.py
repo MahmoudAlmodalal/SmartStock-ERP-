@@ -4,9 +4,10 @@ from typing import Any
 
 import frappe
 
-from smartstock import notifications, shipments
+from smartstock import notifications, pick_serials, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
+from smartstock.receipt_rules import serial_numbers
 from smartstock.orders import (
     ORDER,
     _address_html,
@@ -51,22 +52,33 @@ def _view(order, status: str, rows: list[dict], picked: list[dict] | None = None
         "order_id": order.name,
         "external_order_id": order.external_order_id,
         "status": status,
-        "lines": [{k: r[k] for k in PUBLIC} for r in rows],
+        "lines": [_public_line(r) for r in rows],
     }
     if picked is not None:
-        out["picked"] = [{k: r[k] for k in PUBLIC} for r in picked]
+        out["picked"] = [_public_line(r) for r in picked]
     return out
 
 
+def _public_line(row):
+    result = {key: row[key] for key in PUBLIC}
+    if row.get("requires_serials"):
+        result["requires_serials"] = True
+    if row.get("picked_serials"):
+        result["serial_numbers"] = [serial for serial, _batch in row["picked_serials"]]
+    return result
+
+
 def _line(access, shelf_of: dict, e) -> dict[str, Any]:
+    item = frappe.get_cached_value("Item", e.item_code, ["item_name", "has_serial_no"], as_dict=True)
     return {
         "sku": frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": e.item_code}, "sku"),
-        "name": frappe.db.get_value("Item", e.item_code, "item_name"),
+        "name": item.item_name,
         "location_code": shelf_of[e.warehouse]["code"],
         "location_id": shelf_of[e.warehouse]["location_id"],
         "quantity": int(e.reserved_qty),
         "item_code": e.item_code,
         "shelf": e.warehouse,
+        "requires_serials": bool(item.has_serial_no),
     }
 
 
@@ -90,7 +102,7 @@ def get_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
     return _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
 
 
-def _reserve(access, so_name: str, item_code: str, warehouse: str, detail_no: str, quantity: int) -> None:
+def _reserve(access, so_name: str, item_code: str, warehouse: str, detail_no: str, quantity: int, units=()) -> None:
     sre = frappe.new_doc("Stock Reservation Entry")
     sre.flags.ignore_permissions = True
     sre.item_code = item_code
@@ -102,23 +114,29 @@ def _reserve(access, so_name: str, item_code: str, warehouse: str, detail_no: st
     sre.reserved_qty = quantity
     sre.available_qty = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty")
     sre.company = access.erpnext_company
-    sre.stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
-    sre.reservation_based_on = "Qty"
+    item = frappe.get_cached_value("Item", item_code, ["stock_uom", "has_serial_no", "has_batch_no"], as_dict=True)
+    sre.stock_uom = item.stock_uom
+    sre.reservation_based_on = "Serial and Batch" if units else "Qty"
+    if units:
+        sre.has_serial_no = item.has_serial_no
+        sre.has_batch_no = item.has_batch_no
+    for serial, batch in units:
+        sre.append("sb_entries", {"serial_no": serial, "batch_no": batch, "qty": 1, "warehouse": warehouse})
     sre.save()
     sre.submit()
 
 
-def _chosen(payload: dict[str, Any], lines: list[dict]) -> list[int]:
+def _chosen(payload: dict[str, Any], lines: list[dict]):
     """Quantity collected for each open pick line. Without `picked` the whole line is collected."""
     picked = payload.get("picked")
     if picked is None:
-        return [line["quantity"] for line in lines]
+        return [(line["quantity"], None) for line in lines]
     if not isinstance(picked, list) or not picked:
         raise _invalid("picked", "Send a list of collected lines.")
-    out = [0] * len(lines)
+    out = [(0, None)] * len(lines)
     seen = set()
     for item in picked:
-        if not isinstance(item, dict) or set(item) - {"location_id", "sku", "quantity"}:
+        if not isinstance(item, dict) or set(item) - {"location_id", "sku", "quantity", "serial_numbers"}:
             raise _invalid("picked", "Each line needs location_id, sku and quantity.")
         key = (item.get("location_id"), str(item.get("sku", "")).upper())
         quantity = item.get("quantity")
@@ -126,8 +144,11 @@ def _chosen(payload: dict[str, Any], lines: list[dict]) -> list[int]:
         if index is None or key in seen or isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 <= quantity <= lines[index]["quantity"]:
             raise _invalid("picked", "Use each open line once, with a whole quantity from 0 to the reserved quantity.")
         seen.add(key)
-        out[index] = quantity
-    if not any(out):
+        serials = serial_numbers(item["serial_numbers"]) if "serial_numbers" in item else None
+        if serials is not None and len(serials) != quantity:
+            raise _invalid("serial_numbers", "Scan one serial number for each picked unit.")
+        out[index] = (quantity, serials)
+    if not any(quantity for quantity, _serials in out):
         raise _invalid("picked", "Collect at least one piece.")
     return out
 
@@ -155,11 +176,16 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     lines = [_line(access, shelf_of, e) for e in entries]
     take = _chosen(payload, lines)
     staging = _staging(access.erpnext_company)
-    moved = [(e, line, q) for e, line, q in zip(entries, lines, take) if q > 0]
+    moved = [(e, line, qty, pick_serials.select(e, qty, scanned) if line["requires_serials"] or scanned else [])
+             for e, line, (qty, scanned) in zip(entries, lines, take, strict=True) if qty > 0]
+    leftover = {}
     with _as_erpnext():
         # ERPNext will not move reserved stock: release the reservations of the collected lines, move the pieces, then reserve them again.
-        for e, _line_, _q in moved:
+        for e, _line_, quantity, units in moved:
             old = frappe.get_doc("Stock Reservation Entry", e.name)
+            collected = {serial for serial, _batch in units}
+            left = int(e.reserved_qty) - quantity
+            leftover[e.name] = [(r.serial_no, r.batch_no) for r in old.sb_entries if r.serial_no and r.serial_no not in collected][:left]
             old.flags.ignore_permissions = True
             old.cancel()
         transfer = frappe.get_doc(
@@ -168,17 +194,17 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
                 "stock_entry_type": "Material Transfer",
                 "company": access.erpnext_company,
                 "remarks": f"SmartStock pick of order {order.external_order_id} by {access.actor}",
-                "items": [{"item_code": e.item_code, "qty": q, "s_warehouse": e.warehouse, "t_warehouse": staging} for e, _l, q in moved],
+                "items": [row for e, _l, q, units in moved for row in pick_serials.transfer_rows(e.item_code, q, e.warehouse, staging, units)],
             }
         )
         transfer.flags.ignore_permissions = True
         transfer.insert()
         transfer.submit()
-        for e, _l, q in moved:
-            _reserve(access, order.sales_order, e.item_code, staging, e.voucher_detail_no, q)
+        for e, _l, q, units in moved:
+            _reserve(access, order.sales_order, e.item_code, staging, e.voucher_detail_no, q, units)
             if q < int(e.reserved_qty):
-                _reserve(access, order.sales_order, e.item_code, e.warehouse, e.voucher_detail_no, int(e.reserved_qty) - q)
-    record = _record(order) + [{**line, "quantity": q} for _e, line, q in moved]
+                _reserve(access, order.sales_order, e.item_code, e.warehouse, e.voucher_detail_no, int(e.reserved_qty) - q, leftover[e.name])
+    record = _record(order) + [{**line, "quantity": q, "picked_serials": units} for _e, line, q, units in moved]
     ordered = sum(line.quantity for line in order.lines)
     now = _reservations(order.sales_order)
     on_shelves = sum(int(e.reserved_qty) for e in now if e.warehouse in shelf_of)
@@ -248,6 +274,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
         note.shipping_address = _address_html(order.shipping_address) or note.shipping_address
         for row in note.items:
             row.warehouse = staging
+        pick_serials.dispatch(note)
         note.flags.ignore_permissions = True
         note.insert()
         note.submit()
@@ -305,7 +332,9 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
                 "stock_entry_type": "Material Transfer",
                 "company": access.erpnext_company,
                 "remarks": f"SmartStock return of order {order.external_order_id} by {access.actor}",
-                "items": [{"item_code": r["item_code"], "qty": r["quantity"], "s_warehouse": staging, "t_warehouse": r["shelf"]} for r in record if r["shelf"] != staging],
+                "items": [row for r in record if r["shelf"] != staging for row in pick_serials.transfer_rows(
+                    r["item_code"], r["quantity"], staging, r["shelf"], r.get("picked_serials") or [],
+                )],
             }
         )
         # A finished device already sits in staging: cancelling the order only frees it for sale.

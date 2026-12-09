@@ -8,7 +8,7 @@ from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOC
 from smartstock.inventory_trace import trace
 from smartstock.invoice import inspect_return, issue_invoice, print_invoice, return_shipment, returnable_items
 from smartstock.orders import confirm_order, list_orders
-from smartstock.picking import confirm_pick, dispatch_order
+from smartstock.picking import confirm_pick, dispatch_order, get_pick_list
 from smartstock.receipts import post_receipt
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code, run
@@ -46,18 +46,32 @@ class TestInventoryTrace(IntegrationTestCase):
             (order,) = list_orders(COMPANY_A)["orders"]
             shipment = {"company_id": COMPANY_A, "order_id": order["order_id"]}
             confirm_order(shipment)
-            confirm_pick(shipment)
+            row, = get_pick_list(**shipment)["lines"]
+            self.assertTrue(row["requires_serials"])
+            collected = {"location_id": row["location_id"], "sku": row["sku"], "quantity": 1}
+            self.assertEqual(code(self, lambda: confirm_pick({**shipment, "picked": [
+                {**collected, "serial_numbers": ["MISSING-SERIAL"]},
+            ]})), "validation_error")
+            ready = confirm_pick({**shipment, "picked": [{**collected, "serial_numbers": ["TEST-SERIAL-B"]}]})
+            self.assertEqual(ready["lines"][0]["serial_numbers"], ["TEST-SERIAL-B"])
             delivery = dispatch_order(shipment)["delivery_note"]
+            native_order = frappe.db.get_value("Delivery Note Item", {"parent": delivery}, "against_sales_order")
+            reservation = frappe.db.get_value("Stock Reservation Entry", {"voucher_no": native_order, "docstatus": 1})
+            staged = frappe.get_doc("Stock Reservation Entry", reservation)
+            self.assertEqual((staged.reservation_based_on, staged.delivered_qty, staged.sb_entries[0].delivered_qty),
+                             ("Serial and Batch", 1, 1), staged.as_dict())
             issued = issue_invoice({**shipment, "operation_reference": "tracked-sale"})
             invoice = issued["invoice"]
             self.assertEqual(issued["lines"][0]["batch_numbers"], ["TEST-LOT-1"])
             serial_number, = issued["lines"][0]["serial_numbers"]
+            self.assertEqual(serial_number, "TEST-SERIAL-B")
             self.assertIn(serial_number, print_invoice(COMPANY_A, order["order_id"])["html"])
             shipped = [row for row in trace(COMPANY_A, product["product_id"], "batch", "TEST-LOT-1")["movements"]
                        if row["voucher_type"] == "Delivery Note"]
             self.assertEqual([(row["voucher_no"], row["quantity"], row["invoices"]) for row in shipped], [(delivery, "-1", [invoice])])
             self.assertEqual(code(self, lambda: returnable_items(COMPANY_A, order["order_id"])), "order_state")
             return_shipment({**shipment, "operation_reference": "tracked-return"})
+            self.assertEqual(frappe.get_doc("Stock Reservation Entry", reservation).sb_entries[0].delivered_qty, 1)
             returned = inspect_return({**shipment, "operation_reference": "tracked-inspection", "disposition": "restock",
                                        "location_id": LOCATION_A1_A01})
             self.assertEqual(returned["credit_total"], "-10.0")
