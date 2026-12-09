@@ -29,6 +29,7 @@ const orderSupplier = ref("");
 const orderProduct = ref("");
 const orderQty = ref("");
 const orderInvalid = ref(false);
+const receiveShelf = ref<Record<string, string>>({});
 const countInvalid = ref(false);
 async function saveSupplier() {
   await run(async () => {
@@ -45,6 +46,14 @@ async function saveSupplierOrder() {
   await run(async () => {
     await api.createSupplierOrder({ company_id: props.companyId, supplier_id: orderSupplier.value, product_id: orderProduct.value, quantity: Number(orderQty.value.trim()) });
     orderQty.value = "";
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+  });
+}
+async function receiveOrder(o: SupplierOrder) {
+  const shelf = receiveShelf.value[o.order_id];
+  if (!shelf) return;
+  await run(async () => {
+    await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
@@ -200,7 +209,13 @@ onMounted(load);
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
         <ul v-if="supplierOrders.length" class="space-y-1 text-sm">
-          <li v-for="o in supplierOrders" :key="o.order_id" data-test="supplier-order"><span class="font-medium">{{ o.supplier }}</span> · {{ products.find((p) => p.product_id === o.product_id)?.sku }} × {{ o.quantity }} · {{ t("supplierOrderDraft") }}</li>
+          <li v-for="o in supplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
+            <span><span class="font-medium">{{ o.supplier }}</span> · {{ products.find((p) => p.product_id === o.product_id)?.sku }} × {{ o.quantity }} · {{ o.status === "received" ? t("supplierOrderReceived") : t("supplierOrderDraft") }}</span>
+            <template v-if="o.status === 'draft'">
+              <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+            </template>
+          </li>
         </ul>
         <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
         <label class="block"><span class="font-medium">{{ t("supplier") }}</span>

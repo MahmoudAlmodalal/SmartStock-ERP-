@@ -266,8 +266,20 @@ createServer(async (req, res) => {
       if (!sup) return fail(res, 400, "validation_error", "Invalid request.", { supplier_id: "Choose an active supplier of this company." });
       if (!Number.isInteger(q) || q < 1 || q > 1000000) return fail(res, 400, "validation_error", "Invalid request.", { quantity: "Send a whole number from 1 to 1000000." });
       const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: body.product_id, quantity: q, status: "draft" };
-      state.supplierOrders.push(so);
+      state.supplierOrders.push({ ...so, location_id: null, stock_entry: null });
       return send(res, 200, { message: so });
+    }
+    case "receive_supplier_order": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      const so2 = state.supplierOrders.find((x) => x.order_id === body.order_id);
+      if (!so2) return fail(res, 404, "order_not_found", "Not found.");
+      if (so2.status === "draft") {
+        so2.status = "received";
+        so2.location_id = body.location_id;
+        so2.stock_entry = randomUUID();
+      }
+      return send(res, 200, { message: so2 });
     }
     case "confirm_order":
     case "cancel_order": {

@@ -151,7 +151,7 @@ export interface PickLine { sku: string; name: string; location_code: string; lo
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
-export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; status: string }
+export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; status: string; location_id: string | null; stock_entry: string | null }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
@@ -257,6 +257,8 @@ export const api = {
     call<{ orders: SupplierOrder[] }>("GET", "list_supplier_orders", { company_id }).then((r) => r.data),
   createSupplierOrder: (body: { company_id: string; supplier_id: string; product_id: string; quantity: number }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
+  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string }): Promise<SupplierOrder> =>
+    call<SupplierOrder>("POST", "receive_supplier_order", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order }).then((r) => r.data.html),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string }) =>
