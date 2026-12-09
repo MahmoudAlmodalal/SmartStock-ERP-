@@ -211,6 +211,8 @@ export default {
   supplierOrderPartial: "partial",
   supplierOrderReceivePart: "Receive the quantities entered",
   supplierOrderPartQty: "Quantity received now for {sku}",
+  supplierOrderInvoiceVoided: "Invoice voided (was {amount} · {reference})",
+  supplierOrderReturnInvoiced: "Return and void invoice",
   supplierOrderReceived: "received",
   supplierInvoiceAmount: "Amount",
   supplierInvoiceRef: "Reference",

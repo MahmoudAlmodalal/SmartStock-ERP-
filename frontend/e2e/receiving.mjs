@@ -406,7 +406,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="order-invoice"]');
   check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
   await shot(admin, "erp-catalog-supplier-invoiced");
-  check("an invoiced order has no cancel or return button", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"], [data-test="order-return"]').count()) === 0);
+  check("an invoiced order has a return button but no cancel", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"]').count()) === 0);
+  await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').click();
+  await admin.waitForSelector('[data-test="order-invoice-voided"]');
+  check("returning an invoiced order voids the invoice and shows it", (await admin.locator('[data-test="supplier-order"]').first().innerText()).includes("INV-100") && (await admin.locator('[data-test="supplier-order"]').first().locator("button").count()) === 0);
+  await shot(admin, "erp-catalog-supplier-invoice-voided");
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
   await admin.fill('[data-test="order-qty"]', "3");

@@ -213,6 +213,8 @@ const de: typeof en = {
   supplierOrderPartial: "teilweise",
   supplierOrderReceivePart: "Eingegebene Mengen annehmen",
   supplierOrderPartQty: "Jetzt eingegangene Menge für {sku}",
+  supplierOrderInvoiceVoided: "Rechnung storniert (war {amount} · {reference})",
+  supplierOrderReturnInvoiced: "Zurückgeben und Rechnung stornieren",
   supplierOrderReceived: "eingegangen",
   supplierInvoiceAmount: "Betrag",
   supplierInvoiceRef: "Referenz",

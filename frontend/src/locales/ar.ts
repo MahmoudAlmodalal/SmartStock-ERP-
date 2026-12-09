@@ -213,6 +213,8 @@ const ar: typeof en = {
   supplierOrderPartial: "مستلم جزئيا",
   supplierOrderReceivePart: "استلام الكميات المدخلة",
   supplierOrderPartQty: "الكمية المستلمة الآن لـ {sku}",
+  supplierOrderInvoiceVoided: "أُلغيت الفاتورة (كانت {amount} · {reference})",
+  supplierOrderReturnInvoiced: "إرجاع وإلغاء الفاتورة",
   supplierOrderReceived: "مستلم",
   supplierInvoiceAmount: "المبلغ",
   supplierInvoiceRef: "المرجع",

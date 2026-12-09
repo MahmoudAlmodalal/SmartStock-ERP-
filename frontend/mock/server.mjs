@@ -312,7 +312,7 @@ createServer(async (req, res) => {
       const so4 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so4) return fail(res, 404, "order_not_found", "Not found.");
       if (so4.status === "cancelled" || so4.status === "returned") return send(res, 200, { message: so4 });
-      if (so4.invoice_amount) return fail(res, 409, "order_state", "An order with a supplier invoice cannot be rolled back here.");
+      if (so4.invoice_amount) so4.invoice_voided = true;
       so4.status = so4.status === "draft" ? "cancelled" : "returned";
       return send(res, 200, { message: so4 });
     }
