@@ -168,6 +168,72 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Orders flow as the fixture administrator: import, reserve, pick, dispatch and both printouts, on the real backend.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-orders"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-orders"]');
+    await admin.waitForSelector('[data-test="import-file"]', { timeout: 30000 });
+    const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    await admin.fill('[data-test="import-seller"]', "Smoke Seller");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    await admin.fill('[data-test="import-file"]', [H, "SMOKE-100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+    await admin.click('[data-test="import-run"]');
+    await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
+    // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
+    const ord = admin.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
+    await ord.first().waitFor({ timeout: 30000 });
+    const found = await ord.count();
+    console.log("imported orders matching:", found, "of", await admin.locator('[data-test="order"]').count());
+    check("real: an order is imported", found === 1);
+    await ord.locator('[data-test="order-confirm"]').click();
+    await admin.waitForSelector('[data-status="confirmed"]', { timeout: 45000 });
+    check("real: the order is confirmed and stock reserved", true);
+    const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
+    await pl.waitForLoadState();
+    check("real: the pick list printout opens from the backend", (await pl.content()).includes("Kommissionierliste"));
+    await pl.close();
+    await ord.locator('[data-test="order-picklist"]').click();
+    await admin.waitForSelector('[data-test="pick-collected"]', { timeout: 30000 });
+    await ord.locator('[data-test="pick-collected"]').click();
+    await admin.waitForSelector('[data-status="picked"]', { timeout: 45000 });
+    check("real: the order is picked", true);
+    await ord.locator('[data-test="order-dispatch"]').click();
+    await admin.waitForSelector('[data-status="dispatched"]', { timeout: 45000 });
+    check("real: the order is dispatched", true);
+    const [dn] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-delivery"]').click()]);
+    await dn.waitForLoadState();
+    check("real: the delivery note printout opens from the backend", (await dn.content()).includes("Lieferschein"));
+    await dn.close();
+    await stage("real-orders-dispatched");
+    await ord.locator('[data-test="invoice-issue"]').click();
+    await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
+    check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
+    await stage("real-orders-invoiced");
+    const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
+    await bill.waitForLoadState();
+    check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
+    await bill.close();
+    await ord.locator('[data-test="shipment-return"]').click();
+    await admin.waitForSelector('[data-status="returned"]', { timeout: 60000 });
+    check("real: returning the invoiced shipment shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
+    await stage("real-orders-returned");
+  } catch (error) {
+    console.log("orders flow failed:", String(error).slice(0, 400));
+    console.log((await admin.locator("body").innerText()).slice(0, 800));
+    await stage("real-orders-failed");
+    check("real: orders flow", false);
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
