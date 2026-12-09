@@ -4,6 +4,7 @@
 //      CHROME, SHOTS (SMOKE_USER optional). Synthetic fixture data only; the receipt posts to a disposable site.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
+import { execSync } from "node:child_process";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
@@ -116,6 +117,46 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("returned"), null, { timeout: 45000 });
     check("real: the received order is returned", true);
     await stage("real-catalog-supplier-returned");
+
+    // Partial receipt, then invoice, then return-and-void, through the real UI on a two-line order.
+    const setRate = (dn, rate) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute frappe.db.set_value --kwargs '${JSON.stringify({ dt: "SmartStock Company Product", dn, field: "approved_rate", value: rate })}'`, { stdio: "pipe" });
+    await admin.fill('[data-test="product-sku"]', "SMOKE-2");
+    await admin.fill('[data-test="product-name"]', "Smoke second");
+    await admin.click('[data-test="product-add"]');
+    await admin.waitForFunction(() => document.body.innerText.includes("SMOKE-2"), null, { timeout: 30000 });
+    check("real: a second product is added", true);
+    setRate({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
+    setRate("a0000000-0000-4000-8002-000000000001", 10);
+    await admin.reload();
+    await admin.waitForSelector('[data-test="order-supplier"]', { timeout: 45000 });
+    await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+    await admin.selectOption('[data-test="order-product"]', { index: 1 });
+    await admin.fill('[data-test="order-qty"]', "5");
+    await admin.click('[data-test="order-add-line"]');
+    await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
+    await admin.fill('[data-test="order-qty"]', "3");
+    await admin.click('[data-test="order-add"]');
+    await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 30000 });
+    const two = admin.locator('[data-test="supplier-order"]').last();
+    check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
+    await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    await two.locator('[data-test="part-qty"]').first().fill("2");
+    await two.locator('[data-test="order-receive-part"]').click();
+    await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("partial"), null, { timeout: 45000 });
+    check("real: a part receipt makes the order partial (2/5)", (await two.innerText()).includes("2/5"));
+    await stage("real-catalog-supplier-partial");
+    await two.locator('[data-test="order-receive"]').click();
+    await two.locator('[data-test="invoice-amount"]').waitFor({ timeout: 45000 });
+    check("real: receiving the rest completes the order", !(await two.innerText()).includes("partial"));
+    await two.locator('[data-test="invoice-amount"]').fill("65");
+    await two.locator('[data-test="invoice-ref"]').fill("SMOKE-INV-1");
+    await two.locator('[data-test="invoice-save"]').click();
+    await two.locator('[data-test="order-invoice"]').waitFor({ timeout: 45000 });
+    check("real: the supplier invoice (5 x 10 + 3 x 5 = 65) is recorded", (await two.innerText()).includes("SMOKE-INV-1"));
+    await two.locator('[data-test="order-return"]').click();
+    await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
+    check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
+    await stage("real-catalog-supplier-voided");
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));
