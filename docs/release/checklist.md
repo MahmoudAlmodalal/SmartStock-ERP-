@@ -38,7 +38,7 @@ Restore to an isolated target, never over a live site:
 
 After a restore check: roles and memberships, a stock balance against the ledger, attachments open, pending accounting transfers and notification rows are intact, and the queue is empty.
 
-State: documented only. A restore rehearsal has NOT been run in CI or anywhere else. Open item: add a CI step that backs up a fixture site, restores it into a second site and compares balances and memberships. Recovery point and time are not agreed with the pilot (open in the runbook).
+State: rehearsed in CI on synthetic data only (runtime/verify-restore, step "Backup and restore rehearsal on a second site"): a fixture site is backed up with files, restored into a second disposable site with its encryption key, migrated, and memberships, companies, stock ledger entries, audit entries and bin totals match. Not rehearsed: a restore on a separate machine, real attachments (the fixture has none), queue contents, and the time it takes (recovery time unmeasured). Recovery point and time are not agreed with the pilot (open in the runbook).
 
 ## 3b. Upgrades
 

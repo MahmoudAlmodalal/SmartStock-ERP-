@@ -24,7 +24,7 @@ snapshot() {
 bench --site "$src" backup --with-files
 dir="sites/$src/private/backups"
 db=$(ls -t "$dir"/*-database.sql.gz | head -1)
-pub=$(ls -t "$dir"/*-files.tar | head -1)
+pub=$(ls -t "$dir"/*-files.tar | grep -v private-files | head -1)
 priv=$(ls -t "$dir"/*-private-files.tar | head -1)
 echo "backup files: $(basename "$db") $(basename "$pub") $(basename "$priv")"
 snapshot "$src" > /tmp/src.snap
