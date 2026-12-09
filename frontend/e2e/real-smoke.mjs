@@ -188,8 +188,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="import-file"]', [H, "SMOKE-100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
     await admin.click('[data-test="import-run"]');
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
-    check("real: an order is imported", (await admin.locator('[data-test="order"]').count()) === 1);
-    const ord = admin.locator('[data-test="order"]').first();
+    // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
+    const ord = admin.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
+    check("real: an order is imported", (await ord.count()) === 1);
     await ord.locator('[data-test="order-confirm"]').click();
     await admin.waitForSelector('[data-status="confirmed"]', { timeout: 45000 });
     check("real: the order is confirmed and stock reserved", true);
