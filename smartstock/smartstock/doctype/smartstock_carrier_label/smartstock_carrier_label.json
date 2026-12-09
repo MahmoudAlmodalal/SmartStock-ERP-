@@ -1,0 +1,106 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "delivery_note",
+    "carrier",
+    "status",
+    "rate_id",
+    "amount",
+    "currency",
+    "service",
+    "quoted_at",
+    "account_id",
+    "credential_id",
+    "attempt",
+    "transaction_id",
+    "tracking_number"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "delivery_note",
+      "label": "Delivery note",
+      "fieldtype": "Link",
+      "options": "Delivery Note",
+      "unique": 1
+    },
+    {
+      "fieldname": "carrier",
+      "label": "Carrier",
+      "fieldtype": "Select",
+      "options": "DHL\nDPD\nUPS"
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "quoted\nrequesting\nneeds_review\nrejected\nready"
+    },
+    {
+      "fieldname": "rate_id",
+      "label": "Rate ID",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "amount",
+      "label": "Quoted amount",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "currency",
+      "label": "Currency",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "service",
+      "label": "Carrier service",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "quoted_at",
+      "label": "Quoted at",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "account_id",
+      "label": "Carrier account",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "credential_id",
+      "label": "Credential fingerprint",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "attempt",
+      "label": "Purchase attempt",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "transaction_id",
+      "label": "Provider transaction",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "tracking_number",
+      "label": "Tracking number",
+      "fieldtype": "Data"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Carrier Label",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

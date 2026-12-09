@@ -24,6 +24,9 @@ export type ApiErrorCode =
   | "invoice_billing_review"
   | "order_state"
   | "shipment_not_found"
+  | "carrier_configuration"
+  | "carrier_unavailable"
+  | "carrier_review"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -67,6 +70,9 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_billing_review",
   "order_state",
   "shipment_not_found",
+  "carrier_configuration",
+  "carrier_unavailable",
+  "carrier_review",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
@@ -177,6 +183,8 @@ export interface SalesPriceList { price_list_id: string; title: string; prices: 
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
 export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
+export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
+type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
 export interface ReturnLine { item_code: string; quantity: number }
 export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
@@ -394,6 +402,14 @@ export const api = {
     call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
   shipmentOptions: (company_id: string, order_id: string) =>
     call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "shipment_options", { company_id, order_id }).then((r) => r.data),
+  carrierLabel: (scope: ShipmentScope) =>
+    call<{ carriers: string[]; label: CarrierLabel | null; test_mode: boolean }>("GET", "carrier_label", { ...scope }).then((r) => r.data),
+  quoteCarrierLabel: (body: ShipmentScope & { carrier: string; recipient: Record<string, string>; parcel: Record<string, string> }) =>
+    call<CarrierLabel>("POST", "quote_carrier_label", body).then((r) => r.data),
+  purchaseCarrierLabel: (body: ShipmentScope & { rate_id: string }) =>
+    call<CarrierLabel>("POST", "purchase_carrier_label", body).then((r) => r.data),
+  reconcileCarrierLabel: (body: ShipmentScope & { transaction_id?: string }) =>
+    call<CarrierLabel & { label_url: string | null }>("POST", "reconcile_carrier_label", body).then((r) => r.data),
   dispatchOrder: (body: { company_id: string; order_id: string; operation_reference?: string; lines?: ReturnLine[] }) =>
     call<{ status: string; delivery_note: string }>("POST", "dispatch_order", body).then((r) => r.data),
   confirmReturn: (body: { company_id: string; order_id: string }) =>

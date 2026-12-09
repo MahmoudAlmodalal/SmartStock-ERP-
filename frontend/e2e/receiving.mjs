@@ -679,6 +679,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await split.locator('[data-test="order-shipment"]').last().getByRole("button", { name: "Issue invoice", exact: true }).click();
   await invoicePanel.getByText(/20\.00 EUR/).waitFor();
   check("two shipments list separate invoices for their shipped quantities", (await invoicePanel.locator('[data-test="invoice-number"]').innerText()) !== firstInvoice);
+  await firstShipment.getByRole("button", { name: "Shipping label", exact: true }).click();
+  const carrier = firstShipment.locator('[data-test="carrier-label"]');
+  await carrier.getByLabel("Shipping carrier").selectOption("DPD");
+  for (const [label, value] of Object.entries({
+    "Recipient name": "Test customer", "Street and house number": "Teststr. 1", "Postal code": "10115",
+    "City": "Berlin", "Country code": "DE", "Weight (kg)": "1,5",
+    "Length (cm)": "30", "Width (cm)": "20", "Height (cm)": "10",
+  })) await carrier.getByLabel(label, { exact: true }).fill(value);
+  await carrier.getByRole("button", { name: "Get shipping quote" }).click();
+  await carrier.getByText(/5\.19 EUR/).waitFor();
+  await carrier.getByRole("button", { name: "Buy label at this price" }).click();
+  await carrier.getByText("TEST-TRACK-1", { exact: true }).waitFor();
+  check("a split delivery can quote and buy its own carrier label with tracking", (await carrier.getByText("Shippo test mode").count()) === 1);
   await admin.click('[data-test="nav-finance"]');
   await admin.fill('[data-test="datev-start"]', "2026-12-01");
   await admin.fill('[data-test="datev-end"]', "2026-12-31");

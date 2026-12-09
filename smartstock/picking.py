@@ -385,5 +385,11 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
     if order.shipping_address:
         lines = "".join(f"<div>{frappe.utils.escape_html(line)}</div>" for line in order.shipping_address.splitlines() if line.strip())
         details = f"<h2>Lieferadresse</h2>{lines}"
+    from smartstock.carrier_labels import tracking_for_delivery
+
+    tracking = tracking_for_delivery(access.company_id, note.name)
+    if tracking:
+        label = "Test-Sendungsnummer" if tracking.credential_id == "test" else "Sendungsnummer"
+        details += f"<p>{label} {frappe.utils.escape_html(tracking.carrier)} · {frappe.utils.escape_html(tracking.tracking_number)}</p>"
     html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows, details)
     return _document(shipment.name if shipment else order.name, "delivery_note", html, format)

@@ -1,7 +1,7 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import replenishment
+from smartstock import carrier_labels, replenishment
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
@@ -256,6 +256,26 @@ def dispatch_order():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def shipment_options(company_id: str, order_id: str):
     return _guard(lambda: picking.shipment_options(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def carrier_label(company_id: str, order_id: str, shipment_id=None):
+    return _guard(lambda: carrier_labels.info(company_id, order_id, shipment_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def quote_carrier_label():
+    return _guard(lambda: carrier_labels.quote(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def purchase_carrier_label():
+    return _guard(lambda: carrier_labels.purchase(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def reconcile_carrier_label():
+    return _guard(lambda: carrier_labels.reconcile(_body()))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type ReturnLine, type ShipmentReturn } from "./api";
+import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
@@ -17,6 +18,7 @@ const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] }
 const collect = ref<Record<string, number>>({});
 const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
 const selectedReturnShelf = ref<Record<string, string>>({});
+const carrierTarget = ref("");
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
@@ -269,6 +271,7 @@ onMounted(load);
                 <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
                 <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
@@ -282,6 +285,7 @@ onMounted(load);
               <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
             <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
+            <CarrierLabel v-if="carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
                 <span>{{ line.sku }} · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
@@ -295,6 +299,7 @@ onMounted(load);
                 <p><span class="code">{{ shipment.delivery_note }}</span> · {{ t(STATUS[shipment.status] ?? "statusDispatched") }} · {{ shipment.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
                 <div class="mt-2 flex flex-wrap gap-1">
                   <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="print(o, 'delivery_note', shipment.shipment_id)">{{ t("orderPrintDelivery") }}</button>
+                  <button v-if="shipment.status === 'dispatched'" type="button" :class="[button, 'border border-slate-500']" :aria-expanded="carrierTarget === shipment.shipment_id" @click="carrierTarget = carrierTarget === shipment.shipment_id ? '' : shipment.shipment_id">{{ t("carrierLabel") }}</button>
                   <button v-if="!shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
                   <template v-if="shipment.sales_invoice">
                     <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="showInvoice(o, shipment.shipment_id)">{{ t("invoiceShow") }}</button>
@@ -306,6 +311,7 @@ onMounted(load);
                   </template>
                   <button v-if="shipment.delivery_return" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" :aria-expanded="historyIsOpen(o, shipment)" @click="showReturnHistory(o, shipment)">{{ t("returnHistory") }}</button>
                 </div>
+                <CarrierLabel v-if="carrierTarget === shipment.shipment_id" :company-id="companyId" :order-id="o.order_id" :shipment-id="shipment.shipment_id" :input="input" :button="button" />
               </li>
             </ul>
             <form v-if="billingReview?.orderId === o.order_id" class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="confirmInvoice(o, billingReview!.details)">

@@ -1,0 +1,92 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { api, type ApiError, type CarrierLabel } from "./api";
+import { t } from "./i18n";
+
+const props = defineProps<{ companyId: string; orderId: string; shipmentId?: string; input: string; button: string }>();
+const scope = { company_id: props.companyId, order_id: props.orderId, shipment_id: props.shipmentId };
+const busy = ref(true);
+const error = ref<ApiError | null>(null);
+const carriers = ref<string[]>([]);
+const label = ref<CarrierLabel | null>(null);
+const carrier = ref("");
+const testMode = ref(false);
+const openedQuote = ref(false);
+const labelUrl = ref("");
+const transaction = ref("");
+const recipient = ref<Record<string, string>>({ name: "", company: "", street1: "", street2: "", zip: "", city: "", state: "", country: "", phone: "", email: "" });
+const parcel = ref<Record<string, string>>({ weight: "", length: "", width: "", height: "" });
+
+async function run(action: () => Promise<void>) {
+  busy.value = true;
+  error.value = null;
+  try {
+    await action();
+  } catch (e) {
+    error.value = e as ApiError;
+  } finally {
+    busy.value = false;
+  }
+}
+
+onMounted(() => run(async () => {
+  const result = await api.carrierLabel(scope);
+  carriers.value = result.carriers;
+  label.value = result.label;
+  testMode.value = result.test_mode;
+  carrier.value = result.label?.carrier ?? result.carriers[0] ?? "";
+  openedQuote.value = !result.label;
+}));
+
+const quote = () => run(async () => {
+  const dimensions = Object.fromEntries(Object.entries(parcel.value).map(([key, value]) => [key, value.replace(",", ".")]));
+  label.value = await api.quoteCarrierLabel({ ...scope, carrier: carrier.value, recipient: recipient.value, parcel: dimensions });
+  openedQuote.value = false;
+});
+const purchase = () => run(async () => {
+  if (label.value) label.value = await api.purchaseCarrierLabel({ ...scope, rate_id: label.value.rate_id });
+});
+const reconcile = () => run(async () => {
+  const result = await api.reconcileCarrierLabel({ ...scope, transaction_id: transaction.value.trim() || undefined });
+  label.value = result;
+  labelUrl.value = result.label_url ?? "";
+});
+</script>
+
+<template>
+  <div class="mt-3 space-y-2 border-t border-slate-300 pt-3 dark:border-slate-600" data-test="carrier-label">
+    <p v-if="testMode">{{ t("carrierTestMode") }}</p>
+    <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
+    <p v-if="!busy && !carriers.length && !label && !error">{{ t("carrierUnavailable") }}</p>
+    <div v-if="label" aria-live="polite" class="space-y-2">
+      <p>{{ label.carrier }} · {{ label.service }} · {{ label.amount }} {{ label.currency }} · {{ t("carrierStatus." + label.status) }}</p>
+      <p v-if="label.tracking_number">{{ t("carrierTracking") }} <span class="code">{{ label.tracking_number }}</span></p>
+      <button v-if="label.status === 'quoted' && !openedQuote" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" @click="purchase">{{ t("carrierPurchase") }}</button>
+      <button v-if="['quoted', 'rejected'].includes(label.status) && !openedQuote" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="openedQuote = true">{{ t("carrierNewQuote") }}</button>
+      <div v-if="['needs_review', 'requesting'].includes(label.status)" class="space-y-2">
+        <p>{{ t("carrierCheckReference") }} <span class="code">{{ label.reference }}</span></p>
+        <label v-if="!label.transaction_id">{{ t("carrierTransaction") }}<input v-model="transaction" maxlength="32" :class="input"></label>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || (!label.transaction_id && !transaction.trim())" @click="reconcile">{{ t("carrierCheck") }}</button>
+      </div>
+      <template v-if="label.status === 'ready'">
+        <a v-if="labelUrl" :href="labelUrl" target="_blank" rel="noopener noreferrer" class="inline-flex items-center underline">{{ t("carrierOpen") }}</a>
+        <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="reconcile">{{ t("carrierLoadPdf") }}</button>
+      </template>
+    </div>
+    <form v-if="openedQuote && carriers.length" class="grid gap-2 sm:grid-cols-2" @submit.prevent="quote">
+      <label class="sm:col-span-2">{{ t("carrierName") }}
+        <select v-model="carrier" :class="input" required>
+          <option v-for="option in carriers" :key="option">{{ option }}</option>
+        </select>
+      </label>
+      <label v-for="(_value, field) in recipient" :key="field">{{ t("carrierAddress." + field) }}
+        <input v-model="recipient[field]" :class="input" :maxlength="field === 'country' ? 2 : 140"
+          :required="['name', 'street1', 'zip', 'city', 'country'].includes(field)">
+      </label>
+      <label v-for="(_value, field) in parcel" :key="field">{{ t("carrierParcel." + field) }}
+        <input v-model="parcel[field]" :class="input" inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" required>
+      </label>
+      <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy">{{ t("carrierQuote") }}</button>
+    </form>
+  </div>
+</template>

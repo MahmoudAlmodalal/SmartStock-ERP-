@@ -628,6 +628,26 @@ createServer(async (req, res) => {
       if (!order || !["picked", "partially_dispatched"].includes(order.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
       return send(res, 200, { message: { lines: shipmentLines(order) } });
     }
+    case "carrier_label":
+    case "quote_carrier_label":
+    case "purchase_carrier_label":
+    case "reconcile_carrier_label": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Carrier changes are not allowed.");
+      const order = state.orders.find((o) => o.order_id === (q.get("order_id") ?? body.order_id));
+      const id = q.get("shipment_id") ?? body.shipment_id;
+      const source = id ? order?.shipments?.find((ship) => ship.shipment_id === id) : order;
+      if (!source?.delivery_note) return fail(res, 409, "order_state", "Ship the order first.");
+      if (m[1] === "carrier_label") return send(res, 200, { message: { carriers: ["DHL", "DPD", "UPS"], label: source.carrier_label ?? null, test_mode: true } });
+      if (m[1] === "quote_carrier_label") {
+        source.carrier_label = { carrier: body.carrier, status: "quoted", rate_id: "a".repeat(32), amount: "5.19", currency: "EUR", service: "Test parcel" };
+      } else if (m[1] === "purchase_carrier_label") {
+        Object.assign(source.carrier_label, { status: "ready", tracking_number: "TEST-TRACK-1" });
+      } else {
+        return send(res, 200, { message: { ...source.carrier_label, label_url: null } });
+      }
+      return send(res, 200, { message: source.carrier_label });
+    }
     case "confirm_pick":
     case "dispatch_order":
     case "confirm_return": {
