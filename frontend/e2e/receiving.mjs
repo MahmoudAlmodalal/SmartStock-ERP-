@@ -443,6 +443,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("returned"));
   check("a received supplier order is returned and loses its buttons", (await third.locator("button").count()) === 0);
   await shot(admin, "erp-catalog-supplier-returned");
+  // Partial receipt on the two-line draft (third order): 2 of 5 on the first line only.
+  const two = admin.locator('[data-test="supplier-order"]').nth(2);
+  await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+  check("a two-line draft offers a quantity box per line", (await two.locator('[data-test="part-qty"]').count()) === 2);
+  await two.locator('[data-test="part-qty"]').first().fill("2");
+  await two.locator('[data-test="order-receive-part"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("partial"));
+  check("a part receipt marks the order partial and shows received/ordered", (await two.innerText()).includes("2/5"));
+  await shot(admin, "erp-catalog-supplier-partial");
+  await two.locator('[data-test="part-qty"]').first().fill("9");
+  await two.locator('[data-test="order-receive-part"]').click();
+  await admin.waitForSelector('[data-test="error"], [role="alert"]');
+  check("more than the open quantity is refused and the order stays partial", (await two.innerText()).includes("partial"));
+  await two.locator('[data-test="part-qty"]').first().fill("");
+  await two.locator('[data-test="order-receive"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("received") && !document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("partial"));
+  check("receiving the rest completes the order", true);
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

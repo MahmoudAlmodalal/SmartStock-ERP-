@@ -286,8 +286,21 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const so2 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so2) return fail(res, 404, "order_not_found", "Not found.");
-      if (so2.status === "draft") {
-        so2.status = "received";
+      if (so2.status === "draft" || so2.status === "partial") {
+        so2.lines = so2.lines ?? [{ product_id: so2.product_id, quantity: so2.quantity }];
+        const want = body.lines ?? so2.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity - (l.received_quantity ?? 0) })).filter((l) => l.quantity > 0);
+        if (body.lines && !body.reference) return fail(res, 400, "validation_error", "A partial receipt needs a reference.", { reference: "required" });
+        for (const w of want) {
+          const line = so2.lines.find((l) => l.product_id === w.product_id);
+          if (!line) return fail(res, 400, "validation_error", "This product is not on the order.", { product_id: "unknown" });
+          if (w.quantity > line.quantity - (line.received_quantity ?? 0)) return fail(res, 409, "receipt_exceeds_order", "More than the open quantity of the order.");
+        }
+        for (const w of want) {
+          const line = so2.lines.find((l) => l.product_id === w.product_id);
+          line.received_quantity = (line.received_quantity ?? 0) + w.quantity;
+          line.remaining_quantity = line.quantity - line.received_quantity;
+        }
+        so2.status = so2.lines.every((l) => l.received_quantity >= l.quantity) ? "received" : "partial";
         so2.location_id = body.location_id;
         so2.stock_entry = randomUUID();
       }
