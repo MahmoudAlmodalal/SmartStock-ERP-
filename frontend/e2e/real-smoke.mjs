@@ -22,18 +22,13 @@ const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" 
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
 const page = await context.newPage();
 
-// Real sign-in through the Frappe login form, the same path a user takes.
-await page.goto(`${BASE}/login`);
-await page.fill("#login_email", USER);
-await page.fill("#login_password", PASSWORD);
-await page.click('button[type="submit"]');
-await page.waitForLoadState("domcontentloaded");
-await page.waitForTimeout(3000);
-
+// Real sign-in through the app's own form on /smartstock, the same path a user takes.
 await page.goto(`${BASE}/smartstock`);
-await page.waitForSelector("h2", { timeout: 30000 });
+await page.waitForSelector('[data-test="signin"]', { timeout: 30000 });
 check("app boots against the real backend", true);
-await shot("real-login");
+await page.fill('[data-test="usr"]', USER);
+await page.fill('[data-test="pwd"]', PASSWORD);
+await page.click('[data-test="signin-submit"]');
 
 // Balances only render for a signed-in user; use them as the sign-in proof.
 try {
