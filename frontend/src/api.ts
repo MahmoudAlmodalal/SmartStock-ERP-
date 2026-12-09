@@ -6,6 +6,7 @@ export type ApiErrorCode =
   | "product_not_found"
   | "location_not_found"
   | "receipt_rate_missing"
+  | "receipt_exceeds_order"
   | "unit_mismatch"
   | "idempotency_conflict"
   | "invalid_login"
@@ -69,6 +70,7 @@ const KNOWN: ApiErrorCode[] = [
   "product_not_found",
   "location_not_found",
   "receipt_rate_missing",
+  "receipt_exceeds_order",
   "unit_mismatch",
   "idempotency_conflict",
   "last_owner",

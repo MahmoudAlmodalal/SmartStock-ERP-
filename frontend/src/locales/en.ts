@@ -238,6 +238,7 @@ export default {
     bom_not_approved: "The bill of materials is not approved.",
     work_order_not_found: "The build was not found.",
     work_order_state: "The build cannot take that step now.",
+    receipt_exceeds_order: "That is more than the open quantity of the order.",
     receipt_rate_missing: "The product has no approved rate, so the receipt cannot be valued.",
     review_not_found: "The review row was not found in this company.",
     order_not_found: "The order was not found in this company.",

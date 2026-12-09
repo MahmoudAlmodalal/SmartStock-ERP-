@@ -138,11 +138,49 @@ def _lines(order_name: str) -> list[tuple[str, int]]:
     return [(header.product, int(header.quantity))]
 
 
+SUPPLIER_RECEIPT = "SmartStock Supplier Receipt"
+
+
+def _receipts(order_name: str) -> list[dict[str, Any]]:
+    """Every receipt of the order: location, stock entry, reference and {product: quantity}.
+    Orders received before partial receipts have no receipt rows; they count as one receipt of every line."""
+    import json
+
+    rows = frappe.get_all(SUPPLIER_RECEIPT, {"order": order_name}, ["location", "stock_entry", "reference", "lines_json"], order_by="creation asc")
+    if rows:
+        return [{"location": r.location, "stock_entry": r.stock_entry, "reference": r.reference, "lines": {p: int(q) for p, q in json.loads(r.lines_json).items()}} for r in rows]
+    header = frappe.db.get_value(SUPPLIER_ORDER, order_name, ["status", "location", "stock_entry"], as_dict=True)
+    if header.stock_entry and header.status in ("received", "returned"):
+        return [{"location": header.location, "stock_entry": header.stock_entry, "reference": None, "lines": {p: q for p, q in _lines(order_name)}}]
+    return []
+
+
+def _received(order_name: str) -> dict[str, int]:
+    total: dict[str, int] = {}
+    for receipt in _receipts(order_name):
+        for product, quantity in receipt["lines"].items():
+            total[product] = total.get(product, 0) + quantity
+    return total
+
+
 def _order_row(name: str) -> dict[str, Any]:
     r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference"], as_dict=True)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name)
-    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": sum(q for _, q in lines), "lines": [{"product_id": p, "quantity": q} for p, q in lines], "status": r.status, "location_id": r.location, "stock_entry": r.stock_entry, "invoice_amount": str(r.invoice_amount) if amount else None, "invoice_reference": r.invoice_reference}
+    received = _received(name) if r.status in ("partial", "received") else {}
+    return {
+        "order_id": name,
+        "supplier_id": r.supplier,
+        "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"),
+        "product_id": r.product,
+        "quantity": sum(q for _, q in lines),
+        "lines": [{"product_id": p, "quantity": q, "received_quantity": received.get(p, 0), "remaining_quantity": q - received.get(p, 0)} for p, q in lines],
+        "status": r.status,
+        "location_id": r.location,
+        "stock_entry": r.stock_entry,
+        "invoice_amount": str(r.invoice_amount) if amount else None,
+        "invoice_reference": r.invoice_reference,
+    }
 
 
 def _locked_order(company_id: str, order_id: str):
@@ -159,24 +197,68 @@ def _locked_order(company_id: str, order_id: str):
     return rows[0]
 
 
+def _receipt_lines(order_name: str, payload: dict[str, Any]) -> dict[str, int]:
+    """Quantities to receive now: the given `lines`, or everything still open."""
+    open_qty = {p: q - r for (p, q), r in ((line, _received(order_name).get(line[0], 0)) for line in _lines(order_name))}
+    if "lines" not in payload:
+        return {p: q for p, q in open_qty.items() if q > 0}
+    raw = payload.get("lines")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_ORDER_LINES:
+        raise _invalid("lines", f"Send 1 to {MAX_ORDER_LINES} lines.")
+    wanted: dict[str, int] = {}
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry) - {"product_id", "quantity"}:
+            raise _invalid("lines", "Each line takes product_id and quantity.")
+        product_id = public_uuid(entry.get("product_id"), "product_id")
+        quantity = entry.get("quantity")
+        if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1:
+            raise _invalid("quantity", "Send a whole number of at least 1.")
+        if product_id in wanted:
+            raise _invalid("lines", "Each product can appear once.")
+        if product_id not in open_qty:
+            raise _invalid("product_id", "This product is not on the order.")
+        if quantity > open_qty[product_id]:
+            raise AccessError("receipt_exceeds_order", 409, "More than the open quantity of the order.")
+        wanted[product_id] = quantity
+    return wanted
+
+
 def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
-    """Receive a draft onto one shelf: one Material Receipt, posted once. A repeat returns the same receipt."""
-    unknown = sorted(set(payload) - {"company_id", "order_id", "location_id"})
+    """Receive a draft or partly received order onto one shelf: one Material Receipt per call.
+    Without `lines` everything still open is received. With `lines` only those quantities are, and a
+    `reference` is required so a repeat of the same receipt changes nothing."""
+    import json
+
+    unknown = sorted(set(payload) - {"company_id", "order_id", "location_id", "lines", "reference"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    reference = payload.get("reference")
+    if reference is not None and (not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 64):
+        raise _invalid("reference", "Use 1 to 64 characters.")
+    reference = reference.strip() if reference else None
+    if "lines" in payload and not reference:
+        raise _invalid("reference", "A partial receipt needs a reference.")
+    location_id = public_uuid(payload.get("location_id"), "location_id")
+    if reference:
+        same = [r for r in _receipts(order.name) if r["reference"] == reference]
+        if same:
+            given = {} if "lines" not in payload else {e.get("product_id"): e.get("quantity") for e in payload["lines"] if isinstance(e, dict)}
+            if same[0]["location"] != location_id or ("lines" in payload and same[0]["lines"] != given):
+                raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
+            return _order_row(order.name)
     if order.status == "received":
         return _order_row(order.name)
-    if order.status != "draft":
-        raise AccessError("order_state", 409, "Only a draft supplier order can be received.")
-    location_id = public_uuid(payload.get("location_id"), "location_id")
+    if order.status not in ("draft", "partial"):
+        raise AccessError("order_state", 409, "Only a draft or partly received supplier order can be received.")
     location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active", "location_code"], as_dict=True)
     if not location or not location.active or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")
+    wanted = _receipt_lines(order.name, payload)
     items = []
-    for product_id, quantity in _lines(order.name):
+    for product_id, quantity in wanted.items():
         product = frappe.db.get_value(PRODUCT, product_id, ["item", "approved_rate", "sku"], as_dict=True)
         try:
             rate = frappe.utils.flt(product.approved_rate)
@@ -198,8 +280,12 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.flags.ignore_permissions = True
         entry.insert()
         entry.submit()
-    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "received", "location": location.name, "stock_entry": entry.name})
-    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received", {"status": "draft"}, {"status": "received", "quantity": sum(q for _, q in _lines(order.name)), "location": location.location_code, "stock_entry": entry.name})
+    frappe.get_doc({"doctype": SUPPLIER_RECEIPT, "order": order.name, "reference": reference, "location": location.name, "stock_entry": entry.name, "lines_json": json.dumps(wanted)}).insert(ignore_permissions=True)
+    done = _received(order.name)
+    complete = all(done.get(p, 0) >= q for p, q in _lines(order.name))
+    status = "received" if complete else "partial"
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": status, "location": location.name, "stock_entry": entry.name})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received" if complete else "supplier_order_part_received", {"status": order.status}, {"status": status, "quantity": sum(wanted.values()), "location": location.location_code, "stock_entry": entry.name, "reference": reference})
     return _order_row(order.name)
 
 
@@ -254,26 +340,32 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
         return _order_row(order.name)
-    location = frappe.db.get_value(SUPPLIER_ORDER, order.name, "location")
-    shelf = frappe.db.get_value(LOCATION, location, ["erpnext_warehouse", "location_code"], as_dict=True)
+    receipts = _receipts(order.name)
+    needed: dict[tuple[str, str], int] = {}
+    shelves: dict[str, Any] = {}
+    for receipt in receipts:
+        shelf = shelves.setdefault(receipt["location"], frappe.db.get_value(LOCATION, receipt["location"], ["erpnext_warehouse", "location_code"], as_dict=True))
+        for product_id, quantity in receipt["lines"].items():
+            key = (shelf.erpnext_warehouse, frappe.db.get_value(PRODUCT, product_id, "item"))
+            needed[key] = needed.get(key, 0) + quantity
     issue = []
     bins = frappe.qb.DocType("Bin")
-    for product_id, quantity in _lines(order.name):
-        item = frappe.db.get_value(PRODUCT, product_id, "item")
+    for (warehouse, item), quantity in needed.items():
         rows = (
             frappe.qb.from_(bins).select(bins.actual_qty, bins.reserved_stock)
-            .where((bins.warehouse == shelf.erpnext_warehouse) & (bins.item_code == item)).for_update().run(as_dict=True)
+            .where((bins.warehouse == warehouse) & (bins.item_code == item)).for_update().run(as_dict=True)
         )
         free = int(rows[0].actual_qty - (rows[0].reserved_stock or 0)) if rows else 0
         if free < quantity:
             raise AccessError("stock_in_use", 409, "The received goods are no longer free on the shelf, so the order cannot be returned.")
-        issue.append({"item_code": item, "qty": quantity, "s_warehouse": shelf.erpnext_warehouse})
+        issue.append({"item_code": item, "qty": quantity, "s_warehouse": warehouse})
+    company_warehouse = next(iter(needed))[0]
     with _as_erpnext():
         entry = frappe.get_doc(
             {
                 "doctype": "Stock Entry",
                 "stock_entry_type": "Material Issue",
-                "company": frappe.db.get_value("Warehouse", shelf.erpnext_warehouse, "company"),
+                "company": frappe.db.get_value("Warehouse", company_warehouse, "company"),
                 "remarks": f"SmartStock supplier order return [{order.name}] by {access.actor}",
                 "items": issue,
             }
@@ -282,5 +374,5 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.insert()
         entry.submit()
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned"})
-    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_returned", {"status": "received"}, {"status": "returned", "quantity": sum(q for _, q in _lines(order.name)), "location": shelf.location_code, "stock_entry": entry.name})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_returned", {"status": order.status}, {"status": "returned", "quantity": sum(needed.values()), "location": ", ".join(sorted(sh.location_code for sh in shelves.values())), "stock_entry": entry.name})
     return _order_row(order.name)

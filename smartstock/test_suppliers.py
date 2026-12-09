@@ -236,3 +236,76 @@ class TestMultiLineSupplierOrders(IntegrationTestCase):
         before = self.stock(PRODUCT_A)
         self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01})), "receipt_rate_missing")
         self.assertEqual(self.stock(PRODUCT_A), before)
+
+
+class TestPartialReceipts(IntegrationTestCase):
+    def setUp(self):
+        session = signed_in_as(ADMINISTRATOR)
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
+        from smartstock.catalog import create_product
+
+        self.supplier = add_supplier({"company_id": COMPANY_A, "name": "Acme Parts"})["supplier_id"]
+        self.second = create_product({"company_id": COMPANY_A, "sku": "PR-2", "name": "Second line", "unit_code": "pcs"})["product_id"]
+        frappe.db.set_value("SmartStock Company Product", self.second, "approved_rate", 5)
+        self.order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "lines": [{"product_id": PRODUCT_A, "quantity": 10}, {"product_id": self.second, "quantity": 6}]})["order_id"]
+
+    def stock(self, product):
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        return int(frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, "actual_qty") or 0)
+
+    def receive(self, lines, reference):
+        payload = {"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01, "lines": lines, "reference": reference}
+        return receive_supplier_order(payload)
+
+    def test_a_part_receipt_leaves_the_order_partial_with_remaining_quantities(self):
+        before = (self.stock(PRODUCT_A), self.stock(self.second))
+        part = self.receive([{"product_id": PRODUCT_A, "quantity": 4}], "GRN-1")
+        self.assertEqual(part["status"], "partial")
+        self.assertEqual([(l["received_quantity"], l["remaining_quantity"]) for l in part["lines"]], [(4, 6), (0, 6)])
+        self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second)), (before[0] + 4, before[1]))
+        rest = self.receive([{"product_id": PRODUCT_A, "quantity": 6}, {"product_id": self.second, "quantity": 6}], "GRN-2")
+        self.assertEqual(rest["status"], "received")
+        self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second)), (before[0] + 10, before[1] + 6))
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_part_received"}), 1)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_received"}), 1)
+
+    def test_a_repeated_reference_posts_nothing_and_a_changed_one_conflicts(self):
+        before = self.stock(PRODUCT_A)
+        first = self.receive([{"product_id": PRODUCT_A, "quantity": 4}], "GRN-1")
+        again = self.receive([{"product_id": PRODUCT_A, "quantity": 4}], "GRN-1")
+        self.assertEqual((again["stock_entry"], self.stock(PRODUCT_A)), (first["stock_entry"], before + 4))
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 5}], "GRN-1")), "idempotency_conflict")
+        self.assertEqual(self.stock(PRODUCT_A), before + 4)
+
+    def test_more_than_open_unknown_products_and_a_missing_reference_are_refused(self):
+        import uuid
+
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 11}], "GRN-1")), "receipt_exceeds_order")
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": str(uuid.uuid4()), "quantity": 1}], "GRN-1")), "validation_error")
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 0}], "GRN-1")), "validation_error")
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 1}, {"product_id": PRODUCT_A, "quantity": 1}], "GRN-1")), "validation_error")
+        self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01, "lines": [{"product_id": PRODUCT_A, "quantity": 1}]})), "validation_error")
+        self.receive([{"product_id": PRODUCT_A, "quantity": 10}], "GRN-1")
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 1}], "GRN-2")), "receipt_exceeds_order")
+
+    def test_receiving_without_lines_takes_everything_still_open(self):
+        before = (self.stock(PRODUCT_A), self.stock(self.second))
+        self.receive([{"product_id": self.second, "quantity": 2}], "GRN-1")
+        done = receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
+        self.assertEqual(done["status"], "received")
+        self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second)), (before[0] + 10, before[1] + 6))
+
+    def test_a_partial_order_cannot_be_billed_but_can_be_returned_in_full(self):
+        before = (self.stock(PRODUCT_A), self.stock(self.second))
+        self.receive([{"product_id": PRODUCT_A, "quantity": 4}], "GRN-1")
+        self.receive([{"product_id": PRODUCT_A, "quantity": 2}, {"product_id": self.second, "quantity": 3}], "GRN-2")
+        self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "10", "reference": "INV-1"})), "order_state")
+        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        self.assertEqual((done["status"], self.stock(PRODUCT_A), self.stock(self.second)), ("returned", before[0], before[1]))
+        self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 1}], "GRN-3")), "order_state")
+
+    def test_other_roles_cannot_receive_a_part(self):
+        with acting_as(VIEWER):
+            self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 1}], "GRN-1")), "permission_denied")
