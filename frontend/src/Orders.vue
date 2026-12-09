@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ShipmentReturn } from "./api";
+import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
 
@@ -107,8 +107,9 @@ const retryTransfer = (o: Order) =>
     const r = await api.retryTransfer(d.synchronization.status === "needs_reconciliation" ? { ...body, earlier_posting: earlier.value, external_reference: earlier.value === "posted" ? earlierRef.value : undefined } : body);
     d.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
   });
-type QuantityChoice = ReturnLine & { sku: string; selected: number | string };
-const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: QuantityChoice[] } | null>(null);
+type QuantityChoice = Pick<ReturnOption, "item_code" | "sku" | "quantity"> & { selected: number | string };
+type ReturnChoice = ReturnOption & { selected: number | string; selectedSerials: string[]; lotQuantities: Record<string, number> };
+const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: ReturnChoice[] } | null>(null);
 const returnReferences = new Map<string, string>();
 const returnHistory = ref<{ orderId: string; shipment?: OrderShipment; rows: ShipmentReturn[] } | null>(null);
 function historyIsOpen(o: Order, shipment?: OrderShipment) {
@@ -124,7 +125,7 @@ const showReturnHistory = (o: Order, shipment?: OrderShipment) => run(async () =
 });
 const showReturnSelection = (o: Order, shipment?: OrderShipment) => run(async () => {
   const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
-  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: 0 })) };
+  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: 0, selectedSerials: [], lotQuantities: {} })) };
 });
 const returnShipment = (o: Order, lines?: ReturnLine[], shipment?: OrderShipment) => run(async () => {
   const key = JSON.stringify([o.order_id, shipment?.shipment_id, lines]);
@@ -138,10 +139,22 @@ const returnShipment = (o: Order, lines?: ReturnLine[], shipment?: OrderShipment
 });
 const chosenQuantities = (lines: QuantityChoice[]) => lines.filter((line) => Number(line.selected) > 0)
   .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
+function chosenReturns(lines: ReturnChoice[]): ReturnLine[] {
+  return lines.map((line) => {
+    if (line.tracking === "serial") {
+      return { item_code: line.item_code, quantity: line.selectedSerials.length, serial_numbers: [...line.selectedSerials].sort() };
+    }
+    if (line.tracking === "batch") {
+      const batches = Object.fromEntries(Object.entries(line.lotQuantities).filter(([, qty]) => qty > 0));
+      return { item_code: line.item_code, quantity: Object.values(batches).reduce((sum, qty) => sum + qty, 0), batches };
+    }
+    return { item_code: line.item_code, quantity: Number(line.selected) };
+  }).filter((line) => line.quantity > 0);
+}
 function submitReturnSelection(o: Order) {
   const selection = returnSelection.value;
   if (!selection) return;
-  const lines = chosenQuantities(selection.lines);
+  const lines = chosenReturns(selection.lines);
   if (lines.length) void returnShipment(o, lines, selection.shipment);
 }
 const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: OrderShipment) => run(async () => {
@@ -380,11 +393,23 @@ onMounted(load);
             </form>
             <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
               <p v-if="returnSelection.shipment" class="code">{{ returnSelection.shipment.delivery_note }}</p>
-              <label v-for="line in returnSelection.lines" :key="line.item_code" class="flex items-center gap-2">
-                <span>{{ line.sku }} · {{ t("returnMaximum") }} {{ line.quantity }}</span>
-                <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
-              </label>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !returnSelection.lines.some((line) => Number(line.selected) > 0)">{{ t("shipmentReturn") }}</button>
+              <fieldset v-for="line in returnSelection.lines" :key="line.item_code" class="rounded border border-slate-300 p-2 dark:border-slate-600">
+                <legend class="px-1">{{ line.sku }} · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
+                <div v-if="line.tracking === 'serial'" class="flex max-h-40 flex-wrap gap-2 overflow-auto">
+                  <label v-for="serial in line.serial_numbers" :key="serial" class="flex min-h-11 items-center gap-2 px-2">
+                    <input v-model="line.selectedSerials" :value="serial" type="checkbox">
+                    <span class="code">{{ serial }}</span>
+                  </label>
+                </div>
+                <div v-else-if="line.tracking === 'batch'" class="flex flex-wrap gap-2">
+                  <label v-for="lot in line.batches" :key="lot.batch_id">
+                    <span class="code">{{ lot.batch_number }}</span> · {{ t("returnMaximum") }} {{ lot.quantity }}
+                    <input v-model.number="line.lotQuantities[lot.batch_id]" :class="[input, 'max-w-24']" type="number" min="0" :max="lot.quantity" step="1" placeholder="0">
+                  </label>
+                </div>
+                <label v-else>{{ t("quantity") }} <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required></label>
+              </fieldset>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !chosenReturns(returnSelection.lines).length">{{ t("shipmentReturn") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="returnSelection = null">{{ t("cancel") }}</button>
             </form>
             <template v-for="shipment in (o.shipments?.length ? o.shipments : [undefined])" :key="shipment?.shipment_id ?? o.order_id">
@@ -407,6 +432,10 @@ onMounted(load);
               <li v-for="entry in returnHistory.rows" :key="entry.delivery_return" class="rounded border border-slate-300 p-2 dark:border-slate-600">
                 <p><span class="code">{{ entry.delivery_return }}</span> · {{ entry.posting_date }} · {{ t(entry.disposition === "restock" ? "returnRestocked" : entry.disposition === "scrap" ? "returnScrapped" : "statusReturnInspection") }}</p>
                 <p>{{ entry.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
+                <div v-for="(line, index) in entry.lines" :key="index" class="break-words">
+                  <p v-if="line.serial_numbers?.length">{{ t("trackingSerialNumber") }} · <span class="code">{{ line.serial_numbers.join(", ") }}</span></p>
+                  <p v-if="line.batch_numbers?.length">{{ t("trackingBatchNumber") }} · <span class="code">{{ line.batch_numbers.join(", ") }}</span></p>
+                </div>
                 <p v-if="entry.credit_note">{{ t("creditNote") }} <span class="code">{{ entry.credit_note }}</span></p>
               </li>
             </ul>

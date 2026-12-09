@@ -4,7 +4,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import shipment_returns, shipments
+from smartstock import return_identities, shipment_returns, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
 from smartstock.billing_rules import BillingReview, resolve_billing
 from smartstock.inventory_trace import delivery_identities
@@ -212,11 +212,13 @@ def return_history(company_id: str, order_id: str, shipment_id=None) -> dict[str
     history = []
     for record in records:
         receipt = frappe.get_doc("Delivery Note", record.delivery_return)
+        identities = delivery_identities(access.erpnext_company, receipt.name)
         history.append({
             "return_id": record.name, "delivery_return": receipt.name, "posting_date": str(receipt.posting_date),
             "credit_note": record.credit_note or None, "disposition": record.disposition or None,
             "stock_entry": record.stock_entry or None,
-            "lines": [{"sku": skus.get(row.item_code) or row.item_code, "quantity": abs(row.qty)} for row in receipt.items],
+            "lines": [{"sku": skus.get(row.item_code) or row.item_code, "quantity": abs(row.qty), **identities.get(row.name, {})}
+                      for row in receipt.items],
         })
     return {"returns": history}
 
@@ -254,11 +256,10 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
     if status not in ("dispatched", "partially_returned"):
         raise AccessError("order_state", 409, "Only a dispatched order can be returned.")
     wanted = None
+    tracked, mapped = (), {}
     if requested is not None or status == "partially_returned":
-        available = {line["item_code"]: line["quantity"] for line in shipment_returns.available(source)}
-        wanted = available if requested is None else requested
-        if not wanted or any(quantity > available.get(item, 0) for item, quantity in wanted.items()):
-            raise _invalid("lines", "A return quantity exceeds the amount still available.")
+        wanted, tracked, mapped = shipment_returns.plan(source, requested)
+    details = {name: int(info.quantity) for name, info in mapped.items()}
     from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return as delivery_return
 
     from smartstock.assembly import _warehouse
@@ -271,7 +272,7 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
     with _as_erpnext():
         back = delivery_return(source.delivery_note)
         if wanted is not None:
-            shipment_returns.restrict_document(back, wanted)
+            shipment_returns.restrict_document(back, wanted, tracked, details)
         back.set_warehouse = quarantine
         for row in [*back.items, *(back.packed_items or [])]:
             row.warehouse = quarantine
@@ -284,12 +285,15 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
         back.remarks = f"SmartStock return of order {order.external_order_id} [{ref}] by {access.actor}"
         back.flags.ignore_permissions = True
         back.insert()
+        if mapped:
+            return_identities.attach_to_return(back, mapped)
         back.submit()
     installment = None
     if wanted is not None:
         installment = frappe.get_doc({
             "doctype": shipment_returns.SHIPMENT_RETURN, **_return_scope(order, shipment), "reference": ref,
-            "request_json": frappe.as_json({"requested": requested, "quantities": wanted}), "delivery_return": back.name,
+            "request_json": frappe.as_json({"requested": requested, "quantities": wanted, "tracked": sorted(tracked), "details": details}),
+            "delivery_return": back.name,
         }).insert(ignore_permissions=True)
     frappe.db.set_value(source.doctype, source.name, {
         "status": "return_inspection", "delivery_return": back.name,
@@ -369,7 +373,8 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
         if source.sales_invoice:
             credit = invoice_return(source.sales_invoice)
             if installment:
-                shipment_returns.restrict_document(credit, frappe.parse_json(installment.request_json)["quantities"])
+                plan = frappe.parse_json(installment.request_json)
+                shipment_returns.restrict_document(credit, plan["quantities"], plan.get("tracked") or (), plan.get("details"))
             credit.update_stock = 0
             credit.remarks = f"SmartStock credit of order {order.external_order_id} [{ref}] by {access.actor}"
             credit.flags.ignore_permissions = True

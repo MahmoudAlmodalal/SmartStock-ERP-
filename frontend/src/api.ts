@@ -207,8 +207,12 @@ export interface Order { order_id: string; channel?: string; external_order_id: 
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
-export interface ReturnLine { item_code: string; quantity: number }
-export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number }[] }
+export interface ReturnLine { item_code: string; quantity: number; serial_numbers?: string[]; batches?: Record<string, number> }
+export interface ReturnOption {
+  item_code: string; sku: string; quantity: number; tracking?: "serial" | "batch"; serial_numbers?: string[];
+  batches?: { batch_id: string; batch_number: string; quantity: number }[];
+}
+export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
@@ -432,7 +436,7 @@ export const api = {
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
   returnableItems: (company_id: string, order_id: string, shipment_id?: string) =>
-    call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
+    call<{ lines: ReturnOption[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
   returnHistory: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id, shipment_id }).then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; shipment_id?: string; lines?: ReturnLine[] }) =>

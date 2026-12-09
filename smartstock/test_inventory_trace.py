@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock.catalog import create_product
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, PRODUCT_B, WAREHOUSE_A1
 from smartstock.inventory_trace import trace
-from smartstock.invoice import inspect_return, issue_invoice, print_invoice, return_shipment, returnable_items
+from smartstock.invoice import inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
 from smartstock.orders import confirm_order, list_orders
 from smartstock.picking import confirm_pick, dispatch_order, get_pick_list
 from smartstock.receipts import post_receipt
@@ -69,7 +69,7 @@ class TestInventoryTrace(IntegrationTestCase):
             shipped = [row for row in trace(COMPANY_A, product["product_id"], "batch", "TEST-LOT-1")["movements"]
                        if row["voucher_type"] == "Delivery Note"]
             self.assertEqual([(row["voucher_no"], row["quantity"], row["invoices"]) for row in shipped], [(delivery, "-1", [invoice])])
-            self.assertEqual(code(self, lambda: returnable_items(COMPANY_A, order["order_id"])), "order_state")
+            self.assertEqual(returnable_items(**shipment)["lines"][0]["serial_numbers"], ["TEST-SERIAL-B"])
             return_shipment({**shipment, "operation_reference": "tracked-return"})
             self.assertEqual(frappe.get_doc("Stock Reservation Entry", reservation).sb_entries[0].delivered_qty, 1)
             returned = inspect_return({**shipment, "operation_reference": "tracked-inspection", "disposition": "restock",
@@ -78,3 +78,73 @@ class TestInventoryTrace(IntegrationTestCase):
             movements = trace(COMPANY_A, product["product_id"], "serial", serial_number)["movements"]
             self.assertEqual(sum(int(m["quantity"]) for m in movements), 1)
             self.assertEqual(movements[0]["voucher_no"], returned["stock_entry"])
+
+    def test_partial_return_uses_exact_original_serials_and_lots(self):
+        with signed_in_as(ADMINISTRATOR):
+            for setting in ("enable_serial_and_batch_no_for_item", "enable_stock_reservation", "auto_create_serial_and_batch_bundle_for_outward"):
+                frappe.db.set_single_value("Stock Settings", setting, 1)
+
+            def receive(sku, mode, receipts):
+                product = create_product({"company_id": COMPANY_A, "sku": sku, "name": sku, "tracking": mode,
+                                          "unit_code": "pcs", "approved_rate": "10.00"})
+                with acting_as(BOTH_RECEIVER):
+                    for quantity, fields in receipts:
+                        post_receipt({"company_id": COMPANY_A, "product_id": product["product_id"], "warehouse_id": WAREHOUSE_A1,
+                                      "location_id": LOCATION_A1_A01, "operation_ref": str(uuid4()), "quantity": str(quantity),
+                                      "expected_unit_code": "pcs", **fields})
+                return product["product_id"]
+
+            serial_product = receive("TRACE-SERIAL", "serial_batch", [
+                (1, {"serial_numbers": ["RETURN-A"], "batch_number": "SERIAL-LOT-A"}),
+                (1, {"serial_numbers": ["RETURN-B"], "batch_number": "SERIAL-LOT-B"}),
+            ])
+            lot_product = receive("TRACE-LOT", "batch", [(2, {"batch_number": "LOT-A"}), (1, {"batch_number": "LOT-B"})])
+            run("TRACKED-PARTIAL\ti1\t2026-12-01\tTRACE-SERIAL\t2", "TRACKED-PARTIAL\ti2\t2026-12-01\tTRACE-LOT\t3")
+            order, = list_orders(COMPANY_A)["orders"]
+            shipment = {"company_id": COMPANY_A, "order_id": order["order_id"]}
+            confirm_order(shipment)
+            picked = []
+            for line in get_pick_list(**shipment)["lines"]:
+                fields = {"serial_numbers": ["RETURN-A", "RETURN-B"]} if line["sku"] == "TRACE-SERIAL" else {}
+                picked.append({"location_id": line["location_id"], "sku": line["sku"], "quantity": line["quantity"], **fields})
+            confirm_pick({**shipment, "picked": picked})
+            dispatch_order(shipment)
+            issue_invoice({**shipment, "operation_reference": "partial-tracked-sale"})
+
+            choices = {line["sku"]: line for line in returnable_items(**shipment)["lines"]}
+            serial_item, lot_item = (choices[sku]["item_code"] for sku in ("TRACE-SERIAL", "TRACE-LOT"))
+            lot_b = next(lot["batch_id"] for lot in choices["TRACE-LOT"]["batches"] if lot["batch_number"] == "LOT-B")
+            base = {**shipment, "operation_reference": "partial-tracked-1"}
+            self.assertEqual(code(self, lambda: return_shipment({**base, "lines": [{"item_code": serial_item, "quantity": 1}]})),
+                             "validation_error")
+            self.assertEqual(code(self, lambda: return_shipment({**base, "lines": [
+                {"item_code": serial_item, "quantity": 1, "serial_numbers": ["UNSHIPPED"]},
+            ]})), "validation_error")
+            self.assertEqual(code(self, lambda: return_shipment({**base, "lines": [
+                {"item_code": lot_item, "quantity": 2, "batches": {lot_b: 2}},
+            ]})), "validation_error")
+            selection = [{"item_code": serial_item, "quantity": 1, "serial_numbers": ["RETURN-B"]},
+                         {"item_code": lot_item, "quantity": 1, "batches": {lot_b: 1}}]
+            receipt = return_shipment({**base, "lines": selection})
+            self.assertEqual(return_shipment({**base, "lines": selection})["return_id"], receipt["return_id"])
+            history, = return_history(**shipment)["returns"]
+            returned_lines = {line["sku"]: line for line in history["lines"]}
+            self.assertEqual(returned_lines["TRACE-SERIAL"]["serial_numbers"], ["RETURN-B"])
+            self.assertEqual(returned_lines["TRACE-SERIAL"]["batch_numbers"], ["SERIAL-LOT-B"])
+            self.assertEqual(returned_lines["TRACE-LOT"]["batch_numbers"], ["LOT-B"])
+            accepted = inspect_return({**shipment, "operation_reference": "inspection", "return_id": receipt["return_id"],
+                                       "disposition": "restock", "location_id": LOCATION_A1_A01})
+            self.assertEqual((accepted["status"], accepted["credit_total"]), ("partially_returned", "-20.0"))
+            self.assertIn("Quarantine", trace(COMPANY_A, serial_product, "serial", "RETURN-B")["movements"][1]["warehouse"])
+            self.assertTrue(any(row["voucher_no"] == receipt["delivery_return"]
+                                for row in trace(COMPANY_A, lot_product, "batch", "LOT-B")["movements"]))
+            rest = {line["sku"]: line for line in returnable_items(**shipment)["lines"]}
+            self.assertEqual(rest["TRACE-SERIAL"]["serial_numbers"], ["RETURN-A"])
+            self.assertEqual([lot["batch_number"] for lot in rest["TRACE-LOT"]["batches"]], ["LOT-A"])
+            self.assertEqual(code(self, lambda: return_shipment({**shipment, "operation_reference": "duplicate-serial", "lines": [
+                {"item_code": serial_item, "quantity": 1, "serial_numbers": ["RETURN-B"]},
+            ]})), "validation_error")
+            received_remaining = return_shipment({**shipment, "operation_reference": "remaining"})
+            completed = inspect_return({**shipment, "operation_reference": "last-inspection", "return_id": received_remaining["return_id"],
+                                        "disposition": "scrap"})
+            self.assertEqual((completed["status"], completed["credit_total"]), ("returned", "-30.0"))

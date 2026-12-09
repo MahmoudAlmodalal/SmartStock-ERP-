@@ -637,7 +637,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-external"]')].some((e) => e.textContent.includes("EXT-OLD")));
   check("a posted earlier attempt is confirmed with its own reference", true);
   await sold.locator('[data-test="return-select-lines"]').click();
-  await sold.getByRole("spinbutton").fill("1");
+  await sold.getByRole("checkbox", { name: "RETURN-MOCK-2" }).check();
   await sold.getByRole("button", { name: "Receive return into quarantine", exact: true }).last().click();
   await sold.locator('[data-status="return_inspection"]').waitFor();
   check("an invoiced return waits in quarantine without a credit note", (await sold.locator('[data-test="credit-note"]').count()) === 0);
@@ -647,6 +647,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await sold.getByRole("button", { name: "Return history" }).click();
   const history = sold.locator('[data-test="return-history"]');
   await history.getByText("ACC-SINV-MOCK-CR-1", { exact: true }).waitFor();
+  await history.getByText("RETURN-MOCK-2", { exact: true }).waitFor();
+  check("a partial return records the serial selected by the operator", true);
   await sold.locator('[data-test="shipment-return"]').click();
   await sold.locator('[data-test="return-scrap"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-1") && e.querySelector('[data-status="returned"]')));
@@ -664,6 +666,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const split = admin.locator('[data-test="order"]').filter({ hasText: "400-4" });
   await split.locator('[data-test="order-confirm"]').click();
   await split.locator('[data-test="order-pick"]').click();
+  await split.locator('[data-test="pick-scan-serials"]').fill("SCAN-001\nSCAN-002\nSCAN-003");
+  const scanRequest = admin.waitForRequest((req) => req.method() === "POST" && req.url().endsWith("confirm_pick"));
+  await split.locator('[data-test="pick-collected"]').click();
+  const submittedSerials = (await scanRequest).postDataJSON().picked[0].serial_numbers;
+  check("scanning the pick list submits the selected serials", submittedSerials.join(",") === "SCAN-001,SCAN-002,SCAN-003");
   await split.locator('[data-test="shipment-select"]').click();
   const shipmentForm = split.locator('[data-test="shipment-quantities"]');
   await shipmentForm.getByRole("spinbutton").fill("1");

@@ -5,8 +5,10 @@ from decimal import Decimal
 
 import frappe
 
+from smartstock import return_identities
 from smartstock.access import AccessError
 from smartstock.orders import PRODUCT, _invalid
+from smartstock.receipt_rules import serial_numbers
 
 SHIPMENT_RETURN = "SmartStock Shipment Return"
 
@@ -23,18 +25,36 @@ def remaining(order):
     return original, +counts
 
 
-def available(order):
+def _remaining_installment(order):
     if not order.sales_invoice or frappe.db.get_value("Sales Invoice", order.sales_invoice, "docstatus") != 1:
         raise AccessError("order_state", 409, "Issue the shipment invoice before requesting an installment return.")
     original, counts = remaining(order)
     if original.packed_items or any(row.conversion_factor != 1 for row in original.items):
         raise AccessError("order_state", 409, "Installment returns require individually shipped items in their stock units.")
-    if any(row.serial_and_batch_bundle for row in original.items):
-        raise AccessError("order_state", 409, "Tracked items require a return of the delivery's original serials and batches.")
-    labels = {row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": order.company}, ["item", "sku"])}
     if any(qty != int(qty) for qty in counts.values()):
         raise AccessError("order_state", 409, "Installment returns require whole quantities.")
-    return [{"item_code": item, "sku": labels.get(item, item), "quantity": int(qty)} for item, qty in sorted(counts.items())]
+    return original, {item: int(qty) for item, qty in counts.items()}
+
+
+def available(order):
+    original, counts = _remaining_installment(order)
+    labels = {row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": order.company}, ["item", "sku"])}
+    stock = return_identities.stock_by_detail(original)
+    tracked = return_identities.grouped(original, stock)
+    return [{"item_code": item, "sku": labels.get(item, item), "quantity": qty, **return_identities.public(item, tracked.get(item))}
+            for item, qty in sorted(counts.items())]
+
+
+def plan(order, requests):
+    original, available = _remaining_installment(order)
+    wanted = available if requests is None else {
+        item: choice["quantity"] if isinstance(choice, dict) else choice for item, choice in requests.items()
+    }
+    if not wanted or any(qty > available.get(item, 0) for item, qty in wanted.items()):
+        raise _invalid("lines", "A return quantity exceeds the amount still available.")
+    stock = return_identities.stock_by_detail(original)
+    tracked, mapped = return_identities.allocate(original, stock, wanted, requests or {})
+    return wanted, tracked, mapped
 
 
 def requested(lines):
@@ -44,26 +64,45 @@ def requested(lines):
         raise _invalid("lines", "Send at least one return quantity.")
     counts = {}
     for line in lines:
-        if not isinstance(line, dict) or set(line) != {"item_code", "quantity"}:
+        if not isinstance(line, dict) or not {"item_code", "quantity"} <= set(line) or set(line) - {"item_code", "quantity", "serial_numbers", "batches"}:
             raise _invalid("lines", "Provide an item and its quantity.")
         item, quantity = line["item_code"], line["quantity"]
         if not isinstance(item, str) or not item or len(item) > 140 or item in counts or type(quantity) is not int or not 1 <= quantity <= 999999:
             raise _invalid("lines", "Send different items and positive whole quantities.")
-        counts[item] = quantity
+        serials, batches = "serial_numbers" in line, "batches" in line
+        if serials and batches:
+            raise _invalid("lines", "Choose serial numbers or batch quantities.")
+        if serials:
+            counts[item] = {"quantity": quantity, "serial_numbers": serial_numbers(line["serial_numbers"])}
+        elif batches:
+            raw = line["batches"]
+            if not isinstance(raw, dict) or not 1 <= len(raw) <= 100 or any(
+                not isinstance(batch, str) or not 1 <= len(batch) <= 140 or type(qty) is not int or not 1 <= qty <= 999999
+                for batch, qty in raw.items()
+            ):
+                raise _invalid("lines", "Use valid batches with positive whole quantities.")
+            counts[item] = {"quantity": quantity, "batches": raw}
+        else:
+            counts[item] = quantity
     return counts
 
 
-def restrict_document(doc, wanted):
+def restrict_document(doc, wanted, tracked=(), detail_quantities=None):
     """Keep the native return links and rates while limiting quantity to this receipt."""
     left = dict(wanted)
+    details = dict(detail_quantities or {})
     kept = []
     for item in doc.items:
         take = min(left.get(item.item_code, 0), abs(Decimal(str(item.qty))))
+        if item.item_code in tracked:
+            take = min(take, details.get(item.dn_detail, 0))
         if take:
             item.qty = -float(take)
             item.stock_qty = -float(take)
             kept.append(item)
             left[item.item_code] -= take
+            if item.dn_detail in details:
+                details[item.dn_detail] -= take
     if any(left.values()):
         raise _invalid("lines", "A return quantity exceeds the amount still available.")
     doc.set("items", kept)

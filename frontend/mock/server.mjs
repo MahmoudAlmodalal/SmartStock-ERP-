@@ -661,11 +661,15 @@ createServer(async (req, res) => {
       const qty = o.lines.reduce((n, l) => n + l.quantity, 0);
       const returns = o.return_history ?? [];
       const received = new Map();
+      const receivedSerials = new Set(returns.flatMap((entry) => entry.lines.flatMap((line) => line.serial_numbers ?? [])));
       for (const entry of returns) {
         for (const line of entry.lines) received.set(line.sku, (received.get(line.sku) ?? 0) + line.quantity);
       }
       const returnable = o.lines.map((line) => ({
         item_code: line.seller_sku, sku: line.seller_sku, quantity: line.quantity - (received.get(line.seller_sku) ?? 0),
+        ...(order.external_order_id === "400-1" ? {
+          tracking: "serial", serial_numbers: ["RETURN-MOCK-1", "RETURN-MOCK-2"].filter((serial) => !receivedSerials.has(serial)),
+        } : {}),
       })).filter((line) => line.quantity > 0);
       const inv = () => ({ order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
       if (m[1] === "issue_invoice") {
@@ -685,7 +689,9 @@ createServer(async (req, res) => {
           return_id: installment ? randomUUID() : null,
           delivery_return: "MOCK-DN-RETURN-" + (returns.length + 1),
           posting_date: "2026-12-01", credit_note: null, disposition: null, stock_entry: null,
-          lines: (body.lines ?? returnable).map((line) => ({ sku: line.item_code, quantity: line.quantity })),
+          lines: (body.lines ?? returnable).map((line) => ({
+            sku: line.item_code, quantity: line.quantity, serial_numbers: line.serial_numbers,
+          })),
         };
         o.return_history = [...returns, entry];
         o.delivery_return = entry.delivery_return;
@@ -716,7 +722,10 @@ createServer(async (req, res) => {
       const o = state.orders.find((x) => x.order_id === q.get("order_id"));
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
       if (!["confirmed", "picking", "picked"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
-      const mk = (qty) => ({ sku: "RAM-001", name: "RAM module", location_code: "A-01", location_id: "loc-1", quantity: qty });
+      const mk = (qty) => ({
+        sku: "RAM-001", name: "RAM module", location_code: "A-01", location_id: "loc-1", quantity: qty,
+        requires_serials: o.external_order_id === "400-4",
+      });
       const left = o.lines.reduce((n, l) => n + l.quantity, 0) - (o.collected ?? 0);
       return send(res, 200, { message: { order_id: o.order_id, status: o.status, lines: o.status === "picked" ? [mk(o.collected)] : [mk(left)], ...(o.status === "picking" ? { picked: [mk(o.collected)] } : {}) } });
     }
