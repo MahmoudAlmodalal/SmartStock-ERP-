@@ -41,6 +41,7 @@ try {
   throw error;
 }
 check("real sign-in through the login form", true);
+await page.waitForFunction(() => document.querySelectorAll('[data-test="product"] option').length >= 2, null, { timeout: 15000 }).catch(() => {});
 const optionCount = await page.locator('[data-test="product"] option').count();
 check("real products are listed", optionCount >= 2);
 
