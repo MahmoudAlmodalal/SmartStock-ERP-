@@ -119,14 +119,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await stage("real-catalog-supplier-returned");
 
     // Partial receipt, then invoice, then return-and-void, through the real UI on a two-line order.
-    const setRate = (dn, rate) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute frappe.db.set_value --kwargs '${JSON.stringify({ dt: "SmartStock Company Product", dn, field: "approved_rate", value: rate })}'`, { stdio: "pipe" });
+    const setRate = (dn, rate) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute frappe.db.set_value --kwargs '${JSON.stringify({ dt: "SmartStock Company Product", dn, field: { approved_rate: rate } })}'`, { stdio: "pipe" });
+    const setRateSafe = (dn, rate) => { try { setRate(dn, rate); } catch (e) { console.log("set rate failed:", String(e.stderr ?? e.message).slice(-600)); throw e; } };
     await admin.fill('[data-test="product-sku"]', "SMOKE-2");
     await admin.fill('[data-test="product-name"]', "Smoke second");
     await admin.click('[data-test="product-add"]');
     await admin.waitForFunction(() => document.body.innerText.includes("SMOKE-2"), null, { timeout: 30000 });
     check("real: a second product is added", true);
-    setRate({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
-    setRate("a0000000-0000-4000-8002-000000000001", 10);
+    setRateSafe({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
+    setRateSafe("a0000000-0000-4000-8002-000000000001", 10);
     await admin.reload();
     await admin.waitForSelector('[data-test="order-supplier"]', { timeout: 45000 });
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
