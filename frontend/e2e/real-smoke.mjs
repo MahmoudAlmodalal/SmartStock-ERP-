@@ -1,13 +1,13 @@
 // Browser smoke against the REAL backend: a live fixture site behind the HTTPS gateway.
 // Not a mock. Run inside the erpnext-smoke CI job after runtime/verify-receiving.
-// Env: SITE (fixture-ci-a.smartstock.localhost), PORT (gateway port), USER, PASSWORD_FILE,
-//      CHROME, SHOTS. Synthetic fixture data only; the receipt posts to a disposable site.
+// Env: SITE (fixture-ci-a.smartstock.localhost), PORT (gateway port), SMOKE_USER, PASSWORD_FILE,
+//      CHROME, SHOTS (SMOKE_USER optional). Synthetic fixture data only; the receipt posts to a disposable site.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
-const USER = process.env.USER ?? "both-receiver@smartstock.example.com";
+const USER = process.env.SMOKE_USER ?? "both-receiver@smartstock.example.com";
 const PASSWORD = readFileSync(process.env.PASSWORD_FILE, "utf8").trim();
 const SHOTS = process.env.SHOTS ?? "/tmp";
 const BASE = `https://${SITE}:${PORT}`;
