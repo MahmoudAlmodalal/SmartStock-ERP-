@@ -61,6 +61,21 @@ def list_balances(
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_shelf_contents(
+    company_id: str,
+    warehouse_id=None,
+    search=None,
+    page=None,
+    page_size=None,
+):
+    return _guard(
+        lambda: reads.list_shelf_contents(
+            company_id, warehouse_id, search, page, page_size
+        )
+    )
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_movements(
     company_id: str,
     product_id=None,

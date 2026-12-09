@@ -52,6 +52,17 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");
   check("the stock report downloads as a CSV with the header and both shelves", download.suggestedFilename() === "stock-report.csv" && csvText.includes("warehouse,shelf,sku,unit,on_hand,reserved,available") && csvText.includes("A-01") && csvText.includes("B-03"));
   await shot(page, "erp-stock-report");
+  await page.click('[data-test="nav-warehouse"]');
+  await page.waitForSelector('[data-test="warehouse-shelf"]');
+  check("the warehouse lists both shelves with the live total",
+    (await page.locator('[data-test="warehouse-shelf"]').count()) === 2 &&
+    (await page.locator('[data-test="warehouse-total-on-hand"]').innerText()) === "15");
+  await page.fill('[data-test="warehouse-search"]', "B-03");
+  await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 1);
+  check("warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
+  await shot(page, "erp-warehouse");
+  await page.fill('[data-test="warehouse-search"]', "");
+  await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 2);
   await page.click('[data-test="nav-receiving"]');
   // Single warehouse user is offered only its own A-01.
   await page.fill('[data-test="shelf-search"]', "A-01");
@@ -362,6 +373,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();
   check("the counts list shows system, counted and difference, newest first", rows[0].includes("7 → 5 (-2)") && rows[1].includes("0 → 7 (+7)"));
   await shot(admin, "erp-catalog-count");
+  await admin.click('[data-test="nav-warehouse"]');
+  await admin.waitForSelector('[data-test="warehouse-shelf"]');
+  const north = admin.locator('[data-test="warehouse-shelf"]').filter({ hasText: "North Receiving" }).filter({ hasText: "40-10-2" });
+  check("a stock correction lowers the shelf and warehouse statistics",
+    (await north.locator('[data-test="warehouse-shelf-on-hand"]').innerText()) === "5" &&
+    (await admin.locator('[data-test="warehouse-total-on-hand"]').innerText()) === "5");
+  await shot(admin, "erp-warehouse-after-correction");
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.waitForSelector('[data-test="count-form"]');
   await admin.fill('[data-test="supplier-name"]', "Acme Parts");
   await admin.fill('[data-test="supplier-email"]', "sales@acme.example");
   await admin.click('[data-test="supplier-add"]');

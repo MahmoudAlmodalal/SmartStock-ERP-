@@ -9,6 +9,7 @@ import SignIn from "./SignIn.vue";
 import Members from "./Members.vue";
 import Catalog from "./Catalog.vue";
 import Orders from "./Orders.vue";
+import Warehouse from "./Warehouse.vue";
 import { formatRoute, parseRoute, VIEWS, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
@@ -288,7 +289,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <a v-for="v in VIEWS.filter((x) => (x !== 'members' || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (x !== 'orders' || canManageOrders))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
-          {{ t(v === "receiving" ? "navReceiving" : v === "stock" ? "navStock" : v === "catalog" ? "navCatalog" : v === "orders" ? "navOrders" : "navMembers") }}
+          {{ t("nav" + v[0].toUpperCase() + v.slice(1)) }}
         </a>
       </nav>
       <div class="ms-auto flex flex-wrap items-center gap-3 text-sm">
@@ -335,6 +336,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" />
         <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
+        <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>

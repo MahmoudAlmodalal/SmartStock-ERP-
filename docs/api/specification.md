@@ -56,14 +56,14 @@ Require an authenticated session and CSRF validation on writes. On a transport e
 
 ## Fulfillment and billing operations
 
-- `import_orders` accepts one company, approved seller account and validated file. Returns counts for new orders, duplicates and rows requiring review. A key consisting of company, channel, seller account, marketplace and external order ID identifies an imported order.
+- `import_orders` accepts one company, approved seller account and validated file. Returns counts for new orders, duplicates and rows requiring review. A key consisting of company, channel, seller account, marketplace and external order ID identifies an imported order. When the seller file carries Amazon address columns (`buyer-name` or `recipient-name`, `ship-address-1/2/3`, `ship-city`, `ship-state`, `ship-postal-code`, `ship-country`), the recipient name and address are kept on the order and printed on its delivery note. Old files without these columns import as before.
 - `confirm_order` reserves stock for a whole order or none of it. It creates and submits an ERPNext Sales Order whose item rows name the shelves, so reservations carry the shelf. When any line is short it creates nothing, sets the order to `shortage` and returns the missing quantities. It can be repeated after stock arrives. `cancel_order` releases the reservations and cancels the Sales Order, and repeating it is safe. Both need `manage_orders`.
 - `get_pick_list` returns the internal list (SKU, name, shelf code, quantity) for a confirmed or picked order. `confirm_pick` moves the whole reserved order to the staging warehouse with a Material Transfer and keeps it reserved there, and a repeat returns the same result. `dispatch_order` ships a picked order through one Delivery Note from staging, and a repeat returns the same note. `cancel_order` on a picked order sets `return_pending`: the pieces stay in staging and unavailable until `confirm_return` moves them back to their shelves and closes the order. A dispatched order cannot be cancelled. All four need `manage_orders`.
 - Serve order details, stock allocations and PDFs within the selected company. Use separate write operations for order confirmation, pick confirmation, assembly completion, dispatch, and invoice issuance. Validate the current state and use an operation reference for each write.
 - For finance, expose the invoice and its synchronization status. Use the invoice identity and destination as the stable accounting transfer key. A manual retry is authorized and reuses that key. Ambiguous delivery requires reconciliation before retrying on a destination without idempotent delivery support.
 
 - Short picks: `confirm_pick` takes an optional `picked` list of `{location_id, sku, quantity}`. If fewer pieces are collected than reserved, the order becomes `picking`, the rest stays reserved on the shelf, and `dispatch_order` is refused until the order is `picked`. `get_pick_list` then returns `lines` (still to collect) and `picked` (in staging). Cancelling from `picking` returns only the collected pieces.
-- `print_pick_list` and `print_delivery_note` take `format=html|pdf`. PDF comes back base64 in `pdf_base64`; if rendering fails the call returns 503 `pdf_unavailable`.
+- `print_pick_list` and `print_delivery_note` take `format=html|pdf`. PDF comes back base64 in `pdf_base64`; if rendering fails the call returns 503 `pdf_unavailable`. The delivery note shows the recipient name and shipping address of the order.
 
 ## Assembly to order (phase 10)
 
@@ -100,6 +100,14 @@ Not covered: batches, serials, valuation, aging, counting several shelves at onc
 - `stock_report_csv` (GET) `{company_id}`: needs `view_stock`, checked again on every call, so a revoked member gets nothing at the next download. Administrators (`manage_catalog`) get every shelf of the company. Everyone else gets only the warehouses they are assigned to, the same scope as the stock view. Returns `{filename, content_type, rows, total_on_hand, total_reserved, csv}`. Columns: `warehouse, shelf, sku, unit, on_hand, reserved, available`. Cells that start with `=`, `+`, `-` or `@` get a leading apostrophe so a spreadsheet does not run them. Shelves with no stock are left out.
 
 Not covered: valuation, other formats, scheduled or emailed reports, report history.
+
+## Shelf-first warehouse view
+
+- `list_shelf_contents` (GET) `{company_id, warehouse_id?, search?, page?, page_size?}`: needs `view_stock`. Returns one row per shelf in scope with `location_id`, `location_code` (for example `40-10-2`), `label`, `warehouse_id`, `warehouse_name`, `active`, the `items` on it (`product_id`, `sku`, `name`, `unit_code`, `quantity`, `reserved_quantity`, `available_quantity`) and the shelf `totals` (`lines`, `on_hand`, `reserved`, `available`). The response `totals` adds `shelves` and sums the whole filtered result before pagination.
+- Quantities come from the ERPNext Bin rows, so a pick, dispatch, count correction or supplier return lowers the shelf and warehouse totals on the next read. Reserved and available use `Bin.reserved_stock`, the same field as the stock view.
+- Administrators (`manage_catalog`) see every shelf of the company. Everyone else sees only assigned warehouses, and an explicit unassigned `warehouse_id` returns `permission_denied`. Empty shelves are listed with zero totals; archived shelves stay visible with `active: false`.
+- `search` matches a shelf code, label or warehouse name (keeping the whole shelf) or a SKU or product name (keeping only the matching items).
+- Staged stock is not a shelf and is not part of this view; use `list_balances` or the picking screen for it.
 
 ## Dispatch notifications (NTF-001, minimal)
 

@@ -12,7 +12,8 @@ HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tbuyer
 
 class TestParse(unittest.TestCase):
     def test_groups_rows_by_order_and_ignores_extra_columns(self):
-        text = "\n".join([HEADER, "111-1\ti1\t2026-12-01T10:00:00Z\tram-001\t2\tIgnored", "111-1\ti2\t2026-12-01T10:00:00Z\tCAB-9\t1\tIgnored", "222-2\ti1\t2026-12-02\tram-001\t1\tx"])
+        header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tgift-message"
+        text = f"{header}\n111-1\ti1\t2026-12-01T10:00:00Z\tram-001\t2\thello\n111-1\ti2\t2026-12-01T10:00:00Z\tCAB-9\t1\thello\n222-2\ti1\t2026-12-02\tram-001\t1\tx"
         parsed = rules.parse(text)
         self.assertEqual(parsed.rows, 3)
         self.assertEqual({k: len(v) for k, v in parsed.orders.items()}, {"111-1": 2, "222-2": 1})
@@ -23,7 +24,7 @@ class TestParse(unittest.TestCase):
         self.assertEqual(parsed.orders["9"][0].quantity, 3)
 
     def test_bad_rows_are_reported_not_dropped(self):
-        text = "\n".join([HEADER, "111-1\ti1\t2026-12-01\tA\t0\tx", "\ti1\t2026-12-01\tA\t1\tx", "333\ti1\tyesterday\tA\t1\tx", "444\ti1\t2026-12-01\t\t1\tx", "555\ti1\t2026-12-01\tA\t1.5\tx", "666\ti1"])
+        text = f"{HEADER}\n111-1\ti1\t2026-12-01\tA\t0\tx\n\ti1\t2026-12-01\tA\t1\tx\n333\ti1\tyesterday\tA\t1\tx\n444\ti1\t2026-12-01\t\t1\tx\n555\ti1\t2026-12-01\tA\t1.5\tx\n666\ti1"
         parsed = rules.parse(text)
         self.assertEqual(parsed.orders, {})
         self.assertEqual([m[0] for m in parsed.malformed], [1, 2, 3, 4, 5, 6])
@@ -39,6 +40,72 @@ class TestParse(unittest.TestCase):
         self.assertEqual(key, rules.dedupe_key("c1", "seller a", "DE", "111-1"))
         for other in (("c2", "Seller A", "DE", "111-1"), ("c1", "Seller B", "DE", "111-1"), ("c1", "Seller A", "FR", "111-1"), ("c1", "Seller A", "DE", "111-2")):
             self.assertNotEqual(key, rules.dedupe_key(*other))
+
+
+class TestAddress(unittest.TestCase):
+    ADDRESS_HEADER = HEADER + "\tship-address-1\tship-address-2\tship-address-3\tship-city\tship-state\tship-postal-code\tship-country"
+    ADDRESS_ROW = "333-3\ti1\t2026-12-01\tram-001\t1\tMax Mustermann\tHauptstr. 1\tHinterhaus\t\tBerlin\tBerlin\t10115\tDE"
+
+    def test_old_files_without_address_columns_have_no_recipient(self):
+        parsed = rules.parse("order-id,order-item-id,purchase-date,sku,quantity-purchased\n9,1,2026-12-01,A,3\n")
+        self.assertIsNone(parsed.orders["9"][0].recipient)
+        self.assertEqual(parsed.malformed, [])
+
+    def test_address_columns_are_read_and_kept(self):
+        parsed = rules.parse(f"{self.ADDRESS_HEADER}\n{self.ADDRESS_ROW}")
+        recipient = parsed.orders["333-3"][0].recipient
+        self.assertEqual(
+            (recipient.name, recipient.address1, recipient.address2, recipient.address3, recipient.city, recipient.state, recipient.postal_code, recipient.country),
+            ("Max Mustermann", "Hauptstr. 1", "Hinterhaus", "", "Berlin", "Berlin", "10115", "DE"),
+        )
+        self.assertEqual(recipient.as_text(), "Max Mustermann\nHauptstr. 1\nHinterhaus\n10115 Berlin\nBerlin\nDE")
+        self.assertEqual(parsed.malformed, [])
+
+    def test_recipient_name_is_accepted_as_the_name_header(self):
+        header = self.ADDRESS_HEADER.replace("buyer-name", "recipient-name")
+        parsed = rules.parse(f"{header}\n{self.ADDRESS_ROW}")
+        self.assertEqual(parsed.orders["333-3"][0].recipient.name, "Max Mustermann")
+
+    def test_two_orders_with_different_recipients_stay_separate(self):
+        other = self.ADDRESS_ROW.replace("333-3", "444-4").replace("Max Mustermann", "Erika Musterfrau").replace("Hauptstr. 1", "Nebenweg 2")
+        parsed = rules.parse(f"{self.ADDRESS_HEADER}\n{self.ADDRESS_ROW}\n{other}")
+        self.assertEqual(parsed.orders["333-3"][0].recipient.name, "Max Mustermann")
+        self.assertEqual(parsed.orders["444-4"][0].recipient.name, "Erika Musterfrau")
+
+    def test_values_are_validated_and_never_truncated(self):
+        long_name = self.ADDRESS_ROW.replace("Max Mustermann", "M" * 141)
+        long_address = self.ADDRESS_ROW.replace("Hauptstr. 1", "H" * 141)
+        no_name = self.ADDRESS_ROW.replace("\tMax Mustermann", "\t")
+        for row, detail in (
+            (long_name, "The recipient name is longer than 140 characters."),
+            (long_address, "The address line 1 is longer than 140 characters."),
+            (no_name, "The recipient name is missing."),
+        ):
+            parsed = rules.parse(f"{self.ADDRESS_HEADER}\n{row}")
+            self.assertEqual(parsed.orders, {})
+            self.assertEqual([m[2] for m in parsed.malformed], [detail])
+
+    def test_an_address_without_a_name_header_is_reported(self):
+        header = self.ADDRESS_HEADER.replace("\tbuyer-name", "")
+        row = self.ADDRESS_ROW.replace("\tMax Mustermann", "")
+        parsed = rules.parse(f"{header}\n{row}")
+        self.assertEqual(parsed.orders, {})
+        self.assertEqual(parsed.malformed[0][2], "The recipient name is missing.")
+
+    def test_two_name_columns_must_agree(self):
+        header = self.ADDRESS_HEADER + "\trecipient-name"
+        same = self.ADDRESS_ROW + "\tMax Mustermann"
+        self.assertEqual(rules.parse(f"{header}\n{same}").orders["333-3"][0].recipient.name, "Max Mustermann")
+        different = self.ADDRESS_ROW + "\tErika Musterfrau"
+        parsed = rules.parse(f"{header}\n{different}")
+        self.assertEqual(parsed.orders, {})
+        self.assertEqual(parsed.malformed[0][2], "The recipient name appears in two columns with different values.")
+
+    def test_lines_of_one_order_cannot_disagree_on_the_recipient(self):
+        other_line = self.ADDRESS_ROW.replace("i1", "i2").replace("Max Mustermann", "Erika Musterfrau")
+        parsed = rules.parse(f"{self.ADDRESS_HEADER}\n{self.ADDRESS_ROW}\n{other_line}")
+        self.assertEqual(len(parsed.orders["333-3"]), 1)
+        self.assertEqual(parsed.malformed[0][1:], ("333-3", "The recipient address differs from another line of the same order."))
 
 
 if __name__ == "__main__":

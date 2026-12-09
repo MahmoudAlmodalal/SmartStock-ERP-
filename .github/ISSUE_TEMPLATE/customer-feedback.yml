@@ -1,0 +1,118 @@
+name: Customer feedback
+description: Capture feedback from a customer (advisory board, interview, support ticket, in-app feedback, QBR) for weekly triage.
+title: "[feedback] "
+labels: ["source:customer"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for capturing customer feedback.
+
+        **Triage runs weekly.** After triage a maintainer re-checks the severity and sets a
+        decision label (`decision:accepted`, `decision:deferred` or `decision:declined`).
+        Do not set a decision at intake.
+
+        **Do not paste personal or customer data** (names, emails, phone numbers, addresses,
+        documents). Reference the tenant and company instead. No customer secrets in evidence.
+
+  - type: input
+    id: tenant
+    attributes:
+      label: Tenant
+      description: Tenant slug or name. Leave empty for a prospect.
+      placeholder: e.g. acme-electronics
+
+  - type: input
+    id: company
+    attributes:
+      label: Company
+      description: Company within the tenant, if the feedback is scoped to one.
+      placeholder: e.g. Acme Electronics GmbH
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source
+      description: Where did this feedback come from?
+      options:
+        - advisory board
+        - interview
+        - support ticket
+        - in-app feedback
+        - QBR
+        - other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Module
+      description: Which product area is affected?
+      options:
+        - fulfillment
+        - inventory
+        - commerce/marketplaces
+        - finance
+        - manufacturing
+        - platform/admin
+        - other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: Initial severity. Triage re-checks it.
+      options:
+        - blocker
+        - high
+        - normal
+        - idea
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What did the customer ask for or report? One or two sentences.
+    validations:
+      required: true
+
+  - type: textarea
+    id: current_workaround
+    attributes:
+      label: What happened today instead
+      description: How does the customer handle this today? Current workaround or manual step.
+      placeholder: e.g. they export to Excel and reconcile by hand every morning.
+    validations:
+      required: false
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence or context
+      description: Links, screenshot notes, order/SKU examples. Attach screenshots after submitting. No customer secrets.
+      placeholder: |
+        - Link:
+        - Screenshot (attach after submit):
+        - Order/SKU example:
+    validations:
+      required: false
+
+  - type: input
+    id: roadmap_id
+    attributes:
+      label: Related roadmap ID
+      description: Optional. Roadmap or backlog ID this feedback relates to.
+      placeholder: e.g. WHS-003
+
+  - type: checkboxes
+    id: data_safety
+    attributes:
+      label: Data safety
+      options:
+        - label: This report contains no personal or customer data; I referenced the tenant and company instead.
+          required: true

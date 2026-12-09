@@ -539,6 +539,49 @@ createServer(async (req, res) => {
       const r = page(items, q);
       return send(res, 200, { message: { locations: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
     }
+    case "list_shelf_contents": {
+      if (company(companyId) !== true) return;
+      const whFilter = q.get("warehouse_id");
+      const needle = (q.get("search") ?? "").trim().toUpperCase();
+      const canManageCatalog = ["Administrator", "Owner"].includes(u.role);
+      const shelves = [...LOCATIONS, ...state.newLocs]
+        .filter((l) => WAREHOUSES[l.wh]?.company === companyId && (!whFilter || l.wh === whFilter))
+        .filter((l) => canManageCatalog || u.warehouses.includes(l.wh));
+      const productRows = [
+        ...Object.entries(PRODUCTS)
+          .filter(([, p]) => p.company === companyId)
+          .map(([pid, p]) => ({ product_id: pid, sku: p.sku, name: p.name, unit: p.unit })),
+        ...state.catalog.map((p) => ({ product_id: p.product_id, sku: p.sku, name: p.name, unit: p.unit_code })),
+      ];
+      const rows = [];
+      for (const l of shelves) {
+        const shelfHit = !needle || l.code.toUpperCase().includes(needle) || (l.label ?? "").toUpperCase().includes(needle) || WAREHOUSES[l.wh].name.toUpperCase().includes(needle);
+        const items = productRows
+          .filter((p) => state.stock.get(`${p.product_id}|${l.id}`))
+          .map((p) => {
+            const quantity = state.stock.get(`${p.product_id}|${l.id}`);
+            return { product_id: p.product_id, sku: p.sku, name: p.name, unit_code: p.unit, quantity: String(quantity), reserved_quantity: "0", available_quantity: String(quantity) };
+          })
+          .filter((i) => shelfHit || i.sku.toUpperCase().includes(needle) || i.name.toUpperCase().includes(needle));
+        if (needle && !shelfHit && !items.length) continue;
+        const onHand = items.reduce((s, i) => s + Number(i.quantity), 0);
+        rows.push({
+          location_id: l.id, location_code: l.code, label: l.label ?? "", warehouse_id: l.wh,
+          warehouse_name: WAREHOUSES[l.wh].name, active: state.lOver[l.id] ?? true,
+          items, totals: { lines: items.length, on_hand: String(onHand), reserved: "0", available: String(onHand) },
+        });
+      }
+      rows.sort((x, y) => x.warehouse_name.localeCompare(y.warehouse_name) || x.location_code.localeCompare(y.location_code));
+      const totals = rows.reduce((acc, r) => ({
+        shelves: acc.shelves + 1,
+        lines: acc.lines + r.totals.lines,
+        on_hand: String(Number(acc.on_hand) + Number(r.totals.on_hand)),
+        reserved: "0",
+        available: String(Number(acc.available) + Number(r.totals.available)),
+      }), { shelves: 0, lines: 0, on_hand: "0", reserved: "0", available: "0" });
+      const r = page(rows, q);
+      return send(res, 200, { message: { shelves: r.slice, totals, page: r.page, page_size: r.page_size, total: r.total } });
+    }
     case "list_balances": {
       if (company(companyId) !== true) return;
       const rows = [];

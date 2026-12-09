@@ -1,9 +1,8 @@
 """Order import: seller file to scoped orders, with review items and company-wide deduplication."""
 
+import contextlib
 import uuid
 from typing import Any
-
-import contextlib
 
 import frappe
 
@@ -92,6 +91,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         new += 1
         lines_new += len(found)
         if not dry_run:
+            recipient = _recipient(rows)
             frappe.get_doc(
                 {
                     "doctype": ORDER,
@@ -102,6 +102,8 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
                     "external_order_id": order_id,
                     "dedupe_key": key,
                     "purchased_at": rows[0].purchased_at,
+                    "recipient_name": recipient.name if recipient else None,
+                    "shipping_address": recipient.as_text() if recipient else None,
                     "status": "imported",
                     "source_ref": batch,
                     "imported_by": access.actor,
@@ -153,6 +155,8 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "external_order_id": doc.external_order_id,
                 "status": doc.status,
                 "source_ref": doc.source_ref,
+                "recipient_name": doc.recipient_name or "",
+                "shipping_address": doc.shipping_address or "",
                 "sales_order": doc.sales_order or None,
                 "work_order": doc.work_order or None,
                 "sales_invoice": doc.sales_invoice or None,
@@ -197,6 +201,18 @@ def resolve_import_review(payload: dict[str, Any]) -> dict[str, Any]:
 ORDER_STATES_OPEN = ("imported", "shortage")
 LOCATION = "SmartStock Location"
 WAREHOUSE = "SmartStock Warehouse"
+
+
+def _recipient(rows: list) -> Any:
+    """The one recipient of an order, from its first line that carries an address."""
+    return next((row.recipient for row in rows if row.recipient), None)
+
+
+def _address_html(text: str | None) -> str:
+    """A Text Editor address block: one escaped line per row, never a raw value."""
+    if not text:
+        return ""
+    return "<br>".join(frappe.utils.escape_html(line) for line in text.splitlines() if line.strip())
 
 
 def _customer(company, seller: str, marketplace: str) -> str:
@@ -295,7 +311,7 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
     plan, shortages = [], []
     taken: dict[str, int] = {}
     for line in order.lines:
-        item, unit = frappe.db.get_value(PRODUCT, line.product, ["item", "unit_code"])
+        item, _unit = frappe.db.get_value(PRODUCT, line.product, ["item", "unit_code"])
         # Earlier lines of the same order count as taken.
         picks, missing = _allocate(item, line.quantity, shelves, taken)
         for warehouse, qty in picks:
@@ -317,6 +333,7 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
             "transaction_date": today,
             "delivery_date": frappe.utils.add_days(today, 7),
             "po_no": order.external_order_id,
+            "shipping_address": _address_html(order.shipping_address) or None,
             "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
             "items": [
                 {"item_code": item, "qty": qty, "warehouse": warehouse, "rate": 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}
@@ -374,7 +391,9 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
         _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_return_requested", {"status": status}, {"status": "return_pending"})
         return {"order_id": order.name, "status": "return_pending"}
     if status == "confirmed" and order.sales_order:
-        from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
+        from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+            cancel_stock_reservation_entries,
+        )
 
         with _as_erpnext():
             cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)

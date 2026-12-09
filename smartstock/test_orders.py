@@ -7,10 +7,27 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
 from smartstock.catalog import create_product, update_product
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, SINGLE_RECEIVER, VIEWER
-from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
-from smartstock.orders import ORDER, REVIEW, cancel_order, confirm_order, import_orders, list_import_reviews, list_orders, resolve_import_review
+from smartstock.fixture_data import (
+    ADMINISTRATOR,
+    COMPANY_A,
+    COMPANY_B,
+    LOCATION_A1_A01,
+    OWNER,
+    PRODUCT_A,
+    SINGLE_RECEIVER,
+    VIEWER,
+)
 from smartstock.members import AUDIT
+from smartstock.orders import (
+    ORDER,
+    REVIEW,
+    cancel_order,
+    confirm_order,
+    import_orders,
+    list_import_reviews,
+    list_orders,
+    resolve_import_review,
+)
 from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
 
@@ -43,6 +60,7 @@ def balance():
 
 
 HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
+ADDRESS_HEADER = HEADER + "\tbuyer-name\tship-address-1\tship-address-2\tship-address-3\tship-city\tship-state\tship-postal-code\tship-country"
 
 
 def code(test, call):
@@ -54,6 +72,11 @@ def code(test, call):
 def run(*rows, seller="Seller A", marketplace="DE", **extra):
     text = "\n".join([HEADER, *rows])
     return import_orders({"company_id": COMPANY_A, "seller_account": seller, "marketplace": marketplace, "file_text": text, **extra})
+
+
+def run_address(*rows, **extra):
+    text = "\n".join([ADDRESS_HEADER, *rows])
+    return import_orders({"company_id": COMPANY_A, "seller_account": "Seller A", "marketplace": "DE", "file_text": text, **extra})
 
 
 class TestOrders(IntegrationTestCase):
@@ -68,6 +91,45 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual(len(orders), 1)
             self.assertEqual(sorted(line["quantity"] for line in orders[0]["lines"]), [1, 2])
             self.assertEqual(orders[0]["external_order_id"], "111-1")
+
+    def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
+        with signed_in_as(ADMINISTRATOR):
+            row = "AD-1\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"
+            self.assertEqual(run_address(row)["orders_new"], 1)
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["recipient_name"], "Max Mustermann")
+            self.assertEqual(order["shipping_address"], "Max Mustermann\nHauptstr. 1\n10115 Berlin\nBerlin\nDE")
+            self.assertEqual(run_address(row)["orders_duplicate"], 1)
+            self.assertEqual(len(list_orders(COMPANY_A)["orders"]), 1)
+
+    def test_two_orders_with_different_recipients_stay_separate(self):
+        with signed_in_as(ADMINISTRATOR):
+            run_address(
+                "AD-2\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE",
+                "AD-3\ti1\t2026-12-01\tRAM-001\t1\tErika Musterfrau\tNebenweg 2\t\t\tHamburg\tHamburg\t20095\tDE",
+            )
+            orders = sorted(list_orders(COMPANY_A)["orders"], key=lambda o: o["external_order_id"])
+            self.assertEqual([(o["external_order_id"], o["recipient_name"]) for o in orders], [("AD-2", "Max Mustermann"), ("AD-3", "Erika Musterfrau")])
+            self.assertNotIn("Hamburg", orders[0]["shipping_address"])
+            self.assertNotIn("Berlin", orders[1]["shipping_address"])
+
+    def test_an_old_file_without_address_still_imports_without_a_recipient(self):
+        with signed_in_as(ADMINISTRATOR):
+            run("OLD-1\ti1\t2026-12-01\tRAM-001\t1")
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual((order["recipient_name"], order["shipping_address"]), ("", ""))
+
+    def test_confirm_carries_the_recipient_to_the_sales_order(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            run_address("AD-4\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE")
+            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            sales_order = confirm_order({"company_id": COMPANY_A, "order_id": order})["sales_order"]
+            address = frappe.db.get_value("Sales Order", sales_order, "shipping_address")
+            self.assertIn("Max Mustermann", address)
+            self.assertIn("Hauptstr. 1", address)
+            self.assertIn("10115 Berlin", address)
 
     def test_another_seller_or_marketplace_is_a_separate_order(self):
         with signed_in_as(ADMINISTRATOR):
@@ -183,7 +245,7 @@ class TestOrders(IntegrationTestCase):
     def test_the_same_order_id_in_two_companies_stays_separate(self):
         with signed_in_as(ADMINISTRATOR):
             row = "A-77\ti1\t2026-12-01\tRAM-001\t1"
-            text = "\n".join([HEADER, row])
+            text = f"{HEADER}\n{row}"
             payload = {"seller_account": "Seller A", "marketplace": "DE", "file_text": text}
             # No membership in company B yet: refused, and nothing is written there.
             self.assertEqual(code(self, lambda: import_orders({"company_id": COMPANY_B, **payload})), "permission_denied")
