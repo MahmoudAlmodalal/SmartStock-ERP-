@@ -162,13 +162,32 @@ class TestSupplierRollback(IntegrationTestCase):
         self.assertEqual((again["status"], self.shelf_stock()), ("returned", before))
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
 
-    def test_an_invoiced_order_and_other_roles_are_refused(self):
+    def test_an_invoiced_order_is_returned_and_its_invoice_voided_once(self):
+        before = self.shelf_stock()
+        receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
+        rate = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "approved_rate")
+        billed = record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(float(rate) * 4), "reference": "INV-1"})
+        self.assertFalse(billed["invoice_voided"])
+        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        self.assertEqual((done["status"], done["invoice_voided"], done["invoice_reference"], self.shelf_stock()), ("returned", True, "INV-1", before))
+        again = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        self.assertEqual((again["status"], self.shelf_stock()), ("returned", before))
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_voided"}), 1)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
+        self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(float(rate) * 4), "reference": "INV-2"})), "idempotency_conflict")
+
+    def test_an_invoiced_order_needs_invoice_permission_and_stock_free_to_return(self):
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
         rate = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "approved_rate")
         record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(float(rate) * 4), "reference": "INV-1"})
-        self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "order_state")
         with acting_as(VIEWER):
             self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "permission_denied")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+        frappe.db.set_value("Bin", {"warehouse": shelf, "item_code": item}, "reserved_stock", self.shelf_stock() - 1)
+        self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "stock_in_use")
+        self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", self.order, "status"), "received")
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_voided"}), 0)
 
     def test_goods_no_longer_free_cannot_be_returned(self):
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})

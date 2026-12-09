@@ -12,7 +12,8 @@
     "location",
     "stock_entry",
     "invoice_amount",
-    "invoice_reference"
+    "invoice_reference",
+    "invoice_voided"
   ],
   "fields": [
     {
@@ -75,6 +76,12 @@
       "fieldtype": "Data",
       "label": "Invoice reference",
       "length": 64
+    },
+    {
+      "fieldname": "invoice_voided",
+      "fieldtype": "Check",
+      "label": "Invoice voided",
+      "default": "0"
     },
     {
       "fieldname": "lines",

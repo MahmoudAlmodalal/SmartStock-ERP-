@@ -164,7 +164,7 @@ def _received(order_name: str) -> dict[str, int]:
 
 
 def _order_row(name: str) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference"], as_dict=True)
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided"], as_dict=True)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name)
     received = _received(name) if r.status in ("partial", "received") else {}
@@ -180,6 +180,7 @@ def _order_row(name: str) -> dict[str, Any]:
         "stock_entry": r.stock_entry,
         "invoice_amount": str(r.invoice_amount) if amount else None,
         "invoice_reference": r.invoice_reference,
+        "invoice_voided": bool(r.invoice_voided),
     }
 
 
@@ -334,8 +335,9 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
     if order.status in ("cancelled", "returned"):
         return _order_row(order.name)
-    if order.invoice_amount and float(order.invoice_amount) != 0:
-        raise AccessError("order_state", 409, "An order with a supplier invoice cannot be rolled back here.")
+    invoiced = bool(order.invoice_amount and float(order.invoice_amount) != 0)
+    if invoiced and "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Returning an invoiced order needs invoice permission.")
     if order.status == "draft":
         frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
@@ -373,6 +375,8 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.flags.ignore_permissions = True
         entry.insert()
         entry.submit()
-    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned"})
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned", "invoice_voided": 1 if invoiced else 0})
+    if invoiced:
+        _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_voided", {"amount": str(order.invoice_amount), "reference": order.invoice_reference}, {"reason": "order returned", "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_returned", {"status": order.status}, {"status": "returned", "quantity": sum(needed.values()), "location": ", ".join(sorted(sh.location_code for sh in shelves.values())), "stock_entry": entry.name})
     return _order_row(order.name)
