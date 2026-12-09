@@ -198,6 +198,7 @@ const de: typeof en = {
   supplierOrderReturn: "An Lieferanten zurück",
   supplierOrderCancelled: "storniert",
   supplierOrderReturned: "zurückgegeben",
+  supplierOrderAddLine: "Weitere Position",
   supplierOrderReceived: "eingegangen",
   supplierInvoiceAmount: "Betrag",
   supplierInvoiceRef: "Referenz",

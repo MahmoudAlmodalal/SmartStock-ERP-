@@ -266,10 +266,18 @@ createServer(async (req, res) => {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const sup = state.suppliers.find((x) => x.supplier_id === body.supplier_id);
-      const q = Number(body.quantity);
       if (!sup) return fail(res, 400, "validation_error", "Invalid request.", { supplier_id: "Choose an active supplier of this company." });
-      if (!Number.isInteger(q) || q < 1 || q > 1000000) return fail(res, 400, "validation_error", "Invalid request.", { quantity: "Send a whole number from 1 to 1000000." });
-      const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: body.product_id, quantity: q, status: "draft" };
+      const raw = body.lines ?? [{ product_id: body.product_id, quantity: body.quantity }];
+      const seen = new Set();
+      if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20) return fail(res, 400, "validation_error", "Invalid request.", { lines: "Send 1 to 20 lines." });
+      for (const l of raw) {
+        const lq = Number(l.quantity);
+        if (!Number.isInteger(lq) || lq < 1 || lq > 1000000) return fail(res, 400, "validation_error", "Invalid request.", { quantity: "Send a whole number from 1 to 1000000." });
+        if (seen.has(l.product_id)) return fail(res, 400, "validation_error", "Invalid request.", { lines: "Each product can appear once." });
+        seen.add(l.product_id);
+      }
+      const lines = raw.map((l) => ({ product_id: l.product_id, quantity: Number(l.quantity) }));
+      const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: lines[0].product_id, quantity: lines.reduce((s, l) => s + l.quantity, 0), lines, status: "draft" };
       state.supplierOrders.push({ ...so, location_id: null, stock_entry: null });
       return send(res, 200, { message: so });
     }

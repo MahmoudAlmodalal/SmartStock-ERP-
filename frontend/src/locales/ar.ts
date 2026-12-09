@@ -198,6 +198,7 @@ const ar: typeof en = {
   supplierOrderReturn: "إرجاع للمورد",
   supplierOrderCancelled: "ملغى",
   supplierOrderReturned: "مُرجَع",
+  supplierOrderAddLine: "إضافة بند آخر",
   supplierOrderReceived: "مستلم",
   supplierInvoiceAmount: "المبلغ",
   supplierInvoiceRef: "المرجع",

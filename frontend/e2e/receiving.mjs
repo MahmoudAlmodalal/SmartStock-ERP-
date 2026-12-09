@@ -395,15 +395,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.locator('[data-test="supplier-order"]').last().locator('[data-test="order-cancel"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[1]?.textContent?.includes("cancelled"));
   check("a draft supplier order is cancelled and loses its buttons", (await admin.locator('[data-test="supplier-order"]').last().locator("button").count()) === 0);
-  await admin.fill('[data-test="order-qty"]', "2");
+  // A two-line order: add the first line, then the second, then create.
+  await admin.getByRole("button", { name: "Restore" }).first().click();
+  await admin.waitForFunction(() => document.querySelector('[data-test="order-product"]').options.length >= 3);
+  await admin.selectOption('[data-test="order-product"]', { index: 1 });
+  await admin.fill('[data-test="order-qty"]', "5");
+  await admin.click('[data-test="order-add-line"]');
+  await admin.selectOption('[data-test="order-product"]', { index: 1 });
+  await admin.fill('[data-test="order-qty"]', "1");
+  await admin.click('[data-test="order-add-line"]');
+  check("the same product cannot be added twice", (await admin.locator('[data-test="order-invalid"]').count()) === 1 && (await admin.locator('[data-test="order-line"]').count()) === 1);
+  check("an added line is listed before the order is created", (await admin.locator('[data-test="order-line"]').count()) === 1);
+  await admin.selectOption('[data-test="order-product"]', { index: 2 });
+  await admin.fill('[data-test="order-qty"]', "7");
   await admin.click('[data-test="order-add"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 3);
+  check("a two-line order shows both lines", ((await admin.locator('[data-test="supplier-order"]').last().innerText()).match(/×/g) ?? []).length === 2);
+  await shot(admin, "erp-catalog-supplier-multiline");
+  await admin.fill('[data-test="order-qty"]', "2");
+  await admin.click('[data-test="order-add"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 4);
   const third = admin.locator('[data-test="supplier-order"]').last();
   await third.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
   await third.locator('[data-test="order-receive"]').click();
-  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("received"));
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("received"));
   await third.locator('[data-test="order-return"]').click();
-  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("returned"));
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("returned"));
   check("a received supplier order is returned and loses its buttons", (await third.locator("button").count()) === 0);
   await shot(admin, "erp-catalog-supplier-returned");
 

@@ -29,6 +29,7 @@ const orderSupplier = ref("");
 const orderProduct = ref("");
 const orderQty = ref("");
 const orderInvalid = ref(false);
+const pendingLines = ref<{ product_id: string; quantity: number }[]>([]);
 const receiveShelf = ref<Record<string, string>>({});
 const invoiceAmount = ref<Record<string, string>>({});
 const invoiceRef = ref<Record<string, string>>({});
@@ -42,12 +43,35 @@ async function saveSupplier() {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
+function currentLine(): { product_id: string; quantity: number } | null {
+  const q = orderQty.value.trim();
+  if (!orderProduct.value || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
+  if (pendingLines.value.some((l) => l.product_id === orderProduct.value)) return null;
+  return { product_id: orderProduct.value, quantity: Number(q) };
+}
+function addLine() {
+  const line = currentLine();
+  orderInvalid.value = !line;
+  if (!line) return;
+  pendingLines.value.push(line);
+  orderProduct.value = "";
+  orderQty.value = "";
+}
+const skuOf = (id: string) => products.value.find((p) => p.product_id === id)?.sku ?? "";
 async function saveSupplierOrder() {
-  orderInvalid.value = !/^\d{1,7}$/.test(orderQty.value.trim()) || Number(orderQty.value.trim()) < 1 || !orderSupplier.value || !orderProduct.value;
+  const last = currentLine();
+  const filled = !!orderProduct.value || !!orderQty.value.trim();
+  orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
+  const lines = [...pendingLines.value, ...(last ? [last] : [])];
   await run(async () => {
-    await api.createSupplierOrder({ company_id: props.companyId, supplier_id: orderSupplier.value, product_id: orderProduct.value, quantity: Number(orderQty.value.trim()) });
+    await api.createSupplierOrder(
+      lines.length === 1
+        ? { company_id: props.companyId, supplier_id: orderSupplier.value, product_id: lines[0].product_id, quantity: lines[0].quantity }
+        : { company_id: props.companyId, supplier_id: orderSupplier.value, lines },
+    );
     orderQty.value = "";
+    pendingLines.value = [];
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
@@ -225,7 +249,7 @@ onMounted(load);
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
         <ul v-if="supplierOrders.length" class="space-y-1 text-sm">
           <li v-for="o in supplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-            <span><span class="font-medium">{{ o.supplier }}</span> · {{ products.find((p) => p.product_id === o.product_id)?.sku }} × {{ o.quantity }} · {{ o.status === "received" ? t("supplierOrderReceived") : o.status === "cancelled" ? t("supplierOrderCancelled") : o.status === "returned" ? t("supplierOrderReturned") : t("supplierOrderDraft") }}</span>
+            <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + l.quantity).join(", ") }} · {{ o.status === "received" ? t("supplierOrderReceived") : o.status === "cancelled" ? t("supplierOrderCancelled") : o.status === "returned" ? t("supplierOrderReturned") : t("supplierOrderDraft") }}</span>
             <template v-if="o.status === 'draft'">
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
@@ -245,6 +269,7 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
           <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
         </label>
+        <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ skuOf(l.product_id) }} × {{ l.quantity }}</li></ul>
         <label class="block"><span class="font-medium">{{ t("product") }}</span>
           <select v-model="orderProduct" :class="input" data-test="order-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
         </label>
@@ -252,7 +277,10 @@ onMounted(load);
           <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
         </label>
         <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+        </div>
       </form>
 
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">

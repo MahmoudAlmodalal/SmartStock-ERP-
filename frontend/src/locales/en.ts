@@ -196,6 +196,7 @@ export default {
   supplierOrderReturn: "Return to supplier",
   supplierOrderCancelled: "cancelled",
   supplierOrderReturned: "returned",
+  supplierOrderAddLine: "Add another line",
   supplierOrderReceived: "received",
   supplierInvoiceAmount: "Amount",
   supplierInvoiceRef: "Reference",
