@@ -5,7 +5,7 @@ name: ERP-002 smoke
 on:
   workflow_dispatch:
   push:
-    branches: [ci-smoke-erp-002, phase-05-app-foundation, phase-06-memberships, phase-07-catalog-locations, phase-08-order-import, phase-09-picking, phase-10-assembly, phase-11-invoicing, phase-12-connector, phase-13-migration, phase-14-pilot-prep, phase-15-stock-count, phase-15-stock-report, phase-15-notifications, phase-15-settings, phase-15-notifications-ui, phase-15-settings-ui, phase-15-review-ui, phase-15-review-resolve, phase-15-suppliers, phase-15-suppliers-ui, phase-15-supplier-orders, phase-15-supplier-orders-ui, phase-15-supplier-receive, phase-15-supplier-receive-ui, phase-15-supplier-invoice, phase-15-supplier-invoice-ui, phase-15-release-audit, main]
+    branches: [ci-smoke-erp-002, phase-05-app-foundation, phase-06-memberships, phase-07-catalog-locations, phase-08-order-import, phase-09-picking, phase-10-assembly, phase-11-invoicing, phase-12-connector, phase-13-migration, phase-14-pilot-prep, phase-15-stock-count, phase-15-stock-report, phase-15-notifications, phase-15-settings, phase-15-notifications-ui, phase-15-settings-ui, phase-15-review-ui, phase-15-review-resolve, phase-15-suppliers, phase-15-suppliers-ui, phase-15-supplier-orders, phase-15-supplier-orders-ui, phase-15-supplier-receive, phase-15-supplier-receive-ui, phase-15-supplier-invoice, phase-15-supplier-invoice-ui, phase-15-release-audit, main, prod-real-backend-e2e]
 
 permissions:
   contents: read
@@ -87,6 +87,24 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             clear-cache
           python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
+      - name: Browser smoke against the real backend
+        working-directory: frontend
+        env:
+          CHROME: /usr/bin/google-chrome
+          SHOTS: ${{ runner.temp }}/shots-real
+          SITE: fixture-ci-a.smartstock.localhost
+        run: |
+          mkdir -p "$SHOTS"
+          npm ci --no-audit --no-fund
+          export PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
+          export PASSWORD_FILE=../runtime/.local/tenant-fixtures/"$RUN_ID"/password
+          node e2e/real-smoke.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-backend-screenshots
+          path: ${{ runner.temp }}/shots-real
+          if-no-files-found: ignore
       - name: Collect logs on failure
         if: failure()
         run: |
