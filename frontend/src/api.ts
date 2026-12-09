@@ -190,8 +190,8 @@ async function login(usr: string, pwd: string): Promise<void> {
     response = await fetch("/api/method/login", {
       method: "POST",
       credentials: "same-origin",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({ usr, pwd }),
+      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ usr, pwd }),
     });
   } catch {
     throw new ApiError("network", 0, "Network error.");

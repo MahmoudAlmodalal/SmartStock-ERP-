@@ -77,7 +77,11 @@ createServer(async (req, res) => {
   if (req.method === "POST") {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    try { body = JSON.parse(raw || "{}"); } catch { body = {}; }
+    try {
+      body = (req.headers["content-type"] ?? "").includes("x-www-form-urlencoded")
+        ? Object.fromEntries(new URLSearchParams(raw))
+        : JSON.parse(raw || "{}");
+    } catch { body = {}; }
   }
   if (url.pathname === "/api/method/logout") { state.expired = true; return send(res, 200, { message: "ok" }); }
   if (url.pathname === "/api/method/login") {
