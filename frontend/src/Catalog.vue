@@ -139,6 +139,8 @@ async function load() {
     if (!warehouses.value.some((x) => x.warehouse_id === warehouseId.value)) warehouseId.value = warehouses.value[0]?.warehouse_id ?? "";
     shelves.value = warehouseId.value ? (await api.shelves(props.companyId, warehouseId.value)).locations : [];
     counts.value = (await api.listCounts(props.companyId)).counts;
+    suppliers.value = (await api.suppliers(props.companyId)).suppliers;
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   } catch (e) {
     error.value = e as ApiError;
   } finally {

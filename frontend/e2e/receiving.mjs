@@ -395,6 +395,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="supplier-order"]');
   check("a draft supplier order is created and listed", (await admin.locator('[data-test="supplier-order"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').innerText()).includes("40"));
   await shot(admin, "erp-catalog-supplier-orders");
+  await admin.click('[data-test="nav-stock"]');
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.waitForSelector('[data-test="supplier-order"]');
+  check("leaving and reopening the Catalog keeps the suppliers and orders", (await admin.locator('[data-test="supplier"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
   await admin.selectOption('[data-test="order-shelf"]', { label: "A-01" });
   await admin.click('[data-test="order-receive"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="supplier-order"]')?.textContent?.toLowerCase().includes("received"));
