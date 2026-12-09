@@ -228,7 +228,6 @@ export default {
     validation_error: "Check the highlighted fields.",
     product_not_found: "The product was not found in this company.",
     location_not_found: "The shelf was not found in this warehouse.",
-    receipt_rate_missing: "This product has no approved receipt rate. Ask the catalog administrator to set one, then try again.",
     unit_mismatch: "The unit of this product changed. Review it and confirm a new receipt.",
     idempotency_conflict: "This reference was already used with different details. Start a new receipt.",
     invalid_login: "The email or password is wrong.",

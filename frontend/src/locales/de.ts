@@ -230,7 +230,6 @@ const de: typeof en = {
     validation_error: "Prüfen Sie die markierten Felder.",
     product_not_found: "Das Produkt wurde in dieser Gesellschaft nicht gefunden.",
     location_not_found: "Der Regalplatz wurde in diesem Lager nicht gefunden.",
-    receipt_rate_missing: "Für dieses Produkt gibt es keinen freigegebenen Wareneingangspreis. Bitten Sie die Katalogverwaltung, einen Preis zu hinterlegen, und versuchen Sie es dann erneut.",
     unit_mismatch: "Die Einheit des Produkts hat sich geändert. Prüfen Sie sie und bestätigen Sie einen neuen Wareneingang.",
     idempotency_conflict: "Diese Referenz wurde bereits mit anderen Angaben verwendet. Beginnen Sie einen neuen Wareneingang.",
     invalid_login: "E-Mail oder Passwort ist falsch.",
