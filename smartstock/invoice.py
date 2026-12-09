@@ -4,6 +4,7 @@ from typing import Any
 
 import frappe
 
+from smartstock import shipment_returns
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
 from smartstock.billing_rules import BillingReview, resolve_billing
 from smartstock.members import _record_audit
@@ -165,19 +166,42 @@ def get_invoice(company_id: str, order_id: str) -> dict[str, Any]:
     return _view(order, frappe.get_doc("Sales Invoice", order.sales_invoice))
 
 
+def returnable_items(company_id: str, order_id: str) -> dict[str, Any]:
+    access = _return_access(company_id)
+    order, status = _locked_order(access, order_id)
+    if status not in ("dispatched", "partially_returned") or not order.delivery_note:
+        raise AccessError("order_state", 409, "Only a dispatched order can be returned.")
+    return {"lines": shipment_returns.available(order)}
+
+
 def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
     """Receive a dispatched shipment into a warehouse excluded from stock allocation."""
-    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference"})
+    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "lines"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _return_access(payload.get("company_id"))
     ref = _reference(payload)
+    requested = shipment_returns.requested(payload.get("lines"))
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     order, status = _locked_order(access, payload.get("order_id"))
-    if status in ("return_inspection", "returned"):
+    registered = frappe.db.get_value(shipment_returns.SHIPMENT_RETURN, {
+        "company": access.company_id, "order": order.name, "reference": ref,
+    }, "name")
+    if registered:
+        previous = frappe.get_doc(shipment_returns.SHIPMENT_RETURN, registered)
+        if frappe.parse_json(previous.request_json)["requested"] != requested:
+            raise AccessError("idempotency_conflict", 409, "A different return already uses this reference.")
+        return _returned(order, previous)
+    if status in ("return_inspection", "returned") and not order.partial_return_id and requested is None:
         return _returned(order)
-    if status != "dispatched" or not order.delivery_note:
+    if status not in ("dispatched", "partially_returned") or not order.delivery_note:
         raise AccessError("order_state", 409, "Only a dispatched order can be returned.")
+    wanted = None
+    if requested is not None or status == "partially_returned":
+        available = {line["item_code"]: line["quantity"] for line in shipment_returns.available(order)}
+        wanted = available if requested is None else requested
+        if not wanted or any(quantity > available.get(item, 0) for item, quantity in wanted.items()):
+            raise _invalid("lines", "A return quantity exceeds the amount still available.")
     from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return as delivery_return
 
     from smartstock.assembly import _warehouse
@@ -189,6 +213,8 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("return_quarantine_unavailable", 409, "The quarantine warehouse must be active and separate from saleable shelves.")
     with _as_erpnext():
         back = delivery_return(order.delivery_note)
+        if wanted is not None:
+            shipment_returns.restrict_document(back, wanted)
         back.set_warehouse = quarantine
         for row in [*back.items, *(back.packed_items or [])]:
             row.warehouse = quarantine
@@ -196,15 +222,24 @@ def return_shipment(payload: dict[str, Any]) -> dict[str, Any]:
         back.flags.ignore_permissions = True
         back.insert()
         back.submit()
-    frappe.db.set_value(ORDER, order.name, {"status": "return_inspection", "delivery_return": back.name})
+    installment = None
+    if wanted is not None:
+        installment = frappe.get_doc({
+            "doctype": shipment_returns.SHIPMENT_RETURN, "company": access.company_id, "order": order.name, "reference": ref,
+            "request_json": frappe.as_json({"requested": requested, "quantities": wanted}), "delivery_return": back.name,
+        }).insert(ignore_permissions=True)
+    frappe.db.set_value(ORDER, order.name, {
+        "status": "return_inspection", "delivery_return": back.name,
+        "partial_return_id": installment.name if installment else None,
+    })
     order.reload()
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "shipment_return_received", {"status": status}, {"delivery_return": back.name, "reference": ref})
-    return _returned(order)
+    return _returned(order, installment)
 
 
 def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
     """Approve the inspected return and move it out of quarantine exactly once."""
-    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "disposition", "location_id"})
+    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "disposition", "location_id", "return_id"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _return_access(payload.get("company_id"))
@@ -217,6 +252,18 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("location_id", "Do not send a shelf for scrap.")
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     order, status = _locked_order(access, payload.get("order_id"))
+    installment = None
+    if payload.get("return_id"):
+        name = public_uuid(payload["return_id"], "return_id")
+        if not frappe.db.exists(shipment_returns.SHIPMENT_RETURN, {"name": name, "company": access.company_id, "order": order.name}):
+            raise AccessError("order_state", 409, "The return is not part of this order.")
+        installment = frappe.get_doc(shipment_returns.SHIPMENT_RETURN, name)
+        if installment.disposition:
+            if (disposition, location) != (installment.disposition, installment.restock_location or None):
+                raise AccessError("idempotency_conflict", 409, "A different inspection was already approved.")
+            return _returned(order, installment)
+    if (installment.name if installment else None) != (order.partial_return_id or None):
+        raise AccessError("order_state", 409, "Select the installment currently in quarantine.")
     if status == "returned" and order.return_disposition:
         if (disposition, location) != (order.return_disposition, order.return_location or None):
             raise AccessError("idempotency_conflict", 409, "A different inspection was already approved.")
@@ -250,13 +297,21 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
         credit = None
         if order.sales_invoice:
             credit = invoice_return(order.sales_invoice)
+            if installment:
+                shipment_returns.restrict_document(credit, frappe.parse_json(installment.request_json)["quantities"])
             credit.update_stock = 0
             credit.remarks = f"SmartStock credit of order {order.external_order_id} [{ref}] by {access.actor}"
             credit.flags.ignore_permissions = True
             credit.insert()
             credit.submit()
+    if installment:
+        frappe.db.set_value(shipment_returns.SHIPMENT_RETURN, installment.name, {
+            "credit_note": credit.name if credit else None, "disposition": disposition,
+            "restock_location": location, "stock_entry": entry.name if entry.items else None,
+        })
+    completed_status = "partially_returned" if installment and shipment_returns.remaining(order)[1] else "returned"
     frappe.db.set_value(ORDER, order.name, {
-        "status": "returned",
+        "status": completed_status,
         "return_disposition": disposition,
         "return_location": location,
         "return_stock_entry": entry.name if entry.items else None,
@@ -267,18 +322,20 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
     return _returned(order)
 
 
-def _returned(order) -> dict[str, Any]:
-    credit = frappe.get_doc("Sales Invoice", order.credit_note) if order.credit_note else None
+def _returned(order, installment=None) -> dict[str, Any]:
+    credit_note = installment.credit_note if installment else order.credit_note
+    credit = frappe.get_doc("Sales Invoice", credit_note) if credit_note else None
     return {
         "order_id": order.name,
         "status": order.status,
         "delivery_note": order.delivery_note,
-        "delivery_return": order.delivery_return,
+        "return_id": installment.name if installment else order.partial_return_id,
+        "delivery_return": installment.delivery_return if installment else order.delivery_return,
         "invoice": order.sales_invoice or None,
-        "credit_note": order.credit_note or None,
+        "credit_note": credit_note or None,
         "credit_total": str(credit.grand_total) if credit else None,
-        "disposition": order.return_disposition or None,
-        "stock_entry": order.return_stock_entry or None,
+        "disposition": (installment.disposition if installment else order.return_disposition) or None,
+        "stock_entry": (installment.stock_entry if installment else order.return_stock_entry) or None,
     }
 
 

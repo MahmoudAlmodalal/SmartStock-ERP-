@@ -28,6 +28,7 @@
   "billing_snapshot",
   "credit_note",
   "delivery_return",
+  "partial_return_id",
   "return_disposition",
   "return_location",
   "return_stock_entry",
@@ -100,7 +101,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "imported\nconfirmed\nshortage\nassembling\npicking\npicked\nreturn_pending\ndispatched\nreturn_inspection\nreturned\ncancelled",
+   "options": "imported\nconfirmed\nshortage\nassembling\npicking\npicked\nreturn_pending\ndispatched\nreturn_inspection\npartially_returned\nreturned\ncancelled",
    "default": "imported",
    "reqd": 1,
    "in_list_view": 1
@@ -187,6 +188,12 @@
    "fieldname": "delivery_return",
    "fieldtype": "Data",
    "label": "Delivery return"
+  },
+  {
+   "fieldname": "partial_return_id",
+   "fieldtype": "Link",
+   "label": "Latest installment return",
+   "options": "SmartStock Shipment Return"
   },
   {
    "fieldname": "return_disposition",

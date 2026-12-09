@@ -31,6 +31,10 @@ Configure `smartstock_supplier_payables` by SmartStock company ID. For each prof
 
 Record the bill after the order is fully received. Its lines use the recorded receipt valuation, and the submitted total must match the amount on the supplier's bill. A posted bill enables recording an already-made payment with a unique bank reference for part or all of the outstanding amount. The order shows posted allocations and the remaining balance. A goods return creates a linked ERPNext purchase return invoice. Reconcile any supplier refund or unapplied credit in ERPNext. Existing reference-only supplier invoices stay readable and need separate Finance review if they are to be migrated into the ledger.
 
+## Partial customer returns
+
+After the shipment invoice is posted, select the returned items and whole quantities in Orders. This option applies to individually shipped items in their stock units. Receive each installment into quarantine and finish its inspection before receiving the next installment. Approve restocking to an active shelf or scrap the goods. Each approved installment posts a linked sales credit note for its own quantities. DATEV and the operations report include every posted credit note. The order remains partially returned while quantities are still outstanding.
+
 ## Amazon merchant order intake
 
 Configure one approved seller and marketplace per SmartStock company under `smartstock_amazon`. Each profile uses `enabled`, `region` (`eu`, `na` or `fe`), `marketplace_id`, `marketplace`, `seller_account`, `actor`, `initial_after`, `client_id_env`, `client_secret_env`, and `refresh_token_env`. Match the seller and marketplace codes already used in file imports so API replays recognize the same orders. Use an active company administrator for `actor`, a timezone-aware UTC starting timestamp, and secret environment bindings on the worker. Keep the corresponding Amazon application and recipient data roles approved for that seller. The app uses the Orders API `2026-01-01` and requests merchant fulfillment and recipient data only.

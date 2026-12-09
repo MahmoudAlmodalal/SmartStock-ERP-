@@ -162,6 +162,7 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "work_order": doc.work_order or None,
                 "sales_invoice": doc.sales_invoice or None,
                 "credit_note": doc.credit_note or None,
+                "partial_return_id": doc.partial_return_id or None,
                 "shortages": frappe.parse_json(doc.shortage) if doc.shortage else [],
                 "lines": [{"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity} for line in doc.lines],
             }
@@ -402,7 +403,7 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
         return {"order_id": order.name, "status": status}
     if status == "assembling":
         raise AccessError("order_state", 409, "Cancel the build first, or complete it.")
-    if status in ("return_inspection", "returned"):
+    if status in ("return_inspection", "partially_returned", "returned"):
         raise AccessError("order_state", 409, "This order was returned after dispatch.")
     if status in ("picked", "picking"):
         # The pieces are still in staging and stay unavailable until their return is confirmed.

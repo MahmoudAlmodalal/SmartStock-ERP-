@@ -1,0 +1,82 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "order",
+    "reference",
+    "request_json",
+    "delivery_return",
+    "credit_note",
+    "disposition",
+    "restock_location",
+    "stock_entry"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "order",
+      "fieldtype": "Link",
+      "label": "Order",
+      "options": "SmartStock Order",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "fieldtype": "Data",
+      "label": "Reference",
+      "reqd": 1
+    },
+    {
+      "fieldname": "request_json",
+      "fieldtype": "Long Text",
+      "label": "Request Json",
+      "reqd": 1
+    },
+    {
+      "fieldname": "delivery_return",
+      "fieldtype": "Link",
+      "label": "Delivery Return",
+      "options": "Delivery Note",
+      "reqd": 1
+    },
+    {
+      "fieldname": "credit_note",
+      "fieldtype": "Link",
+      "label": "Credit Note",
+      "options": "Sales Invoice"
+    },
+    {
+      "fieldname": "disposition",
+      "fieldtype": "Data",
+      "label": "Disposition"
+    },
+    {
+      "fieldname": "restock_location",
+      "fieldtype": "Link",
+      "label": "Restock Location",
+      "options": "SmartStock Location"
+    },
+    {
+      "fieldname": "stock_entry",
+      "fieldtype": "Link",
+      "label": "Stock Entry",
+      "options": "Stock Entry"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Shipment Return",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

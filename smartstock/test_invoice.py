@@ -12,7 +12,8 @@ from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, re
 from smartstock.catalog import create_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
-from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_shipment
+from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_shipment, returnable_items
+from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
 from smartstock.picking import confirm_pick, dispatch_order
@@ -112,6 +113,22 @@ class TestReturn(IntegrationTestCase):
             return order, issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})
         return order, None
 
+    def datev_fixture(self, documents):
+        accounts = frappe.get_all("GL Entry", {"voucher_no": ["in", documents], "voucher_type": "Sales Invoice"}, pluck="account")
+        posting_date = str(frappe.db.get_value("Sales Invoice", documents[0], "posting_date"))
+        profile = {
+            "header": ["EXTF", "700", "21", "Buchungsstapel", "13", "{timestamp}", "", "SS", "", "",
+                       "1001", "456", posting_date[:4] + "0101", "4", "{period_start}", "{period_end}",
+                       "Fixture", "", "1", "", "0", "EUR"],
+            "columns": ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Konto",
+                        "Gegenkonto (ohne BU-Schlüssel)", "Belegdatum", "Belegfeld 1"],
+            "accounts": {account: str(10000 + index) for index, account in enumerate(sorted(set(accounts)))},
+            "explicit_tax_postings_approved": True,
+            "approved_legacy_documents": documents,
+        }
+        period = {"company_id": COMPANY_A, "period_start": posting_date, "period_end": posting_date}
+        return profile, period
+
     def test_a_return_gives_a_credit_note_and_a_delivery_return_linked_to_the_originals(self):
         with signed_in_as(ADMINISTRATOR):
             order, invoice = self.shipped("T-1")
@@ -151,6 +168,49 @@ class TestReturn(IntegrationTestCase):
             done = inspect_return({**request, "disposition": "scrap"})
             self.assertEqual((done["status"], done["credit_note"], done["invoice"]), ("returned", None, None))
 
+    def test_installments_quarantine_and_credit_only_the_received_quantities(self):
+        with signed_in_as(ADMINISTRATOR):
+            order, invoice = self.shipped("T-PARTIAL", 3)
+            item = invoice["lines"][0]["item_code"]
+            options = lambda: returnable_items(COMPANY_A, order)["lines"]
+            self.assertEqual(options(), [{"item_code": item, "sku": "RAM-001", "quantity": 3}])
+            request = {"company_id": COMPANY_A, "order_id": order, "operation_reference": "first",
+                       "lines": [{"item_code": item, "quantity": 1}]}
+            first = return_shipment(request)
+            self.assertTrue(first["return_id"])
+            self.assertEqual((first["status"], first["credit_note"]), ("return_inspection", None))
+            self.assertEqual(return_shipment(request), first)
+            larger = {"lines": [{"item_code": item, "quantity": 3}]}
+            self.assertEqual(code(self, lambda: return_shipment({**request, **larger})), "idempotency_conflict")
+            self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "1")
+            approval = {"company_id": COMPANY_A, "order_id": order, "return_id": first["return_id"],
+                        "operation_reference": "check-first", "disposition": "restock", "location_id": LOCATION_A1_A01}
+            done = inspect_return(approval)
+            self.assertEqual((done["status"], done["credit_total"]), ("partially_returned", "-10.0"))
+            self.assertEqual(inspect_return(approval), done)
+            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            self.assertEqual(options()[0]["quantity"], 2)
+            next_request = {"company_id": COMPANY_A, "order_id": order, "operation_reference": "second"}
+            self.assertEqual(code(self, lambda: return_shipment({**next_request, **larger})), "validation_error")
+            second = return_shipment(next_request)
+            self.assertNotEqual(second["return_id"], first["return_id"])
+            self.assertEqual((second["credit_note"], second["disposition"]), (None, None))
+            self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "2")
+            finished = inspect_return({**next_request, "return_id": second["return_id"], "disposition": "scrap"})
+            self.assertEqual((finished["status"], finished["credit_total"]), ("returned", "-20.0"))
+            self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "0")
+            credits = [done["credit_note"], finished["credit_note"]]
+            self.assertEqual(frappe.db.count("Sales Invoice", {"return_against": invoice["invoice"], "name": ["in", credits], "docstatus": 1}), 2)
+            self.assertEqual(return_shipment(request)["credit_note"], credits[0])
+            profile, period = self.datev_fixture([invoice["invoice"], *credits])
+            self.assertEqual(float(summary(**period)["sales"][0]["total"]), 0)
+            with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile}}):
+                batch = create_batch(period)
+                saved = download_batch(COMPANY_A, batch["batch_id"])
+                raw = base64.b64decode(saved["file_base64"]).decode("cp1252")
+                for credit in credits:
+                    self.assertIn(credit, raw)
+
     def test_a_return_needs_a_dispatched_order_and_the_right_role(self):
         with signed_in_as(ADMINISTRATOR):
             (order,) = reserved_orders("T-3\ti1\t2026-12-01\tRAM-001\t1")
@@ -163,19 +223,7 @@ class TestReturn(IntegrationTestCase):
         with signed_in_as(ADMINISTRATOR):
             _order, invoice = self.shipped("T-DATEV")
             invoice_name = invoice["invoice"]
-            accounts = frappe.get_all("GL Entry", {"voucher_no": invoice_name, "voucher_type": "Sales Invoice"}, pluck="account")
-            posting_date = str(frappe.db.get_value("Sales Invoice", invoice_name, "posting_date"))
-            profile = {
-                "header": ["EXTF", "700", "21", "Buchungsstapel", "13", "{timestamp}", "", "SS", "", "",
-                           "1001", "456", posting_date[:4] + "0101", "4", "{period_start}", "{period_end}",
-                           "Fixture", "", "1", "", "0", "EUR"],
-                "columns": ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Konto",
-                            "Gegenkonto (ohne BU-Schlüssel)", "Belegdatum", "Belegfeld 1"],
-                "accounts": {account: str(10000 + index) for index, account in enumerate(sorted(set(accounts)))},
-                "explicit_tax_postings_approved": True,
-                "approved_legacy_documents": [invoice_name],
-            }
-            period = {"company_id": COMPANY_A, "period_start": posting_date, "period_end": posting_date}
+            profile, period = self.datev_fixture([invoice_name])
             with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile}}):
                 batch = create_batch(period)
                 saved = download_batch(COMPANY_A, batch["batch_id"])

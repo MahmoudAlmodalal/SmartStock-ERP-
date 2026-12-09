@@ -11,6 +11,7 @@ from smartstock.datev_format import DatevFormatError, postings, render
 from smartstock.invoice import TRANSFER, _finance
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _invalid
+from smartstock.shipment_returns import credit_notes
 
 BATCH = "SmartStock DATEV Batch"
 
@@ -75,9 +76,14 @@ def create_batch(payload):
     if frappe.conf.get("smartstock_accounting_destination"):
         raise AccessError("datev_configuration", 409, "Disable automatic accounting delivery before using DATEV batches on this site.")
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
-    orders = frappe.get_all(ORDER, filters={"company": access.company_id}, fields=["sales_invoice", "credit_note", "billing_snapshot"])
+    orders = frappe.get_all(ORDER, filters={"company": access.company_id}, fields=["name", "sales_invoice", "credit_note", "billing_snapshot"])
     refs = {ref for order in orders for ref in (order.sales_invoice, order.credit_note) if ref}
     approved_refs = {ref for order in orders if order.billing_snapshot for ref in (order.sales_invoice, order.credit_note) if ref}
+    approved_orders = {order.name for order in orders if order.billing_snapshot}
+    for row in credit_notes(access.company_id):
+        refs.add(row.credit_note)
+        if row.order in approved_orders:
+            approved_refs.add(row.credit_note)
     approved_refs.update(profile.get("approved_legacy_documents") or [])
     batches = frappe.get_all(BATCH, filters={"company": access.company_id, "status": ["!=", "voided"]}, fields=["name", "documents"])
     reserved = {ref for batch in batches for ref in frappe.parse_json(batch.documents)}
