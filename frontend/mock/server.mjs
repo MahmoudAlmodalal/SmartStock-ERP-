@@ -507,6 +507,32 @@ createServer(async (req, res) => {
       }
       return send(res, 200, { message: { sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
     }
+    case "manufacturing_boms":
+    case "manufacturing_overview":
+    case "schedule_build": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Manufacturing is not allowed.");
+      if (m[1] === "manufacturing_boms") return send(res, 200, { message: { boms: [{ name: "BOM-MOCK-001", item_name: "Fixture device" }] } });
+      const schedule = state.production ??= [];
+      if (m[1] === "schedule_build") {
+        const earlier = schedule.find((item) => item.reference === body.operation_reference);
+        if (earlier) return send(res, 200, { message: { status: "released", work_order: earlier.work_order, shortages: [] } });
+        const build = {
+          reference: body.operation_reference, work_order: "WO-MOCK-" + (schedule.length + 1), sku: "DEV-MOCK",
+          status: "Not Started", quantity: String(body.quantity), produced_quantity: "0",
+          planned_start: body.planned_start, planned_end: null, planned_material: "20", actual_material: null,
+          planned_labor: "10", actual_labor: "0", additional_cost: "0",
+          operations: [{ job_card: "JOB-MOCK-1", operation: "Fixture build", workstation: "Fixture station", from_time: body.planned_start, to_time: body.planned_start }],
+        };
+        schedule.push(build);
+        return send(res, 200, { message: { status: "released", work_order: build.work_order, shortages: [] } });
+      }
+      const start = q.get("period_start"), end = q.get("period_end");
+      const work_orders = schedule.filter((build) => start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
+      const capacity = work_orders.length ? [{ workstation: "Fixture station", date: work_orders[0].planned_start.slice(0, 10),
+                                               scheduled_minutes: "30", capacity_minutes: "480" }] : [];
+      return send(res, 200, { message: { currency: "EUR", work_orders, capacity } });
+    }
     case "list_datev_batches":
     case "create_datev_batch":
     case "download_datev_batch":

@@ -37,6 +37,12 @@ Enable **Activate Serial / Batch No for Item** and automatic outbound serial and
 
 Invoice printouts include the serials and lots recorded on the delivery note. For a complete return, ERPNext copies the original shipment identities into quarantine. Inspection posts the same identities to the selected shelf or to scrap. Split returns for tracked goods still require a way to confirm the specific returned identities. Native automatic outbound selection also requires matching the selected physical units during picking and dispatch. The receiving screen supports one supplier lot per receipt. [Serial and Batch Bundle](https://docs.frappe.io/erpnext/serial-and-batch-bundle/)
 
+## Manufacturing schedule and costs
+
+In Reports, choose **Schedule a build**, select the approved bill of materials and enter a quantity and local start time. SmartStock reserves the component stock before releasing the work order. With **Enable Operations & Job Cards** active in ERPNext Manufacturing Settings, ERPNext creates job cards for the BOM operations and schedules them according to the workstation configuration. Configure BOM operations, working hours, holidays and capacity in ERPNext, and record actual job card time there.
+
+The report shows the work orders and job card slots in the selected period. Daily workstation load uses the scheduled minutes from those slots and the workstation's working hours and parallel capacity. Each work order compares BOM material estimates and planned operating costs with material consumption posted to its stock ledger, actual job card costs and any additional costs. Costs cover the work order as a whole. [Work Order](https://docs.frappe.io/erpnext/work-order) · [Workstation](https://docs.frappe.io/erpnext/workstation) · [Job Card](https://docs.frappe.io/erpnext/job-card)
+
 ## Inventory and corrections
 
 - Reserving 1 of 5 pieces at `40-10-2` leaves 5 on hand and 4 available. Picking leaves 4 on the shelf and 1 allocated in staging. Dispatch leaves 4 on hand across the company. Printed documents and read requests have zero stock effect.

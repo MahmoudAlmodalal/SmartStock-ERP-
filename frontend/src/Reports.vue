@@ -2,8 +2,9 @@
 import { onMounted, ref } from "vue";
 import { api, ApiError, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
+import ManufacturingPlan from "./ManufacturingPlan.vue";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; canSchedule?: boolean }>();
 const today = new Date().toISOString().slice(0, 10);
 const start = ref(today.slice(0, 8) + "01");
 const end = ref(today);
@@ -78,6 +79,7 @@ onMounted(() => run(async () => {
         </dl>
       </div>
     </template>
+    <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId" :input="input" :button="button" />
     <div v-if="audit" :class="card">
       <h3 class="font-semibold">{{ t("reportAudit") }}</h3>
       <p v-if="!audit.rows.length">{{ t("reportNoAudit") }}</p>

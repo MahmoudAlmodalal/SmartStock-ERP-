@@ -1,0 +1,47 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "operation_reference",
+    "work_order",
+    "request_snapshot"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "operation_reference",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "work_order",
+      "label": "Work order",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "Work Order"
+    },
+    {
+      "fieldname": "request_snapshot",
+      "label": "Scheduling request",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Build Schedule",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

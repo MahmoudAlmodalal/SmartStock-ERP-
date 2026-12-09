@@ -195,6 +195,16 @@ export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; na
 export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
 export interface OperationsSummary { sales: { currency: string; total: string }[]; purchases: { currency: string; total: string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
+export interface ManufacturingOverview {
+  currency: string;
+  work_orders: {
+    work_order: string; sku: string; status: string; quantity: string; produced_quantity: string;
+    planned_start: string | null; planned_end: string | null; planned_material: string | null; actual_material: string | null;
+    planned_labor: string; actual_labor: string; additional_cost: string;
+    operations: { job_card: string; operation: string; workstation: string; from_time: string; to_time: string }[];
+  }[];
+  capacity: { workstation: string; date: string; scheduled_minutes: string; capacity_minutes: string }[];
+}
 export interface AuditRow { name: string; creation: string; action: string; actor: string; target_user: string }
 export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
@@ -386,6 +396,12 @@ export const api = {
     call<DatevBatch>("POST", "decide_datev_batch", body).then((r) => r.data),
   operationsSummary: (company_id: string, period_start: string, period_end: string) =>
     call<OperationsSummary>("GET", "operations_summary", { company_id, period_start, period_end }).then((r) => r.data),
+  manufacturingOverview: (company_id: string, period_start: string, period_end: string) =>
+    call<ManufacturingOverview>("GET", "manufacturing_overview", { company_id, period_start, period_end }).then((r) => r.data),
+  manufacturingBoms: (company_id: string, search?: string) =>
+    call<{ boms: { name: string; item_name: string }[] }>("GET", "manufacturing_boms", { company_id, search }).then((r) => r.data),
+  scheduleBuild: (body: { company_id: string; bom: string; quantity: number; planned_start: string; operation_reference: string }) =>
+    call<{ work_order: string | null; status: string; shortages: { item_code: string; missing: number }[] }>("POST", "schedule_build", body).then((r) => r.data),
   operationsAudit: (company_id: string, page: number) =>
     call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
   stockAgeing: (company_id: string, as_of: string) =>

@@ -43,7 +43,7 @@ def release_build(payload: dict[str, Any]) -> dict[str, Any]:
     return _release(access, payload.get("bom"), payload.get("quantity"))
 
 
-def _release(access, bom_name: Any, quantity: Any) -> dict[str, Any]:
+def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[str, Any]:
     if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= MAX_BUILD:
         raise _invalid("quantity", f"Use a whole number from 1 to {MAX_BUILD}.")
     if not frappe.get_single_value("Stock Settings", "enable_stock_reservation"):
@@ -55,6 +55,9 @@ def _release(access, bom_name: Any, quantity: Any) -> dict[str, Any]:
         "bom_no": bom.name, "qty": quantity, "skip_transfer": 0, "use_multi_level_bom": int(multi_level),
     })
     with _as_erpnext():
+        if planned_start:
+            wo.planned_start_date = planned_start
+            wo.set_work_order_operations()
         wo.set_required_items()
     if not wo.required_items:
         raise AccessError("bom_not_approved", 409, "The bill of materials has no stock components to reserve.")

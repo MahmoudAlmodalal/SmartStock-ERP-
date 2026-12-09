@@ -1,7 +1,7 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import carrier_labels, inventory_trace, replenishment
+from smartstock import carrier_labels, inventory_trace, manufacturing, replenishment
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
@@ -301,6 +301,21 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def release_build():
     return _guard(lambda: assembly.release_build(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def manufacturing_overview(company_id: str, period_start: str, period_end: str):
+    return _guard(lambda: manufacturing.overview(company_id, period_start, period_end))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def manufacturing_boms(company_id: str, search=None):
+    return _guard(lambda: manufacturing.list_boms(company_id, search))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def schedule_build():
+    return _guard(lambda: manufacturing.schedule_build(_body()))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

@@ -354,7 +354,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
-        <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" />
+        <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes v-if="view === 'quotes'" :key="companyId" :company-id="companyId" />
         <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
         <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />

@@ -770,6 +770,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.getByText(/MOCK-SLE-/).waitFor();
   check("serials and batch are captured on a receipt and traced in Catalog", true);
+
+  await admin.click('[data-test="nav-reports"]');
+  const planning = admin.locator('[data-test="manufacturing-plan"]');
+  await planning.getByRole("button", { name: "Schedule a build" }).click();
+  await planning.locator('[data-test="planning-bom"]').selectOption("BOM-MOCK-001");
+  await planning.locator('[data-test="planning-time"]').fill("2026-12-16T09:00");
+  await planning.getByRole("button", { name: "Release work order" }).click();
+  await planning.getByText(/30 of 480 minutes scheduled/).waitFor();
+  await planning.getByText("JOB-MOCK-1", { exact: true }).waitFor();
+  check("a scheduled build shows its work order, operating costs and workstation load", (await planning.getByRole("table").count()) === 1);
 }
 
 await browser.close();
