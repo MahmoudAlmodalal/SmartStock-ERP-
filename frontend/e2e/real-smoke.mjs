@@ -27,16 +27,25 @@ await page.goto(`${BASE}/login`);
 await page.fill("#login_email", USER);
 await page.fill("#login_password", PASSWORD);
 await page.click('button[type="submit"]');
-await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 30000 });
-check("real sign-in through the login form", true);
+await page.waitForLoadState("domcontentloaded");
+await page.waitForTimeout(3000);
 
 await page.goto(`${BASE}/smartstock`);
 await page.waitForSelector("h2", { timeout: 30000 });
 check("app boots against the real backend", true);
 await shot("real-login");
 
-// Balances and products come from the live API, not the mock.
-await page.waitForSelector('[data-test="balance"]', { timeout: 30000 });
+// Balances only render for a signed-in user; use them as the sign-in proof.
+try {
+  await page.waitForSelector('[data-test="balance"]', { timeout: 45000 });
+} catch (error) {
+  console.log("sign-in state dump: url=", page.url());
+  console.log((await page.locator("body").innerText()).slice(0, 400));
+  await shot("real-signin-failed");
+  check("real sign-in through the login form", false);
+  throw error;
+}
+check("real sign-in through the login form", true);
 check("balances render from the real backend", true);
 const optionCount = await page.locator('[data-test="product"] option').count();
 check("real products are listed", optionCount >= 2);
