@@ -1,0 +1,20 @@
+{
+  "autoname": "field:account_key",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["account_key", "company", "through_time", "window_end", "next_token", "last_attempt", "last_error"],
+  "fields": [
+    {"fieldname":"account_key", "fieldtype":"Data", "label":"Account key", "length":64, "unique":1, "reqd":1},
+    {"fieldname":"company", "fieldtype":"Link", "options":"SmartStock Company", "label":"Company", "reqd":1},
+    {"fieldname":"through_time", "fieldtype":"Data", "label":"Processed through UTC", "length":40, "reqd":1},
+    {"fieldname":"window_end", "fieldtype":"Data", "label":"Window end UTC", "length":40},
+    {"fieldname":"next_token", "fieldtype":"Long Text", "label":"Page token"},
+    {"fieldname":"last_attempt", "fieldtype":"Datetime", "label":"Last attempt"},
+    {"fieldname":"last_error", "fieldtype":"Data", "label":"Last error", "length":140}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Amazon Cursor",
+  "permissions": [{"role":"System Manager", "read":1}],
+  "sort_field": "modified",
+  "sort_order": "DESC"
+}

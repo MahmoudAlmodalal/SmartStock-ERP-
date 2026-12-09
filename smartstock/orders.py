@@ -153,6 +153,7 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "seller_account": doc.seller_account,
                 "marketplace": doc.marketplace,
                 "external_order_id": doc.external_order_id,
+                "marketplace_hold": doc.marketplace_hold or None,
                 "status": doc.status,
                 "source_ref": doc.source_ref,
                 "recipient_name": doc.recipient_name or "",
@@ -302,6 +303,7 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     order, status = _locked_order(access, payload.get("order_id"))
+    require_marketplace_clearance(order)
     if status not in ORDER_STATES_OPEN:
         raise AccessError("order_state", 409, "This order cannot be confirmed in its current state.", {"order_id": f"The order is {status}."})
     if not frappe.get_single_value("Stock Settings", "enable_stock_reservation"):
@@ -366,6 +368,11 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
     ]
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_confirmed", {"status": status}, {"status": "confirmed", "sales_order": so.name})
     return {"order_id": order.name, "status": "confirmed", "sales_order": so.name, "reservations": result, "shortages": []}
+
+
+def require_marketplace_clearance(order) -> None:
+    if order.marketplace_hold:
+        raise AccessError("marketplace_hold", 409, "The marketplace update must be reconciled before fulfillment.")
 
 
 def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:

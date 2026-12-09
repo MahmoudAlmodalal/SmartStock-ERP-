@@ -7,7 +7,7 @@ import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
-from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves
+from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves, require_marketplace_clearance
 
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
@@ -301,6 +301,7 @@ def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "assembling":
         return {"order_id": order.name, "status": status, "work_order": order.work_order, "shortages": []}
+    require_marketplace_clearance(order)
     if status not in ("imported", "shortage"):
         raise AccessError("order_state", 409, "Only an imported order can be sent to assembly.")
     if len(order.lines) != 1:

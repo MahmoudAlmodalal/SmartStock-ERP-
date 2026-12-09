@@ -146,6 +146,7 @@ export default {
   reasonUnmappedSku: "No product with this SKU",
   reasonArchivedSku: "The product is archived",
   reasonOverLimit: "Over the company line limit",
+  reasonMarketplaceReview: "Marketplace update needs review",
   importRun: "Import",
   importPreviewNote: "Preview only. Nothing was saved.",
   importDoneNote: "Import saved.",
@@ -283,6 +284,7 @@ export default {
   reportPrevious: "Previous",
   reportNext: "Next",
   errors: {
+    marketplace_hold: "Reconcile the marketplace update before fulfilling the order.",
     payables_configuration: "Configure the approved supplier and accounts before posting.",
     return_quarantine_unavailable: "The returns quarantine must be active and separate from saleable shelves.",
     invoice_billing_review: "Review the buyer details and the approved tax setup before invoicing.",

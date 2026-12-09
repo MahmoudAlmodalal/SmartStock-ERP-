@@ -8,6 +8,8 @@
   "seller_account",
   "marketplace",
   "external_order_id",
+  "marketplace_updated_at",
+  "marketplace_hold",
   "dedupe_key",
   "purchased_at",
   "status",
@@ -66,6 +68,18 @@
    "length": 60,
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "marketplace_updated_at",
+   "fieldtype": "Data",
+   "label": "Marketplace last update UTC",
+   "length": 40
+  },
+  {
+   "fieldname": "marketplace_hold",
+   "fieldtype": "Data",
+   "label": "Marketplace fulfillment hold",
+   "length": 140
   },
   {
    "fieldname": "dedupe_key",

@@ -15,6 +15,7 @@ from smartstock.orders import (
     _locked_order,
     _manager,
     _shelves,
+    require_marketplace_clearance,
 )
 
 STAGING_NAME = "SmartStock Staging"
@@ -144,6 +145,7 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "picked":
         return _view(order, status, _record(order))
+    require_marketplace_clearance(order)
     if status not in ("confirmed", "picking") or not order.sales_order:
         raise AccessError("order_state", 409, "Only an order with reserved stock can be picked.")
     shelf_of = _shelves(access.company_id)
@@ -202,6 +204,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "dispatched":
         return {"order_id": order.name, "status": status, "delivery_note": order.delivery_note}
+    require_marketplace_clearance(order)
     if status != "picked":
         raise AccessError("order_state", 409, "Only a picked order can be dispatched.")
     staging = _staging(access.erpnext_company)

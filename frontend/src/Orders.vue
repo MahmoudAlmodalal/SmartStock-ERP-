@@ -23,7 +23,7 @@ const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", return_inspection: "statusReturnInspection", returned: "statusReturned", cancelled: "statusCancelled" };
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
-const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit" };
+const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
 
 async function load() {
   try {
@@ -222,6 +222,7 @@ onMounted(load);
             <ul class="mt-2">
               <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
+            <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
             <form v-if="billingReview?.orderId === o.order_id" class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="confirmInvoice(o, billingReview!.details)">
               <label>{{ t("billingName") }}<input v-model="billingReview.details.name" maxlength="140" :class="input" required></label>
               <label>{{ t("billingCountry") }}<input v-model="billingReview.details.country" minlength="2" maxlength="2" :class="input" required></label>

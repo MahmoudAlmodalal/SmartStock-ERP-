@@ -147,6 +147,7 @@ const de: typeof en = {
   reasonMalformed: "Die Zeile konnte nicht gelesen werden",
   reasonUnmappedSku: "Kein Produkt mit dieser SKU",
   reasonArchivedSku: "Das Produkt ist archiviert",
+  reasonMarketplaceReview: "Marktplatzänderung muss geprüft werden",
   reasonOverLimit: "Über dem Zeilenlimit der Firma",
   importRun: "Importieren",
   importPreviewNote: "Nur Vorschau. Nichts wurde gespeichert.",
@@ -285,6 +286,7 @@ const de: typeof en = {
   reportPrevious: "Zurück",
   reportNext: "Weiter",
   errors: {
+    marketplace_hold: "Die Marktplatzänderung muss vor der Abwicklung geprüft werden.",
     payables_configuration: "Vor der Buchung den freigegebenen Lieferanten und die Konten zuordnen.",
     return_quarantine_unavailable: "Die Retourenquarantäne muss aktiv und von Verkaufsbeständen getrennt sein.",
     invoice_billing_review: "Bitte Käuferdaten und freigegebene Steuereinstellungen vor der Rechnung prüfen.",

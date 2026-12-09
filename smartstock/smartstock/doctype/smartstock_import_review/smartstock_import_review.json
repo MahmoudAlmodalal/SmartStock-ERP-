@@ -43,7 +43,7 @@
       "fieldname": "reason",
       "fieldtype": "Select",
       "label": "Reason",
-      "options": "malformed\nunmapped_sku\narchived_sku\nover_limit",
+      "options": "malformed\nunmapped_sku\narchived_sku\nover_limit\nmarketplace_review",
       "reqd": 1,
       "in_list_view": 1
     },

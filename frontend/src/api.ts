@@ -23,6 +23,7 @@ export type ApiErrorCode =
   | "invoice_rate_missing"
   | "invoice_billing_review"
   | "order_state"
+  | "marketplace_hold"
   | "invoice_not_found"
   | "count_below_reserved"
   | "count_rate_missing"
@@ -61,6 +62,7 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
+  "marketplace_hold",
   "invoice_not_found",
   "count_below_reserved",
   "count_rate_missing",
@@ -162,7 +164,7 @@ export interface Member { user: string; name: string; role: string; active: bool
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
-export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
 export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }

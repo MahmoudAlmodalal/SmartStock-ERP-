@@ -147,6 +147,7 @@ const ar: typeof en = {
   reasonMalformed: "تعذرت قراءة السطر",
   reasonUnmappedSku: "لا يوجد منتج بهذا الرمز",
   reasonArchivedSku: "المنتج مؤرشف",
+  reasonMarketplaceReview: "تحديث المنصة يحتاج مراجعة",
   reasonOverLimit: "فوق حد السطر للشركة",
   importRun: "استيراد",
   importPreviewNote: "معاينة فقط. لم يُحفظ شيء.",
@@ -285,6 +286,7 @@ const ar: typeof en = {
   reportPrevious: "السابق",
   reportNext: "التالي",
   errors: {
+    marketplace_hold: "راجع تحديث المنصة قبل تجهيز الطلب أو شحنه.",
     payables_configuration: "اضبط المورد والحسابات المعتمدة قبل الترحيل.",
     return_quarantine_unavailable: "لازم يكون عزل المرتجعات نشط ومنفصل عن رفوف البيع.",
     invoice_billing_review: "راجع بيانات المشتري والإعدادات الضريبية المعتمدة قبل إصدار الفاتورة.",
