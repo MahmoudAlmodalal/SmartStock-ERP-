@@ -67,6 +67,47 @@ await shot("real-balances-after-reload");
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
 
+// Catalog flow as the fixture administrator: supplier, draft order, receive onto a shelf, return.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-catalog"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-catalog"]');
+    await admin.waitForSelector('[data-test="supplier-name"]', { timeout: 30000 });
+    await admin.fill('[data-test="supplier-name"]', "Smoke Supplier");
+    await admin.click('[data-test="supplier-add"]');
+    await admin.waitForSelector('[data-test="supplier"]', { timeout: 30000 });
+    check("real: a supplier is added", true);
+    await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+    await admin.selectOption('[data-test="order-product"]', { index: 1 });
+    await admin.fill('[data-test="order-qty"]', "4");
+    await admin.click('[data-test="order-add"]');
+    await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 30000 });
+    check("real: a draft supplier order is created", true);
+    const order = admin.locator('[data-test="supplier-order"]').last();
+    await order.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    await order.locator('[data-test="order-receive"]').click();
+    await order.locator('[data-test="order-return"]').waitFor({ timeout: 45000 });
+    check("real: the order is received onto a shelf (invoice and return controls appear)", true);
+    await order.locator('[data-test="order-return"]').click();
+    await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("returned"), null, { timeout: 45000 });
+    check("real: the received order is returned", true);
+    await stage("real-catalog-supplier-returned");
+  } catch (error) {
+    console.log("catalog flow failed:", String(error).slice(0, 300));
+    console.log((await admin.locator("body").innerText()).slice(0, 600));
+    await stage("real-catalog-failed");
+    check("real: catalog supplier flow", false);
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
