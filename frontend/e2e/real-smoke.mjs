@@ -20,10 +20,16 @@ const results = [];
 const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" : "FAIL", name); };
 
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
-const login = await context.request.post(`${BASE}/api/method/login`, { form: { usr: USER, pwd: PASSWORD } });
-check("real sign-in succeeds", login.ok());
-
 const page = await context.newPage();
+
+// Real sign-in through the Frappe login form, the same path a user takes.
+await page.goto(`${BASE}/login`);
+await page.fill("#login_email", USER);
+await page.fill("#login_password", PASSWORD);
+await page.click('button[type="submit"]');
+await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 30000 });
+check("real sign-in through the login form", true);
+
 await page.goto(`${BASE}/smartstock`);
 await page.waitForSelector("h2", { timeout: 30000 });
 check("app boots against the real backend", true);
