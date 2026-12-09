@@ -270,7 +270,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
-    await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 });
+    await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 }).catch(async (e) => {
+      console.log("profile after reload:", JSON.stringify({ legal: await admin.inputValue('[data-test="profile-legal-name"]'), email: await admin.inputValue('[data-test="profile-email"]'), address: await admin.inputValue('[data-test="profile-address"]'), company: await admin.locator("select").first().evaluate((el) => el.options[el.selectedIndex]?.text), url: admin.url() }));
+      throw e;
+    });
     check("real: the company profile is saved and still there after a reload", true);
     await stage("real-members-profile");
   } catch (error) {
