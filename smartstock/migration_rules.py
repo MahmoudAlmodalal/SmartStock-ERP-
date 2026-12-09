@@ -11,6 +11,7 @@ import json
 import re
 import unicodedata
 import uuid
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 ROLES = ("Owner", "Administrator", "Warehouse Employee", "Viewer")
@@ -38,6 +39,16 @@ def _uuid(value: Any) -> bool:
 
 def checksum(rows: list[dict]) -> str:
     return hashlib.sha256(json.dumps(sorted(rows, key=lambda r: json.dumps(r, sort_keys=True)), sort_keys=True).encode()).hexdigest()
+
+
+def opening_rate(value: Any) -> Decimal:
+    try:
+        rate = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError("Invalid valuation rate.") from None
+    if not rate.is_finite() or not 0 < rate < 1_000_000_000 or rate != rate.quantize(Decimal("0.01")):
+        raise ValueError("Use a positive valuation rate with at most two decimals.")
+    return rate
 
 
 def preflight(export: Any) -> dict[str, Any]:
@@ -147,7 +158,32 @@ def preflight(export: Any) -> dict[str, Any]:
             err("locations", lid, "duplicate_code", "The code is used twice in this warehouse.")
         else:
             codes.add((loc.get("warehouse_id"), code.strip()))
-    del product_ids
+    if "opening_stock" in export:
+        stock = export["opening_stock"]
+        if not isinstance(stock, list) or not all(isinstance(r, dict) for r in stock):
+            err("opening_stock", "", "bad_list", "Opening stock must be a list of objects.")
+            stock = []
+        data["opening_stock"] = stock
+        location_company = {loc.get("id"): loc.get("company_id") for loc in data["locations"]}
+        product_company = {product.get("id"): product.get("company_id") for product in data["products"]}
+        pairs = set()
+        for row in stock:
+            product, location = row.get("product_id"), row.get("location_id")
+            company, quantity = row.get("company_id"), row.get("quantity")
+            key = (str(product), str(location))
+            ident = "/".join(key)
+            if not (_uuid(company) and _uuid(product) and _uuid(location) and product in product_ids and
+                    product_company[product] == company == location_company.get(location)):
+                err("opening_stock", ident, "tenant_mismatch", "The product and shelf must belong to this company.")
+            if key in pairs:
+                err("opening_stock", ident, "duplicate_opening_stock", "There must be one opening balance per product and shelf.")
+            pairs.add(key)
+            if type(quantity) is not int or not 0 < quantity < 1_000_000_000:
+                err("opening_stock", ident, "bad_quantity", "Use a positive whole quantity.")
+            try:
+                opening_rate(row.get("valuation_rate"))
+            except ValueError as error:
+                err("opening_stock", ident, "bad_valuation_rate", str(error))
 
     counts: dict[str, dict[str, int]] = {}
     for c in sorted(companies):
@@ -157,5 +193,5 @@ def preflight(export: Any) -> dict[str, Any]:
             "warehouses": sum(1 for w in data["warehouses"] if w.get("company_id") == c),
             "locations": sum(1 for loc in data["locations"] if loc.get("company_id") == c),
         }
-    sums = {name: checksum(data[name]) for name in LISTS}
+    sums = {name: checksum(rows) for name, rows in data.items()}
     return {"ok": not errors, "errors": errors, "counts": counts, "checksums": sums}

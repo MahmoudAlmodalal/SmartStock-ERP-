@@ -1,6 +1,8 @@
 """Invoice tests. Run on a fixture site: bench run-tests --app smartstock."""
 
 from unittest.mock import patch
+import base64
+import hashlib
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -8,11 +10,13 @@ from frappe.tests import IntegrationTestCase
 from smartstock.assembly import assemble_order, complete_build, pick_build
 from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, retry_transfer, scan
 from smartstock.catalog import create_product
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, VIEWER
-from smartstock.invoice import get_invoice, issue_invoice, print_invoice, return_shipment
+from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
+from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_shipment
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
 from smartstock.picking import confirm_pick, dispatch_order
+from smartstock.stock_report import stock_report
 from smartstock.test_assembly import make_bom
 from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_picking import reserved_orders
@@ -112,23 +116,39 @@ class TestReturn(IntegrationTestCase):
         with signed_in_as(ADMINISTRATOR):
             order, invoice = self.shipped("T-1")
             moves = ledger()
-            done = return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r-1"})
+            request = {"company_id": COMPANY_A, "order_id": order, "operation_reference": "r-1"}
+            received = return_shipment(request)
+            self.assertEqual((received["status"], received["credit_note"]), ("return_inspection", None))
+            self.assertEqual(return_shipment(request), received)
+            back = frappe.get_doc("Delivery Note", received["delivery_return"])
+            self.assertEqual((back.docstatus, back.is_return, back.return_against), (1, 1, invoice["delivery_note"]))
+            warehouse = back.items[0].warehouse
+            self.assertTrue(warehouse.startswith(QUARANTINE))
+            quarantine_bin = {"warehouse": warehouse, "item_code": back.items[0].item_code}
+            self.assertEqual(frappe.db.get_value("Bin", quarantine_bin, "actual_qty"), 2)
+            self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "2")
+            self.assertEqual(ledger(), moves + 1)
+            self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
+            approval = {**request, "disposition": "restock", "location_id": LOCATION_A1_A01}
+            done = inspect_return(approval)
             self.assertEqual((done["status"], done["invoice"], done["credit_total"]), ("returned", invoice["invoice"], "-20.0"))
             credit = frappe.get_doc("Sales Invoice", done["credit_note"])
             self.assertEqual((credit.docstatus, credit.is_return, credit.return_against, credit.update_stock), (1, 1, invoice["invoice"], 0))
-            back = frappe.get_doc("Delivery Note", done["delivery_return"])
-            self.assertEqual((back.docstatus, back.is_return, back.return_against), (1, 1, invoice["delivery_note"]))
-            self.assertEqual(ledger(), moves + 1)
-            self.assertEqual(frappe.db.get_value("Bin", {"warehouse": back.items[0].warehouse, "item_code": back.items[0].item_code}, "actual_qty"), 2)
+            self.assertEqual(frappe.db.get_value("Bin", quarantine_bin, "actual_qty"), 0)
+            self.assertEqual(stock_report(COMPANY_A)["total_unavailable"], "0")
+            self.assertEqual(ledger(), moves + 3)
             notes, credits = frappe.db.count("Delivery Note"), frappe.db.count("Sales Invoice")
             self.assertEqual(return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r-2"}), done)
+            self.assertEqual(inspect_return(approval), done)
             self.assertEqual((frappe.db.count("Delivery Note"), frappe.db.count("Sales Invoice")), (notes, credits))
             self.assertEqual(code(self, lambda: cancel_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
 
     def test_an_uninvoiced_shipment_can_be_returned_without_a_credit_note(self):
         with signed_in_as(ADMINISTRATOR):
             order, _ = self.shipped("T-2", 1, invoiced=False)
-            done = return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})
+            request = {"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"}
+            return_shipment(request)
+            done = inspect_return({**request, "disposition": "scrap"})
             self.assertEqual((done["status"], done["credit_note"], done["invoice"]), ("returned", None, None))
 
     def test_a_return_needs_a_dispatched_order_and_the_right_role(self):
@@ -138,6 +158,37 @@ class TestReturn(IntegrationTestCase):
         for actor in (OWNER, VIEWER):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})), "permission_denied")
+
+    def test_datev_reserves_postings_in_one_batch_and_records_the_actual_import(self):
+        with signed_in_as(ADMINISTRATOR):
+            _order, invoice = self.shipped("T-DATEV")
+            invoice_name = invoice["invoice"]
+            accounts = frappe.get_all("GL Entry", {"voucher_no": invoice_name, "voucher_type": "Sales Invoice"}, pluck="account")
+            posting_date = str(frappe.db.get_value("Sales Invoice", invoice_name, "posting_date"))
+            profile = {
+                "header": ["EXTF", "700", "21", "Buchungsstapel", "13", "{timestamp}", "", "SS", "", "",
+                           "1001", "456", posting_date[:4] + "0101", "4", "{period_start}", "{period_end}",
+                           "Fixture", "", "1", "", "0", "EUR"],
+                "columns": ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Konto",
+                            "Gegenkonto (ohne BU-Schlüssel)", "Belegdatum", "Belegfeld 1"],
+                "accounts": {account: str(10000 + index) for index, account in enumerate(sorted(set(accounts)))},
+                "explicit_tax_postings_approved": True,
+                "approved_legacy_documents": [invoice_name],
+            }
+            period = {"company_id": COMPANY_A, "period_start": posting_date, "period_end": posting_date}
+            with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile}}):
+                batch = create_batch(period)
+                saved = download_batch(COMPANY_A, batch["batch_id"])
+                raw = base64.b64decode(saved["file_base64"])
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), batch["file_sha256"])
+                self.assertIn(invoice_name, raw.decode("cp1252"))
+                self.assertEqual(list_batches(COMPANY_A)["batches"][0]["status"], "prepared")
+                self.assertEqual(code(self, lambda: create_batch(period)), "datev_empty")
+                accepted = decide_batch({"company_id": COMPANY_A, "batch_id": batch["batch_id"], "status": "accepted", "reference": "FIXTURE-IMPORT"})
+                self.assertEqual(accepted["status"], "accepted")
+                self.assertEqual(download_batch(COMPANY_A, batch["batch_id"]), saved)
+                order = get_invoice(COMPANY_A, _order)
+                self.assertEqual(order["synchronization"]["external_reference"], "FIXTURE-IMPORT")
 
 
 SENT = []

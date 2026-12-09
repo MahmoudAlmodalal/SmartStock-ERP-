@@ -1,0 +1,22 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "period_start", "period_end", "status", "decision_reference", "documents", "row_count", "file_base64", "file_sha256"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1},
+    {"fieldname": "period_start", "fieldtype": "Date", "label": "Period start", "reqd": 1},
+    {"fieldname": "period_end", "fieldtype": "Date", "label": "Period end", "reqd": 1},
+    {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "prepared\naccepted\nrejected\nvoided", "default": "prepared", "reqd": 1},
+    {"fieldname": "decision_reference", "fieldtype": "Small Text", "label": "Import reference or rejection reason"},
+    {"fieldname": "documents", "fieldtype": "Long Text", "label": "ERPNext invoices and credits", "reqd": 1},
+    {"fieldname": "row_count", "fieldtype": "Int", "label": "Number of postings", "reqd": 1},
+    {"fieldname": "file_base64", "fieldtype": "Long Text", "label": "File data", "reqd": 1},
+    {"fieldname": "file_sha256", "fieldtype": "Data", "label": "SHA-256", "length": 64, "reqd": 1}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock DATEV Batch",
+  "permissions": [{"role": "System Manager", "read": 1}],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

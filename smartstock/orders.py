@@ -383,7 +383,7 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
         return {"order_id": order.name, "status": status}
     if status == "assembling":
         raise AccessError("order_state", 409, "Cancel the build first, or complete it.")
-    if status == "returned":
+    if status in ("return_inspection", "returned"):
         raise AccessError("order_state", 409, "This order was returned after dispatch.")
     if status in ("picked", "picking"):
         # The pieces are still in staging and stay unavailable until their return is confirmed.

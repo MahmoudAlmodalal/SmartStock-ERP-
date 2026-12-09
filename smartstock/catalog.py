@@ -15,7 +15,7 @@ UNIT_UOM = {"pcs": "Nos"}  # approved pilot units and the ERPNext UOM each one m
 SKU_LIMIT = 64
 NAME_LIMIT = 140
 BARCODE = re.compile(r"^[0-9A-Za-z\-._/]{1,64}$")
-ALLOWED = {"company_id", "sku", "name", "unit_code", "approved_rate", "barcode"}
+ALLOWED = {"company_id", "sku", "name", "unit_code", "approved_rate", "sales_rate", "barcode"}
 
 
 def _invalid(field: str, message: str) -> AccessError:
@@ -50,13 +50,13 @@ def _unit(value: Any) -> str:
     return value
 
 
-def _rate(value: Any) -> Decimal:
+def _rate(value: Any, field: str = "approved_rate") -> Decimal:
     try:
         rate = Decimal(str(value))
     except InvalidOperation:
-        raise _invalid("approved_rate", "Enter a number.") from None
+        raise _invalid(field, "Enter a number.") from None
     if not rate.is_finite() or rate <= 0 or rate >= Decimal("1000000000") or rate != rate.quantize(Decimal("0.01")):
-        raise _invalid("approved_rate", "Use a positive amount with at most two decimals.")
+        raise _invalid(field, "Use a positive amount with at most two decimals.")
     return rate.quantize(Decimal("0.01"))
 
 
@@ -74,7 +74,7 @@ def _lock_company(company_id: str) -> None:
 
 
 def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
-    row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "active"], as_dict=True)
+    row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "sales_rate", "active"], as_dict=True)
     out = {
         "product_id": name,
         "sku": row.sku,
@@ -86,6 +86,7 @@ def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
     }
     if with_rate:
         out["approved_rate"] = None if not row.approved_rate else f"{Decimal(str(row.approved_rate)):.2f}"
+        out["sales_rate"] = None if not row.sales_rate else f"{Decimal(str(row.sales_rate)):.2f}"
     return out
 
 
@@ -112,6 +113,7 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
     company_id = public_uuid(payload.get("company_id"), "company_id")
     sku, name, unit = canonical_sku(payload.get("sku")), _name(payload.get("name")), _unit(payload.get("unit_code"))
     rate = _rate(payload["approved_rate"]) if payload.get("approved_rate") not in (None, "") else None
+    sales_rate = _rate(payload["sales_rate"], "sales_rate") if payload.get("sales_rate") not in (None, "") else None
     barcode = _barcode(payload.get("barcode"))
     access = _manager(company_id)
     _lock_company(access.company_id)
@@ -130,7 +132,7 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
         }
     ).insert(ignore_permissions=True)
     doc = frappe.get_doc(
-        {"doctype": PRODUCT, "company": access.company_id, "sku": sku, "barcode": barcode or None, "item": item, "unit_code": unit, "approved_rate": rate, "active": 1}
+        {"doctype": PRODUCT, "company": access.company_id, "sku": sku, "barcode": barcode or None, "item": item, "unit_code": unit, "approved_rate": rate, "sales_rate": sales_rate, "active": 1}
     ).insert(ignore_permissions=True)
     result = _view(doc.name, with_rate=True)
     _audit(access, doc.name, sku, "product_created", {}, {k: v for k, v in result.items() if k != "has_movements"})
@@ -138,7 +140,7 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def update_product(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "barcode", "active"}
+    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "sales_rate", "barcode", "active"}
     unknown = sorted(set(payload) - allowed)
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
@@ -151,6 +153,8 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
         changes["unit_code"] = _unit(payload["unit_code"])
     if "approved_rate" in payload:
         changes["approved_rate"] = _rate(payload["approved_rate"])
+    if "sales_rate" in payload:
+        changes["sales_rate"] = _rate(payload["sales_rate"], "sales_rate") if payload["sales_rate"] not in ("", None) else None
     if "barcode" in payload:
         changes["barcode"] = _barcode(payload["barcode"])
     if "active" in payload:
@@ -170,12 +174,14 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
             raise AccessError("unit_locked", 409, "The unit cannot change after stock moved.", {"unit_code": "Locked after the first stock movement."})
         if "approved_rate" not in changes:
             raise AccessError("receipt_rate_missing", 409, "Approve a receipt rate for the new unit.", {"approved_rate": "Required with a unit change."})
+        if "sales_rate" not in changes:
+            changes["sales_rate"] = None
     _check_unique(access.company_id, "barcode", changes.get("barcode", ""), product_id)
     if "name" in changes:
         frappe.db.set_value("Item", row.item, "item_name", changes["name"])
     if changes.get("unit_code") and changes["unit_code"] != row.unit_code:
         frappe.db.set_value("Item", row.item, "stock_uom", UNIT_UOM[changes["unit_code"]])
-    fields = {k: (v or None if k == "barcode" else v) for k, v in changes.items() if k in ("unit_code", "approved_rate", "barcode", "active")}
+    fields = {k: (v or None if k == "barcode" else v) for k, v in changes.items() if k in ("unit_code", "approved_rate", "sales_rate", "barcode", "active")}
     if fields:
         frappe.db.set_value(PRODUCT, product_id, fields)
     after = _view(product_id, with_rate=True)

@@ -8,6 +8,7 @@ const products = ref<Product[]>([]);
 const warehouses = ref<Warehouse[]>([]);
 const shelves = ref<ShelfRow[]>([]);
 const warehouseId = ref("");
+const warehouseName = ref("");
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const loaded = ref(false);
@@ -36,6 +37,8 @@ const partQty = ref<Record<string, string>>({});
 const partRef = new Map<string, string>();
 const invoiceAmount = ref<Record<string, string>>({});
 const invoiceRef = ref<Record<string, string>>({});
+const paymentAmount = ref<Record<string, string>>({});
+const paymentRef = ref<Record<string, string>>({});
 const countInvalid = ref(false);
 async function saveSupplier() {
   await run(async () => {
@@ -115,6 +118,10 @@ async function saveInvoice(o: SupplierOrder) {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
+const recordPayment = (order: SupplierOrder) => run(() => api.recordSupplierPayment({
+  company_id: props.companyId, order_id: order.order_id,
+  amount: paymentAmount.value[order.order_id].trim(), reference: paymentRef.value[order.order_id].trim(),
+}));
 async function saveCount() {
   countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !countShelf.value;
   if (countInvalid.value) return;
@@ -125,7 +132,7 @@ async function saveCount() {
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
   });
 }
-const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string } | null>(null);
+const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string } | null>(null);
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
@@ -172,7 +179,7 @@ async function edit(p: Product) {
   error.value = null;
   try {
     const full = await api.product(props.companyId, p.product_id);
-    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "" };
+    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "" };
   } catch (e) {
     error.value = e as ApiError;
   }
@@ -180,10 +187,15 @@ async function edit(p: Product) {
 const saveEdit = () =>
   run(async () => {
     const e = editing.value!;
-    await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), ...(e.rate.trim() ? { approved_rate: e.rate.trim() } : {}) });
+    await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), approved_rate: e.rate.trim(), sales_rate: e.salesRate.trim() });
     editing.value = null;
   });
 const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
+const addWarehouse = () => run(async () => {
+  const warehouse = await api.createWarehouse({ company_id: props.companyId, name: warehouseName.value.trim() });
+  warehouseId.value = warehouse.warehouse_id;
+  warehouseName.value = "";
+});
 const addShelf = () =>
   run(async () => {
     await api.createShelf({ company_id: props.companyId, warehouse_id: warehouseId.value, location_code: shelfCode.value, label: shelfLabel.value.trim() || undefined });
@@ -191,7 +203,13 @@ const addShelf = () =>
   });
 const toggleShelf = (s: ShelfRow) => run(() => api.updateShelf({ company_id: props.companyId, location_id: s.location_id, active: s.active ? 0 : 1 }));
 watch(warehouseId, async (id) => {
-  if (loaded.value && id) shelves.value = (await api.shelves(props.companyId, id)).locations;
+  if (!loaded.value || !id || busy.value) return;
+  try {
+    const result = await api.shelves(props.companyId, id);
+    if (id === warehouseId.value) shelves.value = result.locations;
+  } catch (failure) {
+    if (id === warehouseId.value) error.value = failure as ApiError;
+  }
 });
 onMounted(load);
 </script>
@@ -200,7 +218,7 @@ onMounted(load);
   <section class="space-y-6" data-test="catalog">
     <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">✕ {{ t("errors." + error.code) }}</div>
 
-    <template v-if="loaded && products.length + warehouses.length">
+    <template v-if="loaded && error?.code !== 'permission_denied'">
       <div :class="card">
         <h2 class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
         <div class="overflow-x-auto">
@@ -223,6 +241,7 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
         <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-rate" /></label>
+        <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-sales-rate" /></label>
         <div class="flex gap-2">
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="edit-save">{{ t("save") }}</button>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
@@ -235,6 +254,11 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="name" autocomplete="off" :class="input" data-test="product-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="barcode" autocomplete="off" :class="input" data-test="product-barcode" /></label>
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="product-add">{{ t("productAdd") }}</button>
+      </form>
+
+      <form :class="card" @submit.prevent="addWarehouse">
+        <label class="block">{{ t("warehouseName") }}<input v-model="warehouseName" maxlength="60" :class="input" required data-test="warehouse-name"></label>
+        <button type="submit" :class="[button, 'mt-3 bg-blue-700 text-white']" :disabled="busy || !warehouseName.trim()" data-test="warehouse-add">{{ t("warehouseAdd") }}</button>
       </form>
 
       <div :class="card">
@@ -280,10 +304,17 @@ onMounted(load);
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
               <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
-            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
+            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }} <span v-if="o.purchase_credit" class="code">{{ o.purchase_credit }}</span></span>
             <template v-else-if="o.status === 'cancelled' || o.status === 'returned'" />
             <template v-else-if="o.invoice_amount">
               <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
+              <span v-if="o.purchase_invoice" class="code">{{ o.purchase_invoice }}</span>
+              <span v-if="o.payment_entry">{{ t("supplierPaymentEntry") }} <span class="code">{{ o.payment_entry }}</span></span>
+              <template v-else-if="o.purchase_invoice">
+                <label class="block">{{ t("supplierPaymentAmount") }}<input v-model="paymentAmount[o.order_id]" inputmode="decimal" :class="input"></label>
+                <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
+                <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
+              </template>
               <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturnInvoiced") }}</button>
             </template>
             <template v-else>

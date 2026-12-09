@@ -64,6 +64,10 @@ const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-whi
             <dt class="text-slate-600 dark:text-slate-300">{{ t("statAvailable") }}</dt>
             <dd class="num text-xl font-semibold" data-test="warehouse-total-available">{{ num(data.totals.available) }}</dd>
           </div>
+          <div v-if="data.totals.unavailable && Number(data.totals.unavailable) > 0">
+            <dt class="text-slate-600 dark:text-slate-300">{{ t("statQuarantine") }}</dt>
+            <dd class="num text-xl font-semibold" data-test="warehouse-total-quarantine">{{ num(data.totals.unavailable) }}</dd>
+          </div>
         </dl>
 
         <p v-if="!data.shelves.length" class="mt-4 text-sm" data-test="warehouse-empty">{{ t("warehouseEmpty") }}</p>

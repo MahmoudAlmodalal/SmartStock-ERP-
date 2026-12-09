@@ -28,11 +28,13 @@ class TestStockReport(IntegrationTestCase):
             line = next(r for r in rows(report) if r["shelf"] == "A-01" and r["sku"] == "RAM-001" and r["warehouse"] == "North Receiving")
             self.assertEqual((line["on_hand"], line["reserved"], line["available"]), (on_hand, reserved, free))
             self.assertEqual(report["total_on_hand"], str(sum(int(r["on_hand"]) for r in rows(report))))
-            self.assertEqual(report["csv"].splitlines()[0], "warehouse,shelf,sku,unit,on_hand,reserved,available")
+            self.assertEqual(report["csv"].splitlines()[0], "warehouse,shelf,sku,unit,on_hand,reserved,available,unavailable,stock_value,currency")
+            self.assertTrue(line["stock_value"])
         with signed_in_as(SINGLE_RECEIVER):
             mine = stock_report(COMPANY_A)
             view = list_balances(COMPANY_A)["balances"]
             self.assertEqual(sum(int(r["on_hand"]) for r in rows(mine)), sum(int(float(b["total_quantity"])) for b in view))
+            self.assertTrue(all(row["stock_value"] == "" for row in rows(mine)))
 
     def test_a_count_correction_shows_in_the_report(self):
         with signed_in_as(ADMINISTRATOR):

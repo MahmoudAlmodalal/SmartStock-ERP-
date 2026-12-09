@@ -6,18 +6,18 @@ Status: a preparation document. Nothing here has been deployed. Every item is ma
 
 | Item | State | Evidence |
 |---|---|---|
-| Backend suite on ERPNext 16.62.0 | proven in CI | 146 tests, run 48281177718 |
+| Backend suite on ERPNext 16.62.0 | verified on a disposable site | 171 run, 1 skipped, including quarantine, DATEV batch handling, and ERPNext supplier invoice, payment and return |
 | Real-backend browser smoke (sign-in, balances, one receipt) | proven in CI | 7/7, run 48276676477 |
 | Screens other than receiving and sign-in against a real backend | open | mock only (88/88 checks) |
 | Pilot acceptance with real people and devices | open | runbook: docs/pilot/runbook.md |
-| Finance assumptions answered | open | invoices admin-only, rate = approved rate, no tax; also stock counts admin-only and stock report scope |
+| Finance accepts configured rates, taxes and DATEV import | open | The billing profile and DATEV export require company-specific setup and acceptance. [Setup](finance-and-operations-setup.md) |
 | Operator check of printouts | open | pick list and delivery note are plain HTML |
 
 ## 2. Configuration and secrets
 
 - All secrets are generated at setup (`runtime/init` writes `runtime/.env` and TLS files, mode 0600). Nothing generated is committed: `.env` and `.local/` are in `.gitignore`.
 - Required values: `DB_ROOT_PASSWORD`, `ADMIN_PASSWORD`, `DEV_SITE`, `HTTPS_PORT`. For production use fresh values, never the development ones, and keep them in a secret store outside the repository.
-- Separate identities per concern: database root, site administrator, background jobs, and each future destination (accounting, notification channels). No destination exists yet; the accounting and notification channels are synthetic, so no external credential is needed today.
+- Separate identities per concern: database root, site administrator, background jobs, and notification email. Configure the company's DATEV mappings and the Frappe outgoing mail settings privately. [Setup](finance-and-operations-setup.md)
 - Each site's `site_config.json` holds its encryption key. Back it up with the site (section 3). Losing it makes stored encrypted fields unreadable.
 - Fixture passwords and fixture users (`*@smartstock.example.com`) exist only on disposable CI sites. Never create them on a production site. The seeding code (`smartstock.fixtures.seed`) already refuses any site not named `fixture-<run>-a` or `-b`, so it cannot run on a production site. Not checked: fixture-style users created by hand, so list the site's users before go-live.
 - Logs must not carry customer PII, session cookies or tokens. The CI smoke prints no passwords; real-smoke reads the password from a file.
@@ -48,7 +48,7 @@ Back up first, run `bench migrate` with the same image version CI tested, then r
 
 - Code: redeploy the previous image tag; the schema is forward-only, so restore the pre-upgrade backup if a migration ran.
 - Data flows with a rollback path today: cancel before pick, cancel after pick with confirmed return, sales return with credit note, count correction, supplier order cancel (draft) and return (received, no invoice), review resolve, accounting transfer retry.
-- Without a rollback path yet: a supplier order that already has an invoice recorded, a partial supplier receipt, credit notes in the accounting transfer.
+- Customer shipment returns enter quarantine until inspection approves restocking or scrap. DATEV batches can include posted customer credit notes. With a payables profile, supplier returns post a linked ERPNext purchase return invoice. Supplier payments recorded before return remain posted for Finance to reconcile.
 
 ## 5. Go-live steps (to be approved separately)
 
@@ -56,4 +56,4 @@ Back up first, run `bench migrate` with the same image version CI tested, then r
 2. Fresh secrets, fresh site, same image tag as CI.
 3. Back up, migrate, run the real-backend smoke.
 4. Pilot per docs/pilot/runbook.md with the baseline sheet.
-5. Monitor: old queues, failed accounting transfers, stale backups, repeated errors (alerts are not built yet; open).
+5. Verify delivery of the queue age, accounting review and stale backup alerts in the configured operator mailbox. [Monitoring](monitoring.md)

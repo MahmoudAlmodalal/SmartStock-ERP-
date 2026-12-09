@@ -1,6 +1,6 @@
 # Monitoring and alerts (9 December 2026)
 
-Status: a plan. No alert exists yet and nothing is deployed. This lists what the application already records, so an operator can build the checks without new code, and what is missing.
+The optional operations scan queues email reminders for stale local backups, delayed jobs, and accounting or notification review. Configure and test the operator mailbox before relying on the alerts. [Finance and operations setup](finance-and-operations-setup.md)
 
 ## What the application records today
 
@@ -19,11 +19,7 @@ Exact doctype and field names must be read from the app before an alert is writt
 
 ## Not built
 
-- No alert sender, no on-call route and no dashboard.
+- The email recipient is configurable. An on-call routing service and a monitoring dashboard are still pending.
 - No health endpoint beyond `smartstock.runtime.ready`. Database connectivity and worker throughput are not reported by it.
 - No log redaction test. Logs must not hold customer PII, session cookies or tokens; this is a rule, not a checked property.
 - Recovery point and recovery time are not agreed with the pilot.
-
-## Proposal (needs Mahmoud's decision)
-
-Start with three alerts: failed or stuck accounting transfers, stale backup, and queue age. Send them to one named person during the pilot. Everything else is reviewed by hand in the pilot weekly check.

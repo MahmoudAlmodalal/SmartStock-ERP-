@@ -6,12 +6,15 @@ their preserved UUIDs, so counts and identifiers do not change.
 """
 
 import json
+from collections import defaultdict
+from decimal import Decimal
 from typing import Any
 
 import frappe
 
 from smartstock import fixtures, migration_rules
 from smartstock.catalog import UNIT_UOM
+from smartstock.orders import _as_erpnext
 
 COMPANY = "SmartStock Company"
 WAREHOUSE = "SmartStock Warehouse"
@@ -32,8 +35,8 @@ def commit() -> None:
 def _guard() -> None:
     if not frappe.conf.get("smartstock_migration_target"):
         raise MigrationRefused("This site is not marked as a migration target (site config smartstock_migration_target).")
-    if frappe.conf.get("smartstock_accounting_destination"):
-        raise MigrationRefused("Live accounting delivery must be off on a rehearsal target.")
+    if any(frappe.conf.get(key) for key in ("smartstock_accounting_destination", "smartstock_notification_channel", "smartstock_datev", "smartstock_operations_email")):
+        raise MigrationRefused("Accounting and notification delivery must be off on a rehearsal target.")
 
 
 def _apply(export: dict[str, Any]) -> None:
@@ -87,6 +90,52 @@ def reconcile(export: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     return {"companies": rows, "match": all(r["match"] for r in rows)}
 
 
+def _opening_stock(export: dict[str, Any]) -> list[dict]:
+    companies = defaultdict(dict)
+    for row in export.get("opening_stock", []):
+        product = frappe.db.get_value(PRODUCT, row["product_id"], "item")
+        warehouse = frappe.db.get_value(LOCATION, row["location_id"], "erpnext_warehouse")
+        companies[row["company_id"]][(product, warehouse)] = (
+            row["quantity"], migration_rules.opening_rate(row["valuation_rate"]),
+        )
+    results = []
+    for company_id, balances in sorted(companies.items()):
+        company = frappe.db.get_value(COMPANY, company_id, "company", for_update=True)
+        account = (frappe.conf.get("smartstock_migration_opening_accounts") or {}).get(company_id)
+        if not account or not frappe.db.exists("Account", {
+            "name": account, "company": company, "is_group": 0, "report_type": "Balance Sheet",
+        }):
+            raise MigrationRefused(f"Configure the approved opening balance account for company {company_id}.")
+        opening = frappe.get_all("Stock Reconciliation", {
+            "company": company, "purpose": "Opening Stock", "docstatus": 1,
+        }, pluck="name")
+        if len(opening) > 1:
+            raise MigrationRefused(f"Multiple opening documents already exist for company {company_id}.")
+        if opening:
+            document = frappe.get_doc("Stock Reconciliation", opening[0])
+            existing = {(row.item_code, row.warehouse): (row.qty, Decimal(str(row.valuation_rate))) for row in document.items}
+            if existing != balances or document.expense_account != account:
+                raise MigrationRefused(f"The approved balances differ from the posted opening for company {company_id}.")
+        else:
+            if frappe.db.exists("Stock Ledger Entry", {"company": company, "is_cancelled": 0}):
+                raise MigrationRefused(f"Rehearse opening stock on a company with no stock movements ({company_id}).")
+            with _as_erpnext():
+                document = frappe.get_doc({
+                    "doctype": "Stock Reconciliation", "company": company, "purpose": "Opening Stock", "expense_account": account,
+                    "items": [{"item_code": item, "warehouse": shelf, "qty": qty, "valuation_rate": rate}
+                              for (item, shelf), (qty, rate) in sorted(balances.items())],
+                }).insert(ignore_permissions=True)
+                document.submit()
+        total = Decimal(0)
+        for (item, shelf), (qty, rate) in balances.items():
+            stock = frappe.db.get_value("Bin", {"item_code": item, "warehouse": shelf}, ["actual_qty", "stock_value"], as_dict=True)
+            if not stock or Decimal(str(stock.actual_qty)) != qty or Decimal(str(stock.stock_value)) != qty * rate:
+                raise MigrationRefused(f"Opening stock reconciliation differs for {item} at {shelf}.")
+            total += qty * rate
+        results.append({"company_id": company_id, "stock_reconciliation": document.name, "lines": len(balances), "value": str(total)})
+    return results
+
+
 def rehearse(export: Any) -> dict[str, Any]:
     _guard()
     report = migration_rules.preflight(export)
@@ -98,6 +147,8 @@ def rehearse(export: Any) -> dict[str, Any]:
         result = reconcile(export, report)
         if not result["match"]:
             raise MigrationRefused(json.dumps({"reconciliation": result}))
+        if "opening_stock" in export:
+            result["opening_stock"] = _opening_stock(export)
     except BaseException:
         frappe.db.rollback(save_point="smartstock_migration")
         raise

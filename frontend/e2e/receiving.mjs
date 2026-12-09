@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:5173/smartstock/";
 const SHOTS = process.env.SHOTS ?? "/downloads";
-const scenario = (body) => fetch("http://127.0.0.1:8787/mock/scenario", { method: "POST", body: JSON.stringify(body) }).then((r) => r.json());
+const mockBase = process.env.SMARTSTOCK_API ?? "http://127.0.0.1:8787";
+const scenario = (body) => fetch(`${mockBase}/mock/scenario`, { method: "POST", body: JSON.stringify(body) }).then((r) => r.json());
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] });
 const results = [];
@@ -340,9 +341,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelector('[data-test="edit-rate"]')?.value === "");
   await admin.fill('[data-test="edit-name"]', "Second module v2");
   await admin.fill('[data-test="edit-rate"]', "12.50");
+  await admin.fill('[data-test="edit-sales-rate"]', "21.30");
   await admin.click('[data-test="edit-save"]');
   await admin.waitForFunction(() => document.body.innerText.includes("Second module v2"));
   check("a product can be renamed with a rate", true);
+  await admin.locator('[data-test="product"]').filter({ hasText: "Second module v2" }).locator('[data-test="edit-product"]').click();
+  await admin.waitForFunction(() => document.querySelector('[data-test="edit-sales-rate"]')?.value === "21.30");
+  check("the selling price and receipt valuation are maintained separately", (await admin.inputValue('[data-test="edit-rate"]')) === "12.50");
+  await admin.click('[data-test="edit-cancel"]');
   await admin.locator('[data-test="product"]').first().locator('[data-test="toggle-product"]').click();
   await admin.waitForTimeout(300);
   await shot(admin, "erp-catalog-products");
@@ -475,7 +481,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 
   await scenario({ reset: true });
   await scenario({ user: "owner" });
-  await fetch("http://127.0.0.1:8787/api/method/smartstock.api.v1.create_invitation", {
+  await fetch(`${mockBase}/api/method/smartstock.api.v1.create_invitation`, {
     method: "POST", body: JSON.stringify({ company_id: "a0000000-0000-4000-8000-000000000001", email: "new.hire@example.com", role: "Viewer" }),
   });
   await scenario({ user: "single" });
@@ -617,15 +623,42 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-external"]')].some((e) => e.textContent.includes("EXT-OLD")));
   check("a posted earlier attempt is confirmed with its own reference", true);
   await sold.locator('[data-test="shipment-return"]').click();
+  await sold.locator('[data-status="return_inspection"]').waitFor();
+  check("an invoiced return waits in quarantine without a credit note", (await sold.locator('[data-test="credit-note"]').count()) === 0);
+  await sold.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
+  await sold.locator('[data-test="return-restock"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-1") && e.querySelector('[data-status="returned"]')));
   check("returning an invoiced shipment shows the credit note", (await sold.locator('[data-test="credit-note"]').count()) === 1);
   await shot(admin, "erp-orders-returned");
   const plain = admin.locator('[data-test="order"]').filter({ hasText: "400-2" });
   await plain.locator('[data-test="shipment-return"]').click();
+  await plain.locator('[data-test="return-scrap"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-2") && e.querySelector('[data-status="returned"]')));
   check("an uninvoiced shipment returns without a credit note", (await plain.locator('[data-test="credit-note"]').count()) === 0);
+  await admin.click('[data-test="nav-finance"]');
+  await admin.fill('[data-test="datev-start"]', "2026-12-01");
+  await admin.fill('[data-test="datev-end"]', "2026-12-31");
+  await admin.click('[data-test="datev-create"]');
+  await admin.locator('[data-test="datev-batch"]').waitFor();
+  const datevDownload = admin.waitForEvent("download");
+  await admin.click('[data-test="datev-download"]');
+  check("Finance can download a DATEV batch", (await datevDownload).suggestedFilename() === "EXTF_SmartStock_mock.csv");
+  await admin.fill('[data-test="datev-reference"]', "DATEV-IMPORT-01");
+  await admin.click('[data-test="datev-accept"]');
+  await admin.locator('[data-test="datev-batch"]').getByText("DATEV-IMPORT-01").waitFor();
+  check("the DATEV batch only shows as accepted after recording an import reference", (await admin.locator('[data-test="datev-batch"]').innerText()).includes("Import accepted"));
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.fill('[data-test="warehouse-name"]', "Service Warehouse");
+  await admin.click('[data-test="warehouse-add"]');
+  await admin.locator('[data-test="warehouse"] option').filter({ hasText: "Service Warehouse" }).waitFor({ state: "attached" });
+  check("a new warehouse can be selected immediately", (await admin.locator('[data-test="warehouse"] option:checked').innerText()).includes("Service Warehouse"));
+  await admin.click('[data-test="nav-reports"]');
+  await admin.locator('[data-test="reports"]').getByText("Audit history").waitFor();
+  check("an administrator can open operations reports and the audit history", true);
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
+  check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);
+  check("viewer has no reports navigation", (await viewer.locator('[data-test="nav-reports"]').count()) === 0);
 }
 
 await browser.close();

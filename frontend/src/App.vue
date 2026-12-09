@@ -10,6 +10,8 @@ import Members from "./Members.vue";
 import Catalog from "./Catalog.vue";
 import Orders from "./Orders.vue";
 import Warehouse from "./Warehouse.vue";
+import Finance from "./Finance.vue";
+import Reports from "./Reports.vue";
 import { formatRoute, parseRoute, VIEWS, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
@@ -44,6 +46,7 @@ const caps = computed(() => ctx.value?.capabilities ?? []);
 const canManageMembers = computed(() => caps.value.includes("manage_memberships") || caps.value.includes("manage_non_owner_memberships"));
 const canManageCatalog = computed(() => caps.value.includes("manage_catalog"));
 const canManageOrders = computed(() => caps.value.includes("manage_orders"));
+const canManageFinance = computed(() => caps.value.includes("manage_invoices"));
 const canReceive = computed(() => caps.value.includes("receive_stock"));
 const product = computed(() => products.value.find((p) => p.product_id === productId.value));
 const selectedShelf = computed(() => locations.value.find((l) => l.location_id === locationId.value));
@@ -285,8 +288,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
           <option v-for="c in ctx.companies" :key="c.company_id" :value="c.company_id">{{ c.name }}</option>
         </select>
       </label>
-      <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex gap-1">
-        <a v-for="v in VIEWS.filter((x) => (x !== 'members' || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (x !== 'orders' || canManageOrders))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
+      <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
+        <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (x !== 'orders' || canManageOrders) && (x !== 'finance' || canManageFinance))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
           {{ t("nav" + v[0].toUpperCase() + v.slice(1)) }}
@@ -334,7 +337,9 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <template v-else-if="ctx">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
-        <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" />
+        <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
+        <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" />
         <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
         <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />

@@ -9,6 +9,7 @@
   "item",
   "unit_code",
   "approved_rate",
+  "sales_rate",
   "active"
  ],
  "fields": [
@@ -56,6 +57,13 @@
    "label": "Approved basic rate",
    "precision": "2",
    "description": "Company currency per stock unit. Set by Finance."
+  },
+  {
+   "fieldname": "sales_rate",
+   "fieldtype": "Currency",
+   "label": "Net selling price",
+   "precision": "2",
+   "description": "Company currency per stock unit before tax."
   },
   {
    "fieldname": "active",

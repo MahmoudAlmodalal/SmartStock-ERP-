@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], datevBatches: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -372,12 +372,12 @@ createServer(async (req, res) => {
     }
     case "stock_report_csv": {
       if (company(companyId) !== true) return;
-      const lines = ["warehouse,shelf,sku,unit,on_hand,reserved,available"];
+      const lines = ["warehouse,shelf,sku,unit,on_hand,reserved,available,unavailable,stock_value,currency"];
       for (const [pid, p] of Object.entries(PRODUCTS)) {
         if (p.company !== companyId) continue;
         for (const l of LOCATIONS.filter((x) => WAREHOUSES[x.wh].company === companyId && (u.role === "Administrator" || u.warehouses.includes(x.wh)))) {
           const q = state.stock.get(`${pid}|${l.id}`);
-          if (q) lines.push(`${WAREHOUSES[l.wh].name},${l.code},${p.sku},${p.unit},${q},0,${q}`);
+          if (q) lines.push(`${WAREHOUSES[l.wh].name},${l.code},${p.sku},${p.unit},${q},0,${q},0,,`);
         }
       }
       return send(res, 200, { message: { filename: "stock-report.csv", content_type: "text/csv", rows: lines.length - 1, csv: lines.join("\n") + "\n" } });
@@ -410,9 +410,55 @@ createServer(async (req, res) => {
       o.sync = "confirmed"; o.sync_ref = body.earlier_posting === "posted" ? body.external_reference : "MOCK-EXT-1";
       return send(res, 200, { message: { invoice: o.sales_invoice, status: o.sync, destination: "default", external_reference: o.sync_ref } });
     }
+    case "stock_ageing_csv":
+    case "operations_summary":
+    case "operations_audit": {
+      if (company(companyId) !== true) return;
+      if (!["Owner", "Administrator"].includes(u.role)) return fail(res, 403, "permission_denied", "Reporting access is required.");
+      if (m[1] === "operations_audit") {
+        return send(res, 200, { message: { rows: [], page: 1, page_size: 25, total: 0 } });
+      }
+      if (m[1] === "stock_ageing_csv") {
+        return send(res, 200, { message: { filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
+      }
+      return send(res, 200, { message: { sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
+    }
+    case "list_datev_batches":
+    case "create_datev_batch":
+    case "download_datev_batch":
+    case "decide_datev_batch": {
+      const id = companyId ?? body.company_id;
+      if (company(id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Finance access is required.");
+      if (m[1] === "list_datev_batches") {
+        return send(res, 200, { message: { batches: state.datevBatches.filter((batch) => batch.company_id === id) } });
+      }
+      if (m[1] === "create_datev_batch") {
+        const batch = { batch_id: randomUUID(), company_id: id, period_start: body.period_start, period_end: body.period_end, status: "prepared", row_count: 1 };
+        state.datevBatches.unshift(batch);
+        return send(res, 200, { message: batch });
+      }
+      const batch = state.datevBatches.find((row) => row.company_id === id && row.batch_id === (q.get("batch_id") ?? body.batch_id));
+      if (!batch) return fail(res, 404, "datev_batch_not_found", "Batch not found.");
+      if (m[1] === "download_datev_batch") {
+        return send(res, 200, { message: { filename: "EXTF_SmartStock_mock.csv", file_base64: Buffer.from('"EXTF";700;21;"Buchungsstapel"\r\n').toString("base64") } });
+      }
+      batch.status = body.status;
+      batch.decision_reference = body.reference;
+      return send(res, 200, { message: batch });
+    }
+    case "return_locations": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      const locations = [...LOCATIONS, ...state.newLocs]
+        .filter(({ id, wh }) => WAREHOUSES[wh]?.company === companyId && state.lOver[id] !== false)
+        .map(({ id, code, wh }) => ({ location_id: id, location_code: code, warehouse_name: WAREHOUSES[wh].name }));
+      return send(res, 200, { message: { locations } });
+    }
     case "issue_invoice":
     case "get_invoice":
     case "print_invoice":
+    case "inspect_return":
     case "return_shipment": {
       if (company(m[1] === "get_invoice" || m[1] === "print_invoice" ? companyId : body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
@@ -427,8 +473,18 @@ createServer(async (req, res) => {
         return send(res, 200, { message: inv() });
       }
       if (m[1] === "return_shipment") {
+        if (["return_inspection", "returned"].includes(o.status)) return send(res, 200, { message: { status: o.status, credit_note: o.credit_note ?? null } });
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
-        o.status = "returned"; o.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR" : null;
+        o.status = "return_inspection";
+        return send(res, 200, { message: { status: o.status, credit_note: null } });
+      }
+      if (m[1] === "inspect_return") {
+        if (o.status !== "return_inspection") return fail(res, 409, "order_state", "Not allowed in this state.");
+        if (body.disposition === "restock" && ![...LOCATIONS, ...state.newLocs].some(({ id, wh }) => id === body.location_id && WAREHOUSES[wh]?.company === companyId && state.lOver[id] !== false)) {
+          return fail(res, 404, "location_not_found", "Choose an active shelf.");
+        }
+        o.status = "returned";
+        o.credit_note = o.sales_invoice ? "ACC-SINV-MOCK-CR" : null;
         return send(res, 200, { message: { status: "returned", credit_note: o.credit_note } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
@@ -505,6 +561,8 @@ createServer(async (req, res) => {
       const o = (state.pOver[body.product_id] ??= {});
       if ("approved_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.approved_rate))) return fail(res, 400, "validation_error", "Invalid request.", { approved_rate: "Use a positive amount with at most two decimals." });
       if ("approved_rate" in body) o.approved_rate = Number(body.approved_rate).toFixed(2);
+      if ("sales_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.sales_rate))) return fail(res, 400, "validation_error", "Invalid selling price.");
+      if ("sales_rate" in body) o.sales_rate = Number(body.sales_rate).toFixed(2);
       if ("barcode" in body) o.barcode = body.barcode;
       if ("name" in body) o.name = body.name;
       if ("active" in body) o.active = !!Number(body.active);
@@ -517,6 +575,13 @@ createServer(async (req, res) => {
       const row = state.catalog.find((p) => p.product_id === q.get("product_id")) ?? (base && { product_id: q.get("product_id"), sku: base.sku, name: base.name, unit_code: base.unit, barcode: "", active: true });
       if (!row) return fail(res, 404, "product_not_found", "The product was not found in this company.");
       return send(res, 200, { message: { approved_rate: null, ...row, ...(state.pOver[row.product_id] ?? {}) } });
+    }
+    case "create_warehouse": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Location changes are not allowed.");
+      const id = randomUUID();
+      WAREHOUSES[id] = { name: body.name, company: body.company_id };
+      return send(res, 200, { message: { warehouse_id: id, name: body.name, active: true, locations: 0 } });
     }
     case "list_warehouses": {
       if (company(companyId) !== true) return;
@@ -661,4 +726,6 @@ createServer(async (req, res) => {
     }
   }
   send(res, 404, {});
-}).listen(8787, "127.0.0.1", () => console.log("smartstock mock API on 8787"));
+}).listen(Number(process.env.SMARTSTOCK_MOCK_PORT ?? "8787"), "127.0.0.1", function () {
+  console.log(`smartstock mock API on ${this.address().port}`);
+});

@@ -13,7 +13,12 @@
     "stock_entry",
     "invoice_amount",
     "invoice_reference",
-    "invoice_voided"
+    "invoice_voided",
+    "purchase_invoice",
+    "purchase_credit",
+    "payment_entry",
+    "payment_reference",
+    "payment_amount"
   ],
   "fields": [
     {
@@ -82,6 +87,34 @@
       "fieldtype": "Check",
       "label": "Invoice voided",
       "default": "0"
+    },
+    {
+      "fieldname": "purchase_invoice",
+      "fieldtype": "Link",
+      "label": "Purchase Invoice",
+      "options": "Purchase Invoice"
+    },
+    {
+      "fieldname": "purchase_credit",
+      "fieldtype": "Link",
+      "label": "Purchase return invoice",
+      "options": "Purchase Invoice"
+    },
+    {
+      "fieldname": "payment_entry",
+      "fieldtype": "Link",
+      "label": "Payment Entry",
+      "options": "Payment Entry"
+    },
+    {
+      "fieldname": "payment_reference",
+      "fieldtype": "Data",
+      "label": "Payment bank reference"
+    },
+    {
+      "fieldname": "payment_amount",
+      "fieldtype": "Currency",
+      "label": "Payment amount"
     },
     {
       "fieldname": "lines",

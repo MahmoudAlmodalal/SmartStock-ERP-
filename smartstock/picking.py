@@ -287,10 +287,18 @@ def _document(order_id: str, document: str, html: str, format: str) -> dict[str,
         raise _invalid("format", "Use html or pdf.")
     import base64
 
-    from frappe.utils.pdf import get_pdf
+    import pdfkit
 
     try:
-        pdf = get_pdf(html)
+        # SmartStock printouts are self-contained and do not use Frappe's site print assets.
+        pdf = pdfkit.from_string(html, options={
+            "encoding": "UTF-8",
+            "page-size": "A4",
+            "margin-left": "15mm",
+            "margin-right": "15mm",
+            "disable-javascript": None,
+            "disable-local-file-access": None,
+        })
     except Exception as error:  # wkhtmltopdf missing or failing
         raise AccessError("pdf_unavailable", 503, "The PDF could not be produced.") from error
     return {"order_id": order_id, "document": document, "pdf_base64": base64.b64encode(pdf).decode()}

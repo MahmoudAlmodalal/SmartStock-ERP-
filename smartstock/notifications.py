@@ -7,6 +7,7 @@ nothing was sent. Any other error means the outcome is unclear. A channel that e
 resending could notify twice. Without a channel nothing is sent and rows stay pending.
 """
 
+import hashlib
 from typing import Any
 
 import frappe
@@ -51,12 +52,35 @@ def queue_dispatched(company_id: str, order) -> None:
     row = frappe.db.get_value(COMPANY, company_id, ["notify_dispatch", "contact_email"], as_dict=True)
     if not row or not row.notify_dispatch or not row.contact_email:
         return
-    key = f"{company_id}:order_dispatched:{order.name}"
+    queue_message(company_id, "order_dispatched", f"{company_id}:order_dispatched:{order.name}", row.contact_email, f"Order {order.external_order_id} was dispatched.")
+
+
+def queue_message(company_id, event, key, recipient, message):
     if frappe.db.exists(NOTIFICATION, key):
-        return
+        return False
     frappe.get_doc(
-        {"doctype": NOTIFICATION, "company": company_id, "event": "order_dispatched", "event_key": key, "recipient": row.contact_email, "message": f"Order {order.external_order_id} was dispatched.", "status": "pending"}
+        {"doctype": NOTIFICATION, "company": company_id, "event": event, "event_key": key, "recipient": recipient, "message": message, "status": "pending"}
     ).insert(ignore_permissions=True)
+    return True
+
+
+def frappe_email(key: str, recipient: str, message: str) -> str:
+    """Hand off to Frappe's durable mail queue once per SmartStock notification."""
+    frappe.db.get_value(NOTIFICATION, key, "name", for_update=True)
+    message_id = hashlib.sha256(f"{frappe.local.site}:{key}".encode()).hexdigest() + "@smartstock.invalid"
+    queued = frappe.db.get_value("Email Queue", {"message_id": message_id}, "name")
+    if queued:
+        return queued
+    email = frappe.sendmail(
+        recipients=[recipient], subject="SmartStock", message=frappe.utils.escape_html(message), message_id=message_id,
+        now=False, reference_doctype=NOTIFICATION, reference_name=key,
+    )
+    if not email:
+        raise NotificationRejected("Frappe did not create a mail queue entry.")
+    return email.name
+
+
+frappe_email.idempotent = True
 
 
 def _channel():

@@ -1,12 +1,15 @@
 """Supplier list tests."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
 from smartstock.members import AUDIT
 from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
-from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_suppliers, receive_supplier_order, record_supplier_invoice, reverse_supplier_order
+from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
+from smartstock.orders import _as_erpnext
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code
 from smartstock.test_receiving import signed_in_as
@@ -130,6 +133,36 @@ class TestSupplierInvoice(IntegrationTestCase):
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
         with acting_as(VIEWER):
             self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "permission_denied")
+
+    def test_native_purchase_invoice_payment_and_return_link_to_a_fully_received_order(self):
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        accounts = frappe.get_doc("Company", company)
+        with _as_erpnext():
+            supplier = frappe.get_doc({
+                "doctype": "Supplier", "supplier_name": "Documented Fixture Supplier",
+                "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+                "supplier_type": "Company",
+            }).insert()
+        settings = {
+            "suppliers": {self.supplier: supplier.name},
+            "receipt_clearing_account": accounts.stock_adjustment_account,
+            "payable_account": accounts.default_payable_account,
+            "payment_account": accounts.default_cash_account,
+        }
+        order = {"company_id": COMPANY_A, "order_id": self.order}
+        with patch.dict(frappe.conf, {"smartstock_supplier_payables": {COMPANY_A: settings}}):
+            receive_supplier_order({**order, "location_id": LOCATION_A1_A01})
+            payable = record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})
+            self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "update_stock"), 0)
+            payment = {**order, "amount": "40", "reference": "FIXTURE-BANK-1"}
+            paid = record_supplier_payment(payment)
+            self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])
+            self.assertEqual(frappe.db.get_value("Payment Entry", paid["payment_entry"], "docstatus"), 1)
+            returned = reverse_supplier_order(order)
+            self.assertEqual(
+                frappe.db.get_value("Purchase Invoice", returned["purchase_credit"], "return_against"),
+                payable["purchase_invoice"],
+            )
 
 
 class TestSupplierRollback(IntegrationTestCase):

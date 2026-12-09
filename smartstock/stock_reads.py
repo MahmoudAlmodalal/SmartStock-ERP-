@@ -11,6 +11,7 @@ from smartstock.shelf_rules import shelf_view
 
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
+QUARANTINE = "SmartStock Returns Quarantine"
 WAREHOUSE = "SmartStock Warehouse"
 ASSIGNMENT = "SmartStock Warehouse Assignment"
 
@@ -20,6 +21,20 @@ def _require(company_id: str, capability: str):
     if capability not in company.capabilities:
         raise AccessError("permission_denied", 403, "This view is forbidden.")
     return company
+
+
+def quarantine_stock(company):
+    """Company-wide quarantine is visible to inventory managers only."""
+    if "manage_catalog" not in company.capabilities:
+        return []
+    warehouse = frappe.db.get_value("Warehouse", {
+        "company": company.erpnext_company, "warehouse_name": QUARANTINE, "is_group": 0,
+    })
+    if not warehouse:
+        return []
+    return frappe.get_all(
+        "Bin", {"warehouse": warehouse, "actual_qty": [">", 0]}, ["item_code", "actual_qty", "stock_value"],
+    )
 
 
 def _assigned_warehouses(company) -> dict[str, dict[str, str]]:
@@ -310,6 +325,16 @@ def list_shelf_contents(
         for row in locations
     ]
     rows, totals = shelf_view(shelves, grouped, search)
+    if not warehouse_id:
+        needle = (search or "").strip().casefold()
+        matching_products = {
+            product.item for product in products.values()
+            if needle in " ".join([product.sku, item_names.get(product.item) or "", QUARANTINE]).casefold()
+        }
+        totals["unavailable"] = format_quantity(sum(
+            (Decimal(str(row.actual_qty)) for row in quarantine_stock(company) if row.item_code in matching_products),
+            Decimal(0),
+        ))
     return {
         "shelves": rows[offset : offset + size],
         "totals": totals,

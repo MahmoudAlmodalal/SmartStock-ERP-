@@ -21,6 +21,8 @@ export type ApiErrorCode =
   | "location_not_empty"
   | "network"
   | "invoice_rate_missing"
+  | "invoice_billing_review"
+  | "order_state"
   | "invoice_not_found"
   | "count_below_reserved"
   | "count_rate_missing"
@@ -32,6 +34,11 @@ export type ApiErrorCode =
   | "work_order_state"
   | "work_order_not_found"
   | "review_not_found"
+  | "datev_batch_not_found"
+  | "datev_configuration"
+  | "datev_empty"
+  | "return_quarantine_unavailable"
+  | "payables_configuration"
   | "server"
   | "unknown";
 
@@ -52,6 +59,8 @@ export class ApiError extends Error {
 
 const KNOWN: ApiErrorCode[] = [
   "invoice_rate_missing",
+  "invoice_billing_review",
+  "order_state",
   "invoice_not_found",
   "count_below_reserved",
   "count_rate_missing",
@@ -63,6 +72,11 @@ const KNOWN: ApiErrorCode[] = [
   "work_order_state",
   "work_order_not_found",
   "review_not_found",
+  "datev_batch_not_found",
+  "datev_configuration",
+  "datev_empty",
+  "return_quarantine_unavailable",
+  "payables_configuration",
   "authentication_required",
   "permission_denied",
   "company_inactive",
@@ -142,18 +156,23 @@ export interface Context {
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
   capabilities?: string[];
+  sales_billing_required?: boolean;
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
 export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
-export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
+export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
+export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
+export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
+export interface OperationsSummary { sales: { currency: string; total: string }[]; purchases: { currency: string; total: string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
+export interface AuditRow { name: string; creation: string; action: string; actor: string; target_user: string }
 export interface PickLine { sku: string; name: string; location_code: string; location_id: string; quantity: number }
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
-export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number }[]; status: string; location_id: string | null; stock_entry: string | null; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean }
+export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number }[]; status: string; location_id: string | null; stock_entry: string | null; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
@@ -174,7 +193,7 @@ export interface ShelfContentsRow {
 }
 export interface ShelfContents {
   shelves: ShelfContentsRow[];
-  totals: ShelfTotals & { shelves: number };
+  totals: ShelfTotals & { shelves: number; unavailable?: string };
   page: number; page_size: number; total: number;
 }
 export interface Movement {
@@ -257,8 +276,8 @@ export const api = {
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
   product: (company_id: string, product_id: string) =>
-    call<Product & { approved_rate: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
-  updateProduct: (body: { company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; active?: number }) =>
+    call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
+  updateProduct: (body: { company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
     call<Product>("POST", "update_product", body).then((r) => r.data),
   orders: (company_id: string) =>
     call<{ orders: Order[]; total: number }>("GET", "list_orders", { company_id, page_size: 100 }).then((r) => r.data),
@@ -282,9 +301,11 @@ export const api = {
     call<SupplierOrder>("POST", "reverse_supplier_order", body).then((r) => r.data),
   recordSupplierInvoice: (body: { company_id: string; order_id: string; amount: string; reference: string }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "record_supplier_invoice", body).then((r) => r.data),
+  recordSupplierPayment: (body: { company_id: string; order_id: string; amount: string; reference: string }) =>
+    call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order }).then((r) => r.data.html),
-  issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string }) =>
+  issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
   getInvoice: (company_id: string, order_id: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id }).then((r) => r.data),
   printInvoice: (company_id: string, order_id: string) =>
@@ -298,6 +319,24 @@ export const api = {
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string }) =>
     call<{ status: string; credit_note: string | null }>("POST", "return_shipment", body).then((r) => r.data),
+  returnLocations: (company_id: string) =>
+    call<{ locations: Pick<Location, "location_id" | "location_code" | "warehouse_name">[] }>("GET", "return_locations", { company_id }).then((r) => r.data),
+  inspectReturn: (body: { company_id: string; order_id: string; operation_reference: string; disposition: "restock" | "scrap"; location_id?: string }) =>
+    call<{ status: string; credit_note: string | null }>("POST", "inspect_return", body).then((r) => r.data),
+  datevBatches: (company_id: string) =>
+    call<{ batches: DatevBatch[] }>("GET", "list_datev_batches", { company_id }).then((r) => r.data),
+  createDatevBatch: (body: { company_id: string; period_start: string; period_end: string }) =>
+    call<DatevBatch>("POST", "create_datev_batch", body).then((r) => r.data),
+  downloadDatevBatch: (company_id: string, batch_id: string) =>
+    call<{ filename: string; file_base64: string }>("GET", "download_datev_batch", { company_id, batch_id }).then((r) => r.data),
+  decideDatevBatch: (body: { company_id: string; batch_id: string; status: "accepted" | "rejected" | "voided"; reference: string }) =>
+    call<DatevBatch>("POST", "decide_datev_batch", body).then((r) => r.data),
+  operationsSummary: (company_id: string, period_start: string, period_end: string) =>
+    call<OperationsSummary>("GET", "operations_summary", { company_id, period_start, period_end }).then((r) => r.data),
+  operationsAudit: (company_id: string, page: number) =>
+    call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
+  stockAgeing: (company_id: string, as_of: string) =>
+    call<{ filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }).then((r) => r.data),
   assembleOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string; work_order: string | null; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
   pickBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
@@ -320,6 +359,8 @@ export const api = {
     call<{ status: string }>("POST", "confirm_return", body).then((r) => r.data),
   warehouses: (company_id: string) =>
     call<{ warehouses: Warehouse[] }>("GET", "list_warehouses", { company_id }).then((r) => r.data),
+  createWarehouse: (body: { company_id: string; name: string }) =>
+    call<Warehouse>("POST", "create_warehouse", body).then((r) => r.data),
   shelves: (company_id: string, warehouse_id: string) =>
     call<{ locations: ShelfRow[] }>("GET", "list_company_locations", { company_id, warehouse_id }).then((r) => r.data),
   createShelf: (body: { company_id: string; warehouse_id: string; location_code: string; label?: string }) =>

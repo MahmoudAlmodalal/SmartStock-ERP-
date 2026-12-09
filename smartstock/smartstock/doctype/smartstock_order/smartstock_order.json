@@ -21,8 +21,12 @@
   "delivery_note",
   "work_order",
   "sales_invoice",
+  "billing_snapshot",
   "credit_note",
   "delivery_return",
+  "return_disposition",
+  "return_location",
+  "return_stock_entry",
   "lines"
  ],
  "fields": [
@@ -80,7 +84,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "imported\nconfirmed\nshortage\nassembling\npicking\npicked\nreturn_pending\ndispatched\nreturned\ncancelled",
+   "options": "imported\nconfirmed\nshortage\nassembling\npicking\npicked\nreturn_pending\ndispatched\nreturn_inspection\nreturned\ncancelled",
    "default": "imported",
    "reqd": 1,
    "in_list_view": 1
@@ -142,6 +146,11 @@
    "label": "Sales Invoice"
   },
   {
+   "fieldname": "billing_snapshot",
+   "fieldtype": "Long Text",
+   "label": "Billing facts at invoice posting"
+  },
+  {
    "fieldname": "credit_note",
    "fieldtype": "Data",
    "label": "Credit note"
@@ -150,6 +159,24 @@
    "fieldname": "delivery_return",
    "fieldtype": "Data",
    "label": "Delivery return"
+  },
+  {
+   "fieldname": "return_disposition",
+   "fieldtype": "Select",
+   "label": "Return disposition",
+   "options": "\nrestock\nscrap"
+  },
+  {
+   "fieldname": "return_location",
+   "fieldtype": "Link",
+   "label": "Return restock shelf",
+   "options": "SmartStock Location"
+  },
+  {
+   "fieldname": "return_stock_entry",
+   "fieldtype": "Link",
+   "label": "Return stock entry",
+   "options": "Stock Entry"
   },
   {
    "fieldname": "lines",

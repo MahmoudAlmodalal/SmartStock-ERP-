@@ -6,6 +6,7 @@ from typing import Any
 
 import frappe
 
+from smartstock import payables
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.members import _record_audit
 from smartstock.catalog import PRODUCT
@@ -164,7 +165,7 @@ def _received(order_name: str) -> dict[str, int]:
 
 
 def _order_row(name: str) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided"], as_dict=True)
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name)
     received = _received(name) if r.status in ("partial", "received") else {}
@@ -181,6 +182,9 @@ def _order_row(name: str) -> dict[str, Any]:
         "invoice_amount": str(r.invoice_amount) if amount else None,
         "invoice_reference": r.invoice_reference,
         "invoice_voided": bool(r.invoice_voided),
+        "purchase_invoice": r.purchase_invoice or None,
+        "purchase_credit": r.purchase_credit or None,
+        "payment_entry": r.payment_entry or None,
     }
 
 
@@ -188,7 +192,9 @@ def _locked_order(company_id: str, order_id: str):
     table = frappe.qb.DocType(SUPPLIER_ORDER)
     rows = (
         frappe.qb.from_(table)
-        .select(table.name, table.company, table.product, table.quantity, table.status, table.stock_entry, table.invoice_amount, table.invoice_reference)
+        .select(table.name, table.company, table.supplier, table.product, table.quantity, table.status, table.stock_entry,
+                table.invoice_amount, table.invoice_reference, table.purchase_invoice, table.payment_entry,
+                table.payment_reference, table.payment_amount)
         .where(table.name == order_id)
         .for_update()
         .run(as_dict=True)
@@ -290,8 +296,18 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     return _order_row(order.name)
 
 
+def _payment_amount(value):
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite() or amount <= 0 or amount >= 1_000_000_000 or amount != amount.quantize(payables.CENT):
+            raise ValueError
+        return amount.quantize(payables.CENT)
+    except (InvalidOperation, ValueError):
+        raise _invalid("amount", "Enter a positive amount with at most two decimals.") from None
+
+
 def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
-    """Record the supplier's invoice against a received order. The amount must match quantity x approved rate."""
+    """Record the supplier bill against the posted receipts for a fully received order."""
     unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
@@ -304,23 +320,48 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 64:
         raise _invalid("reference", "Use 1 to 64 characters.")
     reference = reference.strip()
-    try:
-        amount = Decimal(str(payload.get("amount"))).quantize(Decimal("0.01"))
-    except (InvalidOperation, ValueError):
-        raise _invalid("amount", "Enter an amount.") from None
-    if amount <= 0:
-        raise _invalid("amount", "Enter an amount above zero.")
+    amount = _payment_amount(payload.get("amount"))
     if order.invoice_amount and float(order.invoice_amount) != 0:
         if Decimal(str(order.invoice_amount)).quantize(Decimal("0.01")) == amount and order.invoice_reference == reference:
             return _order_row(order.name)
         raise AccessError("idempotency_conflict", 409, "This order already has a different invoice.")
     if order.status != "received":
         raise AccessError("order_state", 409, "Only a received order can be billed.")
-    expected = sum((Decimal(str(frappe.db.get_value(PRODUCT, p, "approved_rate"))) * q for p, q in _lines(order.name)), Decimal(0)).quantize(Decimal("0.01"))
-    if amount != expected:
-        raise _invalid("amount", f"The invoice must match the order: {expected}.")
-    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"invoice_amount": float(amount), "invoice_reference": reference})
-    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_recorded", {}, {"amount": str(amount), "reference": reference})
+    purchase_invoice = None
+    if payables.profile(access.company_id):
+        purchase_invoice = payables.post_bill(access, order, _receipts(order.name), amount, reference)
+    else:
+        expected = sum((Decimal(str(frappe.db.get_value(PRODUCT, p, "approved_rate"))) * q for p, q in _lines(order.name)), Decimal(0)).quantize(payables.CENT)
+        if amount != expected:
+            raise _invalid("amount", f"The invoice must match the order: {expected}.")
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"invoice_amount": float(amount), "invoice_reference": reference, "purchase_invoice": purchase_invoice})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_recorded", {}, {"amount": str(amount), "reference": reference, "purchase_invoice": purchase_invoice})
+    return _order_row(order.name)
+
+
+def record_supplier_payment(payload):
+    unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = require_company_access(public_uuid(payload.get("company_id"), "company_id"))
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Payment changes are not allowed.")
+    amount = _payment_amount(payload.get("amount"))
+    reference = payload.get("reference")
+    if not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 64:
+        raise _invalid("reference", "Use 1 to 64 characters for the payment reference.")
+    reference = reference.strip()
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    if order.payment_entry:
+        if order.payment_reference == reference and Decimal(str(order.payment_amount)) == amount:
+            return _order_row(order.name)
+        raise AccessError("idempotency_conflict", 409, "A different payment is already recorded.")
+    if order.status != "received" or not order.purchase_invoice:
+        raise AccessError("order_state", 409, "Record a posted purchase invoice before recording payment.")
+    entry = payables.post_payment(access, order, reference, amount)
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"payment_entry": entry, "payment_reference": reference, "payment_amount": float(amount)})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_payment_recorded", {}, {"payment_entry": entry, "amount": str(amount)})
     return _order_row(order.name)
 
 
@@ -375,7 +416,8 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.flags.ignore_permissions = True
         entry.insert()
         entry.submit()
-    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned", "invoice_voided": 1 if invoiced else 0})
+        purchase_credit = payables.reverse_bill(order.purchase_invoice) if order.purchase_invoice else None
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned", "invoice_voided": 1 if invoiced else 0, "purchase_credit": purchase_credit})
     if invoiced:
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_voided", {"amount": str(order.invoice_amount), "reference": order.invoice_reference}, {"reason": "order returned", "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_returned", {"status": order.status}, {"status": "returned", "quantity": sum(needed.values()), "location": ", ".join(sorted(sh.location_code for sh in shelves.values())), "stock_entry": entry.name})

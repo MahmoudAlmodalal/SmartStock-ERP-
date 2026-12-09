@@ -38,6 +38,22 @@ def codes(e):
 
 
 class TestPreflight(unittest.TestCase):
+    def test_opening_stock_uses_one_valued_balance_per_product_and_shelf(self):
+        data = export()
+        company, product, shelf = data["companies"][0], data["products"][0], data["locations"][0]
+        opening = {
+            "company_id": company["id"], "product_id": product["id"], "location_id": shelf["id"],
+            "quantity": 3, "valuation_rate": "21.25",
+        }
+        data["opening_stock"] = [opening]
+        report = rules.preflight(data)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertIn("opening_stock", report["checksums"])
+        data["opening_stock"].append({**opening, "valuation_rate": "21.257"})
+        self.assertEqual(codes(data), ["bad_valuation_rate", "duplicate_opening_stock"])
+        data["opening_stock"] = [{**opening, "location_id": data["locations"][1]["id"]}]
+        self.assertEqual(codes(data), ["tenant_mismatch"])
+
     def test_a_clean_export_passes_and_the_same_sku_may_exist_in_two_companies(self):
         report = rules.preflight(export())
         self.assertTrue(report["ok"], report["errors"])

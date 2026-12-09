@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type ImportResult, type ImportReview, type Invoice, type Order, type PickLine } from "./api";
+import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type PickLine } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
 const orders = ref<Order[]>([]);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -15,11 +15,13 @@ const result = ref<ImportResult | null>(null);
 const reviews = ref<ImportReview[]>([]);
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const collect = ref<Record<string, number>>({});
+const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
+const selectedReturnShelf = ref<Record<string, string>>({});
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", returned: "statusReturned", cancelled: "statusCancelled" };
+const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", return_inspection: "statusReturnInspection", returned: "statusReturned", cancelled: "statusCancelled" };
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit" };
 
@@ -27,6 +29,9 @@ async function load() {
   try {
     orders.value = (await api.orders(props.companyId)).orders;
     reviews.value = (await api.importReviews(props.companyId)).reviews;
+    if (orders.value.some((order) => order.status === "return_inspection") && returnShelves.value === null) {
+      returnShelves.value = (await api.returnLocations(props.companyId)).locations;
+    }
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -56,11 +61,20 @@ const send = (dry: boolean) =>
   });
 const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
 const invoicePanel = ref<{ order_id: string; data: Invoice } | null>(null);
-const issueInvoice = (o: Order) =>
+const billingReview = ref<{ orderId: string; details: BillingDetails } | null>(null);
+const issueInvoice = (o: Order, billing?: BillingDetails) =>
   run(async () => {
-    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID() });
+    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), billing });
     invoicePanel.value = { order_id: o.order_id, data };
+    billingReview.value = null;
   });
+function beginInvoice(order: Order) {
+  if (!props.billingRequired) return issueInvoice(order);
+  billingReview.value = { orderId: order.order_id, details: { country: "", buyer_type: "b2c", name: "" } };
+}
+function confirmInvoice(order: Order, billing: BillingDetails) {
+  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing);
+}
 const showInvoice = (o: Order) =>
   run(async () => {
     invoicePanel.value = invoicePanel.value?.order_id === o.order_id ? null : { order_id: o.order_id, data: await api.getInvoice(props.companyId, o.order_id) };
@@ -75,6 +89,13 @@ const retryTransfer = (o: Order) =>
     d.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
   });
 const returnShipment = (o: Order) => run(() => api.returnShipment({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID() }));
+const inspectReturn = (o: Order, disposition: "restock" | "scrap") => run(() => api.inspectReturn({
+  company_id: props.companyId,
+  order_id: o.order_id,
+  operation_reference: crypto.randomUUID(),
+  disposition,
+  location_id: disposition === "restock" ? selectedReturnShelf.value[o.order_id] : undefined,
+}));
 async function printInvoice(o: Order) {
   error.value = null;
   try {
@@ -186,7 +207,7 @@ onMounted(load);
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
-                <button v-if="o.status === 'dispatched' && !o.sales_invoice" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="issueInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.sales_invoice" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
                 <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
                 <button v-if="o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t("shipmentReturn") }}</button>
@@ -201,6 +222,37 @@ onMounted(load);
             <ul class="mt-2">
               <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
+            <form v-if="billingReview?.orderId === o.order_id" class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="confirmInvoice(o, billingReview!.details)">
+              <label>{{ t("billingName") }}<input v-model="billingReview.details.name" maxlength="140" :class="input" required></label>
+              <label>{{ t("billingCountry") }}<input v-model="billingReview.details.country" minlength="2" maxlength="2" :class="input" required></label>
+              <label>{{ t("billingBuyerType") }}
+                <select v-model="billingReview.details.buyer_type" :class="input">
+                  <option value="b2c">{{ t("billingConsumer") }}</option>
+                  <option value="b2b">{{ t("billingBusiness") }}</option>
+                </select>
+              </label>
+              <template v-if="billingReview.details.buyer_type === 'b2b'">
+                <label>{{ t("billingVatId") }}<input v-model="billingReview.details.vat_id" maxlength="25" :class="input"></label>
+                <label>{{ t("billingVerification") }}<input v-model="billingReview.details.verification_reference" maxlength="140" :class="input"></label>
+              </template>
+              <div class="flex gap-2">
+                <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy">{{ t("invoiceIssue") }}</button>
+                <button type="button" :class="[button, 'border border-slate-500']" @click="billingReview = null">{{ t("cancel") }}</button>
+              </div>
+            </form>
+            <div v-if="o.status === 'return_inspection'" class="mt-2 flex flex-wrap items-end gap-2">
+              <label>
+                {{ t("returnRestockShelf") }}
+                <select v-model="selectedReturnShelf[o.order_id]" :class="input" data-test="return-shelf">
+                  <option value="">{{ t("shelfPlaceholder") }}</option>
+                  <option v-for="shelf in returnShelves ?? []" :key="shelf.location_id" :value="shelf.location_id">
+                    {{ shelf.warehouse_name }} · {{ shelf.location_code }}
+                  </option>
+                </select>
+              </label>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !selectedReturnShelf[o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock')">{{ t("returnRestock") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="return-scrap" @click="inspectReturn(o, 'scrap')">{{ t("returnScrap") }}</button>
+            </div>
             <table v-if="picklist?.order_id === o.order_id" class="mt-2 text-sm" data-test="picklist">
               <tr v-for="l in picklist.lines" :key="l.location_id + l.sku"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3"><label>{{ t("orderCollected") }} <input v-model.number="collect[l.location_id + l.sku]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label></td></tr>
@@ -208,8 +260,9 @@ onMounted(load);
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
               <p><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
-              <div v-if="['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
+              <div v-if="invoicePanel.data.synchronization.destination !== 'DATEV' && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
                 <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
                   <label class="me-2">{{ t("syncEarlier") }}
                     <select v-model="earlier" :class="input" data-test="transfer-earlier"><option value="not_posted">{{ t("syncNotPosted") }}</option><option value="posted">{{ t("syncPosted") }}</option></select>

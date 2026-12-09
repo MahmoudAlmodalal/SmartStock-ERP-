@@ -58,6 +58,7 @@ class CompanyContext(TypedDict):
     companies: list[ContextCompany]
     company_id: NotRequired[str]
     capabilities: NotRequired[tuple[str, ...]]
+    sales_billing_required: NotRequired[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,4 +174,8 @@ def get_context(company_id: str | None) -> CompanyContext:
     if selection is not None:
         context["company_id"] = selection.company_id
         context["capabilities"] = selection.capabilities
+        context["sales_billing_required"] = (
+            selection.company_id in (frappe.conf.get("smartstock_sales_billing") or {})
+            or selection.company_id in (frappe.conf.get("smartstock_datev") or {})
+        )
     return context

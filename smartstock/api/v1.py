@@ -2,6 +2,7 @@ import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
+from smartstock import datev, operations_report
 from smartstock.access import AccessError, CompanyContext, get_context
 
 
@@ -305,7 +306,8 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
 def issue_invoice():
     def run():
         result = invoice.issue_invoice(_body())
-        accounting.enqueue_after_commit(frappe.get_all(invoice.TRANSFER, filters={"invoice": result["invoice"]}, pluck="name")[0])
+        if result["synchronization"]["destination"] != "DATEV":
+            accounting.enqueue_after_commit(frappe.get_all(invoice.TRANSFER, filters={"invoice": result["invoice"]}, pluck="name")[0])
         return result
 
     return _guard(run)
@@ -319,6 +321,51 @@ def get_invoice(company_id: str, order_id: str):
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def return_shipment():
     return _guard(lambda: invoice.return_shipment(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def inspect_return():
+    return _guard(lambda: invoice.inspect_return(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def return_locations(company_id: str):
+    return _guard(lambda: invoice.return_locations(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_datev_batches(company_id: str):
+    return _guard(lambda: datev.list_batches(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_datev_batch():
+    return _guard(lambda: datev.create_batch(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def download_datev_batch(company_id: str, batch_id: str):
+    return _guard(lambda: datev.download_batch(company_id, batch_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def decide_datev_batch():
+    return _guard(lambda: datev.decide_batch(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def operations_summary(company_id: str, period_start: str, period_end: str):
+    return _guard(lambda: operations_report.summary(company_id, period_start, period_end))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def operations_audit(company_id: str, page=None, page_size=None):
+    return _guard(lambda: operations_report.audit(company_id, page, page_size))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def stock_ageing_csv(company_id: str, as_of: str):
+    return _guard(lambda: operations_report.stock_ageing(company_id, as_of))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -389,3 +436,8 @@ def reverse_supplier_order():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def record_supplier_payment():
+    return _guard(lambda: suppliers.record_supplier_payment(_body()))
