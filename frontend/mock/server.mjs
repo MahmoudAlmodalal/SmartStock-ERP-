@@ -281,6 +281,20 @@ createServer(async (req, res) => {
       }
       return send(res, 200, { message: so2 });
     }
+    case "record_supplier_invoice": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
+      const so3 = state.supplierOrders.find((x) => x.order_id === body.order_id);
+      if (!so3) return fail(res, 404, "order_not_found", "Not found.");
+      if (so3.invoice_amount) {
+        if (so3.invoice_amount === String(body.amount) && so3.invoice_reference === body.reference) return send(res, 200, { message: so3 });
+        return fail(res, 409, "idempotency_conflict", "This order already has a different invoice.");
+      }
+      if (so3.status !== "received") return fail(res, 409, "order_state", "Only a received order can be billed.");
+      so3.invoice_amount = String(body.amount);
+      so3.invoice_reference = String(body.reference);
+      return send(res, 200, { message: so3 });
+    }
     case "confirm_order":
     case "cancel_order": {
       if (company(body.company_id) !== true) return;

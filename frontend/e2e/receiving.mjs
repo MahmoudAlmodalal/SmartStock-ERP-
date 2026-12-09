@@ -380,6 +380,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelector('[data-test="supplier-order"]')?.textContent?.toLowerCase().includes("received"));
   check("receiving a draft marks it received", (await admin.locator('[data-test="supplier-order"]').innerText()).toLowerCase().includes("received"));
   await shot(admin, "erp-catalog-supplier-received");
+  await admin.fill('[data-test="invoice-amount"]', "400");
+  await admin.fill('[data-test="invoice-ref"]', "INV-100");
+  await admin.click('[data-test="invoice-save"]');
+  await admin.waitForSelector('[data-test="order-invoice"]');
+  check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
+  await shot(admin, "erp-catalog-supplier-invoiced");
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

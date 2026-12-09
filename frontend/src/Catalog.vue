@@ -30,6 +30,8 @@ const orderProduct = ref("");
 const orderQty = ref("");
 const orderInvalid = ref(false);
 const receiveShelf = ref<Record<string, string>>({});
+const invoiceAmount = ref<Record<string, string>>({});
+const invoiceRef = ref<Record<string, string>>({});
 const countInvalid = ref(false);
 async function saveSupplier() {
   await run(async () => {
@@ -54,6 +56,13 @@ async function receiveOrder(o: SupplierOrder) {
   if (!shelf) return;
   await run(async () => {
     await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+  });
+}
+async function saveInvoice(o: SupplierOrder) {
+  if (!(invoiceAmount.value[o.order_id] || "").trim() || !(invoiceRef.value[o.order_id] || "").trim()) return;
+  await run(async () => {
+    await api.recordSupplierInvoice({ company_id: props.companyId, order_id: o.order_id, amount: invoiceAmount.value[o.order_id].trim(), reference: invoiceRef.value[o.order_id].trim() });
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
@@ -214,6 +223,12 @@ onMounted(load);
             <template v-if="o.status === 'draft'">
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+            </template>
+            <span v-else-if="o.invoice_amount" data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
+            <template v-else>
+              <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
+              <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
             </template>
           </li>
         </ul>
