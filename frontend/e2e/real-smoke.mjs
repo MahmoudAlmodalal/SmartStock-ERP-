@@ -238,6 +238,89 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Members screen as the fixture administrator: list, invite, revoke, company profile that survives a reload.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-members"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-members"]');
+    await admin.waitForSelector('[data-test="member"]', { timeout: 30000 });
+    check("real: members are listed", (await admin.locator('[data-test="member"]').count()) >= 1);
+    await admin.fill('[data-test="invite-email"]', "smoke.invitee@example.invalid");
+    await admin.selectOption('[data-test="invite-role"]', "Viewer");
+    await admin.click('[data-test="invite-send"]');
+    await admin.waitForSelector('[data-test="invite-link"]', { timeout: 30000 });
+    await admin.waitForSelector('[data-test="invitation"]', { timeout: 30000 });
+    check("real: an invitation is created, its link shown and it is listed", (await admin.locator('[data-test="invitation"]').filter({ hasText: "smoke.invitee@example.invalid" }).count()) === 1);
+    await stage("real-members-invited");
+    await admin.locator('[data-test="invitation"]').filter({ hasText: "smoke.invitee@example.invalid" }).locator('[data-test="revoke"]').click();
+    await admin.waitForFunction(() => ![...document.querySelectorAll('[data-test="invitation"]')].some((e) => e.textContent.includes("smoke.invitee@example.invalid")), null, { timeout: 30000 });
+    check("real: the invitation is revoked", true);
+    await admin.fill('[data-test="profile-legal-name"]', "Smoke Company GmbH");
+    await admin.fill('[data-test="profile-email"]', "office@example.invalid");
+    await admin.fill('[data-test="profile-address"]', "1 Example Street, 10115 Berlin");
+    await admin.check('[data-test="profile-notify-dispatch"]');
+    await admin.fill('[data-test="profile-order-limit"]', "500");
+    await admin.click('[data-test="profile-save"]');
+    await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
+    await admin.reload();
+    await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
+    await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 }).catch(async (e) => {
+      console.log("profile after reload:", JSON.stringify({ legal: await admin.inputValue('[data-test="profile-legal-name"]'), email: await admin.inputValue('[data-test="profile-email"]'), address: await admin.inputValue('[data-test="profile-address"]'), company: await admin.locator("select").first().evaluate((el) => el.options[el.selectedIndex]?.text), url: admin.url() }));
+      throw e;
+    });
+    check("real: the company profile is saved and still there after a reload", true);
+    await admin.waitForFunction(() => document.querySelector('[data-test="profile-order-limit"]')?.value === "500" && document.querySelector('[data-test="profile-notify-dispatch"]')?.checked === true, null, { timeout: 30000 });
+    check("real: the dispatch notification setting and the order line limit are kept after a reload", true);
+    await stage("real-members-profile");
+  } catch (error) {
+    console.log("members flow failed:", String(error).slice(0, 400));
+    console.log((await admin.locator("body").innerText()).slice(0, 800));
+    await stage("real-members-failed");
+    check("real: members flow", false);
+  }
+}
+
+// Stock count as the fixture administrator: a count posts one correction and is listed; the form refuses empty input.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-catalog"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-catalog"]');
+    await admin.waitForSelector('[data-test="count-form"]', { timeout: 30000 });
+    await admin.waitForFunction(() => document.querySelector('[data-test="count-product"]').options.length >= 2 && document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
+    await admin.click('[data-test="count-save"]');
+    check("real: an empty count is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
+    const before = await admin.locator('[data-test="count-row"]').count();
+    await admin.selectOption('[data-test="count-product"]', { index: 1 });
+    await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
+    await admin.fill('[data-test="count-qty"]', "500");
+    await admin.click('[data-test="count-save"]');
+    await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
+    check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("500") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("500"));
+    await stage("real-stock-count");
+  } catch (error) {
+    console.log("count flow failed:", String(error).slice(0, 400));
+    console.log((await admin.locator("body").innerText()).slice(0, 800));
+    await stage("real-count-failed");
+    check("real: stock count flow", false);
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);

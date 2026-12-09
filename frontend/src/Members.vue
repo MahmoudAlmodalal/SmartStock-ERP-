@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
 
@@ -28,17 +28,19 @@ const locked = (m: Member) => m.role === "Owner" && !props.canManageOwners;
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
 
+async function loadProfile() {
+  const p = await api.profile(props.companyId);
+  profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
+  notifyDispatch.value = p.notify_dispatch;
+  orderLimit.value = p.max_line_quantity;
+}
+
 async function load() {
   try {
     const [m, i] = await Promise.all([api.members(props.companyId), api.invitations(props.companyId)]);
     members.value = m.members;
     invitations.value = i.invitations;
-    if (props.canEditProfile) {
-      const p = await api.profile(props.companyId);
-      profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
-      notifyDispatch.value = p.notify_dispatch;
-      orderLimit.value = p.max_line_quantity;
-    }
+    if (props.canEditProfile) await loadProfile();
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -95,6 +97,11 @@ const candidates = computed(() => members.value.filter((m) => m.active && m.enab
 const revoke = (i: Invitation) => run(() => api.revokeInvitation({ company_id: props.companyId, invitation_id: i.invitation_id }));
 const day = (value: string) => dateFormat.value.format(new Date(value.replace(" ", "T") + "Z"));
 onMounted(load);
+// The capabilities can arrive after this screen opens (for example after a reload): fetch the profile then.
+watch(() => props.canEditProfile, async (can) => {
+  if (!can) return;
+  try { await loadProfile(); } catch (e) { error.value = e as ApiError; }
+});
 </script>
 
 <template>
