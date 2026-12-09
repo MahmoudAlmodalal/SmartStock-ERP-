@@ -176,3 +176,63 @@ class TestSupplierRollback(IntegrationTestCase):
         item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
         frappe.db.set_value("Bin", {"warehouse": shelf, "item_code": item}, "reserved_stock", self.shelf_stock() - 1)
         self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "stock_in_use")
+
+
+class TestMultiLineSupplierOrders(IntegrationTestCase):
+    def setUp(self):
+        session = signed_in_as(ADMINISTRATOR)
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
+        from smartstock.catalog import create_product
+
+        self.supplier = add_supplier({"company_id": COMPANY_A, "name": "Acme Parts"})["supplier_id"]
+        self.second = create_product({"company_id": COMPANY_A, "sku": "ML-2", "name": "Second line", "unit_code": "pcs"})["product_id"]
+        frappe.db.set_value("SmartStock Company Product", self.second, "approved_rate", 5)
+
+    def stock(self, product):
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        return int(frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, "actual_qty") or 0)
+
+    def make(self, lines):
+        return create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "lines": lines})
+
+    def test_a_two_line_order_is_listed_received_billed_and_returned_as_one(self):
+        order = self.make([{"product_id": PRODUCT_A, "quantity": 4}, {"product_id": self.second, "quantity": 6}])
+        self.assertEqual((order["quantity"], len(order["lines"])), (10, 2))
+        before = (self.stock(PRODUCT_A), self.stock(self.second))
+        done = receive_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01})
+        self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second), done["status"]), (before[0] + 4, before[1] + 6, "received"))
+        again = receive_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01})
+        self.assertEqual((self.stock(PRODUCT_A), again["stock_entry"]), (before[0] + 4, done["stock_entry"]))
+        rate = float(frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "approved_rate"))
+        total = rate * 4 + 5 * 6
+        self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": order["order_id"], "amount": str(rate * 4), "reference": "INV-ML"})), "validation_error")
+        billed = record_supplier_invoice({"company_id": COMPANY_A, "order_id": order["order_id"], "amount": str(total), "reference": "INV-ML"})
+        self.assertEqual(billed["invoice_reference"], "INV-ML")
+
+    def test_a_two_line_order_without_an_invoice_is_returned_in_full(self):
+        order = self.make([{"product_id": PRODUCT_A, "quantity": 2}, {"product_id": self.second, "quantity": 3}])
+        before = (self.stock(PRODUCT_A), self.stock(self.second))
+        receive_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01})
+        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"]})
+        self.assertEqual((done["status"], self.stock(PRODUCT_A), self.stock(self.second)), ("returned", before[0], before[1]))
+
+    def test_one_line_still_works_and_bad_lines_are_refused(self):
+        single = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": PRODUCT_A, "quantity": 4})
+        self.assertEqual((single["quantity"], len(single["lines"])), (4, 1))
+        self.assertEqual(code(self, lambda: self.make([{"product_id": PRODUCT_A, "quantity": 1}, {"product_id": PRODUCT_A, "quantity": 2}])), "validation_error")
+        self.assertEqual(code(self, lambda: self.make([])), "validation_error")
+        self.assertEqual(code(self, lambda: self.make([{"product_id": PRODUCT_A, "quantity": 0}])), "validation_error")
+        self.assertEqual(code(self, lambda: create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": PRODUCT_A, "quantity": 1, "lines": [{"product_id": PRODUCT_A, "quantity": 1}]})), "validation_error")
+        too_many = [{"product_id": PRODUCT_A, "quantity": 1}] * 21
+        self.assertEqual(code(self, lambda: self.make(too_many)), "validation_error")
+
+    def test_a_line_without_an_approved_rate_blocks_the_whole_receipt(self):
+        from smartstock.catalog import create_product
+
+        norate = create_product({"company_id": COMPANY_A, "sku": "ML-NR", "name": "No rate", "unit_code": "pcs"})["product_id"]
+        order = self.make([{"product_id": PRODUCT_A, "quantity": 1}, {"product_id": norate, "quantity": 1}])
+        before = self.stock(PRODUCT_A)
+        self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01})), "receipt_rate_missing")
+        self.assertEqual(self.stock(PRODUCT_A), before)

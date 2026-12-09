@@ -7,6 +7,7 @@
     "supplier",
     "product",
     "quantity",
+    "lines",
     "status",
     "location",
     "stock_entry",
@@ -74,6 +75,12 @@
       "fieldtype": "Data",
       "label": "Invoice reference",
       "length": 64
+    },
+    {
+      "fieldname": "lines",
+      "fieldtype": "Table",
+      "label": "Lines",
+      "options": "SmartStock Supplier Order Line"
     }
   ],
   "module": "SmartStock",
