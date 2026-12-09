@@ -101,7 +101,7 @@ jobs:
           # The membership checks above leave the fixture administrator without an active role.
           # Put the disposable fixture site back to its seeded state for the catalog flow.
           ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" execute frappe.db.set_value \
-            --kwargs '{"doctype": "SmartStock Company Membership", "docname": {"user": "administrator@smartstock.example.com", "company": "a0000000-0000-4000-8000-000000000001"}, "field": {"role": "Administrator", "active": 1}}'
+            --kwargs '{"dt": "SmartStock Company Membership", "dn": {"user": "administrator@smartstock.example.com", "company": "a0000000-0000-4000-8000-000000000001"}, "field": {"role": "Administrator", "active": 1}}'
           node e2e/real-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
