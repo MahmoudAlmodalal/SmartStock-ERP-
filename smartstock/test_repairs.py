@@ -1,0 +1,74 @@
+from unittest.mock import patch
+from uuid import uuid4
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock import customer_portal, repairs, test_invoice
+from smartstock.datev import create_batch
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, PRODUCT_A, VIEWER
+from smartstock.operations_report import summary
+from smartstock.orders import _as_erpnext
+from smartstock.quotes import create_customer
+from smartstock.test_invitations import acting_as
+from smartstock.test_orders import balance, code
+from smartstock.test_picking import reserved_orders
+from smartstock.test_receiving import signed_in_as
+
+
+class TestRepairs(IntegrationTestCase):
+    def test_device_custody_parts_labor_and_service_invoice_are_independent(self):
+        with signed_in_as(ADMINISTRATOR):
+            reserved_orders("REPAIR-BLOCK\ti1\t2026-12-01\tRAM-001\t4")
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Repair customer",
+                                        "shipping_address": "Werkstr. 1, Berlin", "destination_country": "DE"})
+            request = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "device": "Portable terminal",
+                       "serial_number": "DEVICE-REPAIR-1", "intake_condition": "Will not start", "operation_reference": str(uuid4())}
+            initial_stock = balance()
+            received = repairs.intake(request)
+            self.assertEqual(repairs.intake(request), received)
+            self.assertEqual(repairs.list_repairs(COMPANY_A)["repairs"], [received])
+            self.assertEqual(code(self, lambda: repairs.intake({**request, "operation_reference": str(uuid4())})), "repair_state")
+            self.assertEqual(balance(), initial_stock)
+            base = {"company_id": COMPANY_A, "repair_id": received["repair_id"]}
+            self.assertEqual(code(self, lambda: repairs.status_update({**base, "status": "returned"})), "repair_state")
+            repairs.status_update({**base, "status": "in_repair"})
+            part = {**base, "product_id": PRODUCT_A, "location_id": LOCATION_A1_A01, "operation_reference": str(uuid4())}
+            self.assertEqual(code(self, lambda: repairs.issue_part({**part, "quantity": 2})), "repair_parts_available")
+            issued = repairs.issue_part({**part, "quantity": 1})
+            self.assertEqual(repairs.issue_part({**part, "quantity": 1}), issued)
+            self.assertEqual(balance(), ("4", "4", "0"))
+            labor = {**base, "minutes": 45, "hourly_cost": "60.00", "operation_reference": str(uuid4())}
+            self.assertEqual(repairs.record_labor(labor), repairs.record_labor(labor))
+            detail = repairs.repair_detail(**base)
+            self.assertEqual((detail["parts_cost"], detail["labor_cost"]), ("10.00", "45.00"))
+            self.assertEqual(len(detail["activities"]), 2)
+            repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced damaged memory."})
+
+            with _as_erpnext():
+                service = frappe.get_doc({"doctype": "Item", "item_code": "SS-REPAIR-SERVICE", "item_name": "Service labor",
+                                          "item_group": "All Item Groups", "stock_uom": "Nos",
+                                          "is_stock_item": 0, "is_sales_item": 1}).insert()
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"service_item": service.name}}}):
+                invoice = repairs.issue_invoice({**base, "fee": "80.00"})
+                self.assertEqual(float(invoice["total"]), 80)
+                self.assertEqual(repairs.issue_invoice({**base, "fee": "80.00"}), invoice)
+                self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "100"})), "idempotency_conflict")
+                self.assertIn("Reparatur", repairs.print_invoice(**base)["html"])
+            self.assertEqual(balance(), ("4", "4", "0"))
+            profile, period = test_invoice.TestReturn("shipped").datev_fixture([invoice["invoice"]])
+            self.assertEqual(float(summary(**period)["sales"][0]["total"]), 80)
+            with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile}}):
+                self.assertGreater(create_batch(period)["row_count"], 0)
+            self.assertEqual(repairs.status_update({**base, "status": "returned"})["status"], "returned")
+            contact = "repair-contact@example.invalid"
+            frappe.get_doc({"doctype": "User", "email": contact, "first_name": "Repair contact", "enabled": 1,
+                            "user_type": "Website User", "send_welcome_email": 0}).insert(ignore_permissions=True)
+            grant = customer_portal.set_access({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                               "user": contact, "active": True})["grant_id"]
+            with acting_as(contact):
+                self.assertEqual(customer_portal.list_repairs(grant)["repairs"][0]["status"], "returned")
+                self.assertIn(invoice["invoice"], customer_portal.repair_invoice(grant, received["repair_id"], format="html")["html"])
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: repairs.list_repairs(COMPANY_A)), "permission_denied")
+                self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"])), "portal_not_found")

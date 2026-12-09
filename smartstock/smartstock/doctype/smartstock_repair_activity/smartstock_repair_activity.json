@@ -1,0 +1,69 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "repair",
+    "reference",
+    "kind",
+    "request_json",
+    "stock_entry",
+    "minutes",
+    "hourly_cost"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "repair",
+      "label": "Repair",
+      "fieldtype": "Link",
+      "options": "SmartStock Repair"
+    },
+    {
+      "fieldname": "reference",
+      "label": "Operation reference",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "kind",
+      "label": "Activity",
+      "fieldtype": "Select",
+      "options": "parts\nlabor"
+    },
+    {
+      "fieldname": "request_json",
+      "label": "Activity request",
+      "fieldtype": "Long Text"
+    },
+    {
+      "fieldname": "stock_entry",
+      "label": "Stock entry",
+      "fieldtype": "Link",
+      "options": "Stock Entry"
+    },
+    {
+      "fieldname": "minutes",
+      "label": "Labor minutes",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "hourly_cost",
+      "label": "Hourly cost",
+      "fieldtype": "Currency"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Repair Activity",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

@@ -49,6 +49,12 @@ Provision an active ERPNext Website User for the customer's contact. In Quotes, 
 
 In Orders, review the customer request and authorize or reject it. Authorization gives the customer a status update in the portal. Receive and inspect the physical return through the warehouse workflow. The portal updates as the shipment is received and inspected. Revoke access in Quotes when a contact leaves. [ERPNext users](https://docs.frappe.io/erpnext/adding-users)
 
+## Repairs and servicing
+
+Use Repairs to record custody of a customer's device with its serial number and condition. Start the repair, issue parts from unreserved shelf stock, and record labor minutes and hourly cost. Record the diagnosis and work performed before marking the device ready. Confirm handover when the customer collects it. Issuing parts posts an ERPNext Material Issue. Intake and handover do not put the customer's device into company stock.
+
+For service billing, set the company's `service_item` under `smartstock_repairs` in site configuration to an active ERPNext non-stock sales item. Use the company's approved sales billing profile for service invoices. The operator records the approved service fee and can issue one posted invoice per completed repair. Repair invoices are included in DATEV and the operations sales report. An authorized customer portal contact sees the repair status and can download their service invoice.
+
 ## Inventory and corrections
 
 - Reserving 1 of 5 pieces at `40-10-2` leaves 5 on hand and 4 available. Picking leaves 4 on the shelf and 1 allocated in staging. Dispatch leaves 4 on hand across the company. Printed documents and read requests have zero stock effect.

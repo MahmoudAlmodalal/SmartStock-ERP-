@@ -13,6 +13,7 @@ from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _invalid
 from smartstock.shipment_returns import credit_notes
 from smartstock.shipments import financial_rows
+from smartstock.repairs import financial_rows as repair_financial_rows
 
 BATCH = "SmartStock DATEV Batch"
 
@@ -78,7 +79,7 @@ def create_batch(payload):
         raise AccessError("datev_configuration", 409, "Disable automatic accounting delivery before using DATEV batches on this site.")
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     orders = frappe.get_all(ORDER, filters={"company": access.company_id}, fields=["name", "sales_invoice", "credit_note", "billing_snapshot"])
-    sources = orders + financial_rows(access.company_id)
+    sources = orders + financial_rows(access.company_id) + repair_financial_rows(access.company_id)
     refs = {ref for source in sources for ref in (source.sales_invoice, source.credit_note) if ref}
     approved_refs = {ref for source in sources if source.billing_snapshot for ref in (source.sales_invoice, source.credit_note) if ref}
     approved_sources = {source.name for source in sources if source.billing_snapshot}

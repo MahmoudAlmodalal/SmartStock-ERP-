@@ -1,7 +1,7 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment
+from smartstock import carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
@@ -203,6 +203,16 @@ def portal_warranties(account_id: str, order_id: str, shipment_id=None):
     return _guard(lambda: customer_portal.warranties(account_id, order_id, shipment_id))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_repairs(account_id: str, page=None):
+    return _guard(lambda: customer_portal.list_repairs(account_id, page))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def portal_repair_invoice(account_id: str, repair_id: str):
+    return _guard(lambda: customer_portal.repair_invoice(account_id, repair_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def request_portal_return():
     return _guard(lambda: customer_portal.request_return(_body()))
@@ -226,6 +236,46 @@ def portal_staff_returns(company_id: str, order_id: str):
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def decide_portal_return():
     return _guard(lambda: customer_portal.decide_return(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_repairs(company_id: str, page=None):
+    return _guard(lambda: repairs.list_repairs(company_id, page))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def repair_detail(company_id: str, repair_id: str):
+    return _guard(lambda: repairs.repair_detail(company_id, repair_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def receive_repair():
+    return _guard(lambda: repairs.intake(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def update_repair():
+    return _guard(lambda: repairs.status_update(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def record_repair_labor():
+    return _guard(lambda: repairs.record_labor(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def issue_repair_part():
+    return _guard(lambda: repairs.issue_part(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def issue_repair_invoice():
+    return _guard(lambda: _enqueue_invoice_transfer(repairs.issue_invoice(_body())))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def print_repair_invoice(company_id: str, repair_id: str, format="html"):
+    return _guard(lambda: repairs.print_invoice(company_id, repair_id, format))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -395,13 +445,13 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def issue_invoice():
-    def run():
-        result = invoice.issue_invoice(_body())
-        if result["synchronization"]["destination"] != "DATEV":
-            accounting.enqueue_after_commit(frappe.get_all(invoice.TRANSFER, filters={"invoice": result["invoice"]}, pluck="name")[0])
-        return result
+    return _guard(lambda: _enqueue_invoice_transfer(invoice.issue_invoice(_body())))
 
-    return _guard(run)
+
+def _enqueue_invoice_transfer(result):
+    if result["synchronization"]["destination"] != "DATEV":
+        accounting.enqueue_after_commit(frappe.get_all(invoice.TRANSFER, filters={"invoice": result["invoice"]}, pluck="name")[0])
+    return result
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

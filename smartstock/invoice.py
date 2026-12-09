@@ -90,21 +90,7 @@ def _view(order, invoice, shipment=None) -> dict[str, Any]:
     }
 
 
-def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
-    """Create the Sales Invoice from the Delivery Note with Update Stock off. A repeat returns the original invoice."""
-    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "billing", "shipment_id"})
-    if unknown:
-        raise _invalid(unknown[0], "Not accepted.")
-    access = _finance(public_uuid(payload.get("company_id"), "company_id"))
-    ref = _reference(payload)
-    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
-    order, status = _locked_order(access, payload.get("order_id"))
-    shipment = shipments.locate(order, payload.get("shipment_id"), write=True)
-    source = shipment or order
-    if source.sales_invoice:
-        return _view(order, frappe.get_doc("Sales Invoice", source.sales_invoice), shipment)
-    if source.status != "dispatched" or not source.delivery_note:
-        raise AccessError("order_state", 409, "Only a dispatched order can be invoiced.")
+def billing_profile(access, payload):
     profiles = frappe.conf.get("smartstock_sales_billing") or {}
     datev_profiles = frappe.conf.get("smartstock_datev") or {}
     uses_datev = access.company_id in datev_profiles
@@ -121,6 +107,37 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
             raise AccessError("invoice_billing_review", 409, "The selected tax template must be enabled in this company.")
         if frappe.get_cached_value("Company", access.erpnext_company, "default_currency") != "EUR":
             raise AccessError("invoice_billing_review", 409, "The approved billing profile requires EUR.")
+    return billing, uses_datev
+
+
+def apply_billing(invoice, billing):
+    if billing:
+        from erpnext.controllers.accounts_controller import get_taxes_and_charges
+
+        if invoice.currency != "EUR":
+            raise AccessError("invoice_billing_review", 409, "The delivery must be billed in EUR.")
+        invoice.customer_name = billing["name"]
+        invoice.tax_id = billing["vat_id"]
+        invoice.taxes_and_charges = billing["template"]
+        invoice.set("taxes", get_taxes_and_charges("Sales Taxes and Charges Template", billing["template"]) or [])
+
+
+def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
+    """Create the Sales Invoice from the Delivery Note with Update Stock off. A repeat returns the original invoice."""
+    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "billing", "shipment_id"})
+    if unknown:
+        raise _invalid(unknown[0], "Not accepted.")
+    access = _finance(public_uuid(payload.get("company_id"), "company_id"))
+    ref = _reference(payload)
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    order, status = _locked_order(access, payload.get("order_id"))
+    shipment = shipments.locate(order, payload.get("shipment_id"), write=True)
+    source = shipment or order
+    if source.sales_invoice:
+        return _view(order, frappe.get_doc("Sales Invoice", source.sales_invoice), shipment)
+    if source.status != "dispatched" or not source.delivery_note:
+        raise AccessError("order_state", 409, "Only a dispatched order can be invoiced.")
+    billing, uses_datev = billing_profile(access, payload)
     rates = {}
     note = frappe.get_doc("Delivery Note", source.delivery_note)
     require_sales_rate = bool(billing or frappe.conf.get("smartstock_require_sales_rate"))
@@ -140,15 +157,7 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
 
     with _as_erpnext():
         invoice = make_sales_invoice(source.delivery_note)
-        if billing:
-            from erpnext.controllers.accounts_controller import get_taxes_and_charges
-
-            if invoice.currency != "EUR":
-                raise AccessError("invoice_billing_review", 409, "The delivery must be billed in EUR.")
-            invoice.customer_name = billing["name"]
-            invoice.tax_id = billing["vat_id"]
-            invoice.taxes_and_charges = billing["template"]
-            invoice.set("taxes", get_taxes_and_charges("Sales Taxes and Charges Template", billing["template"]) or [])
+        apply_billing(invoice, billing)
         invoice.update_stock = 0
         invoice.remarks = f"SmartStock invoice of order {order.external_order_id} [{ref}] by {access.actor}"
         for row in invoice.items:
@@ -411,7 +420,7 @@ def print_invoice(company_id: str, order_id: str, format: str = "html", shipment
     return render_invoice(data, shipment_id, format)
 
 
-def render_invoice(data, shipment_id, format):
+def render_invoice(data, shipment_id, format, reference_label="Lieferschein"):
     from smartstock.picking import _document, _page
 
     rows = []
@@ -430,5 +439,5 @@ def render_invoice(data, shipment_id, format):
     if billing:
         facts = " · ".join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
         details = f"<p>{frappe.utils.escape_html(facts)}</p>"
-    html = _page("Rechnung", f"{data['invoice']}, Lieferschein {data['delivery_note']}", ["Bezeichnung", "Menge", "Preis", "Betrag"], rows, details)
+    html = _page("Rechnung", f"{data['invoice']}, {reference_label} {data['delivery_note']}", ["Bezeichnung", "Menge", "Preis", "Betrag"], rows, details)
     return _document(shipment_id or data["order_id"], "invoice", html, format)

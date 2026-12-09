@@ -1,0 +1,87 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "customer",
+    "device",
+    "serial_number",
+    "intake_condition",
+    "diagnosis",
+    "status",
+    "operation_reference",
+    "sales_invoice",
+    "billing_snapshot",
+    "invoice_rate"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "customer",
+      "label": "Customer",
+      "fieldtype": "Link",
+      "options": "SmartStock Sales Customer"
+    },
+    {
+      "fieldname": "device",
+      "label": "Device and model",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "serial_number",
+      "label": "Serial number",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "intake_condition",
+      "label": "Intake condition",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "diagnosis",
+      "label": "Diagnosis",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "status",
+      "label": "Status",
+      "fieldtype": "Select",
+      "options": "received\nin_repair\nready\nreturned"
+    },
+    {
+      "fieldname": "operation_reference",
+      "label": "Operation reference",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "sales_invoice",
+      "label": "Sales invoice",
+      "fieldtype": "Link",
+      "options": "Sales Invoice"
+    },
+    {
+      "fieldname": "billing_snapshot",
+      "label": "Billing snapshot",
+      "fieldtype": "Long Text"
+    },
+    {
+      "fieldname": "invoice_rate",
+      "label": "Invoice rate",
+      "fieldtype": "Currency"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Repair",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

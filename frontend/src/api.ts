@@ -29,6 +29,10 @@ export type ApiErrorCode =
   | "carrier_review"
   | "tracking_setup"
   | "portal_not_found"
+  | "repair_not_found"
+  | "repair_state"
+  | "repair_parts_available"
+  | "repair_invoice_setup"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -77,6 +81,10 @@ const KNOWN: ApiErrorCode[] = [
   "carrier_review",
   "tracking_setup",
   "portal_not_found",
+  "repair_not_found",
+  "repair_state",
+  "repair_parts_available",
+  "repair_invoice_setup",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
@@ -189,6 +197,8 @@ export interface PortalShipment { shipment_id: string | null; delivery_note: str
 export interface PortalOrder { order_id: string; reference: string; status: string; lines: { sku: string; quantity: number }[]; shipments: PortalShipment[]; return_requests: { request_id: string; delivery_note: string; status: string }[] }
 export interface PortalContact { grant_id: string; user: string; active: boolean }
 export interface PortalReturn { name: string; delivery_note: string; reason: string; status: string }
+export interface Repair { repair_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; diagnosis: string | null; status: "received" | "in_repair" | "ready" | "returned"; invoice: string | null }
+export type RepairDetail = Repair & { parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; quantity: number } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
@@ -300,9 +310,29 @@ async function requestReset(user: string): Promise<void> {
 }
 
 export const api = {
+  repairs: (company_id: string, page = 1) =>
+    call<{ repairs: Repair[]; page: number; has_more: boolean }>("GET", "list_repairs", { company_id, page }).then((r) => r.data),
+  repairDetail: (company_id: string, repair_id: string) =>
+    call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
+  receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>
+    call<Repair>("POST", "receive_repair", body).then((r) => r.data),
+  updateRepair: (body: { company_id: string; repair_id: string; status: Repair["status"]; diagnosis?: string }) =>
+    call<Repair>("POST", "update_repair", body).then((r) => r.data),
+  issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string }) =>
+    call<{ activity_id: string; stock_entry: string }>("POST", "issue_repair_part", body).then((r) => r.data),
+  recordRepairLabor: (body: { company_id: string; repair_id: string; minutes: number; hourly_cost: string; operation_reference: string }) =>
+    call<{ activity_id: string }>("POST", "record_repair_labor", body).then((r) => r.data),
+  issueRepairInvoice: (body: { company_id: string; repair_id: string; fee: string; billing?: BillingDetails }) =>
+    call<Invoice>("POST", "issue_repair_invoice", body).then((r) => r.data),
+  printRepairInvoice: (company_id: string, repair_id: string) =>
+    call<{ html: string }>("GET", "print_repair_invoice", { company_id, repair_id }).then((r) => r.data.html),
   portalAccounts: () => call<{ accounts: PortalAccount[] }>("GET", "portal_accounts", {}).then((r) => r.data),
   portalOrders: (account_id: string, page: number) =>
     call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page }).then((r) => r.data),
+  portalRepairs: (account_id: string, page: number) =>
+    call<{ repairs: Pick<Repair, "repair_id" | "device" | "serial_number" | "status" | "invoice">[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page }).then((r) => r.data),
+  portalRepairInvoice: (account_id: string, repair_id: string) =>
+    call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id }).then((r) => r.data),
   portalDocument: (scope: PortalScope, kind: "invoice" | "delivery_note") =>
     call<{ pdf_base64: string }>("GET", "portal_document", { ...scope, kind, format: "pdf" }).then((r) => r.data),
   portalWarranties: (scope: PortalScope) =>

@@ -127,6 +127,36 @@ def list_orders(account_id, page=None, page_size=None):
     return {"orders": result, "page": page, "has_more": offset + size < frappe.db.count(ORDER, filters)}
 
 
+def list_repairs(account_id, page=None):
+    from smartstock.repairs import REPAIR
+
+    _, grant, _company = _identity(account_id)
+    page, size, offset = page_window(page, None)
+    filters = {"company": grant.company, "customer": grant.customer}
+    rows = frappe.get_all(REPAIR, filters, ["name", "device", "serial_number", "status", "sales_invoice"],
+                           limit_start=offset, limit_page_length=size, order_by="creation desc, name desc")
+    return {"repairs": [{"repair_id": row.name, "device": row.device, "serial_number": row.serial_number,
+                         "status": row.status, "invoice": row.sales_invoice or None} for row in rows],
+            "page": page, "has_more": offset + size < frappe.db.count(REPAIR, filters)}
+
+
+def repair_invoice(account_id, repair_id, format="pdf"):
+    from smartstock.repairs import REPAIR, _financial_view
+
+    _, grant, company = _identity(account_id)
+    ident = public_uuid(repair_id, "repair_id")
+    if not frappe.db.exists(REPAIR, {"name": ident, "company": grant.company, "customer": grant.customer}):
+        raise _not_found()
+    repair = frappe.get_doc(REPAIR, ident)
+    customer = frappe.db.get_value(CUSTOMER, {"name": grant.customer, "company": grant.company}, "erp_customer")
+    if not customer or not repair.sales_invoice or not frappe.db.exists("Sales Invoice", {
+        "name": repair.sales_invoice, "company": company, "customer": customer, "docstatus": 1, "is_return": 0,
+    }):
+        raise _not_found()
+    data = _financial_view(frappe._dict(company_id=grant.company), repair, frappe.get_doc("Sales Invoice", repair.sales_invoice))
+    return invoice.render_invoice(data, None, format, reference_label="Reparatur")
+
+
 def _document(account_id, order_id, shipment_id=None):
     _actor, grant, company = _identity(account_id)
     order = _order(grant, order_id)

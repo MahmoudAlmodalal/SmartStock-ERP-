@@ -283,7 +283,8 @@ createServer(async (req, res) => {
       return send(res, 200, { message: row });
     }
     case "portal_accounts":
-    case "portal_orders": {
+    case "portal_orders":
+    case "portal_repairs": {
       const contacts = (state.portalContacts ?? []).filter((entry) => entry.active && entry.user === u.login);
       const customerOf = (id) => state.sales.customers.find((row) => row.customer_id === id);
       if (m[1] === "portal_accounts") return send(res, 200, { message: { accounts: contacts.map((contact) => ({
@@ -291,11 +292,59 @@ createServer(async (req, res) => {
       })) } });
       const grant = contacts.find((entry) => entry.grant_id === q.get("account_id"));
       if (!grant) return fail(res, 404, "portal_not_found", "Portal account not found.");
+      if (m[1] === "portal_repairs") {
+        return send(res, 200, { message: { repairs: (state.repairs ?? []).filter((repair) => repair.customer_id === grant.customer_id), page: 1, has_more: false } });
+      }
       const orders = state.orders.filter((order) => order.customer_id === grant.customer_id).map((order) => ({
         order_id: order.order_id, reference: order.external_order_id, status: order.status,
         lines: order.lines.map(({ seller_sku, quantity }) => ({ sku: seller_sku, quantity })), shipments: [], return_requests: [],
       }));
       return send(res, 200, { message: { orders, page: 1, has_more: false } });
+    }
+    case "list_repairs":
+    case "repair_detail":
+    case "receive_repair":
+    case "update_repair":
+    case "record_repair_labor":
+    case "issue_repair_part":
+    case "issue_repair_invoice":
+    case "print_repair_invoice": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Repair changes are not allowed.");
+      const repairs = state.repairs ??= [];
+      if (m[1] === "list_repairs") return send(res, 200, { message: { repairs, page: 1, has_more: false } });
+      if (m[1] === "receive_repair") {
+        let record = repairs.find((item) => item.operation_reference === body.operation_reference);
+        if (!record) {
+          record = { ...body, repair_id: randomUUID(), status: "received", currency: "EUR", invoice: null,
+                     parts_cost: "0.00", labor_cost: "0.00", activities: [] };
+          repairs.unshift(record);
+        }
+        return send(res, 200, { message: record });
+      }
+      const repair = repairs.find((item) => item.repair_id === (q.get("repair_id") ?? body.repair_id));
+      if (!repair) return fail(res, 404, "repair_not_found", "Repair not found.");
+      if (m[1] === "update_repair") {
+        repair.status = body.status;
+        if (body.diagnosis) repair.diagnosis = body.diagnosis;
+      }
+      if (["record_repair_labor", "issue_repair_part"].includes(m[1])) {
+        const activity = { ...body, activity_id: randomUUID(), kind: m[1] === "record_repair_labor" ? "labor" : "parts" };
+        if (activity.kind === "labor") {
+          repair.labor_cost = (Number(repair.labor_cost) + body.minutes * Number(body.hourly_cost) / 60).toFixed(2);
+        } else {
+          activity.stock_entry = "REPAIR-ISSUE-MOCK";
+          repair.parts_cost = (Number(repair.parts_cost) + body.quantity * 10).toFixed(2);
+        }
+        repair.activities.push(activity);
+        return send(res, 200, { message: activity });
+      }
+      if (m[1] === "issue_repair_invoice") {
+        repair.invoice ??= "REPAIR-INV-MOCK-1";
+        return send(res, 200, { message: { invoice: repair.invoice, total: body.fee, currency: "EUR" } });
+      }
+      if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
+      return send(res, 200, { message: repair });
     }
     case "import_orders": {
       if (company(body.company_id) !== true) return;

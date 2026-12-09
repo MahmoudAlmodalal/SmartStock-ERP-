@@ -1,0 +1,264 @@
+"""Customer-owned device custody, repair labor, inventory use and service invoicing."""
+
+from decimal import Decimal, ROUND_HALF_UP
+
+import frappe
+from frappe.query_builder.functions import Sum
+
+from smartstock.access import COMPANY, AccessError, public_uuid
+from smartstock.catalog import PRODUCT, _rate
+from smartstock.members import _record_audit
+from smartstock.orders import _as_erpnext, _invalid, _manager, _shelves
+from smartstock.quotes import CUSTOMER
+from smartstock.receipt_rules import page_window, stock_identity
+
+REPAIR = "SmartStock Repair"
+ACTIVITY = "SmartStock Repair Activity"
+STEPS = {"received": "in_repair", "in_repair": "ready", "ready": "returned"}
+REPAIR_FIELDS = ["name", "customer", "device", "serial_number", "intake_condition", "diagnosis", "status", "sales_invoice", "billing_snapshot"]
+
+
+def _fields(payload, required, extra=()):
+    if unknown := sorted(set(payload) - {"company_id", *required, *extra}):
+        raise _invalid(unknown[0], "Not accepted.")
+
+
+def _text(value, field, limit):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= limit:
+        raise _invalid(field, f"Enter 1 to {limit} characters.")
+    return value.strip()
+
+
+def _staff(company, *, lock=False):
+    access = _manager(public_uuid(company, "company_id"))
+    if lock:
+        frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    return access
+
+
+def _repair(access, value, *, write=False):
+    name = public_uuid(value, "repair_id")
+    if not frappe.db.get_value(REPAIR, {"company": access.company_id, "name": name}, "name", for_update=write):
+        raise AccessError("repair_not_found", 404, "The repair was not found in this company.")
+    return frappe.get_doc(REPAIR, name)
+
+
+def _audit(access, repair, action, after):
+    _record_audit(access.company_id, repair.name, repair.name, access.actor, action, {}, after)
+
+
+def intake(payload):
+    _fields(payload, {"customer_id", "device", "serial_number", "intake_condition", "operation_reference"})
+    access = _staff(payload.get("company_id"), lock=True)
+    customer = public_uuid(payload.get("customer_id"), "customer_id")
+    reference = public_uuid(payload.get("operation_reference"), "operation_reference")
+    fields = {
+        "customer": customer, "device": _text(payload.get("device"), "device", 140),
+        "serial_number": stock_identity(payload.get("serial_number"), "serial_number"),
+        "intake_condition": _text(payload.get("intake_condition"), "intake_condition", 500),
+    }
+    if prior := frappe.db.get_value(REPAIR, {"company": access.company_id, "operation_reference": reference}, REPAIR_FIELDS, as_dict=True, for_update=True):
+        if any(prior[key] != value for key, value in fields.items()):
+            raise AccessError("idempotency_conflict", 409, "A different repair uses this intake reference.")
+        return _view(prior)
+    if not frappe.db.exists(CUSTOMER, {"company": access.company_id, "name": customer}):
+        raise _invalid("customer_id", "Choose a company customer.")
+    if frappe.db.exists(REPAIR, {"company": access.company_id, "serial_number": fields["serial_number"],
+                                 "status": ["in", list(STEPS)]}):
+        raise AccessError("repair_state", 409, "There is already an open repair for this device.")
+    row = frappe.get_doc({"doctype": REPAIR, "company": access.company_id, "operation_reference": reference,
+                          **fields, "status": "received"}).insert(ignore_permissions=True)
+    _audit(access, row, "repair_received", {"customer": customer, "serial_number": row.serial_number})
+    return _view(row)
+
+
+def _view(row):
+    return {"repair_id": row.name, "customer_id": row.customer, "device": row.device, "serial_number": row.serial_number,
+            "intake_condition": row.intake_condition, "diagnosis": row.diagnosis or None,
+            "status": row.status, "invoice": row.sales_invoice or None}
+
+
+def status_update(payload):
+    _fields(payload, {"repair_id", "status"}, {"diagnosis"})
+    access = _staff(payload.get("company_id"), lock=True)
+    row = _repair(access, payload.get("repair_id"), write=True)
+    status = payload.get("status")
+    diagnosis = _text(payload["diagnosis"], "diagnosis", 1000) if "diagnosis" in payload else row.diagnosis
+    if status == row.status and diagnosis == row.diagnosis:
+        return _view(row)
+    if STEPS.get(row.status) != status or not status or (status == "ready" and not diagnosis):
+        raise AccessError("repair_state", 409, "Use the next repair status and record a diagnosis before finishing.")
+    frappe.db.set_value(REPAIR, row.name, {"status": status, "diagnosis": diagnosis})
+    row.reload()
+    _audit(access, row, "repair_status_changed", {"status": status})
+    return _view(row)
+
+
+def _activity(access, repair, payload, request, values, kind):
+    reference = public_uuid(payload.get("operation_reference"), "operation_reference")
+    scope = {"company": access.company_id, "repair": repair.name, "reference": reference}
+    saved = frappe.db.get_value(ACTIVITY, scope, ["name", "request_json", "kind", "stock_entry"], as_dict=True, for_update=True)
+    if saved:
+        if saved.kind != kind or frappe.parse_json(saved.request_json) != request:
+            raise AccessError("idempotency_conflict", 409, "A different repair activity uses this reference.")
+        return saved, False
+    if repair.status != "in_repair":
+        raise AccessError("repair_state", 409, "Record parts and labor while the repair is in progress.")
+    row = frappe.get_doc({"doctype": ACTIVITY, **scope, **values, "kind": kind,
+                          "request_json": frappe.as_json(request)})
+    return row, True
+
+
+def record_labor(payload):
+    _fields(payload, {"repair_id", "operation_reference", "minutes", "hourly_cost"})
+    access = _staff(payload.get("company_id"), lock=True)
+    repair = _repair(access, payload.get("repair_id"), write=True)
+    minutes = payload.get("minutes")
+    if type(minutes) is not int or not 1 <= minutes <= 10080:
+        raise _invalid("minutes", "Enter whole minutes from 1 to 10080.")
+    cost = _rate(payload.get("hourly_cost"), "hourly_cost")
+    values = {"minutes": minutes, "hourly_cost": str(cost)}
+    row, new = _activity(access, repair, payload, values, values, "labor")
+    if new:
+        row.insert(ignore_permissions=True)
+        _audit(access, repair, "repair_labor_recorded", {"activity": row.name, "minutes": minutes})
+    return {"activity_id": row.name}
+
+
+def issue_part(payload):
+    _fields(payload, {"repair_id", "operation_reference", "product_id", "location_id", "quantity"})
+    access = _staff(payload.get("company_id"), lock=True)
+    repair = _repair(access, payload.get("repair_id"), write=True)
+    product_id = public_uuid(payload.get("product_id"), "product_id")
+    location_id = public_uuid(payload.get("location_id"), "location_id")
+    qty = payload.get("quantity")
+    if type(qty) is not int or not 1 <= qty <= 10000:
+        raise _invalid("quantity", "Enter a positive whole quantity from 1 to 10000.")
+    request = {"product_id": product_id, "location_id": location_id, "quantity": qty}
+    row, new = _activity(access, repair, payload, request, {}, "parts")
+    if new:
+        item = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id, "active": 1}, "item")
+        shelf = next((key for key, value in _shelves(access.company_id).items() if value["location_id"] == location_id), None)
+        if not item or not shelf:
+            raise _invalid("product_id", "Choose an active company product and shelf.")
+        stock = frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True, for_update=True)
+        if not stock or qty > (stock.actual_qty or 0) - (stock.reserved_stock or 0):
+            raise AccessError("repair_parts_available", 409, "The shelf does not have enough unreserved stock for this repair.")
+        with _as_erpnext():
+            entry = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": access.erpnext_company,
+                                    "remarks": f"SmartStock repair {repair.name} by {access.actor}",
+                                    "items": [{"item_code": item, "s_warehouse": shelf, "qty": qty}]})
+            entry.flags.ignore_permissions = True
+            entry.insert()
+            entry.submit()
+        row.stock_entry = entry.name
+        row.insert(ignore_permissions=True)
+        _audit(access, repair, "repair_part_used", {"activity": row.name, "stock_entry": entry.name})
+    return {"activity_id": row.name, "stock_entry": row.stock_entry}
+
+
+def _costs(access, repair):
+    activities = frappe.get_all(ACTIVITY, {"company": access.company_id, "repair": repair.name},
+                               ["name", "kind", "request_json", "stock_entry", "minutes", "hourly_cost"], order_by="creation asc, name asc")
+    entries = [row.stock_entry for row in activities if row.stock_entry]
+    parts = Decimal(0)
+    if entries:
+        ledger = frappe.qb.DocType("Stock Ledger Entry")
+        total = (frappe.qb.from_(ledger).select(Sum(ledger.stock_value_difference))
+                 .where((ledger.company == access.erpnext_company) & (ledger.is_cancelled == 0)
+                        & (ledger.voucher_type == "Stock Entry") & ledger.voucher_no.isin(entries)).run())[0][0]
+        parts = -Decimal(str(total or 0))
+    labor = sum((Decimal(row.minutes) * Decimal(str(row.hourly_cost)) / 60 for row in activities if row.kind == "labor"), Decimal(0))
+    return {"parts_cost": str(parts.quantize(Decimal("0.01"))), "labor_cost": str(labor.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
+            "currency": frappe.get_cached_value("Company", access.erpnext_company, "default_currency"),
+            "activities": [{"activity_id": row.name, "kind": row.kind, "stock_entry": row.stock_entry, **frappe.parse_json(row.request_json)}
+                           for row in activities]}
+
+
+def list_repairs(company_id, page=None):
+    access = _staff(company_id)
+    page, size, offset = page_window(page, None)
+    filters = {"company": access.company_id}
+    rows = frappe.get_all(REPAIR, filters, REPAIR_FIELDS, order_by="creation desc, name desc", limit_start=offset, limit_page_length=size)
+    return {"repairs": [_view(row) for row in rows], "page": page, "has_more": offset + size < frappe.db.count(REPAIR, filters)}
+
+
+def repair_detail(company_id, repair_id):
+    access = _staff(company_id)
+    row = _repair(access, repair_id)
+    return {**_view(row), **_costs(access, row)}
+
+
+def financial_rows(company_id):
+    return frappe.get_all(REPAIR, {"company": company_id}, ["name", "sales_invoice", "billing_snapshot"])
+
+
+def _financial_view(access, repair, invoice):
+    from smartstock.invoice import _sync
+
+    return {
+        "order_id": repair.name, "invoice": invoice.name, "delivery_note": repair.name, "currency": invoice.currency,
+        "total": str(invoice.grand_total), "net_total": str(invoice.net_total), "tax_total": str(invoice.total_taxes_and_charges),
+        "synchronization": _sync(access.company_id, invoice.name),
+        "billing": frappe.parse_json(repair.billing_snapshot) if repair.billing_snapshot else None,
+        "lines": [{"item_code": line.item_code, "quantity": int(line.qty), "rate": str(line.rate), "amount": str(line.amount)}
+                  for line in invoice.items],
+    }
+
+
+def issue_invoice(payload):
+    from smartstock.invoice import _finance, _queue, apply_billing, billing_profile
+
+    _fields(payload, {"repair_id", "fee"}, {"billing"})
+    access = _finance(public_uuid(payload.get("company_id"), "company_id"))
+    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    repair = _repair(access, payload.get("repair_id"), write=True)
+    fee = _rate(payload.get("fee"), "fee")
+    if repair.sales_invoice:
+        if fee != Decimal(str(repair.invoice_rate)):
+            raise AccessError("idempotency_conflict", 409, "The issued repair invoice has a different service fee.")
+        return _financial_view(access, repair, frappe.get_doc("Sales Invoice", repair.sales_invoice))
+    if repair.status not in ("ready", "returned"):
+        raise AccessError("repair_state", 409, "Finish the repair before issuing its service invoice.")
+    settings = frappe.conf.get("smartstock_repairs") or {}
+    profile = settings.get(access.company_id) if isinstance(settings, dict) else None
+    item = profile.get("service_item") if isinstance(profile, dict) else None
+    if not isinstance(item, str) or not frappe.db.exists(
+        "Item", {"name": item, "is_stock_item": 0, "is_sales_item": 1, "disabled": 0},
+    ):
+        raise AccessError("repair_invoice_setup", 409, "Configure an active non-stock sales item for repair invoices.")
+    customer = frappe.db.get_value(CUSTOMER, {"name": repair.customer, "company": access.company_id}, "erp_customer")
+    if not customer:
+        raise AccessError("repair_not_found", 404, "The repair customer is unavailable.")
+    billing, uses_datev = billing_profile(access, payload)
+    with _as_erpnext():
+        invoice = frappe.get_doc({"doctype": "Sales Invoice", "company": access.erpnext_company,
+                                  "customer": customer, "update_stock": 0,
+                                  "remarks": f"SmartStock repair {repair.name} by {access.actor}",
+                                  "items": [{"item_code": item, "qty": 1, "rate": float(fee)}]})
+        invoice.flags.ignore_permissions = True
+        invoice.run_method("set_missing_values")
+        apply_billing(invoice, billing)
+        invoice.items[0].rate = float(fee)
+        invoice.insert()
+        invoice.submit()
+    frappe.db.set_value(REPAIR, repair.name, {"sales_invoice": invoice.name, "invoice_rate": fee,
+                                             "billing_snapshot": frappe.as_json(billing) if billing else None})
+    repair.reload()
+    data = _financial_view(access, repair, invoice)
+    if not uses_datev:
+        _queue(access, repair, invoice, {k: v for k, v in data.items() if k not in ("synchronization", "billing")}
+               | {"external_order_id": repair.name, "customer": invoice.customer, "company_id": access.company_id})
+    _audit(access, repair, "repair_invoiced", {"invoice": invoice.name})
+    return _financial_view(access, repair, invoice)
+
+
+def print_invoice(company_id, repair_id, format="html"):
+    from smartstock.invoice import _finance, render_invoice
+
+    access = _finance(public_uuid(company_id, "company_id"))
+    repair = _repair(access, repair_id)
+    if not repair.sales_invoice:
+        raise AccessError("invoice_not_found", 404, "This repair has no invoice.")
+    posted = frappe.get_doc("Sales Invoice", repair.sales_invoice)
+    return render_invoice(_financial_view(access, repair, posted), None, format, reference_label="Reparatur")

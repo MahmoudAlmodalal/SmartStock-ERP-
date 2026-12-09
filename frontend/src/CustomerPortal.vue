@@ -7,6 +7,7 @@ import SignIn from "./SignIn.vue";
 const accounts = ref<PortalAccount[] | null>(null);
 const accountId = ref("");
 const view = ref<Awaited<ReturnType<typeof api.portalOrders>> | null>(null);
+const repairs = ref<Awaited<ReturnType<typeof api.portalRepairs>> | null>(null);
 const returned = ref<{ order: PortalOrder; shipment: PortalShipment; reason: string } | null>(null);
 const devices = ref<{ delivery: string; rows: Awaited<ReturnType<typeof api.portalWarranties>>["devices"] } | null>(null);
 const error = ref<ApiError | null>(null);
@@ -29,6 +30,7 @@ async function run(action: () => Promise<void>) {
     if (failure.code === "authentication_required") {
       accounts.value = null;
       view.value = null;
+      repairs.value = null;
       signIn.value = true;
     } else error.value = failure;
   } finally {
@@ -44,18 +46,28 @@ async function load(page = 1) {
 onMounted(() => run(async () => {
   accounts.value = (await api.portalAccounts()).accounts;
   accountId.value = accounts.value[0]?.account_id ?? "";
-  if (accountId.value) await load();
+  if (accountId.value) await Promise.all([load(), loadRepairs(1)]);
 }));
 
-const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") => run(async () => {
-  const result = await api.portalDocument(scope(order, shipment), kind);
-  const bytes = Uint8Array.from(atob(result.pdf_base64), (char) => char.charCodeAt(0));
+function savePdf(base64: string, name: string) {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = (kind === "invoice" ? shipment.invoice : shipment.delivery_note) + ".pdf";
+  link.download = name + ".pdf";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function loadRepairs(page: number) {
+  repairs.value = await api.portalRepairs(accountId.value, page);
+}
+const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") => run(async () => {
+  const result = await api.portalDocument(scope(order, shipment), kind);
+  savePdf(result.pdf_base64, (kind === "invoice" ? shipment.invoice : shipment.delivery_note) ?? order.reference);
+});
+const downloadRepair = (repairId: string, invoice: string) => run(async () => {
+  const result = await api.portalRepairInvoice(accountId.value, repairId);
+  savePdf(result.pdf_base64, invoice);
 });
 const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () => {
   const data = await api.portalWarranties(scope(order, shipment));
@@ -71,7 +83,8 @@ const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.re
   .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
 const switchAccount = () => run(async () => {
   view.value = null;
-  await load();
+  repairs.value = null;
+  await Promise.all([load(), loadRepairs(1)]);
 });
 const signOut = () => run(async () => {
   await api.logout();
@@ -142,6 +155,19 @@ function selectLanguage(event: Event) {
           <button v-if="view.has_more" type="button" :class="button" :disabled="busy" @click="run(() => load(view!.page + 1))">{{ t("reportNext") }}</button>
         </div>
       </template>
+      <section v-if="repairs?.repairs.length" class="space-y-2">
+        <h2 class="text-lg font-semibold">{{ t("navRepairs") }}</h2>
+        <ul class="space-y-2">
+          <li v-for="repair in repairs.repairs" :key="repair.repair_id" :class="card">
+            <p>{{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ t("repairStatus." + repair.status) }}</p>
+            <button v-if="repair.invoice" type="button" :class="[button, 'mt-2']" :disabled="busy" @click="downloadRepair(repair.repair_id, repair.invoice)">{{ t("portalDownloadInvoice") }}</button>
+          </li>
+        </ul>
+        <div class="flex gap-2">
+          <button v-if="repairs.page > 1" type="button" :class="button" :disabled="busy" @click="run(() => loadRepairs(repairs!.page - 1))">{{ t("reportPrevious") }}</button>
+          <button v-if="repairs.has_more" type="button" :class="button" :disabled="busy" @click="run(() => loadRepairs(repairs!.page + 1))">{{ t("reportNext") }}</button>
+        </div>
+      </section>
     </main>
   </div>
 </template>
