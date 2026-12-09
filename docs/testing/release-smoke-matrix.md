@@ -39,7 +39,7 @@ Scope: the flows a warehouse pilot would exercise first. Everything below runs o
 | Sales return | 48112646551 (phase 11) | Credit note plus delivery return, one stock ledger entry | Returning goods to a chosen shelf |
 | Count correction reversal | 48165359216 | A second count corrects the first | An explicit reversal document |
 | Review resolve | 48185643296 | A row closes once with an audit entry; fixed re-import closes its rows automatically | Bulk resolve |
-| Supplier order rollback | none | Not implemented: a received supplier order cannot be cancelled or returned yet | The whole rollback path for BUY-001 |
+| Supplier order rollback | 48281177718 | A draft is cancelled; a received order without an invoice is returned by one Material Issue; repeats post nothing; invoiced order and reserved goods are refused. Buttons: mock only (run 48292876522) | Reversing an invoiced order, partial receipts |
 
 ## What this matrix deliberately does not claim
 
