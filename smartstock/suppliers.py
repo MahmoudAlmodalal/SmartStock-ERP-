@@ -124,7 +124,7 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     if order.status != "draft":
         raise AccessError("order_state", 409, "Only a draft supplier order can be received.")
     location_id = public_uuid(payload.get("location_id"), "location_id")
-    location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active", "code"], as_dict=True)
+    location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active", "location_code"], as_dict=True)
     if not location or not location.active or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")
     product = frappe.db.get_value(PRODUCT, order.product, ["item", "approved_rate", "sku"], as_dict=True)
@@ -148,5 +148,5 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.insert()
         entry.submit()
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "received", "location": location.name, "stock_entry": entry.name})
-    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received", {"status": "draft"}, {"status": "received", "quantity": int(order.quantity), "location": location.code, "stock_entry": entry.name})
+    _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received", {"status": "draft"}, {"status": "received", "quantity": int(order.quantity), "location": location.location_code, "stock_entry": entry.name})
     return _order_row(order.name)
