@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Backup a fixture site with files, restore it into a second disposable site and compare.
+# Synthetic fixture data only. Usage: runtime/verify-restore <fixture-run>
+set -euo pipefail
+if [[ $# != 1 || ! $1 =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]]; then
+    echo 'Usage: runtime/verify-restore <fixture-run>' >&2
+    exit 2
+fi
+cd -- "$(dirname -- "$0")"
+exec ./compose run --rm -T bench bash -se -- "$1" <<'BENCH'
+set -u
+run=$1
+src="fixture-$run-a.smartstock.localhost"
+dst="restore-$run.smartstock.localhost"
+count() { bench --site "$1" execute frappe.db.count --kwargs "{\"dt\": \"$2\"}" 2>/dev/null | tail -1; }
+qty() { bench --site "$1" execute frappe.db.sql --kwargs '{"query": "select coalesce(sum(actual_qty),0) from tabBin"}' 2>/dev/null | tail -1; }
+snapshot() {
+    echo "memberships=$(count "$1" 'SmartStock Company Membership')"
+    echo "companies=$(count "$1" 'SmartStock Company')"
+    echo "ledger=$(count "$1" 'Stock Ledger Entry')"
+    echo "audit=$(count "$1" 'SmartStock Membership Audit')"
+    echo "bin_qty=$(qty "$1")"
+}
+bench --site "$src" backup --with-files
+dir="sites/$src/private/backups"
+db=$(ls -t "$dir"/*-database.sql.gz | head -1)
+pub=$(ls -t "$dir"/*-files.tar | head -1)
+priv=$(ls -t "$dir"/*-private-files.tar | head -1)
+echo "backup files: $(basename "$db") $(basename "$pub") $(basename "$priv")"
+snapshot "$src" > /tmp/src.snap
+cat /tmp/src.snap
+rm -rf "sites/$dst"
+bench new-site "$dst" --db-root-password "${DB_ROOT_PASSWORD:?}" --admin-password "${ADMIN_PASSWORD:?}" --mariadb-user-host-login-scope='%' </dev/null
+key=$(python3 -c "import json,sys; print(json.load(open('sites/$src/site_config.json')).get('encryption_key',''))")
+[[ -n $key ]] && bench --site "$dst" set-config encryption_key "$key"
+bench --site "$dst" restore "$db" --with-public-files "$pub" --with-private-files "$priv" --db-root-password "${DB_ROOT_PASSWORD:?}" --force
+bench --site "$dst" migrate
+snapshot "$dst" > /tmp/dst.snap
+cat /tmp/dst.snap
+if diff /tmp/src.snap /tmp/dst.snap; then
+    echo "PASS backup restored into an isolated site: memberships, companies, ledger, audit and bin totals match"
+else
+    echo "FAIL restored site differs from the source" >&2
+    exit 1
+fi
+grep -q '^memberships=[1-9]' /tmp/dst.snap || { echo "FAIL restored site has no memberships" >&2; exit 1; }
+echo "PASS restored site is not empty"
+bench drop-site "$dst" --db-root-password "${DB_ROOT_PASSWORD:?}" --force --no-backup
+BENCH
