@@ -267,6 +267,7 @@ export default {
   billingVerification: "VAT verification reference",
   billingTax: "Tax",
   supplierPaymentEntry: "Payment entry",
+  supplierPaymentOutstanding: "Outstanding {amount}",
   supplierPaymentAmount: "Amount paid",
   supplierPaymentRef: "Payment reference",
   supplierPaymentRecord: "Record payment",

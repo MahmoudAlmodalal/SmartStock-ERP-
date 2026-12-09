@@ -1,4 +1,4 @@
-"""Post supplier bills against immutable receipt valuations and record full payments."""
+"""Post supplier bills against immutable receipt valuations and record payments."""
 
 from decimal import Decimal
 
@@ -58,19 +58,40 @@ def post_bill(access, order, receipts, amount, reference):
     return bill.name
 
 
+def invoice_payments(invoice, company):
+    payment = frappe.qb.DocType("Payment Entry")
+    reference = frappe.qb.DocType("Payment Entry Reference")
+    from frappe.query_builder.functions import Sum
+
+    return (
+        frappe.qb.from_(payment)
+        .join(reference).on((reference.parent == payment.name) & (reference.parenttype == "Payment Entry"))
+        .select(payment.name.as_("payment_entry"), payment.reference_no.as_("reference"), payment.posting_date,
+                Sum(reference.allocated_amount).as_("amount"))
+        .where((payment.company == company) & (payment.docstatus == 1) & (payment.payment_type == "Pay") &
+               (reference.reference_doctype == "Purchase Invoice") & (reference.reference_name == invoice))
+        .groupby(payment.name, payment.reference_no, payment.posting_date)
+        .orderby(payment.posting_date, payment.name)
+        .run(as_dict=True)
+    )
+
+
 def post_payment(access, order, reference, amount):
     settings = profile(access.company_id) or {}
     account = _account(settings.get("payment_account"), access.erpnext_company, account_type=["in", ["Bank", "Cash"]])
     from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 
     with _as_erpnext():
-        invoice = frappe.db.get_value("Purchase Invoice", order.purchase_invoice, ["company", "docstatus", "outstanding_amount"], as_dict=True, for_update=True)
+        invoice = frappe.db.get_value("Purchase Invoice", order.purchase_invoice, ["company", "docstatus", "outstanding_amount", "currency"], as_dict=True, for_update=True)
         if not invoice or invoice.company != access.erpnext_company or invoice.docstatus != 1:
             raise AccessError("order_state", 409, "The supplier invoice is not posted in this company.")
-        if Decimal(str(invoice.outstanding_amount)).quantize(CENT) != amount:
-            raise _invalid("amount", "The recorded payment must match the full amount outstanding.")
-        entry = get_payment_entry("Purchase Invoice", order.purchase_invoice, bank_account=account)
-        if entry.paid_from != account or Decimal(str(entry.paid_amount)).quantize(CENT) != amount:
+        if amount > Decimal(str(invoice.outstanding_amount)).quantize(CENT):
+            raise _invalid("amount", "The recorded payment cannot exceed the outstanding amount.")
+        entry = get_payment_entry("Purchase Invoice", order.purchase_invoice, bank_account=account, party_amount=float(amount))
+        allocated = sum((Decimal(str(row.allocated_amount)) for row in entry.references), Decimal(0)).quantize(CENT)
+        if (entry.paid_from != account or entry.paid_from_account_currency != invoice.currency
+                or entry.paid_to_account_currency != invoice.currency
+                or Decimal(str(entry.paid_amount)).quantize(CENT) != amount or allocated != amount):
             raise AccessError("payables_configuration", 409, "The payment account must match the invoice currency and the recorded amount.")
         entry.reference_no = reference
         entry.reference_date = frappe.utils.nowdate()

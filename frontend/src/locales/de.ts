@@ -269,6 +269,7 @@ const de: typeof en = {
   billingVerification: "Referenz der USt-IdNr.-Prüfung",
   billingTax: "Steuer",
   supplierPaymentEntry: "Zahlungsbuchung",
+  supplierPaymentOutstanding: "Offen {amount}",
   supplierPaymentAmount: "Gezahlter Betrag",
   supplierPaymentRef: "Zahlungsreferenz",
   supplierPaymentRecord: "Zahlung erfassen",

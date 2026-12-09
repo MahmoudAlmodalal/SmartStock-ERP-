@@ -154,10 +154,20 @@ class TestSupplierInvoice(IntegrationTestCase):
             receive_supplier_order({**order, "location_id": LOCATION_A1_A01})
             payable = record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})
             self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "update_stock"), 0)
-            payment = {**order, "amount": "40", "reference": "FIXTURE-BANK-1"}
+            payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
             paid = record_supplier_payment(payment)
             self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])
             self.assertEqual(frappe.db.get_value("Payment Entry", paid["payment_entry"], "docstatus"), 1)
+            self.assertEqual(float(paid["outstanding_amount"]), 25)
+            self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "amount": "14"})), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "amount": "26", "reference": "FIXTURE-BANK-2"})), "validation_error")
+            fully_paid = record_supplier_payment({**payment, "amount": "25", "reference": "FIXTURE-BANK-2"})
+            self.assertEqual(float(fully_paid["outstanding_amount"]), 0)
+            self.assertEqual(sorted(float(row["amount"]) for row in fully_paid["payments"]), [15, 25])
+            self.assertEqual(len(record_supplier_payment(payment)["payments"]), 2)
+            with acting_as(VIEWER):
+                visible = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
+                self.assertEqual((visible["outstanding_amount"], visible["payments"]), (None, []))
             returned = reverse_supplier_order(order)
             self.assertEqual(
                 frappe.db.get_value("Purchase Invoice", returned["purchase_credit"], "return_against"),

@@ -29,7 +29,7 @@ For email on a configured operational site, set `smartstock_notification_channel
 
 Configure `smartstock_supplier_payables` by SmartStock company ID. For each profile, set `suppliers` to a mapping from SmartStock supplier IDs to active ERPNext supplier names. Set `receipt_clearing_account`, `payable_account`, `payment_account`, and, when applicable, `purchase_tax_template` to approved ERPNext records for the company. The accountant should verify that the clearing account offsets the accounts used by supplier receipts before enabling this profile.
 
-Record the bill after the order is fully received. Its lines use the recorded receipt valuation, and the submitted total must match the amount on the supplier's bill. A posted bill enables recording an already-made payment with a bank reference for the full outstanding amount. A goods return creates a linked ERPNext purchase return invoice. Reconcile any supplier refund or unapplied credit in ERPNext. Existing reference-only supplier invoices stay readable and need separate Finance review if they are to be migrated into the ledger.
+Record the bill after the order is fully received. Its lines use the recorded receipt valuation, and the submitted total must match the amount on the supplier's bill. A posted bill enables recording an already-made payment with a unique bank reference for part or all of the outstanding amount. The order shows posted allocations and the remaining balance. A goods return creates a linked ERPNext purchase return invoice. Reconcile any supplier refund or unapplied credit in ERPNext. Existing reference-only supplier invoices stay readable and need separate Finance review if they are to be migrated into the ledger.
 
 ## Amazon merchant order intake
 

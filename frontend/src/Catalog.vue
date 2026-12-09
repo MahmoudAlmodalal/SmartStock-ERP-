@@ -118,10 +118,14 @@ async function saveInvoice(o: SupplierOrder) {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
-const recordPayment = (order: SupplierOrder) => run(() => api.recordSupplierPayment({
-  company_id: props.companyId, order_id: order.order_id,
-  amount: paymentAmount.value[order.order_id].trim(), reference: paymentRef.value[order.order_id].trim(),
-}));
+const recordPayment = (order: SupplierOrder) => run(async () => {
+  await api.recordSupplierPayment({
+    company_id: props.companyId, order_id: order.order_id,
+    amount: paymentAmount.value[order.order_id].trim(), reference: paymentRef.value[order.order_id].trim(),
+  });
+  delete paymentAmount.value[order.order_id];
+  delete paymentRef.value[order.order_id];
+});
 async function saveCount() {
   countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !countShelf.value;
   if (countInvalid.value) return;
@@ -309,8 +313,13 @@ onMounted(load);
             <template v-else-if="o.invoice_amount">
               <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
               <span v-if="o.purchase_invoice" class="code">{{ o.purchase_invoice }}</span>
-              <span v-if="o.payment_entry">{{ t("supplierPaymentEntry") }} <span class="code">{{ o.payment_entry }}</span></span>
-              <template v-else-if="o.purchase_invoice">
+              <span v-if="o.outstanding_amount != null" data-test="supplier-outstanding">{{ t("supplierPaymentOutstanding", { amount: o.outstanding_amount }) }}</span>
+              <ul v-if="o.payments?.length" class="basis-full">
+                <li v-for="payment in o.payments" :key="payment.payment_entry" data-test="supplier-payment">
+                  {{ t("supplierPaymentEntry") }} <span class="code">{{ payment.payment_entry }}</span> · {{ payment.amount }} · {{ payment.reference || payment.posting_date }}
+                </li>
+              </ul>
+              <template v-if="o.purchase_invoice && Number(o.outstanding_amount) > 0">
                 <label class="block">{{ t("supplierPaymentAmount") }}<input v-model="paymentAmount[o.order_id]" inputmode="decimal" :class="input"></label>
                 <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>

@@ -269,6 +269,7 @@ const ar: typeof en = {
   billingVerification: "مرجع التحقق من الرقم الضريبي",
   billingTax: "الضريبة",
   supplierPaymentEntry: "قيد الدفع",
+  supplierPaymentOutstanding: "المبلغ المتبقي {amount}",
   supplierPaymentAmount: "المبلغ المدفوع",
   supplierPaymentRef: "مرجع الدفع",
   supplierPaymentRecord: "تسجيل الدفعة",

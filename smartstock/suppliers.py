@@ -68,7 +68,7 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
     if "view_catalog" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Not allowed.")
     names = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, pluck="name", order_by="creation asc")
-    return {"orders": [_order_row(name) for name in names]}
+    return {"orders": [_order_row(name, with_payments="manage_invoices" in access.capabilities) for name in names]}
 
 
 MAX_ORDER_LINES = 20
@@ -164,11 +164,16 @@ def _received(order_name: str) -> dict[str, int]:
     return total
 
 
-def _order_row(name: str) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True)
+def _order_row(name: str, *, with_payments: bool = False) -> dict[str, Any]:
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name)
     received = _received(name) if r.status in ("partial", "received") else {}
+    invoice = None
+    if with_payments and r.purchase_invoice:
+        company = frappe.db.get_value("SmartStock Company", r.company, "company")
+        invoice = frappe.db.get_value("Purchase Invoice", {"name": r.purchase_invoice, "company": company},
+                                      ["company", "outstanding_amount"], as_dict=True)
     return {
         "order_id": name,
         "supplier_id": r.supplier,
@@ -185,6 +190,11 @@ def _order_row(name: str) -> dict[str, Any]:
         "purchase_invoice": r.purchase_invoice or None,
         "purchase_credit": r.purchase_credit or None,
         "payment_entry": r.payment_entry or None,
+        "outstanding_amount": str(invoice.outstanding_amount) if invoice else None,
+        "payments": [
+            {"payment_entry": row.payment_entry, "reference": row.reference, "posting_date": str(row.posting_date), "amount": str(row.amount)}
+            for row in payables.invoice_payments(r.purchase_invoice, invoice.company)
+        ] if invoice else [],
     }
 
 
@@ -353,16 +363,19 @@ def record_supplier_payment(payload):
     reference = reference.strip()
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
-    if order.payment_entry:
-        if order.payment_reference == reference and Decimal(str(order.payment_amount)) == amount:
-            return _order_row(order.name)
-        raise AccessError("idempotency_conflict", 409, "A different payment is already recorded.")
+    if order.purchase_invoice:
+        same_reference = [row for row in payables.invoice_payments(order.purchase_invoice, access.erpnext_company)
+                          if (row.reference or "").casefold() == reference.casefold()]
+        if len(same_reference) == 1 and Decimal(str(same_reference[0].amount)).quantize(payables.CENT) == amount:
+            return _order_row(order.name, with_payments=True)
+        if same_reference:
+            raise AccessError("idempotency_conflict", 409, "The payment reference already identifies a different allocation.")
     if order.status != "received" or not order.purchase_invoice:
         raise AccessError("order_state", 409, "Record a posted purchase invoice before recording payment.")
     entry = payables.post_payment(access, order, reference, amount)
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"payment_entry": entry, "payment_reference": reference, "payment_amount": float(amount)})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_payment_recorded", {}, {"payment_entry": entry, "amount": str(amount)})
-    return _order_row(order.name)
+    return _order_row(order.name, with_payments=True)
 
 
 def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
