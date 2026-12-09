@@ -68,4 +68,4 @@ def restrict_document(doc, wanted):
 
 
 def credit_notes(company_id):
-    return frappe.get_all(SHIPMENT_RETURN, {"company": company_id, "credit_note": ["is", "set"]}, ["order", "credit_note"])
+    return frappe.get_all(SHIPMENT_RETURN, {"company": company_id, "credit_note": ["is", "set"]}, ["order", "shipment", "credit_note"])

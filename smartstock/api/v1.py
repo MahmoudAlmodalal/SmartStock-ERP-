@@ -253,6 +253,11 @@ def dispatch_order():
     return _guard(lambda: picking.dispatch_order(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def shipment_options(company_id: str, order_id: str):
+    return _guard(lambda: picking.shipment_options(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def confirm_return():
     return _guard(lambda: picking.confirm_return(_body()))
@@ -264,8 +269,8 @@ def print_pick_list(company_id: str, order_id: str, format: str = "html"):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_delivery_note(company_id: str, order_id: str, format: str = "html"):
-    return _guard(lambda: picking.print_delivery_note(company_id, order_id, format))
+def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None):
+    return _guard(lambda: picking.print_delivery_note(company_id, order_id, format, shipment_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -315,8 +320,8 @@ def issue_invoice():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def get_invoice(company_id: str, order_id: str):
-    return _guard(lambda: invoice.get_invoice(company_id, order_id))
+def get_invoice(company_id: str, order_id: str, shipment_id=None):
+    return _guard(lambda: invoice.get_invoice(company_id, order_id, shipment_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -325,13 +330,13 @@ def return_shipment():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def returnable_items(company_id: str, order_id: str):
-    return _guard(lambda: invoice.returnable_items(company_id, order_id))
+def returnable_items(company_id: str, order_id: str, shipment_id=None):
+    return _guard(lambda: invoice.returnable_items(company_id, order_id, shipment_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def return_history(company_id: str, order_id: str):
-    return _guard(lambda: invoice.return_history(company_id, order_id))
+def return_history(company_id: str, order_id: str, shipment_id=None):
+    return _guard(lambda: invoice.return_history(company_id, order_id, shipment_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -410,8 +415,8 @@ def stock_ageing_csv(company_id: str, as_of: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_invoice(company_id: str, order_id: str, format: str = "html"):
-    return _guard(lambda: invoice.print_invoice(company_id, order_id, format))
+def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None):
+    return _guard(lambda: invoice.print_invoice(company_id, order_id, format, shipment_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

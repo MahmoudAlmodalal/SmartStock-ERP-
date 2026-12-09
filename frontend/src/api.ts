@@ -23,6 +23,7 @@ export type ApiErrorCode =
   | "invoice_rate_missing"
   | "invoice_billing_review"
   | "order_state"
+  | "shipment_not_found"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -65,6 +66,7 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
+  "shipment_not_found",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
@@ -173,7 +175,8 @@ export interface Product { product_id: string; sku: string; name: string; unit_c
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
-export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface ReturnLine { item_code: string; quantity: number }
 export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
@@ -337,11 +340,11 @@ export const api = {
     call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order }).then((r) => r.data.html),
-  issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails }) =>
+  issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
-  getInvoice: (company_id: string, order_id: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id }).then((r) => r.data),
-  printInvoice: (company_id: string, order_id: string) =>
-    call<{ html: string }>("GET", "print_invoice", { company_id, order_id }).then((r) => r.data.html),
+  getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }).then((r) => r.data),
+  printInvoice: (company_id: string, order_id: string, shipment_id?: string) =>
+    call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id }).then((r) => r.data.html),
   stockReport: (company_id: string) =>
     call<{ filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
@@ -349,15 +352,15 @@ export const api = {
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
     call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
-  returnableItems: (company_id: string, order_id: string) =>
-    call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "returnable_items", { company_id, order_id }).then((r) => r.data),
-  returnHistory: (company_id: string, order_id: string) =>
-    call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id }).then((r) => r.data),
-  returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; lines?: ReturnLine[] }) =>
+  returnableItems: (company_id: string, order_id: string, shipment_id?: string) =>
+    call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
+  returnHistory: (company_id: string, order_id: string, shipment_id?: string) =>
+    call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id, shipment_id }).then((r) => r.data),
+  returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; shipment_id?: string; lines?: ReturnLine[] }) =>
     call<{ status: string; credit_note: string | null }>("POST", "return_shipment", body).then((r) => r.data),
   returnLocations: (company_id: string) =>
     call<{ locations: Pick<Location, "location_id" | "location_code" | "warehouse_name">[] }>("GET", "return_locations", { company_id }).then((r) => r.data),
-  inspectReturn: (body: { company_id: string; order_id: string; operation_reference: string; disposition: "restock" | "scrap"; location_id?: string; return_id?: string }) =>
+  inspectReturn: (body: { company_id: string; order_id: string; operation_reference: string; disposition: "restock" | "scrap"; location_id?: string; return_id?: string; shipment_id?: string }) =>
     call<{ status: string; credit_note: string | null }>("POST", "inspect_return", body).then((r) => r.data),
   datevBatches: (company_id: string) =>
     call<{ batches: DatevBatch[] }>("GET", "list_datev_batches", { company_id }).then((r) => r.data),
@@ -385,11 +388,13 @@ export const api = {
     call<{ order_id: string; status: string }>("POST", "cancel_order", body).then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
     call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
-  printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note") =>
-    call<{ html: string }>("GET", document === "pick_list" ? "print_pick_list" : "print_delivery_note", { company_id, order_id }).then((r) => r.data.html),
+  printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
+    call<{ html: string }>("GET", document === "pick_list" ? "print_pick_list" : "print_delivery_note", { company_id, order_id, shipment_id }).then((r) => r.data.html),
   confirmPick: (body: { company_id: string; order_id: string; picked?: { location_id: string; sku: string; quantity: number }[] }) =>
     call<{ status: string }>("POST", "confirm_pick", body).then((r) => r.data),
-  dispatchOrder: (body: { company_id: string; order_id: string }) =>
+  shipmentOptions: (company_id: string, order_id: string) =>
+    call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "shipment_options", { company_id, order_id }).then((r) => r.data),
+  dispatchOrder: (body: { company_id: string; order_id: string; operation_reference?: string; lines?: ReturnLine[] }) =>
     call<{ status: string; delivery_note: string }>("POST", "dispatch_order", body).then((r) => r.data),
   confirmReturn: (body: { company_id: string; order_id: string }) =>
     call<{ status: string }>("POST", "confirm_return", body).then((r) => r.data),

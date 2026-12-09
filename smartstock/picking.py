@@ -4,7 +4,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import notifications
+from smartstock import notifications, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
 from smartstock.orders import (
@@ -81,9 +81,9 @@ def get_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
     """
     access = _manager(public_uuid(company_id, "company_id"))
     order, status = _locked_order(access, order_id)
-    if status not in ("confirmed", "picking", "picked", "return_pending", "dispatched"):
+    if status not in ("confirmed", "picking", "picked", "return_pending", "partially_dispatched", "dispatched"):
         raise AccessError("order_state", 409, "Only an order with reserved stock has a pick list.")
-    if status in ("picked", "return_pending", "dispatched"):
+    if status in ("picked", "return_pending", "partially_dispatched", "dispatched"):
         return _view(order, status, _record(order))
     shelf_of = _shelves(access.company_id)
     shelf_rows = [_line(access, shelf_of, e) for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
@@ -194,24 +194,57 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     return _view(order, new_status, remaining, record)
 
 
+def shipment_options(company_id, order_id):
+    access = _manager(public_uuid(company_id, "company_id"))
+    order, status = _locked_order(access, order_id)
+    require_marketplace_clearance(order)
+    if status not in ("picked", "partially_dispatched"):
+        raise AccessError("order_state", 409, "Pick the order before shipping it.")
+    warehouse = _staging(access.erpnext_company)
+    reservations = shipments.open_reservations(order, warehouse)
+    return {"lines": shipments.lines(access.company_id, shipments.pending(reservations, "item_code"))}
+
+
 def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
-    """Ship the whole staged order through one ERPNext Delivery Note. A repeat returns the same note."""
-    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    """Post one Delivery Note from staged stock and repeat an earlier shipment by reference."""
+    unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "lines"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     order, status = _locked_order(access, payload.get("order_id"))
+    split = "operation_reference" in payload or "lines" in payload
+    selected = shipments.quantities(payload.get("lines")) if split else None
+    ref = public_uuid(payload.get("operation_reference"), "operation_reference") if split else None
+    if split:
+        prior = frappe.db.get_value(shipments.SHIPMENT, {"company": access.company_id, "order": order.name, "reference": ref}, "name", for_update=True)
+        if prior:
+            shipment = frappe.get_doc(shipments.SHIPMENT, prior)
+            if frappe.parse_json(shipment.request_json)["requested"] != selected:
+                raise AccessError("idempotency_conflict", 409, "A different shipment already uses this reference.")
+            return {**shipments.public(shipment), "order_id": order.name, "status": status}
     if status == "dispatched":
-        return {"order_id": order.name, "status": status, "delivery_note": order.delivery_note}
+        if not split and order.delivery_note:
+            return {"order_id": order.name, "status": status, "delivery_note": order.delivery_note}
+        raise AccessError("order_state", 409, "The order has already been dispatched.")
     require_marketplace_clearance(order)
-    if status != "picked":
+    if status not in ("picked", "partially_dispatched") or (status == "partially_dispatched" and not split):
         raise AccessError("order_state", 409, "Only a picked order can be dispatched.")
     staging = _staging(access.erpnext_company)
     from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
+    wanted = None
+    remaining = {}
+    if split:
+        reserved = shipments.open_reservations(order, staging, for_update=True)
+        remaining = shipments.pending(reserved, "item_code")
+        wanted = remaining if selected is None else selected
+        if not wanted or any(qty > remaining.get(item, 0) for item, qty in wanted.items()):
+            raise _invalid("lines", "The shipment exceeds the remaining staged quantities.")
     with _as_erpnext():
         note = make_delivery_note(order.sales_order)
+        if split:
+            shipments.select_note_lines(note, wanted, shipments.pending(reserved, "voucher_detail_no"))
         note.shipping_address = _address_html(order.shipping_address) or note.shipping_address
         for row in note.items:
             row.warehouse = staging
@@ -223,6 +256,23 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     )[0][0]
     if note.docstatus != 1 or left < 0:
         raise AccessError("reservation_failed", 409, "The delivery did not match the staged stock.")
+    if split:
+        expected = {item: quantity - wanted.get(item, 0) for item, quantity in remaining.items() if quantity > wanted.get(item, 0)}
+        actual = shipments.pending(shipments.open_reservations(order, staging, for_update=True), "item_code")
+        if actual != expected:
+            raise AccessError("reservation_failed", 409, "The delivery did not consume its staged reservations.")
+        shipment = frappe.get_doc({
+            "doctype": shipments.SHIPMENT, "company": access.company_id, "order": order.name, "reference": ref,
+            "request_json": frappe.as_json({"requested": selected, "lines": shipments.lines(access.company_id, wanted)}),
+            "delivery_note": note.name, "status": "dispatched",
+        }).insert(ignore_permissions=True)
+        completed = "partially_dispatched" if expected else "dispatched"
+        frappe.db.set_value(ORDER, order.name, "status", completed)
+        if not expected:
+            notifications.queue_dispatched(access.company_id, order)
+        _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched",
+                      {"status": status}, {"status": completed, "delivery_note": note.name, "shipment_id": shipment.name, "reference": ref})
+        return {**shipments.public(shipment), "order_id": order.name, "status": completed}
     frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
     notifications.queue_dispatched(access.company_id, order)
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name})
@@ -315,13 +365,15 @@ def print_pick_list(company_id: str, order_id: str, format: str = "html") -> dic
     return _document(data["order_id"], "pick_list", html, format)
 
 
-def print_delivery_note(company_id: str, order_id: str, format: str = "html") -> dict[str, Any]:
+def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None) -> dict[str, Any]:
     """The customer Lieferschein, built from the Delivery Note and without shelf codes. Reads only."""
     access = _manager(public_uuid(company_id, "company_id"))
-    order, status = _locked_order(access, order_id)
-    if status != "dispatched" or not order.delivery_note:
+    order, _status = _locked_order(access, order_id)
+    shipment = shipments.locate(order, shipment_id)
+    reference = (shipment or order).delivery_note
+    if not reference:
         raise AccessError("order_state", 409, "Only a dispatched order has a Lieferschein.")
-    note = frappe.get_doc("Delivery Note", order.delivery_note)
+    note = frappe.get_doc("Delivery Note", reference)
     totals: dict[str, int] = {}
     names: dict[str, str] = {}
     for row in note.items:
@@ -334,4 +386,4 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html") ->
         lines = "".join(f"<div>{frappe.utils.escape_html(line)}</div>" for line in order.shipping_address.splitlines() if line.strip())
         details = f"<h2>Lieferadresse</h2>{lines}"
     html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows, details)
-    return _document(order.name, "delivery_note", html, format)
+    return _document(shipment.name if shipment else order.name, "delivery_note", html, format)

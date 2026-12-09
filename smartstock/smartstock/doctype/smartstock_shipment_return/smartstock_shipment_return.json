@@ -5,6 +5,7 @@
   "field_order": [
     "company",
     "order",
+    "shipment",
     "reference",
     "request_json",
     "delivery_return",
@@ -27,6 +28,12 @@
       "label": "Order",
       "options": "SmartStock Order",
       "reqd": 1
+    },
+    {
+      "fieldname": "shipment",
+      "fieldtype": "Link",
+      "label": "Shipment",
+      "options": "SmartStock Shipment"
     },
     {
       "fieldname": "reference",

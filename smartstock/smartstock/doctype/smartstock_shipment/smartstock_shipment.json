@@ -1,0 +1,118 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "order",
+    "reference",
+    "request_json",
+    "delivery_note",
+    "sales_invoice",
+    "billing_snapshot",
+    "status",
+    "delivery_return",
+    "partial_return_id",
+    "return_disposition",
+    "return_location",
+    "return_stock_entry",
+    "credit_note"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "order",
+      "fieldtype": "Link",
+      "label": "Order",
+      "options": "SmartStock Order",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "fieldtype": "Data",
+      "label": "Dispatch reference",
+      "reqd": 1
+    },
+    {
+      "fieldname": "request_json",
+      "fieldtype": "Long Text",
+      "label": "Dispatch quantities",
+      "reqd": 1
+    },
+    {
+      "fieldname": "delivery_note",
+      "fieldtype": "Link",
+      "label": "Delivery note",
+      "options": "Delivery Note",
+      "reqd": 1
+    },
+    {
+      "fieldname": "sales_invoice",
+      "fieldtype": "Link",
+      "label": "Sales invoice",
+      "options": "Sales Invoice"
+    },
+    {
+      "fieldname": "billing_snapshot",
+      "fieldtype": "Long Text",
+      "label": "Billing snapshot"
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Return status",
+      "options": "dispatched\nreturn_inspection\npartially_returned\nreturned",
+      "reqd": 1
+    },
+    {
+      "fieldname": "delivery_return",
+      "fieldtype": "Link",
+      "label": "Delivery return",
+      "options": "Delivery Note"
+    },
+    {
+      "fieldname": "partial_return_id",
+      "fieldtype": "Link",
+      "label": "Pending return",
+      "options": "SmartStock Shipment Return"
+    },
+    {
+      "fieldname": "return_disposition",
+      "fieldtype": "Select",
+      "label": "Return disposition",
+      "options": "\nrestock\nscrap"
+    },
+    {
+      "fieldname": "return_location",
+      "fieldtype": "Link",
+      "label": "Restock shelf",
+      "options": "SmartStock Location"
+    },
+    {
+      "fieldname": "return_stock_entry",
+      "fieldtype": "Link",
+      "label": "Return stock entry",
+      "options": "Stock Entry"
+    },
+    {
+      "fieldname": "credit_note",
+      "fieldtype": "Link",
+      "label": "Credit note",
+      "options": "Sales Invoice"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Shipment",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

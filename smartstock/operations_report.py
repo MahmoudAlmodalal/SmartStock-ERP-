@@ -13,6 +13,7 @@ from smartstock.members import AUDIT
 from smartstock.orders import ORDER, _invalid
 from smartstock.receipt_rules import page_window
 from smartstock.shipment_returns import credit_notes
+from smartstock.shipments import financial_rows
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE, _assigned_warehouses
 from smartstock.stock_report import _cell, stock_report
 from smartstock.suppliers import SUPPLIER_ORDER
@@ -45,14 +46,15 @@ def summary(company_id, period_start, period_end):
         raise _invalid("period_end", "Choose an end date on or after the start date.")
     orders = frappe.get_all(ORDER, {"company": access.company_id}, ["status", "sales_invoice", "credit_note"])
     purchases = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, ["status", "purchase_invoice", "purchase_credit"])
-    sales_docs = {ref for row in orders for ref in (row.sales_invoice, row.credit_note) if ref}
+    shipments = financial_rows(access.company_id)
+    sales_docs = {ref for row in orders + shipments for ref in (row.sales_invoice, row.credit_note) if ref}
     sales_docs.update(row.credit_note for row in credit_notes(access.company_id))
     purchase_docs = {ref for row in purchases for ref in (row.purchase_invoice, row.purchase_credit) if ref}
     inventory = stock_report(access.company_id)
     return {
         "sales": _financial_totals("Sales Invoice", sales_docs, access, start, end),
         "purchases": _financial_totals("Purchase Invoice", purchase_docs, access, start, end),
-        "orders_waiting": sum(row.status in ("imported", "shortage", "confirmed", "assembling", "picking", "picked", "return_pending", "return_inspection") for row in orders),
+        "orders_waiting": sum(row.status in ("imported", "shortage", "confirmed", "assembling", "picking", "picked", "partially_dispatched", "return_pending", "return_inspection") for row in orders),
         "supplier_orders_waiting": sum(row.status in ("draft", "partial") for row in purchases),
         "stock": {"on_hand": inventory["total_on_hand"], "reserved": inventory["total_reserved"], "unavailable": inventory["total_unavailable"],
                   "value": inventory["stock_value"], "currency": inventory["currency"]},

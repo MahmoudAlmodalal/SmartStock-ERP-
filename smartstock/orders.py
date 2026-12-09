@@ -139,10 +139,14 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
+    from smartstock import shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
     total = frappe.db.count(ORDER, {"company": access.company_id})
     names = frappe.get_all(ORDER, {"company": access.company_id}, pluck="name", order_by="creation desc, name asc", limit_start=offset, limit_page_length=size)
+    by_order = {}
+    for row in shipments.list_for_orders(access.company_id, names):
+        by_order.setdefault(row.order, []).append(shipments.public(row))
     out = []
     for name in names:
         doc = frappe.get_doc(ORDER, name)
@@ -164,6 +168,7 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "credit_note": doc.credit_note or None,
                 "delivery_return": doc.delivery_return or None,
                 "partial_return_id": doc.partial_return_id or None,
+                "shipments": by_order.get(doc.name, []),
                 "shortages": frappe.parse_json(doc.shortage) if doc.shortage else [],
                 "lines": [{"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity} for line in doc.lines],
             }
@@ -398,7 +403,7 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "cancelled":
         return {"order_id": order.name, "status": "cancelled"}
-    if status == "dispatched":
+    if status in ("partially_dispatched", "dispatched"):
         raise AccessError("order_state", 409, "A dispatched order is corrected with a return, not a cancel.")
     if status == "return_pending":
         return {"order_id": order.name, "status": status}

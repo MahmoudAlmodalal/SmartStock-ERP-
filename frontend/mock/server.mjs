@@ -65,6 +65,16 @@ function scope(user) {
   return LOCATIONS.filter((l) => u.warehouses.includes(l.wh));
 }
 
+function shipmentLines(order) {
+  const shipped = new Map();
+  for (const shipment of order.shipments ?? []) {
+    for (const line of shipment.lines) shipped.set(line.item_code, (shipped.get(line.item_code) ?? 0) + line.quantity);
+  }
+  return order.lines.map(({ seller_sku, quantity }) => ({
+    sku: seller_sku, item_code: seller_sku, seller_sku, quantity: quantity - (shipped.get(seller_sku) ?? 0),
+  })).filter((line) => line.quantity > 0);
+}
+
 function reorderRule(rule) {
   const { product_id } = rule;
   const sku = PRODUCTS[product_id]?.sku ?? state.catalog.find((p) => p.product_id === product_id)?.sku;
@@ -538,8 +548,11 @@ createServer(async (req, res) => {
     case "return_shipment": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");
-      const o = state.orders.find((x) => x.order_id === (q.get("order_id") ?? body.order_id));
-      if (!o) return fail(res, 404, "order_not_found", "Not found.");
+      const order = state.orders.find((x) => x.order_id === (q.get("order_id") ?? body.order_id));
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      const shipmentId = q.get("shipment_id") ?? body.shipment_id;
+      const o = shipmentId ? order.shipments?.find((s) => s.shipment_id === shipmentId) : order;
+      if (!o) return fail(res, 404, "shipment_not_found", "Not found.");
       const qty = o.lines.reduce((n, l) => n + l.quantity, 0);
       const returns = o.return_history ?? [];
       const received = new Map();
@@ -549,11 +562,12 @@ createServer(async (req, res) => {
       const returnable = o.lines.map((line) => ({
         item_code: line.seller_sku, sku: line.seller_sku, quantity: line.quantity - (received.get(line.seller_sku) ?? 0),
       })).filter((line) => line.quantity > 0);
-      const inv = () => ({ order_id: o.order_id, invoice: o.sales_invoice, delivery_note: "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
+      const inv = () => ({ order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
       if (m[1] === "issue_invoice") {
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
-        o.sales_invoice = o.sales_invoice ?? "ACC-SINV-MOCK-" + (state.orders.indexOf(o) + 1);
-        o.sync = o.sync ?? (o.external_order_id.endsWith("-3") ? "needs_reconciliation" : "pending");
+        const suffix = shipmentId ? "-" + (order.shipments.indexOf(o) + 1) : "";
+        o.sales_invoice = o.sales_invoice ?? "ACC-SINV-MOCK-" + (state.orders.indexOf(order) + 1) + suffix;
+        o.sync = o.sync ?? (order.external_order_id.endsWith("-3") ? "needs_reconciliation" : "pending");
         return send(res, 200, { message: inv() });
       }
       if (m[1] === "return_history") return send(res, 200, { message: { returns: [...returns].reverse() } });
@@ -571,6 +585,7 @@ createServer(async (req, res) => {
         o.return_history = [...returns, entry];
         o.delivery_return = entry.delivery_return;
         o.partial_return_id = entry.return_id;
+        if (shipmentId) o.return_id = entry.return_id;
         o.status = "return_inspection";
         return send(res, 200, { message: { status: o.status, credit_note: null } });
       }
@@ -606,6 +621,13 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? "<h1>Kommissionierliste</h1><p>A-01 RAM-001</p>" : "<h1>Lieferschein</h1><p>RAM-001</p>" } });
     }
+    case "shipment_options": {
+      if (company(companyId) !== true) return;
+      const order = state.orders.find((x) => x.order_id === q.get("order_id"));
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      if (!order || !["picked", "partially_dispatched"].includes(order.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+      return send(res, 200, { message: { lines: shipmentLines(order) } });
+    }
     case "confirm_pick":
     case "dispatch_order":
     case "confirm_return": {
@@ -621,6 +643,25 @@ createServer(async (req, res) => {
         o.collected = (o.collected ?? 0) + take;
         o.status = o.collected < total ? "picking" : "picked";
         return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
+      }
+      if (m[1] === "dispatch_order" && body.operation_reference) {
+        const prior = o.shipments?.find((s) => s.reference === body.operation_reference);
+        if (prior) return send(res, 200, { message: { ...prior, status: o.status } });
+        if (!["picked", "partially_dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+        const remaining = shipmentLines(o);
+        const byItem = new Map(remaining.map((line) => [line.item_code, line.quantity]));
+        const chosen = body.lines ?? remaining;
+        if (!chosen.length || chosen.some(({ item_code, quantity }) => !Number.isInteger(quantity) || quantity < 1 || quantity > (byItem.get(item_code) ?? 0))) {
+          return fail(res, 400, "validation_error", "Invalid shipment quantity.");
+        }
+        const shipments = o.shipments ??= [];
+        const shipment = {
+          shipment_id: randomUUID(), reference: body.operation_reference, delivery_note: "MAT-DN-MOCK-" + (shipments.length + 1),
+          status: "dispatched", lines: chosen.map((line) => ({ ...line, seller_sku: line.item_code, sku: line.item_code })),
+        };
+        shipments.push(shipment);
+        o.status = shipmentLines(o).length ? "partially_dispatched" : "dispatched";
+        return send(res, 200, { message: { ...shipment, status: o.status } });
       }
       if (o.status === to) return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
       if (o.status !== from) return fail(res, 409, "order_state", "Not allowed in this state.");

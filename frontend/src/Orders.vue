@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type PickLine, type ReturnLine, type ShipmentReturn } from "./api";
+import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type ReturnLine, type ShipmentReturn } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
@@ -21,7 +21,7 @@ const selectedReturnShelf = ref<Record<string, string>>({});
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", dispatched: "statusDispatched", return_inspection: "statusReturnInspection", partially_returned: "statusPartiallyReturned", returned: "statusReturned", cancelled: "statusCancelled" };
+const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", partially_dispatched: "statusPartiallyDispatched", dispatched: "statusDispatched", return_inspection: "statusReturnInspection", partially_returned: "statusPartiallyReturned", returned: "statusReturned", cancelled: "statusCancelled" };
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
 
@@ -29,7 +29,7 @@ async function load() {
   try {
     orders.value = (await api.orders(props.companyId)).orders;
     reviews.value = (await api.importReviews(props.companyId)).reviews;
-    if (orders.value.some((order) => order.status === "return_inspection") && returnShelves.value === null) {
+    if (orders.value.some((order) => order.status === "return_inspection" || order.shipments?.some((shipment) => shipment.status === "return_inspection")) && returnShelves.value === null) {
       returnShelves.value = (await api.returnLocations(props.companyId)).locations;
     }
   } catch (e) {
@@ -60,24 +60,25 @@ const send = (dry: boolean) =>
     if (!dry) fileText.value = "";
   });
 const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
-const invoicePanel = ref<{ order_id: string; data: Invoice } | null>(null);
-const billingReview = ref<{ orderId: string; details: BillingDetails } | null>(null);
-const issueInvoice = (o: Order, billing?: BillingDetails) =>
+const invoicePanel = ref<{ order_id: string; shipmentId?: string; data: Invoice } | null>(null);
+const billingReview = ref<{ orderId: string; shipment?: OrderShipment; details: BillingDetails } | null>(null);
+const issueInvoice = (o: Order, billing?: BillingDetails, shipmentId?: string) =>
   run(async () => {
-    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), billing });
-    invoicePanel.value = { order_id: o.order_id, data };
+    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), billing, shipment_id: shipmentId });
+    invoicePanel.value = { order_id: o.order_id, shipmentId, data };
     billingReview.value = null;
   });
-function beginInvoice(order: Order) {
-  if (!props.billingRequired) return issueInvoice(order);
-  billingReview.value = { orderId: order.order_id, details: { country: "", buyer_type: "b2c", name: "" } };
+function beginInvoice(order: Order, shipment?: OrderShipment) {
+  if (!props.billingRequired) return issueInvoice(order, undefined, shipment?.shipment_id);
+  billingReview.value = { orderId: order.order_id, shipment, details: { country: "", buyer_type: "b2c", name: "" } };
 }
 function confirmInvoice(order: Order, billing: BillingDetails) {
-  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing);
+  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing, billingReview.value?.shipment?.shipment_id);
 }
-const showInvoice = (o: Order) =>
+const showInvoice = (o: Order, shipmentId?: string) =>
   run(async () => {
-    invoicePanel.value = invoicePanel.value?.order_id === o.order_id ? null : { order_id: o.order_id, data: await api.getInvoice(props.companyId, o.order_id) };
+    invoicePanel.value = invoicePanel.value?.order_id === o.order_id && invoicePanel.value.shipmentId === shipmentId
+      ? null : { order_id: o.order_id, shipmentId, data: await api.getInvoice(props.companyId, o.order_id, shipmentId) };
   });
 const earlier = ref<"posted" | "not_posted">("not_posted");
 const earlierRef = ref("");
@@ -88,51 +89,58 @@ const retryTransfer = (o: Order) =>
     const r = await api.retryTransfer(d.synchronization.status === "needs_reconciliation" ? { ...body, earlier_posting: earlier.value, external_reference: earlier.value === "posted" ? earlierRef.value : undefined } : body);
     d.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
   });
-const returnSelection = ref<{ orderId: string; lines: (ReturnLine & { sku: string; selected: number | string })[] } | null>(null);
+type QuantityChoice = ReturnLine & { sku: string; selected: number | string };
+const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: QuantityChoice[] } | null>(null);
 const returnReferences = new Map<string, string>();
-const returnHistory = ref<{ orderId: string; rows: ShipmentReturn[] } | null>(null);
-async function refreshReturnHistory(o: Order) {
-  const { returns } = await api.returnHistory(props.companyId, o.order_id);
-  returnHistory.value = { orderId: o.order_id, rows: returns };
+const returnHistory = ref<{ orderId: string; shipment?: OrderShipment; rows: ShipmentReturn[] } | null>(null);
+function historyIsOpen(o: Order, shipment?: OrderShipment) {
+  return returnHistory.value?.orderId === o.order_id && returnHistory.value.shipment?.shipment_id === shipment?.shipment_id;
 }
-const showReturnHistory = (o: Order) => run(async () => {
-  if (returnHistory.value?.orderId === o.order_id) returnHistory.value = null;
-  else await refreshReturnHistory(o);
+async function refreshReturnHistory(o: Order, shipment?: OrderShipment) {
+  const { returns } = await api.returnHistory(props.companyId, o.order_id, shipment?.shipment_id);
+  returnHistory.value = { orderId: o.order_id, shipment, rows: returns };
+}
+const showReturnHistory = (o: Order, shipment?: OrderShipment) => run(async () => {
+  if (historyIsOpen(o, shipment)) returnHistory.value = null;
+  else await refreshReturnHistory(o, shipment);
 });
-const showReturnSelection = (o: Order) => run(async () => {
-  const { lines } = await api.returnableItems(props.companyId, o.order_id);
-  returnSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
+const showReturnSelection = (o: Order, shipment?: OrderShipment) => run(async () => {
+  const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
+  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: 0 })) };
 });
-const returnShipment = (o: Order, lines?: ReturnLine[]) => run(async () => {
-  const key = JSON.stringify([o.order_id, lines]);
+const returnShipment = (o: Order, lines?: ReturnLine[], shipment?: OrderShipment) => run(async () => {
+  const key = JSON.stringify([o.order_id, shipment?.shipment_id, lines]);
   const reference = returnReferences.get(key) ?? crypto.randomUUID();
   returnReferences.set(key, reference);
-  await api.returnShipment({ company_id: props.companyId, order_id: o.order_id, operation_reference: reference, lines });
+  await api.returnShipment({ company_id: props.companyId, order_id: o.order_id, shipment_id: shipment?.shipment_id, operation_reference: reference, lines });
   returnReferences.delete(key);
   returnSelection.value = null;
-  if (returnHistory.value?.orderId === o.order_id) await refreshReturnHistory(o);
+  if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
 });
+const chosenQuantities = (lines: QuantityChoice[]) => lines.filter((line) => Number(line.selected) > 0)
+  .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
 function submitReturnSelection(o: Order) {
-  const lines = returnSelection.value?.lines
-    .filter((line) => Number(line.selected) > 0)
-    .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
-  if (lines?.length) void returnShipment(o, lines);
+  const selection = returnSelection.value;
+  if (!selection) return;
+  const lines = chosenQuantities(selection.lines);
+  if (lines.length) void returnShipment(o, lines, selection.shipment);
 }
-const inspectReturn = (o: Order, disposition: "restock" | "scrap") => run(async () => {
+const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: OrderShipment) => run(async () => {
   await api.inspectReturn({
     company_id: props.companyId,
     order_id: o.order_id,
+    shipment_id: shipment?.shipment_id,
     operation_reference: crypto.randomUUID(),
-    return_id: o.partial_return_id || undefined,
+    return_id: (shipment ? shipment.return_id : o.partial_return_id) || undefined,
     disposition,
-    location_id: disposition === "restock" ? selectedReturnShelf.value[o.order_id] : undefined,
+    location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
   });
-  if (returnHistory.value?.orderId === o.order_id) await refreshReturnHistory(o);
+  if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
 });
-async function printInvoice(o: Order) {
+async function printInvoice(o: Order, shipmentId?: string) {
   error.value = null;
   try {
-    window.open(URL.createObjectURL(new Blob([await api.printInvoice(props.companyId, o.order_id)], { type: "text/html" })), "_blank");
+    window.open(URL.createObjectURL(new Blob([await api.printInvoice(props.companyId, o.order_id, shipmentId)], { type: "text/html" })), "_blank");
   } catch (e) {
     error.value = e as ApiError;
   }
@@ -177,16 +185,30 @@ async function printParts(o: Order) {
     error.value = e as ApiError;
   }
 }
-async function print(o: Order, document: "pick_list" | "delivery_note") {
+async function print(o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) {
   error.value = null;
   try {
-    const html = await api.printDocument(props.companyId, o.order_id, document);
+    const html = await api.printDocument(props.companyId, o.order_id, document, shipmentId);
     window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
   } catch (e) {
     error.value = e as ApiError;
   }
 }
 const dispatch = (o: Order) => run(() => api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id }));
+const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
+const dispatchReferences = new Map<string, string>();
+const chooseShipment = (o: Order) => run(async () => {
+  const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
+  dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
+});
+const dispatchShipment = (o: Order, lines?: ReturnLine[]) => run(async () => {
+  const key = JSON.stringify([o.order_id, lines]);
+  const reference = dispatchReferences.get(key) ?? crypto.randomUUID();
+  dispatchReferences.set(key, reference);
+  await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id, operation_reference: reference, lines });
+  dispatchReferences.delete(key);
+  dispatchSelection.value = null;
+});
 const giveBack = (o: Order) => run(() => api.confirmReturn({ company_id: props.companyId, order_id: o.order_id }));
 onMounted(load);
 </script>
@@ -233,23 +255,25 @@ onMounted(load);
               <span class="code" data-test="order-ref">{{ o.external_order_id }}</span>
               <span>{{ o.seller_account }} · {{ o.marketplace }}</span>
               <span class="font-medium" :data-status="o.status" data-test="order-status">{{ MARK[o.status] }}{{ t(STATUS[o.status] ?? "statusImported") }}</span>
-              <span class="ms-auto whitespace-nowrap">
+              <span class="ms-auto flex flex-wrap gap-y-1">
                 <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
-                <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
-                <button v-if="o.status === 'dispatched' && !o.sales_invoice" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
                 <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
-                <button v-if="['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
+                <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
                 <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
                 <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
-                <button v-if="o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
+                <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
+                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
                 <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
                 <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
               </span>
@@ -258,7 +282,34 @@ onMounted(load);
               <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
             <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
+            <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
+              <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
+                <span>{{ line.sku }} · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
+                <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
+              </label>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" @click="dispatchSelection = null">{{ t("cancel") }}</button>
+            </form>
+            <ul v-if="o.shipments?.length" class="mt-3 space-y-2">
+              <li v-for="shipment in o.shipments" :key="shipment.shipment_id" class="rounded border border-slate-300 p-2 dark:border-slate-600" data-test="order-shipment">
+                <p><span class="code">{{ shipment.delivery_note }}</span> · {{ t(STATUS[shipment.status] ?? "statusDispatched") }} · {{ shipment.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
+                <div class="mt-2 flex flex-wrap gap-1">
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="print(o, 'delivery_note', shipment.shipment_id)">{{ t("orderPrintDelivery") }}</button>
+                  <button v-if="!shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
+                  <template v-if="shipment.sales_invoice">
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="showInvoice(o, shipment.shipment_id)">{{ t("invoiceShow") }}</button>
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="printInvoice(o, shipment.shipment_id)">{{ t("invoicePrint") }}</button>
+                  </template>
+                  <template v-if="['dispatched', 'partially_returned'].includes(shipment.status)">
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="returnShipment(o, undefined, shipment)">{{ t(shipment.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
+                    <button v-if="shipment.sales_invoice" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="showReturnSelection(o, shipment)">{{ t("returnSelectLines") }}</button>
+                  </template>
+                  <button v-if="shipment.delivery_return" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" :aria-expanded="historyIsOpen(o, shipment)" @click="showReturnHistory(o, shipment)">{{ t("returnHistory") }}</button>
+                </div>
+              </li>
+            </ul>
             <form v-if="billingReview?.orderId === o.order_id" class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="confirmInvoice(o, billingReview!.details)">
+              <p v-if="billingReview.shipment" class="code sm:col-span-2">{{ billingReview.shipment.delivery_note }}</p>
               <label>{{ t("billingName") }}<input v-model="billingReview.details.name" maxlength="140" :class="input" required></label>
               <label>{{ t("billingCountry") }}<input v-model="billingReview.details.country" minlength="2" maxlength="2" :class="input" required></label>
               <label>{{ t("billingBuyerType") }}
@@ -276,7 +327,8 @@ onMounted(load);
                 <button type="button" :class="[button, 'border border-slate-500']" @click="billingReview = null">{{ t("cancel") }}</button>
               </div>
             </form>
-            <form v-if="returnSelection?.orderId === o.order_id && ['dispatched', 'partially_returned'].includes(o.status)" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
+            <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
+              <p v-if="returnSelection.shipment" class="code">{{ returnSelection.shipment.delivery_note }}</p>
               <label v-for="line in returnSelection.lines" :key="line.item_code" class="flex items-center gap-2">
                 <span>{{ line.sku }} · {{ t("returnMaximum") }} {{ line.quantity }}</span>
                 <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
@@ -284,19 +336,22 @@ onMounted(load);
               <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !returnSelection.lines.some((line) => Number(line.selected) > 0)">{{ t("shipmentReturn") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="returnSelection = null">{{ t("cancel") }}</button>
             </form>
-            <div v-if="o.status === 'return_inspection'" class="mt-2 flex flex-wrap items-end gap-2">
+            <template v-for="shipment in (o.shipments?.length ? o.shipments : [undefined])" :key="shipment?.shipment_id ?? o.order_id">
+            <div v-if="(shipment?.status ?? o.status) === 'return_inspection'" class="mt-2 flex flex-wrap items-end gap-2">
+              <span v-if="shipment" class="code">{{ shipment.delivery_return }}</span>
               <label>
                 {{ t("returnRestockShelf") }}
-                <select v-model="selectedReturnShelf[o.order_id]" :class="input" data-test="return-shelf">
+                <select v-model="selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" :class="input" data-test="return-shelf">
                   <option value="">{{ t("shelfPlaceholder") }}</option>
                   <option v-for="shelf in returnShelves ?? []" :key="shelf.location_id" :value="shelf.location_id">
                     {{ shelf.warehouse_name }} · {{ shelf.location_code }}
                   </option>
                 </select>
               </label>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !selectedReturnShelf[o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock')">{{ t("returnRestock") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="return-scrap" @click="inspectReturn(o, 'scrap')">{{ t("returnScrap") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
             </div>
+            </template>
             <ul v-if="returnHistory?.orderId === o.order_id" class="mt-2 space-y-2" data-test="return-history">
               <li v-for="entry in returnHistory.rows" :key="entry.delivery_return" class="rounded border border-slate-300 p-2 dark:border-slate-600">
                 <p><span class="code">{{ entry.delivery_return }}</span> · {{ entry.posting_date }} · {{ t(entry.disposition === "restock" ? "returnRestocked" : entry.disposition === "scrap" ? "returnScrapped" : "statusReturnInspection") }}</p>
@@ -310,7 +365,7 @@ onMounted(load);
             </table>
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
-              <p><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
               <div v-if="invoicePanel.data.synchronization.destination !== 'DATEV' && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">

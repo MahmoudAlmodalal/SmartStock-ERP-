@@ -1,6 +1,7 @@
 """Invoice tests. Run on a fixture site: bench run-tests --app smartstock."""
 
 from unittest.mock import patch
+from uuid import uuid4
 import base64
 import hashlib
 
@@ -16,7 +17,7 @@ from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_in
 from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
-from smartstock.picking import confirm_pick, dispatch_order
+from smartstock.picking import confirm_pick, dispatch_order, print_delivery_note, shipment_options
 from smartstock.stock_report import stock_report
 from smartstock.test_assembly import make_bom
 from smartstock.test_orders import balance, code, put_stock, run
@@ -169,6 +170,49 @@ class TestReturn(IntegrationTestCase):
             return_shipment(request)
             done = inspect_return({**request, "disposition": "scrap"})
             self.assertEqual((done["status"], done["credit_note"], done["invoice"]), ("returned", None, None))
+
+    def test_a_split_order_posts_one_invoice_and_tracks_returns_per_delivery(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("SPLIT-DELIVERY\ti1\t2026-12-01\tRAM-001\t3")
+            base = {"company_id": COMPANY_A, "order_id": order}
+            confirm_pick(base)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            first = {**base, "operation_reference": str(uuid4()), "lines": [{"item_code": line["item_code"], "quantity": 2}]}
+            dispatched = dispatch_order(first)
+            self.assertEqual(dispatched["status"], "partially_dispatched")
+            self.assertEqual(dispatch_order(first)["shipment_id"], dispatched["shipment_id"])
+            self.assertEqual(shipment_options(COMPANY_A, order)["lines"][0]["quantity"], 1)
+            too_many = {**first, "operation_reference": str(uuid4())}
+            self.assertEqual(code(self, lambda: dispatch_order(too_many)), "validation_error")
+            self.assertEqual(code(self, lambda: cancel_order(base)), "order_state")
+            first_shipment = {**base, "shipment_id": dispatched["shipment_id"]}
+            initial = issue_invoice({**first_shipment, "operation_reference": "invoice-1"})
+            self.assertEqual((initial["delivery_note"], initial["total"]), (dispatched["delivery_note"], "20.0"))
+            self.assertEqual(issue_invoice({**first_shipment, "operation_reference": "invoice-replay"}), initial)
+            self.assertIn("Lieferschein", print_delivery_note(COMPANY_A, order, shipment_id=dispatched["shipment_id"])["html"])
+            self.assertEqual(code(self, lambda: get_invoice(COMPANY_A, order, str(uuid4()))), "shipment_not_found")
+
+            back = return_shipment({**first_shipment, "operation_reference": "return-1",
+                                    "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            inspected = inspect_return({**first_shipment, "return_id": back["return_id"], "operation_reference": "inspection-1", "disposition": "scrap"})
+            self.assertEqual(inspected["credit_total"], "-10.0")
+            self.assertEqual(shipment_options(COMPANY_A, order)["lines"][0]["quantity"], 1)
+            final_dispatch = dispatch_order({**base, "operation_reference": str(uuid4())})
+            self.assertEqual(final_dispatch["status"], "dispatched")
+            final_invoice = issue_invoice({**base, "shipment_id": final_dispatch["shipment_id"], "operation_reference": "invoice-2"})
+            self.assertEqual((final_invoice["total"], final_invoice["delivery_note"]), ("10.0", final_dispatch["delivery_note"]))
+            self.assertNotEqual(initial["invoice"], final_invoice["invoice"])
+            self.assertEqual(len(list_orders(COMPANY_A)["orders"][0]["shipments"]), 2)
+            self.assertEqual(return_history(COMPANY_A, order, dispatched["shipment_id"])["returns"][0]["credit_note"], inspected["credit_note"])
+            self.assertEqual(return_history(COMPANY_A, order, final_dispatch["shipment_id"])["returns"], [])
+            docs = [initial["invoice"], final_invoice["invoice"], inspected["credit_note"]]
+            profile, period = self.datev_fixture(docs)
+            self.assertEqual(float(summary(**period)["sales"][0]["total"]), 20.0)
+            with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile}}):
+                batch = create_batch(period)
+                csv = base64.b64decode(download_batch(COMPANY_A, batch["batch_id"])["file_base64"]).decode("cp1252")
+                for document in docs:
+                    self.assertIn(document, csv)
 
     def test_installments_quarantine_and_credit_only_the_received_quantities(self):
         with signed_in_as(ADMINISTRATOR):

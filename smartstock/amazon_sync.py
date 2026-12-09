@@ -13,7 +13,7 @@ from smartstock import amazon_orders, order_import_rules as rules, orders
 from smartstock.access import COMPANY, AccessError, public_uuid
 
 CURSOR = "SmartStock Amazon Cursor"
-ACTIVE_STATES = {"imported", "shortage", "confirmed", "picking", "picked", "assembling"}
+ACTIVE_STATES = {"imported", "shortage", "confirmed", "picking", "picked", "assembling", "partially_dispatched"}
 REMOTE_STATES = {
     "PENDING_AVAILABILITY", "PENDING", "UNSHIPPED", "PARTIALLY_SHIPPED", "SHIPPED", "CANCELLED", "UNFULFILLABLE",
 }
