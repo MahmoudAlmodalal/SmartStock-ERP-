@@ -130,3 +130,58 @@ Not proven yet: the assembly UI against a real ERPNext, and a warehouse operator
 | Return and credit note | [48112646551](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48112646551) | A return gives a credit note of -20 against the original invoice and a Delivery Note return against the original note, one stock ledger entry, 2 pieces in staging. A repeat creates nothing. |
 
 Not proven: Finance-reviewed accounts, taxes and amounts (rates are the product approved rate, no tax is set up), partial returns, return of an assembled device, the return of the goods to a shelf, sending of the transfer (phase 12), the invoice screen and print, and a Finance check of the invoice print.
+## ERP-002 phase 12 accounting connector, 8 December 2026
+
+Status: implemented on `phase-12-connector` (off `phase-11-invoicing`), not merged to `main`.
+
+| Slice | Green run | What the run proved |
+|---|---|---|
+| Claim, scan, retry | [48126108572](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48126108572) | On ERPNext 16.62.0 (100 tests): a pending transfer is claimed by exactly one worker, the scan delivers through a synthetic destination only, an unclear outcome goes back to pending on an idempotent destination and waits as needs_check otherwise, and retry_transfer requeues a checked row. |
+| Sync status and retry in the UI | [48128485531](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48128485531) | The invoice panel shows the transfer status and a retry button, checked on the mock server only. Branch head [48130416903](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48130416903) is green with the handoff docs. |
+
+Not proven: a real accounting program, its mapping and its taxes (the destination is synthetic and nothing leaves the site), and credit notes have no transfer of their own.
+
+## ERP-002 phase 13 migration rehearsal, 8 December 2026
+
+Status: implemented on `phase-13-migration` (off `phase-12-connector`), not merged to `main`.
+
+| Slice | Green run | What the run proved |
+|---|---|---|
+| Preflight and isolated import | [48155438374](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48155438374) | On ERPNext 16.62.0 (106 tests): preflight rules refuse malformed, duplicate and referential-broken rows before any write, and the import writes into an isolated target only. Branch head [48157106706](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48157106706) is green with the evidence docs. |
+
+Not proven: the export layout is an assumption, no real data was used, and no restore on a separate machine was done.
+
+## ERP-002 phase 14 pilot preparation, 8 December 2026
+
+Status: docs only on `phase-14-pilot-prep` (off `phase-13-migration`), not merged to `main`.
+
+| Slice | Green run | What the run proved |
+|---|---|---|
+| Pilot runbook | [48157185603](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48157185603) | docs/pilot/runbook.md: inputs, baseline sheet, order of operations and rollback for the warehouse pilot. Documentation only; no code changed. |
+
+Not proven: pilot acceptance with real people, real devices and a real warehouse.
+
+## ERP-002 phase 15 follow-on modules, 8 to 9 December 2026
+
+Status: implemented on a stack of sixteen branches, each off the previous, tip `phase-15-supplier-invoice-ui` (off `phase-14-pilot-prep`), not merged to `main`. Every branch head below has a green run against that exact head, verified 9 December 2026.
+
+| Slice | Branch (head) | Green run | What it proved |
+|---|---|---|---|
+| INV-003 stock count | `phase-15-stock-count` (e16daae) | [48165359216](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48165359216) | 111 tests: count one product on one shelf, the difference posts as one correction, no posting on a match, replay, empty shelf, reserved refusal, roles. Count panel on the Catalog screen, mock only. |
+| RPT-001 stock report | `phase-15-stock-report` (70282bf) | [48169108273](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48169108273) | 115 tests: CSV totals match the ERPNext bin and the stock view, a count correction shows up, scope per role, formula-safe cells. Download button mock only. |
+| NTF-001 notifications | `phase-15-notifications` (c552203) | [48174175439](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48174175439) | 126 tests: company opt-in, one pending row at dispatch and no second on a repeat, the scan sends once, no contact or no channel sends nothing, unclear outcome waits as needs_check without a resend, idempotent channel retried with the same key, only Owner or Admin can opt in. Synthetic channel only; nothing real is sent. |
+| ADM-001 order line limit | `phase-15-settings` (2598c4c) | [48177558612](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48177558612) | 130 tests: Owner and Admin set the limit with an audit entry, bad values and other roles refused, a line over the limit goes to review and nothing imports, 0 means no limit. |
+| Notification opt-in UI | `phase-15-notifications-ui` (925f80f) | [48179631386](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48179631386) | 130 tests; the profile form saves the opt-in, mock e2e 81/81 including persistence across reload. Mock only. |
+| Order limit UI | `phase-15-settings-ui` (05e5335) | [48181516886](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48181516886) | 130 tests; the profile form saves the limit, mock e2e 82/82. Mock only. |
+| Import review panel | `phase-15-review-ui` (c150349) | [48183750879](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48183750879) | 130 tests; the Orders screen lists open review rows with translated reasons, mock e2e 83/83. Mock only. |
+| Resolve review row | `phase-15-review-resolve` (e1715be) | [48185643296](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48185643296) | 131 tests: resolving closes the row once with an audit entry, a repeat is harmless, a wrong id is not found, a Viewer is denied. Button mock only, e2e 84/84. |
+| BUY-001 supplier list | `phase-15-suppliers` (6084f36) | [48185702374](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48185702374) | 134 tests: add and list suppliers with an audit entry, duplicates and bad values refused, other roles cannot add while a Viewer can list. |
+| Supplier list UI | `phase-15-suppliers-ui` (72e575f) | [48188838417](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48188838417) | 134 tests; Suppliers section on the Catalog screen, mock e2e 85/85. Mock only. |
+| Draft supplier orders | `phase-15-supplier-orders` (11dce01) | [48188894258](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48188894258) | 137 tests: create and list a draft with an audit entry, bad supplier, product and quantity refused, other roles cannot create. |
+| Supplier order UI | `phase-15-supplier-orders-ui` (f5adbdd) | [48191930154](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48191930154) | 137 tests; create form and list on the Catalog screen, mock e2e 86/86. Mock only. |
+| BUY-001 receipt | `phase-15-supplier-receive` (fdaaa19) | [48194843660](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48194843660) | 140 tests: one Material Receipt adds the stock once, a repeat returns the same entry, wrong order or shelf refused, other roles denied, no approved rate fails with receipt_rate_missing. |
+| Receipt UI | `phase-15-supplier-receive-ui` (89358fa) | [48198293646](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48198293646) | 140 tests; shelf picker and Receive button per draft, mock e2e 87/87. Mock only. |
+| BUY-001 invoice match | `phase-15-supplier-invoice` (ee07746) | [48199672588](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48199672588) | 142 tests: the amount must match quantity x approved rate to the cent, recorded once with idempotency_conflict on different values, only a received order can be billed by the right role. |
+| Invoice match UI | `phase-15-supplier-invoice-ui` (bdf3b4b) | [48202561333](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48202561333) | 142 tests; amount and reference fields on received rows, mock e2e 88/88. Mock only. |
+
+Not proven yet across phase 15: every screen is checked on the mock server only. The notification channel is synthetic (nothing real is sent). The supplier invoice is a record on the order, not an ERPNext Purchase Invoice, and its amount rule (quantity x approved rate, no tax) is an assumption. Missing against the full packages: multi-line supplier orders, partial receipts, payment, real notification channels, valuation and aging in reports.
