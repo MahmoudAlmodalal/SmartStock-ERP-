@@ -214,6 +214,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: the delivery note printout opens from the backend", (await dn.content()).includes("Lieferschein"));
     await dn.close();
     await stage("real-orders-dispatched");
+    await ord.locator('[data-test="invoice-issue"]').click();
+    await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
+    check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
+    await stage("real-orders-invoiced");
+    const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
+    await bill.waitForLoadState();
+    check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
+    await bill.close();
+    await ord.locator('[data-test="shipment-return"]').click();
+    await admin.waitForSelector('[data-status="returned"]', { timeout: 60000 });
+    check("real: returning the invoiced shipment shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
+    await stage("real-orders-returned");
   } catch (error) {
     console.log("orders flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
