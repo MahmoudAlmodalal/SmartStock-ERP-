@@ -281,6 +281,39 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Stock count as the fixture administrator: a count posts one correction and is listed; the form refuses empty input.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-catalog"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-catalog"]');
+    await admin.waitForSelector('[data-test="count-form"]', { timeout: 30000 });
+    await admin.waitForFunction(() => document.querySelector('[data-test="count-product"]').options.length >= 2 && document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
+    await admin.click('[data-test="count-save"]');
+    check("real: an empty count is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
+    const before = await admin.locator('[data-test="count-row"]').count();
+    await admin.selectOption('[data-test="count-product"]', { index: 1 });
+    await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
+    await admin.fill('[data-test="count-qty"]', "500");
+    await admin.click('[data-test="count-save"]');
+    await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
+    check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("500") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("500"));
+    await stage("real-stock-count");
+  } catch (error) {
+    console.log("count flow failed:", String(error).slice(0, 400));
+    console.log((await admin.locator("body").innerText()).slice(0, 800));
+    await stage("real-count-failed");
+    check("real: stock count flow", false);
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
