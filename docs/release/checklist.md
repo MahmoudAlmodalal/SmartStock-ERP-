@@ -19,7 +19,7 @@ Status: a preparation document. Nothing here has been deployed. Every item is ma
 - Required values: `DB_ROOT_PASSWORD`, `ADMIN_PASSWORD`, `DEV_SITE`, `HTTPS_PORT`. For production use fresh values, never the development ones, and keep them in a secret store outside the repository.
 - Separate identities per concern: database root, site administrator, background jobs, and each future destination (accounting, notification channels). No destination exists yet; the accounting and notification channels are synthetic, so no external credential is needed today.
 - Each site's `site_config.json` holds its encryption key. Back it up with the site (section 3). Losing it makes stored encrypted fields unreadable.
-- Fixture passwords and fixture users (`*@smartstock.example.com`) exist only on disposable CI sites. Never create them on a production site. Open item: a script check that refuses fixture users on a non-fixture site.
+- Fixture passwords and fixture users (`*@smartstock.example.com`) exist only on disposable CI sites. Never create them on a production site. The seeding code (`smartstock.fixtures.seed`) already refuses any site not named `fixture-<run>-a` or `-b`, so it cannot run on a production site. Not checked: fixture-style users created by hand, so list the site's users before go-live.
 - Logs must not carry customer PII, session cookies or tokens. The CI smoke prints no passwords; real-smoke reads the password from a file.
 - The repository is public: never commit exports, seller files, credentials or screenshots with real data.
 
