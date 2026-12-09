@@ -95,7 +95,8 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _order_row(name: str) -> dict[str, Any]:
     r = frappe.db.get_value(SUPPLIER_ORDER, name, ["supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference"], as_dict=True)
-    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status, "location_id": r.location, "stock_entry": r.stock_entry, "invoice_amount": str(r.invoice_amount) if r.invoice_amount is not None else None, "invoice_reference": r.invoice_reference}
+    amount = float(r.invoice_amount or 0)
+    return {"order_id": name, "supplier_id": r.supplier, "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"), "product_id": r.product, "quantity": int(r.quantity), "status": r.status, "location_id": r.location, "stock_entry": r.stock_entry, "invoice_amount": str(r.invoice_amount) if amount else None, "invoice_reference": r.invoice_reference}
 
 
 def _locked_order(company_id: str, order_id: str):
@@ -173,7 +174,7 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("amount", "Enter an amount.") from None
     if amount <= 0:
         raise _invalid("amount", "Enter an amount above zero.")
-    if order.invoice_amount is not None:
+    if order.invoice_amount and float(order.invoice_amount) != 0:
         if Decimal(str(order.invoice_amount)).quantize(Decimal("0.01")) == amount and order.invoice_reference == reference:
             return _order_row(order.name)
         raise AccessError("idempotency_conflict", 409, "This order already has a different invoice.")
