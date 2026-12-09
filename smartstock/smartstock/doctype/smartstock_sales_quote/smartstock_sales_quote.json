@@ -1,0 +1,78 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "sales_customer",
+    "price_list",
+    "valid_until",
+    "currency",
+    "lines_json",
+    "shipping_address",
+    "order"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "sales_customer",
+      "fieldtype": "Link",
+      "label": "Customer",
+      "options": "SmartStock Sales Customer",
+      "reqd": 1
+    },
+    {
+      "fieldname": "price_list",
+      "fieldtype": "Link",
+      "label": "Price list",
+      "options": "SmartStock Sales Price List"
+    },
+    {
+      "fieldname": "valid_until",
+      "fieldtype": "Date",
+      "label": "Valid until",
+      "reqd": 1
+    },
+    {
+      "fieldname": "currency",
+      "fieldtype": "Link",
+      "label": "Currency",
+      "options": "Currency",
+      "reqd": 1
+    },
+    {
+      "fieldname": "lines_json",
+      "fieldtype": "Long Text",
+      "label": "Quoted lines",
+      "reqd": 1
+    },
+    {
+      "fieldname": "shipping_address",
+      "fieldtype": "Small Text",
+      "label": "Quoted shipping address",
+      "reqd": 1
+    },
+    {
+      "fieldname": "order",
+      "fieldtype": "Link",
+      "label": "Converted order",
+      "options": "SmartStock Order"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Sales Quote",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

@@ -24,6 +24,8 @@ export type ApiErrorCode =
   | "invoice_billing_review"
   | "order_state"
   | "marketplace_hold"
+  | "quote_not_found"
+  | "quote_expired"
   | "invoice_not_found"
   | "count_below_reserved"
   | "count_rate_missing"
@@ -63,6 +65,8 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_billing_review",
   "order_state",
   "marketplace_hold",
+  "quote_not_found",
+  "quote_expired",
   "invoice_not_found",
   "count_below_reserved",
   "count_rate_missing",
@@ -164,6 +168,9 @@ export interface Member { user: string; name: string; role: string; active: bool
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string }
+export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
+export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
+export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
 export interface Order { order_id: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string }[] }
@@ -283,6 +290,18 @@ export const api = {
     call<Product>("POST", "update_product", body).then((r) => r.data),
   orders: (company_id: string) =>
     call<{ orders: Order[]; total: number }>("GET", "list_orders", { company_id, page_size: 100 }).then((r) => r.data),
+  sales: (company_id: string) =>
+    call<{ customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),
+  createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
+    call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
+  saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; prices: Record<string, string> }) =>
+    call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
+  createSalesQuote: (body: { company_id: string; customer_id: string; valid_until: string; price_list_id?: string; lines: { product_id: string; quantity: number }[] }) =>
+    call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),
+  convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
+    call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),
+  salesQuotePdf: (company_id: string, quote_id: string) =>
+    call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf" }).then((r) => r.data),
   importOrders: (body: { company_id: string; seller_account: string; marketplace: string; file_text: string; dry_run: string }) =>
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
   importReviews: (company_id: string): Promise<{ reviews: ImportReview[] }> =>

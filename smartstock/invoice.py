@@ -117,9 +117,15 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     rates = {}
     note = frappe.get_doc("Delivery Note", order.delivery_note)
     require_sales_rate = bool(billing or frappe.conf.get("smartstock_require_sales_rate"))
+    if order.agreed_currency and note.currency != order.agreed_currency:
+        raise AccessError("order_state", 409, "The delivery currency differs from the quoted currency.")
+    agreed = {
+        frappe.db.get_value("SmartStock Company Product", line.product, "item"): line.agreed_rate
+        for line in order.lines if line.agreed_rate
+    }
     for row in note.items:
         price = frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": row.item_code}, ["sales_rate", "approved_rate"], as_dict=True)
-        rate = (price.sales_rate or (None if require_sales_rate else price.approved_rate)) if price else None
+        rate = agreed.get(row.item_code) or ((price.sales_rate or (None if require_sales_rate else price.approved_rate)) if price else None)
         if not rate or rate <= 0:
             raise AccessError("invoice_rate_missing", 409, "A product of this order has no approved selling price.", {"item": row.item_code})
         rates[row.item_code] = rate

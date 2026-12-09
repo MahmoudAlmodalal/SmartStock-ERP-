@@ -1,0 +1,168 @@
+<script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { api, ApiError, type Product, type SalesPriceList, type SalesQuote } from "./api";
+import { t } from "./i18n";
+import { formatRoute } from "./route";
+
+const props = defineProps<{ companyId: string }>();
+const card = "space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
+const input = "mt-1 block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
+const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
+const today = new Date().toISOString().slice(0, 10);
+const data = ref<Awaited<ReturnType<typeof api.sales>>>();
+const products = ref<Product[]>([]);
+const busy = ref(false);
+const error = ref<ApiError>();
+const customerName = ref("");
+const address = ref("");
+const country = ref("");
+const buyerType = ref<"b2b" | "b2c">("b2b");
+const priceListId = ref("");
+const priceListName = ref("");
+const prices = ref<Record<string, string>>({});
+const priceProduct = ref("");
+const price = ref("");
+const quoteCustomer = ref("");
+const quoteList = ref("");
+const validUntil = ref(today);
+const quoteProduct = ref("");
+const quoteQuantity = ref(1);
+const lines = ref<{ product_id: string; quantity: number }[]>([]);
+const skuOf = (id: string) => products.value.find(p => p.product_id === id)?.sku ?? id;
+const customerOf = (id: string) => data.value?.customers.find(row => row.customer_id === id)?.display_name ?? "";
+
+async function run(action: () => Promise<void>) {
+  busy.value = true;
+  error.value = undefined;
+  try {
+    await action();
+  } catch (failure) {
+    error.value = failure as ApiError;
+  } finally {
+    busy.value = false;
+  }
+}
+
+onMounted(() => run(async () => {
+  const [sales, catalog] = await Promise.all([api.sales(props.companyId), api.catalog(props.companyId)]);
+  data.value = sales;
+  products.value = catalog.products.filter(product => product.active);
+}));
+
+const addCustomer = () => run(async () => {
+  const customer = await api.createSalesCustomer({ company_id: props.companyId, display_name: customerName.value, shipping_address: address.value, destination_country: country.value, buyer_type: buyerType.value });
+  data.value!.customers.push(customer);
+  quoteCustomer.value = customer.customer_id;
+  customerName.value = address.value = country.value = "";
+});
+
+function selectPriceList(existing?: SalesPriceList) {
+  priceListId.value = existing?.price_list_id ?? "";
+  priceListName.value = existing?.title ?? "";
+  prices.value = { ...existing?.prices };
+  priceProduct.value = price.value = "";
+}
+
+function addPrice() {
+  if (!priceProduct.value || !/^\d+(\.\d{1,2})?$/.test(price.value.trim()) || Number(price.value) <= 0) return;
+  prices.value[priceProduct.value] = price.value.trim();
+  priceProduct.value = price.value = "";
+}
+
+const savePrices = () => run(async () => {
+  const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value, price_list_id: priceListId.value || undefined, prices: prices.value });
+  data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
+  quoteList.value = submitted.price_list_id;
+  selectPriceList(submitted);
+});
+
+function addLine() {
+  if (!quoteProduct.value || !Number.isInteger(quoteQuantity.value) || quoteQuantity.value < 1 || quoteQuantity.value > 999999 || lines.value.some(line => line.product_id === quoteProduct.value)) return;
+  lines.value.push({ product_id: quoteProduct.value, quantity: quoteQuantity.value });
+  quoteProduct.value = "";
+  quoteQuantity.value = 1;
+}
+
+const saveQuote = () => run(async () => {
+  const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value });
+  data.value!.quotes.unshift(quote);
+  lines.value = [];
+});
+
+const convert = (quote: SalesQuote) => run(async () => {
+  const updated = await api.convertSalesQuote({ company_id: props.companyId, quote_id: quote.quote_id });
+  data.value!.quotes = data.value!.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
+});
+const download = (quote: SalesQuote) => run(async () => {
+  const { pdf_base64 } = await api.salesQuotePdf(props.companyId, quote.quote_id);
+  const bytes = Uint8Array.from(atob(pdf_base64), char => char.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `quote-${quote.quote_id}.pdf`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+</script>
+
+<template>
+  <section class="space-y-4" data-test="sales-quotes">
+    <h2 class="text-xl font-semibold">{{ t("navQuotes") }}</h2>
+    <p v-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <template v-if="data">
+      <form :class="card" @submit.prevent="addCustomer">
+        <h3 class="font-semibold">{{ t("quoteAddCustomer") }}</h3>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label>{{ t("billingName") }}<input v-model="customerName" :class="input" maxlength="140" required data-test="quote-customer-name"></label>
+          <label>{{ t("billingBuyerType") }}<select v-model="buyerType" :class="input"><option value="b2b">{{ t("billingBusiness") }}</option><option value="b2c">{{ t("billingConsumer") }}</option></select></label>
+          <label>{{ t("quoteAddress") }}<textarea v-model="address" :class="input" maxlength="600" rows="2" required data-test="quote-customer-address"></textarea></label>
+          <label>{{ t("billingCountry") }}<input v-model="country" :class="input" maxlength="2" pattern="[A-Za-z]{2}" required data-test="quote-customer-country"></label>
+        </div>
+        <button :class="button" :disabled="busy" data-test="quote-customer-save">{{ t("save") }}</button>
+      </form>
+
+      <div :class="card">
+        <h3 class="font-semibold">{{ t("quotePriceLists") }}</h3>
+        <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
+          <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
+          <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
+        </div>
+        <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="grow">{{ t("product") }}<select v-model="priceProduct" :class="input" data-test="quote-price-product"><option value="">–</option><option v-for="p in products" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select></label>
+          <label>{{ t("productSalesRate") }}<input v-model="price" inputmode="decimal" :class="input" data-test="quote-price-value"></label>
+          <button type="button" :class="button" :disabled="busy || !priceProduct || !(Number(price) > 0)" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
+        </div>
+        <ul v-if="Object.keys(prices).length" class="space-y-1"><li v-for="(amount, id) in prices" :key="id">{{ skuOf(id) }} · {{ amount }} <button type="button" class="underline" @click="delete prices[id]">{{ t("quoteRemove") }}</button></li></ul>
+        <button type="button" :class="button" :disabled="busy || !priceListName.trim() || !Object.keys(prices).length" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
+      </div>
+
+      <div :class="card">
+        <h3 class="font-semibold">{{ t("quoteNew") }}</h3>
+        <div class="grid gap-3 sm:grid-cols-3">
+          <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
+          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
+          <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input"></label>
+        </div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="grow">{{ t("product") }}<select v-model="quoteProduct" :class="input" data-test="quote-product"><option value="">–</option><option v-for="p in products.filter(p => !lines.some(line => line.product_id === p.product_id))" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select></label>
+          <label>{{ t("quantity") }}<input v-model.number="quoteQuantity" type="number" min="1" max="999999" :class="input" data-test="quote-quantity"></label>
+          <button type="button" :class="button" :disabled="busy || !quoteProduct || lines.length === 20" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
+        </div>
+        <ul v-if="lines.length" class="space-y-1"><li v-for="line in lines" :key="line.product_id">{{ skuOf(line.product_id) }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !quoteCustomer || !validUntil || !lines.length" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
+      </div>
+
+      <ul class="space-y-3">
+        <li v-for="quote in data.quotes" :key="quote.quote_id" :class="card" data-test="quote-result">
+          <p class="font-medium">{{ customerOf(quote.customer_id) }} · {{ quote.total }} {{ quote.currency }}</p>
+          <p>{{ t("quoteValidUntil") }} {{ quote.valid_until }}</p>
+          <ul><li v-for="line in quote.lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} · {{ line.unit_price }} {{ quote.currency }}</li></ul>
+          <button type="button" :class="[button, 'me-2']" :disabled="busy" @click="download(quote)">{{ t("quoteDownload") }}</button>
+          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders' })" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}</a>
+          <button v-else type="button" :class="button" :disabled="busy || quote.valid_until < today" data-test="quote-convert" @click="convert(quote)">{{ t("quoteConvert") }}</button>
+        </li>
+      </ul>
+    </template>
+  </section>
+</template>

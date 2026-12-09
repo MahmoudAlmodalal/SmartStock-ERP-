@@ -1,0 +1,42 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "title",
+    "prices_json"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "title",
+      "fieldtype": "Data",
+      "label": "Price list name",
+      "length": 100,
+      "reqd": 1
+    },
+    {
+      "fieldname": "prices_json",
+      "fieldtype": "Long Text",
+      "label": "Net unit prices",
+      "reqd": 1
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Sales Price List",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

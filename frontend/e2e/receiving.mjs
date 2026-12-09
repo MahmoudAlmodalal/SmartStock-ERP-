@@ -655,10 +655,34 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="nav-reports"]');
   await admin.locator('[data-test="reports"]').getByText("Audit history").waitFor();
   check("an administrator can open operations reports and the audit history", true);
+  await admin.click('[data-test="nav-quotes"]');
+  await admin.fill('[data-test="quote-customer-name"]', "Quote buyer");
+  await admin.fill('[data-test="quote-customer-address"]', "Markt 1, Berlin");
+  await admin.fill('[data-test="quote-customer-country"]', "DE");
+  await admin.click('[data-test="quote-customer-save"]');
+  await admin.locator('[data-test="quote-select-customer"]').getByText("Quote buyer · DE").waitFor({ state: "attached" });
+  await admin.fill('[data-test="quote-price-list-name"]', "Trade prices");
+  const quotedProduct = await admin.selectOption('[data-test="quote-price-product"]', { index: 1 });
+  await admin.fill('[data-test="quote-price-value"]', "16.50");
+  await admin.click('[data-test="quote-price-add"]');
+  await admin.click('[data-test="quote-price-list-save"]');
+  await admin.getByRole('button', { name: "Trade prices" }).waitFor();
+  await admin.selectOption('[data-test="quote-product"]', quotedProduct[0]);
+  await admin.fill('[data-test="quote-quantity"]', "2");
+  await admin.click('[data-test="quote-line-add"]');
+  await admin.click('[data-test="quote-create"]');
+  const quotation = admin.locator('[data-test="quote-result"]');
+  await quotation.waitFor();
+  check("a quote uses the selected price list", (await quotation.innerText()).includes("33.00 EUR"));
+  await quotation.locator('[data-test="quote-convert"]').click();
+  await quotation.locator('[data-test="quote-converted"]').click();
+  await admin.locator('[data-test="order"]').filter({ hasText: "DIRECT" }).waitFor();
+  check("a converted quote appears with the warehouse orders", true);
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
   check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);
   check("viewer has no reports navigation", (await viewer.locator('[data-test="nav-reports"]').count()) === 0);
+  check("viewer has no sales quote navigation", (await viewer.locator('[data-test="nav-quotes"]').count()) === 0);
 }
 
 await browser.close();

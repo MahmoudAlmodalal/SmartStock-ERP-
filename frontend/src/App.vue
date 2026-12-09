@@ -12,6 +12,7 @@ import Orders from "./Orders.vue";
 import Warehouse from "./Warehouse.vue";
 import Finance from "./Finance.vue";
 import Reports from "./Reports.vue";
+import Quotes from "./Quotes.vue";
 import { formatRoute, parseRoute, VIEWS, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
@@ -289,7 +290,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         </select>
       </label>
       <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
-        <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (x !== 'orders' || canManageOrders) && (x !== 'finance' || canManageFinance))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
+        <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (!['orders', 'quotes'].includes(x) || canManageOrders) && (x !== 'finance' || canManageFinance))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
           {{ t("nav" + v[0].toUpperCase() + v.slice(1)) }}
@@ -340,6 +341,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
         <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" />
+        <Quotes v-if="view === 'quotes'" :key="companyId" :company-id="companyId" />
         <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
         <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />

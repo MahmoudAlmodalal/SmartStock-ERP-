@@ -1,0 +1,59 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "display_name",
+    "erp_customer",
+    "shipping_address",
+    "destination_country"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "display_name",
+      "fieldtype": "Data",
+      "label": "Customer name",
+      "length": 140,
+      "reqd": 1
+    },
+    {
+      "fieldname": "erp_customer",
+      "fieldtype": "Link",
+      "label": "ERPNext Customer",
+      "options": "Customer",
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "shipping_address",
+      "fieldtype": "Small Text",
+      "label": "Shipping address",
+      "reqd": 1
+    },
+    {
+      "fieldname": "destination_country",
+      "fieldtype": "Data",
+      "label": "Destination country",
+      "length": 2,
+      "reqd": 1
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Sales Customer",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
+}

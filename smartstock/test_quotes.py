@@ -1,0 +1,60 @@
+"""Quote pricing, fulfillment, and authorization on the fixture ERPNext site."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock.catalog import update_product
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT_A, PRODUCT_B, VIEWER
+from smartstock.invoice import issue_invoice
+from smartstock.orders import confirm_order
+from smartstock.picking import confirm_pick, dispatch_order
+from smartstock.quotes import CUSTOMER, QUOTE, convert_quote, create_customer, create_quote, list_sales, print_quote, save_price_list
+from smartstock.test_orders import code, put_stock
+from smartstock.test_invitations import acting_as
+from smartstock.test_receiving import signed_in_as
+
+
+class TestQuotes(IntegrationTestCase):
+    def customer(self):
+        return create_customer({"company_id": COMPANY_A, "display_name": "Fixture Quote Buyer", "shipping_address": "Markt 1\n10115 Berlin", "destination_country": "de", "buyer_type": "b2c"})
+
+    def test_quote_snapshots_price_and_uses_real_customer_through_invoice(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(8)
+            customer = self.customer()
+            price_list = save_price_list({"company_id": COMPANY_A, "title": "Spring", "prices": {PRODUCT_A: "15.50"}})
+            quote = create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": frappe.utils.nowdate(),
+                                  "price_list_id": price_list["price_list_id"], "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
+            self.assertEqual(quote["total"], "31.00")
+            self.assertIn("31.00", print_quote(COMPANY_A, quote["quote_id"])["html"])
+            self.assertTrue(print_quote(COMPANY_A, quote["quote_id"], "pdf")["pdf_base64"].startswith("JVBER"))
+            save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "prices": {PRODUCT_A: "28"}})
+            update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
+            request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
+            order = convert_quote(request)
+            self.assertEqual(convert_quote(request), order)
+            self.assertEqual(list_sales(COMPANY_A)["quotes"][0]["total"], "31.00")
+            body = {"company_id": COMPANY_A, "order_id": order["order_id"]}
+            booked = confirm_order(body)
+            customer_doc = frappe.db.get_value(CUSTOMER, customer["customer_id"], "erp_customer")
+            sales_order = frappe.get_doc("Sales Order", booked["sales_order"])
+            self.assertEqual((sales_order.customer, sales_order.items[0].rate), (customer_doc, 15.5))
+            confirm_pick(body)
+            dispatch_order(body)
+            invoice = issue_invoice({**body, "operation_reference": "quote-invoice"})
+            self.assertEqual(float(invoice["total"]), 31)
+            self.assertEqual(frappe.db.get_value("Sales Invoice", invoice["invoice"], "customer"), customer_doc)
+
+    def test_quote_refuses_cross_company_products_expiry_and_viewer(self):
+        with signed_in_as(ADMINISTRATOR):
+            customer = self.customer()
+            update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
+            body = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": frappe.utils.nowdate()}
+            self.assertEqual(code(self, lambda: create_quote({**body, "lines": [{"product_id": PRODUCT_B, "quantity": 2}]})), "validation_error")
+            quote = create_quote({**body, "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
+            request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: convert_quote(request)), "permission_denied")
+            self.assertEqual(code(self, lambda: list_sales(COMPANY_B)), "permission_denied")
+            frappe.db.set_value(QUOTE, quote["quote_id"], "valid_until", frappe.utils.add_days(frappe.utils.nowdate(), -1))
+            self.assertEqual(code(self, lambda: convert_quote(request)), "quote_expired")

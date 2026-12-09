@@ -337,18 +337,20 @@ def _allocate_finished(access, wo) -> None:
     line = order.lines[0]
     sku = frappe.db.get_value("SmartStock Company Product", line.product, "sku")
     today = frappe.utils.nowdate()
-    from smartstock.orders import _customer
+    from smartstock.orders import _address_html, _order_customer
 
     so = frappe.get_doc(
         {
             "doctype": "Sales Order",
             "company": access.erpnext_company,
-            "customer": _customer(access.erpnext_company, order.seller_account, order.marketplace),
+            "customer": _order_customer(access, order),
+            "shipping_address": _address_html(order.shipping_address) or None,
+            "ignore_pricing_rule": int(bool(order.agreed_currency)),
             "transaction_date": today,
             "delivery_date": frappe.utils.add_days(today, 7),
             "po_no": order.external_order_id,
             "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
-            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}],
+            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}],
         }
     )
     with _as_erpnext():

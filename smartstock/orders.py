@@ -236,6 +236,17 @@ def _customer(company, seller: str, marketplace: str) -> str:
     )
 
 
+def _order_customer(access, order):
+    if not order.sales_customer:
+        return _customer(access.erpnext_company, order.seller_account, order.marketplace)
+    if order.agreed_currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency"):
+        raise AccessError("order_state", 409, "The company currency changed since this order was quoted.")
+    customer = frappe.db.get_value("SmartStock Sales Customer", {"name": order.sales_customer, "company": access.company_id}, "erp_customer")
+    if not customer:
+        raise AccessError("quote_not_found", 409, "The quoted customer was not found in this company.")
+    return customer
+
+
 def _shelves(company_id: str) -> dict[str, dict]:
     """Active shelves of the company by ERPNext warehouse."""
     out: dict[str, dict] = {}
@@ -331,15 +342,16 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
         {
             "doctype": "Sales Order",
             "company": erp_company,
-            "customer": _customer(erp_company, order.seller_account, order.marketplace),
+            "customer": _order_customer(access, order),
+            "ignore_pricing_rule": int(bool(order.agreed_currency)),
             "transaction_date": today,
             "delivery_date": frappe.utils.add_days(today, 7),
             "po_no": order.external_order_id,
             "shipping_address": _address_html(order.shipping_address) or None,
             "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
             "items": [
-                {"item_code": item, "qty": qty, "warehouse": warehouse, "rate": 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}
-                for _line, item, picks in plan
+                {"item_code": item, "qty": qty, "warehouse": warehouse, "rate": line.agreed_rate or 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}
+                for line, item, picks in plan
                 for warehouse, qty in picks
             ],
         }

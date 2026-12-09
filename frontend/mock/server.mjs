@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], datevBatches: [], pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -205,6 +205,40 @@ createServer(async (req, res) => {
       if (!inv) return fail(res, 404, "invitation_invalid", "This invitation is not valid.");
       inv.status = "accepted";
       return send(res, 200, { message: { company_id: A, role: inv.role } });
+    }
+    case "list_sales":
+    case "create_sales_customer":
+    case "save_sales_price_list":
+    case "create_sales_quote":
+    case "convert_sales_quote": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Sales access is required.");
+      const sales = state.sales;
+      if (m[1] === "list_sales") return send(res, 200, { message: sales });
+      if (m[1] === "create_sales_customer") {
+        const customer = { customer_id: randomUUID(), display_name: body.display_name, destination_country: body.destination_country };
+        sales.customers.push(customer);
+        return send(res, 200, { message: customer });
+      }
+      if (m[1] === "save_sales_price_list") {
+        const prices = { price_list_id: body.price_list_id ?? randomUUID(), title: body.title, prices: body.prices };
+        sales.price_lists = [...sales.price_lists.filter(row => row.price_list_id !== prices.price_list_id), prices];
+        return send(res, 200, { message: prices });
+      }
+      if (m[1] === "create_sales_quote") {
+        const prices = sales.price_lists.find(row => row.price_list_id === body.price_list_id)?.prices ?? {};
+        const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: prices[line.product_id] ?? "10.00" }));
+        const quote = { quote_id: randomUUID(), customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
+        sales.quotes.unshift(quote);
+        return send(res, 200, { message: quote });
+      }
+      const quote = sales.quotes.find(row => row.quote_id === body.quote_id);
+      if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
+      if (!quote.order_id) {
+        quote.order_id = randomUUID();
+        state.orders.push({ order_id: quote.order_id, external_order_id: quote.quote_id, seller_account: "SmartStock", marketplace: "DIRECT", status: "imported", sales_order: null, shortages: [], lines: quote.lines.map(row => ({ seller_sku: row.sku, quantity: row.quantity })) });
+      }
+      return send(res, 200, { message: quote });
     }
     case "list_orders": {
       if (company(companyId) !== true) return;

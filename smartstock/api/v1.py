@@ -2,7 +2,7 @@ import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import stock_reads as reads
-from smartstock import datev, operations_report
+from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
 
 
@@ -356,6 +356,36 @@ def decide_datev_batch():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def operations_summary(company_id: str, period_start: str, period_end: str):
     return _guard(lambda: operations_report.summary(company_id, period_start, period_end))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_sales(company_id: str):
+    return _guard(lambda: quotes.list_sales(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_sales_customer():
+    return _guard(lambda: quotes.create_customer(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def save_sales_price_list():
+    return _guard(lambda: quotes.save_price_list(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_sales_quote():
+    return _guard(lambda: quotes.create_quote(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def convert_sales_quote():
+    return _guard(lambda: quotes.convert_quote(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def print_sales_quote(company_id: str, quote_id: str, format: str = "html"):
+    return _guard(lambda: quotes.print_quote(company_id, quote_id, format))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
