@@ -386,6 +386,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="order-invoice"]');
   check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
   await shot(admin, "erp-catalog-supplier-invoiced");
+  check("an invoiced order has no cancel or return button", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"], [data-test="order-return"]').count()) === 0);
+  await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
+  await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
+  await admin.fill('[data-test="order-qty"]', "3");
+  await admin.click('[data-test="order-add"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2);
+  await admin.locator('[data-test="supplier-order"]').last().locator('[data-test="order-cancel"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[1]?.textContent?.includes("cancelled"));
+  check("a draft supplier order is cancelled and loses its buttons", (await admin.locator('[data-test="supplier-order"]').last().locator("button").count()) === 0);
+  await admin.fill('[data-test="order-qty"]', "2");
+  await admin.click('[data-test="order-add"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 3);
+  const third = admin.locator('[data-test="supplier-order"]').last();
+  await third.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+  await third.locator('[data-test="order-receive"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("received"));
+  await third.locator('[data-test="order-return"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("returned"));
+  check("a received supplier order is returned and loses its buttons", (await third.locator("button").count()) === 0);
+  await shot(admin, "erp-catalog-supplier-returned");
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

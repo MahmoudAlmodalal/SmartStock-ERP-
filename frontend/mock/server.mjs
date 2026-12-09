@@ -285,6 +285,16 @@ createServer(async (req, res) => {
       }
       return send(res, 200, { message: so2 });
     }
+    case "reverse_supplier_order": {
+      if (company(body.company_id) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      const so4 = state.supplierOrders.find((x) => x.order_id === body.order_id);
+      if (!so4) return fail(res, 404, "order_not_found", "Not found.");
+      if (so4.status === "cancelled" || so4.status === "returned") return send(res, 200, { message: so4 });
+      if (so4.invoice_amount) return fail(res, 409, "order_state", "An order with a supplier invoice cannot be rolled back here.");
+      so4.status = so4.status === "draft" ? "cancelled" : "returned";
+      return send(res, 200, { message: so4 });
+    }
     case "record_supplier_invoice": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Invoice changes are not allowed.");

@@ -59,6 +59,12 @@ async function receiveOrder(o: SupplierOrder) {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
+async function reverseOrder(o: SupplierOrder) {
+  await run(async () => {
+    await api.reverseSupplierOrder({ company_id: props.companyId, order_id: o.order_id });
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+  });
+}
 async function saveInvoice(o: SupplierOrder) {
   if (!(invoiceAmount.value[o.order_id] || "").trim() || !(invoiceRef.value[o.order_id] || "").trim()) return;
   await run(async () => {
@@ -219,16 +225,19 @@ onMounted(load);
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
         <ul v-if="supplierOrders.length" class="space-y-1 text-sm">
           <li v-for="o in supplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-            <span><span class="font-medium">{{ o.supplier }}</span> · {{ products.find((p) => p.product_id === o.product_id)?.sku }} × {{ o.quantity }} · {{ o.status === "received" ? t("supplierOrderReceived") : t("supplierOrderDraft") }}</span>
+            <span><span class="font-medium">{{ o.supplier }}</span> · {{ products.find((p) => p.product_id === o.product_id)?.sku }} × {{ o.quantity }} · {{ o.status === "received" ? t("supplierOrderReceived") : o.status === "cancelled" ? t("supplierOrderCancelled") : o.status === "returned" ? t("supplierOrderReturned") : t("supplierOrderDraft") }}</span>
             <template v-if="o.status === 'draft'">
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
             </template>
+            <template v-else-if="o.status === 'cancelled' || o.status === 'returned'" />
             <span v-else-if="o.invoice_amount" data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
             <template v-else>
               <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
               <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
           </li>
         </ul>
