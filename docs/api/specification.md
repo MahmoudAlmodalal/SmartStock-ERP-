@@ -144,3 +144,8 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 - `list_supplier_orders` (GET) `{company_id}`: needs `view_catalog`. Returns `{order_id, supplier_id, supplier, product_id, quantity, status}`.
 - `create_supplier_order` (POST) `{company_id, supplier_id, product_id, quantity}`: needs `manage_catalog`. Creates a draft supplier order for one active supplier and one active product of the company, quantity 1 to 1000000, with an audit entry. Nothing is received or billed; there is no receipt or payable yet.
 - The Catalog screen has a Supplier orders section with the list and a create form (EN, DE, AR).
+
+## Receiving a supplier order (BUY-001, core)
+
+- `receive_supplier_order` (POST) `{company_id, order_id, location_id}`: needs `manage_catalog`. Receives a draft onto one active shelf of the company: one ERPNext Material Receipt for the whole quantity, valued at the product's approved rate, and the order becomes `received`. A repeat returns the same receipt and adds no stock. Errors: `order_not_found`, `location_not_found`, `order_state` for a non-draft, `receipt_rate_missing` when the product has no approved rate (the same code the stock receiving flow uses).
+- Each draft row in the Supplier orders section has a shelf picker and a Receive button (EN, DE, AR).

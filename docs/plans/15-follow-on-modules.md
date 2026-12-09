@@ -66,3 +66,8 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - Doctype SmartStock Supplier Order, the APIs `create_supplier_order` and `list_supplier_orders`, and a Supplier orders section on the Catalog screen. CI runs 48188894258 (backend) and 48190613598 (UI): 137 tests, OK, on ERPNext. Three new tests: create and list with an audit entry, bad supplier, product and quantity refused, other roles cannot create while a Viewer can list. The e2e creates a draft and checks the list (86 checks).
 - The screen was checked on the mock server only. Drafts only: no receipt, no payable, no stock effect. Uses `manage_catalog`, chosen by me, not by the owner. The BUY-001 core (receipt adds stock once, invoice matches the order) is not started.
+
+## Evidence: receiving a supplier order (BUY-001, core)
+
+- `receive_supplier_order` posts one Material Receipt onto the chosen shelf and marks the draft received, once. CI runs 48194843660 (backend) and 48196733234 (UI): 140 tests, OK, on ERPNext. Three new tests: the receipt adds the stock once and a repeat returns the same stock entry, a wrong order or shelf is refused and other roles cannot receive, and a product without an approved rate fails with `receipt_rate_missing`. The e2e receives a draft and checks the status (87 checks).
+- The button was checked on the mock server only. The administrator picks the shelf, chosen by me, not by the owner. BUY-001 still lacks the payable: no supplier invoice matches the order yet.
