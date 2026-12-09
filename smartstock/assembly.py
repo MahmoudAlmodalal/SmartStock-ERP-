@@ -1,6 +1,7 @@
 """Assembly to order: release a Work Order and reserve its BOM components in one transaction."""
 
 from typing import Any
+from math import isclose
 
 import frappe
 
@@ -48,53 +49,49 @@ def _release(access, bom_name: Any, quantity: Any) -> dict[str, Any]:
     if not frappe.get_single_value("Stock Settings", "enable_stock_reservation"):
         raise AccessError("reservation_disabled", 409, "Stock reservation is switched off on this site.")
     bom = _approved_bom(access.erpnext_company, bom_name)
+    multi_level = bool(frappe.db.exists("BOM Item", {"parent": bom.name, "bom_no": ["is", "set"]}))
+    wo = frappe.get_doc({
+        "doctype": "Work Order", "company": access.erpnext_company, "production_item": bom.item,
+        "bom_no": bom.name, "qty": quantity, "skip_transfer": 0, "use_multi_level_bom": int(multi_level),
+    })
     with _as_erpnext():
-        components = frappe.get_all("BOM Item", {"parent": bom.name}, ["item_code", "qty", "stock_qty"], order_by="idx asc")
+        wo.set_required_items()
+    if not wo.required_items:
+        raise AccessError("bom_not_approved", 409, "The bill of materials has no stock components to reserve.")
     shelves = _shelves(access.company_id)
     plan, shortages, taken = [], [], {}
-    for component in components:
-        needed = int(round(float(component.stock_qty or component.qty) * quantity))
+    for component in wo.required_items:
+        required = float(component.required_qty)
+        needed = round(required)
+        if needed < 1 or not isclose(required, needed, rel_tol=0, abs_tol=1e-8):
+            raise _invalid("bom", "Assembly reservations require whole quantities in the stock unit.")
         picks, missing = _allocate(component.item_code, needed, shelves, taken)
         for warehouse, qty in picks:
             taken[(component.item_code, warehouse)] = taken.get((component.item_code, warehouse), 0) + qty
-        plan.append((component.item_code, picks))
+        plan.append((component.item_code, needed, picks))
         if missing:
             shortages.append({"item_code": component.item_code, "missing": missing})
     if shortages:
         return {"bom_item": bom.item, "work_order": None, "status": "awaiting_stock", "shortages": shortages, "reservations": []}
-    wip = _warehouse(access.erpnext_company, ASSEMBLY_NAME)
-    from smartstock.picking import _staging, _reserve
+    from smartstock.picking import _staging
 
-    wo = frappe.get_doc(
-        {
-            "doctype": "Work Order",
-            "company": access.erpnext_company,
-            "production_item": bom.item,
-            "bom_no": bom.name,
-            "qty": quantity,
-            "wip_warehouse": wip,
-            "fg_warehouse": _staging(access.erpnext_company),
-            "skip_transfer": 0,
-            "use_multi_level_bom": 0,
-        }
-    )
+    wo.wip_warehouse = _warehouse(access.erpnext_company, ASSEMBLY_NAME)
+    wo.fg_warehouse = _staging(access.erpnext_company)
     with _as_erpnext():
         wo.flags.ignore_permissions = True
+        for row, (_, _, picks) in zip(wo.required_items, plan, strict=True):
+            row.source_warehouse = picks[0][0]
         wo.insert()
-        # One source shelf per component row; a component split over shelves keeps its first shelf here.
-        for row in wo.required_items:
-            row.source_warehouse = next((w for item, picks in plan if item == row.item_code for w, _ in picks), row.source_warehouse)
-        wo.save()
         wo.submit()
         wo.reload()
+        expected = [(item, needed) for item, needed, _ in plan]
+        if [(row.item_code, round(row.required_qty)) for row in wo.required_items] != expected:
+            raise AccessError("reservation_failed", 409, "ERPNext changed the component requirements after planning the build.")
         reserved = []
-        for row in wo.required_items:
-            for item, picks in plan:
-                if item != row.item_code:
-                    continue
-                for warehouse, qty in picks:
-                    _reserve_for_work_order(access, wo, row, warehouse, qty)
-                    reserved.append({"item_code": item, "warehouse": warehouse, "quantity": qty})
+        for row, (item, _, picks) in zip(wo.required_items, plan, strict=True):
+            for warehouse, qty in picks:
+                _reserve_for_work_order(access, wo, row, warehouse, qty)
+                reserved.append({"item_code": item, "warehouse": warehouse, "quantity": qty})
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_released", {}, {"work_order": wo.name, "quantity": quantity})
     return {"bom_item": bom.item, "work_order": wo.name, "status": "released", "shortages": [], "reservations": reserved}
 
@@ -198,7 +195,8 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
             base = template[e.item_code].as_dict()
             for k in ("name", "idx", "parent", "creation", "modified"):
                 base.pop(k, None)
-            base.update({"qty": e.reserved_qty, "transfer_qty": e.reserved_qty * (base.get("conversion_factor") or 1), "s_warehouse": e.warehouse, "t_warehouse": wip})
+            base.update({"qty": e.reserved_qty, "transfer_qty": e.reserved_qty, "uom": base["stock_uom"],
+                         "conversion_factor": 1, "s_warehouse": e.warehouse, "t_warehouse": wip})
             draft.append("items", base)
         draft.remarks = f"SmartStock pick of {wo.name} [{ref}] by {access.actor}"
         draft.flags.ignore_permissions = True

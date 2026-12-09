@@ -12,7 +12,7 @@ from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
 
-def make_bom(per_device: int = 2, device: str = "SS-DEVICE-1") -> str:
+def make_bom(per_device: int = 2, device: str = "SS-DEVICE-1", *, produces=1, child_bom=None) -> str:
     component = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
     shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
     company = frappe.db.get_value("Warehouse", shelf, "company")
@@ -20,7 +20,10 @@ def make_bom(per_device: int = 2, device: str = "SS-DEVICE-1") -> str:
     item.flags.ignore_permissions = True
     if not frappe.db.exists("Item", item.item_code):
         item.insert()
-    bom = frappe.get_doc({"doctype": "BOM", "item": device, "quantity": 1, "company": company, "items": [{"item_code": component, "qty": per_device, "rate": 10}]})
+    if child_bom:
+        component = frappe.db.get_value("BOM", child_bom, "item")
+    bom = frappe.get_doc({"doctype": "BOM", "item": device, "quantity": produces, "company": company,
+                          "items": [{"item_code": component, "qty": per_device, "rate": 10, "bom_no": child_bom}]})
     bom.flags.ignore_permissions = True
     bom.insert()
     bom.submit()
@@ -61,6 +64,22 @@ class TestAssembly(IntegrationTestCase):
         for actor in (OWNER, VIEWER):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: release_build({"company_id": COMPANY_A, "bom": "x", "quantity": 1})), "permission_denied")
+
+    def test_a_multilevel_bom_scales_batch_sizes_and_consumes_the_leaf_components(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(8)
+            child = make_bom(6, "SS-SUBASSEMBLY", produces=3)
+            parent = make_bom(4, "SS-FINAL-DEVICE", produces=2, child_bom=child)
+            result = release_build({"company_id": COMPANY_A, "bom": parent, "quantity": 2})
+            self.assertEqual(result["status"], "released")
+            self.assertEqual([row["quantity"] for row in result["reservations"]], [8])
+            self.assertEqual(balance(), ("8", "8", "0"))
+            build = {"company_id": COMPANY_A, "work_order": result["work_order"]}
+            pick_build({**build, "operation_reference": "nested-pick"})
+            complete_build({**build, "operation_reference": "nested-complete"})
+            self.assertEqual(device_qty("SS-SUBASSEMBLY"), 0)
+            self.assertEqual(device_qty("SS-FINAL-DEVICE"), 2)
+            self.assertEqual(balance(), ("0", "0", "0"))
 
 
 def shelf_and_wip(work_order):
