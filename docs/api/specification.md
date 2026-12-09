@@ -149,3 +149,9 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 - `receive_supplier_order` (POST) `{company_id, order_id, location_id}`: needs `manage_catalog`. Receives a draft onto one active shelf of the company: one ERPNext Material Receipt for the whole quantity, valued at the product's approved rate, and the order becomes `received`. A repeat returns the same receipt and adds no stock. Errors: `order_not_found`, `location_not_found`, `order_state` for a non-draft, `receipt_rate_missing` when the product has no approved rate (the same code the stock receiving flow uses).
 - Each draft row in the Supplier orders section has a shelf picker and a Receive button (EN, DE, AR).
+
+## Recording the supplier invoice (BUY-001, invoice match)
+
+- `record_supplier_invoice` (POST) `{company_id, order_id, amount, reference}`: needs `manage_invoices`. Records the supplier's invoice against a received order. The amount must equal quantity x the product's approved rate, to the cent; a mismatch is refused with `validation_error`. A repeat with the same values returns the same record; different values give `idempotency_conflict`. A draft order gives `order_state`. Writes an audit entry.
+- This records the payable on the order only; it does not create an ERPNext Purchase Invoice. The amount rule (quantity x approved rate, no tax) is an assumption, like the sales invoice rule from phase 11.
+- Received rows without an invoice show amount and reference fields with a Record invoice button (EN, DE, AR).

@@ -71,3 +71,9 @@ Plan customer-device repair custody separately after the product owner confirms 
 
 - `receive_supplier_order` posts one Material Receipt onto the chosen shelf and marks the draft received, once. CI runs 48194843660 (backend) and 48196733234 (UI): 140 tests, OK, on ERPNext. Three new tests: the receipt adds the stock once and a repeat returns the same stock entry, a wrong order or shelf is refused and other roles cannot receive, and a product without an approved rate fails with `receipt_rate_missing`. The e2e receives a draft and checks the status (87 checks).
 - The button was checked on the mock server only. The administrator picks the shelf, chosen by me, not by the owner. BUY-001 still lacks the payable: no supplier invoice matches the order yet.
+
+## Evidence: supplier invoice match (BUY-001, last minimal step)
+
+- `record_supplier_invoice` checks the invoice against the order and records it once, plus the form on received rows. CI runs 48199672588 (backend) and 48201285136 (UI): 142 tests, OK, on ERPNext. Two new tests: the amount must match quantity x approved rate, the record happens once with idempotency_conflict on different values, and only a received order can be billed by the right role. The e2e records an invoice and checks it shows (88 checks).
+- The form was checked on the mock server only. The amount rule is an assumption (no tax, no currency conversion, no partial invoices). No ERPNext Purchase Invoice is created. Uses `manage_invoices`, chosen by me, not by the owner.
+- BUY-001 minimal loop is complete: supplier list, draft order, receipt onto a shelf, invoice match. What is missing against the full package: multi-line orders, partial receipts, a real Purchase Invoice, and payment.
