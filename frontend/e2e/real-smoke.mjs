@@ -266,6 +266,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="profile-legal-name"]', "Smoke Company GmbH");
     await admin.fill('[data-test="profile-email"]', "office@example.invalid");
     await admin.fill('[data-test="profile-address"]', "1 Example Street, 10115 Berlin");
+    await admin.check('[data-test="profile-notify-dispatch"]');
+    await admin.fill('[data-test="profile-order-limit"]', "500");
     await admin.click('[data-test="profile-save"]');
     await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
     await admin.reload();
@@ -275,6 +277,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       throw e;
     });
     check("real: the company profile is saved and still there after a reload", true);
+    await admin.waitForFunction(() => document.querySelector('[data-test="profile-order-limit"]')?.value === "500" && document.querySelector('[data-test="profile-notify-dispatch"]')?.checked === true, null, { timeout: 30000 });
+    check("real: the dispatch notification setting and the order line limit are kept after a reload", true);
     await stage("real-members-profile");
   } catch (error) {
     console.log("members flow failed:", String(error).slice(0, 400));
