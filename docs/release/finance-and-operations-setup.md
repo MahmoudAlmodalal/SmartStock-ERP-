@@ -35,6 +35,10 @@ Record the bill after the order is fully received. Its lines use the recorded re
 
 After the shipment invoice is posted, select the returned items and whole quantities in Orders. This option applies to individually shipped items in their stock units. Receive each installment into quarantine and finish its inspection before receiving the next installment. Approve restocking to an active shelf or scrap the goods. Each approved installment posts a linked sales credit note for its own quantities. DATEV and the operations report include every posted credit note. The order remains partially returned while quantities are still outstanding.
 
+## Stock replenishment
+
+In Catalog, open Stock replenishment and choose the product, preferred supplier, minimum, target and supplier lead time. When saleable shelf stock less reservations plus open supplier quantities reaches the minimum or below, SmartStock suggests the quantity needed to reach the target. Staging and quarantine are excluded. Partial supplier receipts reduce the open quantities. Creating a draft recalculates the suggestion and adds it to Supplier orders. The lead time is recorded for planning, and the draft stays in SmartStock for review.
+
 ## Amazon merchant order intake
 
 Configure one approved seller and marketplace per SmartStock company under `smartstock_amazon`. Each profile uses `enabled`, `region` (`eu`, `na` or `fe`), `marketplace_id`, `marketplace`, `seller_account`, `actor`, `initial_after`, `client_id_env`, `client_secret_env`, and `refresh_token_env`. Match the seller and marketplace codes already used in file imports so API replays recognize the same orders. Use an active company administrator for `actor`, a timezone-aware UTC starting timestamp, and secret environment bindings on the worker. Keep the corresponding Amazon application and recipient data roles approved for that seller. The app uses the Orders API `2026-01-01` and requests merchant fulfillment and recipient data only.

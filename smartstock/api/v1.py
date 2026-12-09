@@ -1,6 +1,7 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
+from smartstock import replenishment
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
@@ -441,6 +442,21 @@ def set_order_limit():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_suppliers(company_id: str):
     return _guard(lambda: suppliers.list_suppliers(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def reorder_rules(company_id: str):
+    return _guard(lambda: replenishment.list_rules(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def set_reorder_rule():
+    return _guard(lambda: replenishment.set_rule(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def create_reorder_draft():
+    return _guard(lambda: replenishment.create_draft(_body()))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

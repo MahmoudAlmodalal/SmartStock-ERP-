@@ -475,6 +475,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("received") && !document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("partial"));
   check("receiving the rest completes the order", true);
 
+  await admin.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+  const replenishment = admin.locator("section").filter({ has: admin.getByRole("button", { name: "Stock replenishment", exact: true }) }).last();
+  await replenishment.getByRole("combobox").nth(0).selectOption({ index: 1 });
+  await replenishment.getByRole("combobox").nth(1).selectOption({ label: "Acme Parts" });
+  await replenishment.getByLabel("Minimum stock").fill("500");
+  await replenishment.getByLabel("Target stock").fill("600");
+  await replenishment.getByLabel("Supplier lead time in days").fill("5");
+  await replenishment.getByRole("button", { name: "Save", exact: true }).click();
+  const reorderDraft = replenishment.getByRole("button", { name: /^Draft order for / });
+  await reorderDraft.click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 5);
+  await reorderDraft.waitFor({ state: "hidden" });
+  check("replenishment creates a draft and updates the suggestion", true);
+
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);
   check("viewer has no members navigation", (await viewer.locator('[data-test="nav-members"]').count()) === 0);

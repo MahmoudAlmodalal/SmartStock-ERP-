@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -63,6 +63,18 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function scope(user) {
   const u = USERS[user];
   return LOCATIONS.filter((l) => u.warehouses.includes(l.wh));
+}
+
+function reorderRule(rule) {
+  const { product_id } = rule;
+  const sku = PRODUCTS[product_id]?.sku ?? state.catalog.find((p) => p.product_id === product_id)?.sku;
+  const supplier = state.suppliers.find((s) => s.supplier_id === rule.supplier_id)?.name;
+  const available = [...state.stock.entries()].reduce((sum, [key, qty]) => sum + (key.startsWith(product_id + "|") ? qty : 0), 0);
+  const incoming = state.supplierOrders.filter((order) => ["draft", "partial"].includes(order.status))
+    .flatMap((order) => order.lines).reduce((sum, line) => sum + (line.product_id === product_id ? line.quantity - (line.received_quantity ?? 0) : 0), 0);
+  const projected = available + incoming;
+  const suggested = supplier && projected <= rule.minimum ? rule.target - projected : 0;
+  return { ...rule, sku, supplier, available: String(available), incoming, suggested };
 }
 function page(items, q) {
   const size = Math.min(Number(q.get("page_size") ?? 25), 100);
@@ -295,6 +307,34 @@ createServer(async (req, res) => {
     case "list_supplier_orders": {
       if (company(companyId) !== true) return;
       return send(res, 200, { message: { orders: state.supplierOrders } });
+    }
+    case "reorder_rules": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      return send(res, 200, { message: { rules: [...state.reorderRules.values()].filter((rule) => rule.company_id === companyId).map(reorderRule) } });
+    }
+    case "set_reorder_rule": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      if (body.supplier_id) state.reorderRules.set(body.product_id, body);
+      else state.reorderRules.delete(body.product_id);
+      return send(res, 200, { message: { product_id: body.product_id } });
+    }
+    case "create_reorder_draft": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
+      const earlier = state.supplierOrders.find((o) => o.reorder_reference === body.operation_reference);
+      if (earlier) return send(res, 200, { message: earlier });
+      const rule = state.reorderRules.get(body.product_id);
+      if (!rule || rule.company_id !== companyId || rule.supplier_id !== body.supplier_id || !body.quantity || reorderRule(rule).suggested !== body.quantity) {
+        return fail(res, 409, "reorder_changed", "Stock or open orders changed.");
+      }
+      const order = {
+        ...body, order_id: randomUUID(), status: "draft", supplier: reorderRule(rule).supplier, reorder_reference: body.operation_reference,
+        lines: [{ product_id: body.product_id, quantity: body.quantity }],
+      };
+      state.supplierOrders.push(order);
+      return send(res, 200, { message: order });
     }
     case "create_supplier_order": {
       if (company(body.company_id) !== true) return;

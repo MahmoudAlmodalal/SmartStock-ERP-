@@ -10,6 +10,10 @@
   "unit_code",
   "approved_rate",
   "sales_rate",
+  "reorder_supplier",
+  "reorder_minimum",
+  "reorder_target",
+  "reorder_lead_days",
   "active"
  ],
  "fields": [
@@ -64,6 +68,27 @@
    "label": "Net selling price",
    "precision": "2",
    "description": "Company currency per stock unit before tax."
+  },
+  {
+   "fieldname": "reorder_supplier",
+   "fieldtype": "Link",
+   "label": "Reorder supplier",
+   "options": "SmartStock Supplier"
+  },
+  {
+   "fieldname": "reorder_minimum",
+   "fieldtype": "Int",
+   "label": "Reorder minimum"
+  },
+  {
+   "fieldname": "reorder_target",
+   "fieldtype": "Int",
+   "label": "Reorder target"
+  },
+  {
+   "fieldname": "reorder_lead_days",
+   "fieldtype": "Int",
+   "label": "Supplier lead time (days)"
   },
   {
    "fieldname": "active",

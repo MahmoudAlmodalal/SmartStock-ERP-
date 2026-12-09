@@ -130,35 +130,37 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     return _order_row(doc.name)
 
 
-def _lines(order_name: str) -> list[tuple[str, int]]:
+def _lines(order_name: str, *, for_update: bool = False) -> list[tuple[str, int]]:
     """The order lines. Orders made before multi-line support have none and use the header product."""
-    rows = frappe.get_all("SmartStock Supplier Order Line", {"parent": order_name, "parenttype": SUPPLIER_ORDER}, ["product", "quantity"], order_by="idx asc")
+    rows = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": order_name, "parenttype": SUPPLIER_ORDER},
+                               ["product", "quantity"], as_dict=True, order_by="idx asc", for_update=for_update)
     if rows:
         return [(r.product, int(r.quantity)) for r in rows]
-    header = frappe.db.get_value(SUPPLIER_ORDER, order_name, ["product", "quantity"], as_dict=True)
+    header = frappe.db.get_value(SUPPLIER_ORDER, order_name, ["product", "quantity"], as_dict=True, for_update=for_update)
     return [(header.product, int(header.quantity))]
 
 
 SUPPLIER_RECEIPT = "SmartStock Supplier Receipt"
 
 
-def _receipts(order_name: str) -> list[dict[str, Any]]:
+def _receipts(order_name: str, *, for_update: bool = False) -> list[dict[str, Any]]:
     """Every receipt of the order: location, stock entry, reference and {product: quantity}.
     Orders received before partial receipts have no receipt rows; they count as one receipt of every line."""
     import json
 
-    rows = frappe.get_all(SUPPLIER_RECEIPT, {"order": order_name}, ["location", "stock_entry", "reference", "lines_json"], order_by="creation asc")
+    rows = frappe.db.get_values(SUPPLIER_RECEIPT, {"order": order_name}, ["location", "stock_entry", "reference", "lines_json"],
+                               as_dict=True, order_by="creation asc", for_update=for_update)
     if rows:
         return [{"location": r.location, "stock_entry": r.stock_entry, "reference": r.reference, "lines": {p: int(q) for p, q in json.loads(r.lines_json).items()}} for r in rows]
-    header = frappe.db.get_value(SUPPLIER_ORDER, order_name, ["status", "location", "stock_entry"], as_dict=True)
+    header = frappe.db.get_value(SUPPLIER_ORDER, order_name, ["status", "location", "stock_entry"], as_dict=True, for_update=for_update)
     if header.stock_entry and header.status in ("received", "returned"):
-        return [{"location": header.location, "stock_entry": header.stock_entry, "reference": None, "lines": {p: q for p, q in _lines(order_name)}}]
+        return [{"location": header.location, "stock_entry": header.stock_entry, "reference": None, "lines": dict(_lines(order_name, for_update=for_update))}]
     return []
 
 
-def _received(order_name: str) -> dict[str, int]:
+def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
     total: dict[str, int] = {}
-    for receipt in _receipts(order_name):
+    for receipt in _receipts(order_name, for_update=for_update):
         for product, quantity in receipt["lines"].items():
             total[product] = total.get(product, 0) + quantity
     return total

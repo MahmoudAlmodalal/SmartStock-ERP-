@@ -23,6 +23,7 @@ export type ApiErrorCode =
   | "invoice_rate_missing"
   | "invoice_billing_review"
   | "order_state"
+  | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
   | "quote_expired"
@@ -64,6 +65,7 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
+  "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
   "quote_expired",
@@ -182,6 +184,7 @@ export interface PickLine { sku: string; name: string; location_code: string; lo
 export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems: { row: number; reason: string; detail?: string }[] }
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
+export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number }[]; status: string; location_id: string | null; stock_entry: string | null; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number }
@@ -315,6 +318,12 @@ export const api = {
     call<Supplier>("POST", "add_supplier", body).then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[] }> =>
     call<{ orders: SupplierOrder[] }>("GET", "list_supplier_orders", { company_id }).then((r) => r.data),
+  reorderRules: (company_id: string) =>
+    call<{ rules: ReorderRule[] }>("GET", "reorder_rules", { company_id }).then((r) => r.data),
+  setReorderRule: (body: { company_id: string; product_id: string; supplier_id: string | null; minimum?: number; target?: number; lead_days?: number }) =>
+    call<{ product_id: string }>("POST", "set_reorder_rule", body).then((r) => r.data),
+  createReorderDraft: (body: { company_id: string; product_id: string; supplier_id: string; quantity: number; operation_reference: string }) =>
+    call<SupplierOrder>("POST", "create_reorder_draft", body).then((r) => r.data),
   createSupplierOrder: (body: { company_id: string; supplier_id: string; product_id?: string; quantity?: number; lines?: { product_id: string; quantity: number }[] }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
   receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }): Promise<SupplierOrder> =>

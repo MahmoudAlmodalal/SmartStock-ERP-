@@ -18,9 +18,17 @@
     "purchase_credit",
     "payment_entry",
     "payment_reference",
-    "payment_amount"
+    "payment_amount",
+    "reorder_reference"
   ],
   "fields": [
+    {
+      "fieldname": "reorder_reference",
+      "fieldtype": "Data",
+      "label": "Reorder reference",
+      "search_index": 1,
+      "read_only": 1
+    },
     {
       "fieldname": "company",
       "fieldtype": "Link",

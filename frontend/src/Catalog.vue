@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
 import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type Warehouse } from "./api";
+import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
@@ -292,6 +293,8 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("supplierEmail") }}</span><input v-model="supplierEmail" type="email" autocomplete="off" :class="input" data-test="supplier-email" /></label>
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
       </form>
+
+      <Replenishment :class="card" :company-id="companyId" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="load" />
 
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
