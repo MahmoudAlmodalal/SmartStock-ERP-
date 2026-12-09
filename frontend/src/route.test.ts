@@ -8,6 +8,9 @@ describe("route", () => {
   it("round-trips company and view", () => {
     expect(parseRoute(formatRoute({ companyId: ID, view: "stock" }))).toEqual({ companyId: ID, view: "stock" });
   });
+  it("round-trips the warehouse view", () => {
+    expect(parseRoute(formatRoute({ companyId: ID, view: "warehouse" }))).toEqual({ companyId: ID, view: "warehouse" });
+  });
   it("falls back for junk", () => {
     expect(parseRoute("#/not-a-company/other")).toEqual({ companyId: "", view: "receiving" });
     expect(parseRoute("")).toEqual({ companyId: "", view: "receiving" });

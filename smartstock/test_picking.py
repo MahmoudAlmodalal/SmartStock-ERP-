@@ -3,11 +3,27 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, VIEWER
+from smartstock.fixture_data import (
+    ADMINISTRATOR,
+    COMPANY_A,
+    LOCATION_A1_A01,
+    OWNER,
+    PRODUCT_A,
+    SINGLE_RECEIVER,
+    VIEWER,
+)
+from smartstock.orders import cancel_order, confirm_order, import_orders, list_orders
+from smartstock.picking import (
+    STAGING_NAME,
+    confirm_pick,
+    confirm_return,
+    dispatch_order,
+    get_pick_list,
+    print_delivery_note,
+    print_pick_list,
+)
 from smartstock.stock_reads import list_balances
-from smartstock.orders import cancel_order, confirm_order, list_orders
-from smartstock.picking import STAGING_NAME, confirm_pick, confirm_return, dispatch_order, get_pick_list, print_delivery_note, print_pick_list
-from smartstock.test_orders import balance, code, put_stock, run
+from smartstock.test_orders import ADDRESS_HEADER, balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
 
@@ -123,13 +139,35 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(print_delivery_note(COMPANY_A, order)["html"], letter)
             self.assertEqual(counts(), before)
 
+    def test_the_delivery_note_and_its_print_show_the_recipient(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            row = "L-2\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"
+            import_orders({"company_id": COMPANY_A, "seller_account": "Seller A", "marketplace": "DE", "file_text": f"{ADDRESS_HEADER}\n{row}"})
+            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            ref = {"company_id": COMPANY_A, "order_id": order}
+            confirm_order(ref)
+            confirm_pick(ref)
+            note = dispatch_order(ref)["delivery_note"]
+            carried = frappe.db.get_value("Delivery Note", note, "shipping_address")
+            self.assertIn("Max Mustermann", carried)
+            self.assertIn("Hauptstr. 1", carried)
+            self.assertIn("10115 Berlin", carried)
+            letter = print_delivery_note(COMPANY_A, order)["html"]
+            self.assertIn("Lieferadresse", letter)
+            self.assertIn("Max Mustermann", letter)
+            self.assertIn("Hauptstr. 1", letter)
+            self.assertIn("10115 Berlin", letter)
+            self.assertNotIn("A-01", letter)
+
     def test_a_short_pick_keeps_the_missing_piece_reserved_and_blocks_dispatch(self):
         with signed_in_as(ADMINISTRATOR):
             (order,) = reserved_orders("S-1\ti1\t2026-12-01\tRAM-001\t3")
             ref = {"company_id": COMPANY_A, "order_id": order}
             (line,) = get_pick_list(COMPANY_A, order)["lines"]
             for bad in ([{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 4}], [{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 0}], [{"location_id": "x", "sku": "RAM-001", "quantity": 1}]):
-                self.assertEqual(code(self, lambda: confirm_pick({**ref, "picked": bad})), "validation_error")
+                self.assertEqual(code(self, lambda bad=bad: confirm_pick({**ref, "picked": bad})), "validation_error")
             short = confirm_pick({**ref, "picked": [{"location_id": line["location_id"], "sku": "RAM-001", "quantity": 2}]})
             self.assertEqual(short["status"], "picking")
             self.assertEqual([l["quantity"] for l in short["lines"]], [1])

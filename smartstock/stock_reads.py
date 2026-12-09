@@ -7,6 +7,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.receipt_rules import format_quantity, page_window
+from smartstock.shelf_rules import shelf_view
 
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
@@ -214,6 +215,104 @@ def list_balances(
         )
     return {
         "balances": rows[offset : offset + size],
+        "page": page,
+        "page_size": size,
+        "total": len(rows),
+    }
+
+
+def _read_warehouses(company, warehouse_id=None) -> list[str]:
+    """Catalog managers read the whole company; everyone else reads assigned warehouses."""
+    assigned = _assigned_warehouses(company)
+    if "manage_catalog" not in company.capabilities:
+        return _scope_warehouse(assigned, warehouse_id)
+    scope = frappe.get_all(WAREHOUSE, {"company": company.company_id}, pluck="name")
+    if warehouse_id is None:
+        return scope
+    warehouse_id = public_uuid(warehouse_id, "warehouse_id")
+    if warehouse_id not in scope:
+        raise AccessError("permission_denied", 403, "This warehouse is forbidden.")
+    return [warehouse_id]
+
+
+def list_shelf_contents(
+    company_id,
+    warehouse_id=None,
+    search=None,
+    page=None,
+    page_size=None,
+):
+    """Shelf-first warehouse contents: what sits where, with live totals.
+
+    Quantities come straight from the Bin rows, so a withdrawal lowers the
+    shelf and warehouse statistics on the next read.
+    """
+    company = _require(company_id, "view_stock")
+    page, size, offset = page_window(page, page_size)
+    scope = _read_warehouses(company, warehouse_id)
+    names = {
+        row.name: frappe.db.get_value("Warehouse", row.warehouse, "warehouse_name")
+        for row in frappe.get_all(
+            WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"]
+        )
+    }
+    locations = frappe.get_all(
+        LOCATION,
+        {"warehouse": ["in", scope or [""]]},
+        ["name", "warehouse", "location_code", "label", "erpnext_warehouse", "active"],
+        order_by="location_code asc, name asc",
+    )
+    products = {
+        p.item: p
+        for p in frappe.get_all(
+            PRODUCT,
+            {"company": company.company_id},
+            ["name", "sku", "item", "unit_code"],
+        )
+    }
+    item_names = {
+        item: frappe.db.get_value("Item", item, "item_name") for item in products
+    }
+    by_erp = {row.erpnext_warehouse: row for row in locations}
+    bins = (
+        frappe.get_all(
+            "Bin",
+            {"warehouse": ["in", list(by_erp)], "item_code": ["in", list(products)]},
+            ["item_code", "warehouse", "actual_qty", "reserved_stock"],
+        )
+        if by_erp and products
+        else []
+    )
+    grouped: dict[str, list] = {}
+    for row in bins:
+        if not row.actual_qty and not row.reserved_stock:
+            continue
+        product = products[row.item_code]
+        grouped.setdefault(by_erp[row.warehouse].name, []).append(
+            {
+                "product_id": product.name,
+                "sku": product.sku,
+                "name": item_names[product.item],
+                "unit_code": product.unit_code,
+                "quantity": row.actual_qty,
+                "reserved_quantity": row.reserved_stock or 0,
+            }
+        )
+    shelves = [
+        {
+            "location_id": row.name,
+            "location_code": row.location_code,
+            "label": row.label or "",
+            "warehouse_id": row.warehouse,
+            "warehouse_name": names.get(row.warehouse, ""),
+            "active": bool(row.active),
+        }
+        for row in locations
+    ]
+    rows, totals = shelf_view(shelves, grouped, search)
+    return {
+        "shelves": rows[offset : offset + size],
+        "totals": totals,
         "page": page,
         "page_size": size,
         "total": len(rows),

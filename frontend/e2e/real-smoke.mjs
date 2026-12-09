@@ -30,9 +30,9 @@ await page.fill('[data-test="usr"]', USER);
 await page.fill('[data-test="pwd"]', PASSWORD);
 await page.click('[data-test="signin-submit"]');
 
-// Balances only render for a signed-in user; use them as the sign-in proof.
+// Nav and the receiving form only render for a signed-in user; use them as the sign-in proof.
 try {
-  await page.waitForSelector('[data-test="balance"]', { timeout: 45000 });
+  await page.waitForSelector('[data-test="nav-receiving"]', { timeout: 45000 });
 } catch (error) {
   console.log("sign-in state dump: url=", page.url());
   console.log((await page.locator("body").innerText()).slice(0, 400));
@@ -41,7 +41,6 @@ try {
   throw error;
 }
 check("real sign-in through the login form", true);
-check("balances render from the real backend", true);
 const optionCount = await page.locator('[data-test="product"] option').count();
 check("real products are listed", optionCount >= 2);
 
@@ -61,9 +60,25 @@ await shot("real-receipt-done");
 
 await page.reload();
 await page.waitForSelector('[data-test="balance"]', { timeout: 30000 });
+check("balances render from the real backend", (await page.locator('[data-test="balance"]').count()) >= 1);
 const movements = await page.locator('[data-test="movement"]').count();
 check("reload shows the real posting history", movements >= 1);
 await shot("real-balances-after-reload");
+
+// Warehouse screen against the real backend: shelf-first rows with live totals.
+await page.click('[data-test="nav-warehouse"]');
+await page.waitForSelector('[data-test="warehouse-shelf"]', { timeout: 30000 });
+const warehouseTotal = Number(await page.locator('[data-test="warehouse-total-on-hand"]').innerText());
+check("real warehouse totals render from the backend", warehouseTotal >= 3);
+const shelfRows = await page.locator('[data-test="warehouse-shelf"]').allInnerTexts();
+check("real warehouse lists shelves by code", shelfRows.some((row) => row.includes("A-01")) && shelfRows.some((row) => row.includes("B-03")));
+const shelfOnHand = (await page.locator('[data-test="warehouse-shelf-on-hand"]').allInnerTexts()).map(Number);
+check("real shelf shows the received quantity", shelfOnHand.some((qty) => qty >= 3));
+await shot("real-warehouse");
+await page.fill('[data-test="warehouse-search"]', "B-03");
+await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 1, null, { timeout: 15000 });
+check("real warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
+await page.click('[data-test="nav-receiving"]');
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
 

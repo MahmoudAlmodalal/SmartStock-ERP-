@@ -1,0 +1,107 @@
+"""Shelf-first warehouse view tests. Run on a fixture site: bench run-tests --app smartstock."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock.fixture_data import (
+    ADMINISTRATOR,
+    COMPANY_A,
+    COMPANY_B,
+    LOCATION_A1_A01,
+    OWNER,
+    PRODUCT_A,
+    SINGLE_RECEIVER,
+    VIEWER,
+)
+from smartstock.stock_reads import list_shelf_contents
+from smartstock.test_orders import balance, put_stock
+from smartstock.test_receiving import signed_in_as
+
+
+def issue_from_shelf(quantity: int) -> None:
+    """Withdraw stock from the fixture shelf with a Material Issue, inside the test transaction."""
+    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+    item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+    entry = frappe.get_doc(
+        {
+            "doctype": "Stock Entry",
+            "stock_entry_type": "Material Issue",
+            "company": frappe.db.get_value("Warehouse", shelf, "company"),
+            "items": [{"item_code": item, "qty": quantity, "s_warehouse": shelf}],
+        }
+    )
+    entry.flags.ignore_permissions = True
+    entry.insert()
+    entry.submit()
+
+
+def filled(view):
+    return [s for s in view["shelves"] if s["items"]]
+
+
+class TestShelfContents(IntegrationTestCase):
+    def test_the_shelf_totals_match_the_bin_and_the_stock_view(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(6)
+            on_hand, reserved, free = balance()
+            view = list_shelf_contents(COMPANY_A)
+            shelf = next(s for s in view["shelves"] if s["location_code"] == "A-01" and s["items"])
+            self.assertEqual(
+                (shelf["totals"]["on_hand"], shelf["totals"]["reserved"], shelf["totals"]["available"]),
+                (on_hand, reserved, free),
+            )
+            self.assertEqual((view["totals"]["on_hand"], view["totals"]["available"]), (on_hand, free))
+            self.assertEqual(shelf["items"][0]["sku"], "RAM-001")
+            self.assertTrue(shelf["items"][0]["name"])
+
+    def test_a_withdrawal_lowers_the_shelf_and_warehouse_totals(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            before = list_shelf_contents(COMPANY_A)["totals"]
+            issue_from_shelf(2)
+            after = list_shelf_contents(COMPANY_A)["totals"]
+            self.assertEqual(int(before["on_hand"]) - int(after["on_hand"]), 2)
+            self.assertEqual(int(before["available"]) - int(after["available"]), 2)
+            shelf = next(s for s in filled(list_shelf_contents(COMPANY_A)) if s["location_code"] == "A-01")
+            self.assertEqual(shelf["totals"]["on_hand"], "3")
+
+    def test_search_matches_a_shelf_code_and_a_sku(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(4)
+            by_shelf = list_shelf_contents(COMPANY_A, search="a-01")
+            self.assertTrue(by_shelf["shelves"])
+            self.assertTrue(all(s["location_code"] == "A-01" for s in by_shelf["shelves"]))
+            by_sku = list_shelf_contents(COMPANY_A, search="ram-001")
+            self.assertTrue(by_sku["shelves"])
+            self.assertTrue(all(i["sku"] == "RAM-001" for s in by_sku["shelves"] for i in s["items"]))
+            self.assertEqual(by_sku["totals"]["on_hand"], "4")
+            self.assertEqual(list_shelf_contents(COMPANY_A, search="nothing-here")["shelves"], [])
+
+    def test_scope_follows_role_and_company(self):
+        from smartstock.fixture_data import WAREHOUSE_A1
+
+        with signed_in_as(VIEWER):
+            self.assertEqual(list_shelf_contents(COMPANY_A)["shelves"], [])
+        with signed_in_as(SINGLE_RECEIVER):
+            view = list_shelf_contents(COMPANY_A)
+            self.assertTrue(view["shelves"])
+            self.assertEqual({s["warehouse_id"] for s in view["shelves"]}, {WAREHOUSE_A1})
+        with signed_in_as(OWNER):
+            view = list_shelf_contents(COMPANY_B)
+            self.assertNotIn(WAREHOUSE_A1, {s["warehouse_id"] for s in view["shelves"]})
+
+    def test_a_warehouse_filter_outside_the_assignment_is_denied(self):
+        from smartstock.access import AccessError
+        from smartstock.fixture_data import WAREHOUSE_B
+
+        with signed_in_as(SINGLE_RECEIVER):
+            with self.assertRaises(AccessError) as caught:
+                list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_B)
+            self.assertEqual(caught.exception.code, "permission_denied")
+
+    def test_an_empty_shelf_is_listed_with_zero_totals(self):
+        with signed_in_as(ADMINISTRATOR):
+            view = list_shelf_contents(COMPANY_A)
+            empty = [s for s in view["shelves"] if not s["items"]]
+            self.assertTrue(empty)
+            self.assertEqual(empty[0]["totals"]["on_hand"], "0")

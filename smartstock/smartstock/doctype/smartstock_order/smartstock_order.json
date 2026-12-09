@@ -13,6 +13,8 @@
   "status",
   "source_ref",
   "imported_by",
+  "recipient_name",
+  "shipping_address",
   "sales_order",
   "shortage",
   "pick_record",
@@ -96,6 +98,17 @@
    "label": "Imported by",
    "length": 140,
    "reqd": 1
+  },
+  {
+   "fieldname": "recipient_name",
+   "fieldtype": "Data",
+   "label": "Recipient name",
+   "length": 140
+  },
+  {
+   "fieldname": "shipping_address",
+   "fieldtype": "Small Text",
+   "label": "Shipping address"
   },
   {
    "fieldname": "sales_order",

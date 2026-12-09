@@ -160,6 +160,21 @@ export interface Balance {
   product_id: string; sku: string; unit_code: string; total_quantity: string;
   locations: { location_id: string; warehouse_id: string; location_code: string; quantity: string }[];
 }
+export interface ShelfItem {
+  product_id: string | null; sku: string; name: string; unit_code: string;
+  quantity: string; reserved_quantity: string; available_quantity: string;
+}
+export interface ShelfTotals { lines: number; on_hand: string; reserved: string; available: string }
+export interface ShelfContentsRow {
+  location_id: string; location_code: string; label: string;
+  warehouse_id: string; warehouse_name: string; active: boolean;
+  items: ShelfItem[]; totals: ShelfTotals;
+}
+export interface ShelfContents {
+  shelves: ShelfContentsRow[];
+  totals: ShelfTotals & { shelves: number };
+  page: number; page_size: number; total: number;
+}
 export interface Movement {
   movement_id: string; posted_at: string; type: string; operation_ref: string | null;
   actor: string | null; product_id: string; warehouse_id: string; location_id: string; unit: string; quantity: string;
@@ -227,6 +242,8 @@ export const api = {
     call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string) =>
     call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, page_size: 100 }).then((r) => r.data),
+  shelfContents: (company_id: string, search?: string) =>
+    call<ShelfContents>("GET", "list_shelf_contents", { company_id, search, page_size: 100 }).then((r) => r.data),
   movements: (company_id: string) =>
     call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
   members: (company_id: string) =>

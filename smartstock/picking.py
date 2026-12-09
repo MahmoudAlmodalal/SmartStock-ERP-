@@ -4,10 +4,18 @@ from typing import Any
 
 import frappe
 
-from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock import notifications
+from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
-from smartstock.orders import ORDER, _as_erpnext, _invalid, _locked_order, _manager, _shelves
+from smartstock.orders import (
+    ORDER,
+    _address_html,
+    _as_erpnext,
+    _invalid,
+    _locked_order,
+    _manager,
+    _shelves,
+)
 
 STAGING_NAME = "SmartStock Staging"
 
@@ -201,6 +209,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
 
     with _as_erpnext():
         note = make_delivery_note(order.sales_order)
+        note.shipping_address = _address_html(order.shipping_address) or note.shipping_address
         for row in note.items:
             row.warehouse = staging
         note.flags.ignore_permissions = True
@@ -231,7 +240,9 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("order_state", 409, "Only an order waiting for its return can be confirmed returned.")
     record = _record(order)
     staging = _staging(access.erpnext_company)
-    from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import cancel_stock_reservation_entries
+    from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+        cancel_stock_reservation_entries,
+    )
 
     with _as_erpnext():
         cancel_stock_reservation_entries(voucher_type="Sales Order", voucher_no=order.sales_order, notify=False)
@@ -258,14 +269,14 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
     return {"order_id": order.name, "status": "cancelled"}
 
 
-def _page(title: str, reference: str, head: list[str], rows: list[list[str]]) -> str:
+def _page(title: str, reference: str, head: list[str], rows: list[list[str]], details: str = "") -> str:
     esc = frappe.utils.escape_html
     cells = "".join(f"<th>{esc(h)}</th>" for h in head)
     body = "".join("<tr>" + "".join(f"<td>{esc(str(c))}</td>" for c in row) + "</tr>" for row in rows)
     return (
         f"<!doctype html><meta charset=utf-8><title>{esc(title)}</title>"
         "<style>body{font-family:sans-serif}table{border-collapse:collapse}td,th{border:1px solid #555;padding:4px 8px;text-align:left}</style>"
-        f"<h1>{esc(title)}</h1><p>{esc(reference)}</p><table><tr>{cells}</tr>{body}</table>"
+        f"<h1>{esc(title)}</h1><p>{esc(reference)}</p>{details}<table><tr>{cells}</tr>{body}</table>"
     )
 
 
@@ -307,5 +318,9 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html") ->
         names[row.item_code] = row.item_name
     skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": i}, "sku") for i in totals}
     rows = [[skus[i], names[i], totals[i]] for i in totals]
-    html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows)
+    details = ""
+    if order.shipping_address:
+        lines = "".join(f"<div>{frappe.utils.escape_html(line)}</div>" for line in order.shipping_address.splitlines() if line.strip())
+        details = f"<h2>Lieferadresse</h2>{lines}"
+    html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows, details)
     return _document(order.name, "delivery_note", html, format)

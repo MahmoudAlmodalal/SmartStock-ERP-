@@ -6,7 +6,7 @@ Start with the [project state](phase0/project-state.md) for verified progress, t
 
 | Area | Documents |
 |---|---|
-| Product | [Product requirements](product/requirements.md), [frontend design system](product/design-system.md) |
+| Product | [Product requirements](product/requirements.md), [frontend design system](product/design-system.md), [enhancement backlog](product/enhancement-backlog.md), [subscription packaging](product/subscription-packaging.md), [customer feedback program](product/customer-feedback.md) |
 | Architecture | [Existing-system discovery](phase0/discovery.md), [target architecture](architecture/target-architecture.md), [upstream compatibility](architecture/upstream-compatibility.md) |
 | Decisions | [Architecture decision records](decisions/architecture-decisions.md), [risk register](decisions/risk-register.md) |
 | Security | [Tenant isolation strategy](security/tenant-isolation.md), [permission matrix](security/permission-matrix.md) |

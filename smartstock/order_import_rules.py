@@ -2,7 +2,9 @@
 
 Layout (synthetic, to be confirmed against the pilot seller's real file before live import):
 a header row with `order-id`, `order-item-id`, `purchase-date`, `sku` and `quantity-purchased`,
-separated by tabs or commas. Extra columns are ignored and never stored.
+separated by tabs or commas. When the file also carries Amazon address columns, they are read by
+header name: `buyer-name` or `recipient-name`, `ship-address-1` to `ship-address-3`, `ship-city`,
+`ship-state`, `ship-postal-code` and `ship-country`. Other columns are ignored.
 """
 
 import csv
@@ -12,6 +14,27 @@ import re
 from dataclasses import dataclass, field
 
 REQUIRED = ("order-id", "order-item-id", "purchase-date", "sku", "quantity-purchased")
+ADDRESS = {
+    "name": ("buyer-name", "recipient-name"),
+    "address1": ("ship-address-1",),
+    "address2": ("ship-address-2",),
+    "address3": ("ship-address-3",),
+    "city": ("ship-city",),
+    "state": ("ship-state",),
+    "postal_code": ("ship-postal-code",),
+    "country": ("ship-country",),
+}
+ADDRESS_LIMITS = {"name": 140, "address1": 140, "address2": 140, "address3": 140, "city": 100, "state": 100, "postal_code": 20, "country": 60}
+ADDRESS_LABELS = {
+    "name": "recipient name",
+    "address1": "address line 1",
+    "address2": "address line 2",
+    "address3": "address line 3",
+    "city": "city",
+    "state": "state",
+    "postal_code": "postal code",
+    "country": "country",
+}
 MAX_BYTES = 1_000_000
 MAX_ROWS = 2000
 ORDER_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_.]{0,59}$")
@@ -26,6 +49,27 @@ class FileError(ValueError):
     """The whole file cannot be read."""
 
 
+@dataclass(frozen=True)
+class Recipient:
+    name: str
+    address1: str = ""
+    address2: str = ""
+    address3: str = ""
+    city: str = ""
+    state: str = ""
+    postal_code: str = ""
+    country: str = ""
+
+    def lines(self) -> list[str]:
+        """The address as printable lines. Every value is kept, only whitespace is normalized."""
+        city_line = " ".join(part for part in (self.postal_code, self.city) if part)
+        values = (self.name, self.address1, self.address2, self.address3, city_line, self.state, self.country)
+        return [" ".join(value.split()) for value in values if value.strip()]
+
+    def as_text(self) -> str:
+        return "\n".join(self.lines())
+
+
 @dataclass
 class OrderRow:
     row: int
@@ -34,6 +78,7 @@ class OrderRow:
     purchased_at: str
     sku: str
     quantity: int
+    recipient: Recipient | None = None
 
 
 @dataclass
@@ -46,6 +91,40 @@ class ParsedFile:
 def dedupe_key(company: str, seller_account: str, marketplace: str, order_id: str) -> str:
     parts = (company, CHANNEL, seller_account.strip().upper(), marketplace, order_id)
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+
+def _address_index(header: list[str]) -> dict[str, list[tuple[str, int]]]:
+    """The address columns of this file by their canonical field, in header order."""
+    found: dict[str, list[tuple[str, int]]] = {}
+    for position, column in enumerate(header):
+        for canonical, aliases in ADDRESS.items():
+            if column in aliases:
+                found.setdefault(canonical, []).append((column, position))
+    return found
+
+
+def _recipient(cells: list[str], address_index: dict[str, list[tuple[str, int]]]) -> tuple[Recipient | None, str | None]:
+    """Read one row's address. Returns (recipient, problem): a value is never truncated or dropped."""
+    if not address_index:
+        return None, None
+    values: dict[str, str] = {}
+    for canonical, columns in address_index.items():
+        seen: list[str] = []
+        for _column, position in columns:
+            value = cells[position].strip() if position < len(cells) else ""
+            if value and value not in seen:
+                seen.append(value)
+        if len(seen) > 1:
+            return None, f"The {ADDRESS_LABELS[canonical]} appears in two columns with different values."
+        values[canonical] = seen[0] if seen else ""
+    for canonical, value in values.items():
+        if len(value) > ADDRESS_LIMITS[canonical]:
+            return None, f"The {ADDRESS_LABELS[canonical]} is longer than {ADDRESS_LIMITS[canonical]} characters."
+    if not any(values.values()):
+        return None, None
+    if not values.get("name"):
+        return None, "The recipient name is missing."
+    return Recipient(**values), None
 
 
 def parse(text: str) -> ParsedFile:
@@ -62,6 +141,7 @@ def parse(text: str) -> ParsedFile:
     if missing:
         raise FileError("Missing columns: " + ", ".join(missing))
     index = {c: header.index(c) for c in REQUIRED}
+    address_index = _address_index(header)
     parsed = ParsedFile()
     for number, cells in enumerate(reader, start=1):
         if not any(c.strip() for c in cells):
@@ -85,10 +165,18 @@ def parse(text: str) -> ParsedFile:
             problem = "The SKU is missing or longer than 64 characters."
         elif not re.fullmatch(r"[1-9]\d{0,5}", value["quantity-purchased"]):
             problem = "The quantity must be a whole number greater than zero."
+        recipient, address_problem = _recipient(cells, address_index)
+        if problem is None and address_problem:
+            problem = address_problem
         if problem:
             parsed.malformed.append((number, order_id, problem))
             continue
-        parsed.orders.setdefault(order_id, []).append(
-            OrderRow(number, order_id, value["order-item-id"], value["purchase-date"], value["sku"], int(value["quantity-purchased"]))
+        rows = parsed.orders.setdefault(order_id, [])
+        known = next((r.recipient for r in rows if r.recipient), None)
+        if known and recipient and known != recipient:
+            parsed.malformed.append((number, order_id, "The recipient address differs from another line of the same order."))
+            continue
+        rows.append(
+            OrderRow(number, order_id, value["order-item-id"], value["purchase-date"], value["sku"], int(value["quantity-purchased"]), recipient)
         )
     return parsed
