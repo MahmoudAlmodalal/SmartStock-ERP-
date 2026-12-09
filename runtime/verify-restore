@@ -8,42 +8,48 @@ if [[ $# != 1 || ! $1 =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]]; then
 fi
 cd -- "$(dirname -- "$0")"
 exec ./compose run --rm -T bench bash -se -- "$1" <<'BENCH'
-set -u
+set -euo pipefail
 run=$1
 src="fixture-$run-a.smartstock.localhost"
-dst="restore-$run.smartstock.localhost"
-count() { bench --site "$1" execute frappe.db.count --kwargs "{\"dt\": \"$2\"}" 2>/dev/null | tail -1; }
-qty() { bench --site "$1" execute frappe.db.sql --kwargs '{"query": "select coalesce(sum(actual_qty),0) from tabBin"}' 2>/dev/null | tail -1; }
-snapshot() {
-    echo "memberships=$(count "$1" 'SmartStock Company Membership')"
-    echo "companies=$(count "$1" 'SmartStock Company')"
-    echo "ledger=$(count "$1" 'Stock Ledger Entry')"
-    echo "audit=$(count "$1" 'SmartStock Membership Audit')"
-    echo "bin_qty=$(qty "$1")"
+scratch=$(mktemp -d)
+dst="restore-$run-${scratch##*.}.smartstock.localhost"
+dst=${dst,,}
+created=0
+cleanup() {
+    if [[ $created == 1 ]]; then
+        bench drop-site "$dst" --db-root-password "${DB_ROOT_PASSWORD:?}" --force --no-backup --archived-sites-path "$scratch"
+    fi
+    rm -rf -- "$scratch"
 }
-bench --site "$src" backup --with-files
-dir="sites/$src/private/backups"
-db=$(ls -t "$dir"/*-database.sql.gz | head -1)
-pub=$(ls -t "$dir"/*-files.tar | grep -v private-files | head -1)
-priv=$(ls -t "$dir"/*-private-files.tar | head -1)
-echo "backup files: $(basename "$db") $(basename "$pub") $(basename "$priv")"
-snapshot "$src" > /tmp/src.snap
-cat /tmp/src.snap
-rm -rf "sites/$dst"
+trap cleanup EXIT
+snapshot() {
+    bench --site "$1" execute smartstock.restore_fixture.snapshot > "$2" || {
+        cat "$2" >&2
+        return 1
+    }
+}
+[[ ! -e "sites/$dst" ]]
+bench --site "$src" execute smartstock.restore_fixture.seed
+db="$scratch/database.sql.gz"
+pub="$scratch/public.tar"
+priv="$scratch/private.tar"
+bench --site "$src" backup --with-files --backup-path-conf "$scratch/site-config.json" \
+    --backup-path-db "$db" --backup-path-files "$pub" --backup-path-private-files "$priv"
+snapshot "$src" "$scratch/source.json"
+seconds_before=$SECONDS
 bench new-site "$dst" --db-root-password "${DB_ROOT_PASSWORD:?}" --admin-password "${ADMIN_PASSWORD:?}" --mariadb-user-host-login-scope='%' </dev/null
-key=$(python3 -c "import json,sys; print(json.load(open('sites/$src/site_config.json')).get('encryption_key',''))")
-[[ -n $key ]] && bench --site "$dst" set-config encryption_key "$key"
-bench --site "$dst" restore "$db" --with-public-files "$pub" --with-private-files "$priv" --db-root-password "${DB_ROOT_PASSWORD:?}" --force
-bench --site "$dst" migrate
-snapshot "$dst" > /tmp/dst.snap
-cat /tmp/dst.snap
-if diff /tmp/src.snap /tmp/dst.snap; then
-    echo "PASS backup restored into an isolated site: memberships, companies, ledger, audit and bin totals match"
-else
-    echo "FAIL restored site differs from the source" >&2
-    exit 1
+created=1
+bench --site "$dst" set-config -p pause_scheduler 1
+bench --site "$dst" set-config -p mute_emails 1
+key=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("encryption_key", ""))' "$scratch/site-config.json")
+if [[ -n $key ]]; then
+    bench --site "$dst" set-config encryption_key "$key"
 fi
-grep -q '^memberships=[1-9]' /tmp/dst.snap || { echo "FAIL restored site has no memberships" >&2; exit 1; }
-echo "PASS restored site is not empty"
-bench drop-site "$dst" --db-root-password "${DB_ROOT_PASSWORD:?}" --force --no-backup
+bench --site "$dst" restore "$db" --with-public-files "$pub" --with-private-files "$priv" --db-root-password "${DB_ROOT_PASSWORD:?}" --force
+bench --site "$dst" migrate --skip-search-index
+snapshot "$dst" "$scratch/restored.json"
+diff -u "$scratch/source.json" "$scratch/restored.json"
+echo "PASS memberships, companies, stock ledger, audit, public and private attachments, and pending work match"
+echo "PASS restored site has an empty background queue"
+echo "Restore and verification took $((SECONDS - seconds_before)) seconds"
 BENCH

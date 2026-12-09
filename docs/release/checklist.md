@@ -38,7 +38,7 @@ Restore to an isolated target, never over a live site:
 
 After a restore check: roles and memberships, a stock balance against the ledger, attachments open, pending accounting transfers and notification rows are intact, and the queue is empty.
 
-State: rehearsed in CI on synthetic data only (runtime/verify-restore, step "Backup and restore rehearsal on a second site"): a fixture site is backed up with files, restored into a second disposable site with its encryption key, migrated, and memberships, companies, stock ledger entries, audit entries and bin totals match. Not rehearsed: a restore on a separate machine, real attachments (the fixture has none), queue contents, and the time it takes (recovery time unmeasured). Recovery point and time are not agreed with the pilot (open in the runbook).
+The synthetic rehearsal in `runtime/verify-restore` backs up public and private attachments and restores to a disposable site with its encryption key. It checks attachment contents, memberships, companies, stock ledger entries, audit entries, bin totals and pending accounting and notification records. It also checks that the restored site has an empty Redis job queue while its scheduler is paused. The local ERPNext rehearsal took 23 seconds from creating the target site through verification. Production-sized data, an off-host restore and the pilot recovery targets still need verification.
 
 ## 3b. Upgrades
 
