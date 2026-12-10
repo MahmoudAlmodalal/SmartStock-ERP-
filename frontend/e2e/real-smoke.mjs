@@ -249,6 +249,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
+    const trace = [];
+    admin.on("response", async (r) => {
+      const u = r.url();
+      if (!/get_company_profile|update_company_profile|set_notifications|set_order_limit|set_max_line/.test(u)) return;
+      let note = "";
+      try { const j = await r.json(); note = j?.data?.legal_name ?? j?.message?.legal_name ?? ""; } catch {}
+      trace.push(`${new Date().toISOString().slice(11, 23)} ${r.request().method()} ${u.split("/").pop().split("?")[0]} ${r.status()} ${note}`);
+    });
     await admin.waitForSelector('[data-test="nav-members"]', { timeout: 45000 });
     await admin.click('[data-test="nav-members"]');
     await admin.waitForSelector('[data-test="member"]', { timeout: 30000 });
@@ -273,6 +281,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 }).catch(async (e) => {
+      console.log("profile requests:", trace.join(" | "));
       console.log("profile after reload:", JSON.stringify({ legal: await admin.inputValue('[data-test="profile-legal-name"]'), email: await admin.inputValue('[data-test="profile-email"]'), address: await admin.inputValue('[data-test="profile-address"]'), company: await admin.locator("select").first().evaluate((el) => el.options[el.selectedIndex]?.text), url: admin.url() }));
       throw e;
     });
