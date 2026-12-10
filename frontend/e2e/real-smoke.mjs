@@ -227,7 +227,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if ((await ord.locator('[data-test="transfer-earlier"]').count()) === 0) {
         await ord.locator('[data-test="transfer-retry"]').click();
       }
-      await ord.locator('[data-test="transfer-earlier"]').waitFor({ timeout: 45000 });
+      await ord.locator('[data-test="transfer-earlier"]').waitFor({ timeout: 20000 }).catch(async (e) => {
+        console.log("transfer panel:", (await ord.locator('[data-test="invoice-panel"]').innerText()).replace(/\s+/g, " ").slice(0, 400));
+        console.log("alerts:", JSON.stringify(await admin.locator('[role="alert"]').allInnerTexts()));
+        throw e;
+      });
       check("real: an unclear accounting delivery asks Finance whether the earlier posting happened", true);
       await stage("real-orders-reconcile");
       await ord.locator('[data-test="transfer-earlier"]').selectOption("posted");
