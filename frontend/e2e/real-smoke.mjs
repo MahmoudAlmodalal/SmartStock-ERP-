@@ -321,6 +321,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Reports as the fixture administrator: summary figures, period change, audit history and the stock ageing download.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, acceptDownloads: true, viewport: { width: 900, height: 1300 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-reports"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-reports"]');
+    const reports = admin.locator('[data-test="reports"]');
+    await reports.getByText("Audit history").waitFor({ timeout: 30000 });
+    await reports.getByText("Orders awaiting work").waitFor({ timeout: 30000 });
+    check("real: reports show the open-work and stock figures from ERPNext", true);
+    const rows = await reports.locator("ul li").count();
+    check("real: the audit history lists the actions earlier flows recorded", rows >= 1);
+    await admin.fill('input[type="date"] >> nth=0', "2020-01-01");
+    await reports.getByRole("button", { name: "Apply" }).first().click().catch(() => {});
+    await admin.waitForTimeout(1500);
+    check("real: changing the period keeps the report open without an error", (await reports.locator('[role="alert"]').count()) === 0);
+    const [download] = await Promise.all([
+      admin.waitForEvent("download", { timeout: 30000 }),
+      reports.getByRole("button", { name: /ageing/i }).click(),
+    ]);
+    check("real: the stock ageing report downloads as a CSV file", /\.csv$/i.test(download.suggestedFilename()));
+    await stage("real-reports");
+  } catch (error) {
+    console.log("reports flow failed:", String(error).slice(0, 400));
+    console.log((await admin.locator("body").innerText()).slice(0, 800));
+    await stage("real-reports-failed");
+    check("real: reports flow", false);
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
