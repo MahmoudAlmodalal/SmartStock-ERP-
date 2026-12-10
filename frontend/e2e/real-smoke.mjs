@@ -447,6 +447,52 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Ownership transfer between two fixture accounts, then back, so later runs see the original owner. Synthetic users only.
+{
+  const OWNER = "owner@smartstock.example.com";
+  const NEXT = "viewer@smartstock.example.com";
+  const signIn = async (user) => {
+    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+    const page = await ctx.newPage();
+    await page.goto(`${BASE}/smartstock`);
+    await page.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await page.fill('[data-test="usr"]', user);
+    await page.fill('[data-test="pwd"]', PASSWORD);
+    await page.click('[data-test="signin-submit"]');
+    await page.waitForSelector('[data-test="nav-members"]', { timeout: 45000 });
+    await page.click('[data-test="nav-members"]');
+    await page.waitForSelector('[data-test="member"]', { timeout: 30000 });
+    return page;
+  };
+  const transfer = async (page, to) => {
+    await page.waitForSelector('[data-test="transfer-target"]', { timeout: 30000 });
+    await page.waitForFunction((u) => [...document.querySelectorAll('[data-test="transfer-target"] option')].some((o) => o.value === u), to, { timeout: 30000 });
+    await page.selectOption('[data-test="transfer-target"]', to);
+    await page.click('[data-test="transfer-submit"]');
+    await page.waitForSelector('[data-test="transfer-done"]', { timeout: 30000 });
+  };
+  const roleOf = (page, user) => page.locator(`[data-test="member"][data-user="${user}"] [data-test="role"]`).inputValue();
+  let restored = false;
+  try {
+    const first = await signIn(OWNER);
+    const stage = async (name) => { try { await first.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+    await transfer(first, NEXT);
+    check("real: the owner transfers ownership to another active member", true);
+    await first.waitForFunction(([u]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === "Owner", [NEXT], { timeout: 30000 });
+    check("real: the new owner is listed as Owner and the previous owner is demoted to Administrator", (await roleOf(first, OWNER)) === "Administrator");
+    await stage("real-owner-transferred");
+    const second = await signIn(NEXT);
+    await transfer(second, OWNER);
+    await second.waitForFunction(([u]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === "Owner", [OWNER], { timeout: 30000 });
+    restored = true;
+    check("real: ownership is handed back and the original owner is restored", (await roleOf(second, NEXT)) === "Administrator");
+  } catch (error) {
+    console.log("owner transfer flow failed:", String(error).slice(0, 400));
+    check("real: owner transfer flow", false);
+  }
+  if (!restored) console.log("WARNING: fixture ownership was not restored; the fixture site is disposable");
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
