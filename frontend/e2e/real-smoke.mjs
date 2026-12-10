@@ -230,6 +230,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await ord.locator('[data-test="transfer-earlier"]').waitFor({ timeout: 20000 }).catch(async (e) => {
         console.log("transfer panel:", (await ord.locator('[data-test="invoice-panel"]').innerText()).replace(/\s+/g, " ").slice(0, 400));
         console.log("alerts:", JSON.stringify(await admin.locator('[role="alert"]').allInnerTexts()));
+        for (const args of ["show-config", `execute frappe.get_all --args '["SmartStock Accounting Transfer"]' --kwargs '{"fields":["status","destination","external_reference"],"limit":5}'`, `execute frappe.get_all --args '["Error Log"]' --kwargs '{"fields":["method","error"],"order_by":"creation desc","limit":2}'`]) {
+          try { console.log("diag", args.slice(0, 20), String(siteConf(args)).replace(/\s+/g, " ").slice(0, 700)); } catch (x) { console.log("diag failed", String(x).slice(0, 200)); }
+        }
         throw e;
       });
       check("real: an unclear accounting delivery asks Finance whether the earlier posting happened", true);
