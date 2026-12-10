@@ -236,8 +236,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await ord.locator('[data-test="invoice-external"]').filter({ hasText: "EXT-SMOKE-1" }).waitFor({ timeout: 45000 });
       check("real: stating the earlier posting confirms the transfer with its reference and ends the retry", (await ord.locator('[data-test="transfer-retry"]').count()) === 0);
     } finally {
-      siteConf("remove-config smartstock_accounting_destination");
-      siteConf("remove-config synthetic_mode");
+      // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
+      for (const key of ["smartstock_accounting_destination", "synthetic_mode"]) {
+        try { siteConf(`set-config ${key} ''`); } catch (e) { console.log("could not clear", key, String(e).slice(0, 200)); }
+      }
     }
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
