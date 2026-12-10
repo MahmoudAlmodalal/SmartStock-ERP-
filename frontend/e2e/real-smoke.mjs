@@ -295,7 +295,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     let target = null;
     for (let i = 0; i < total && !target; i++) {
       const row = rows.nth(i);
-      if (await row.locator('[data-test="role"]').isEnabled()) target = await row.getAttribute("data-user");
+      const user = await row.getAttribute("data-user");
+      const role = await row.locator('[data-test="role"]').inputValue();
+      // Never touch the signed-in administrator or an owner: changing them could lock later flows out.
+      if (user !== (process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com") && role !== "Owner" && role !== "Administrator" && await row.locator('[data-test="role"]').isEnabled()) target = user;
     }
     check("real: a member whose role can be changed exists", target !== null);
     if (target) {
