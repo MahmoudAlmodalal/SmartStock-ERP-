@@ -214,10 +214,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: the delivery note printout opens from the backend", (await dn.content()).includes("Lieferschein"));
     await dn.close();
     await stage("real-orders-dispatched");
+    // Synthetic accounting destination that loses its acknowledgement: the outcome is unclear and Finance must reconcile.
+    const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
+    siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
+    siteConf("set-config synthetic_mode lose_ack");
     await ord.locator('[data-test="invoice-issue"]').click();
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
     await stage("real-orders-invoiced");
+    try {
+      await ord.locator('[data-test="transfer-retry"]').waitFor({ timeout: 45000 });
+      if ((await ord.locator('[data-test="transfer-earlier"]').count()) === 0) {
+        await ord.locator('[data-test="transfer-retry"]').click();
+      }
+      await ord.locator('[data-test="transfer-earlier"]').waitFor({ timeout: 45000 });
+      check("real: an unclear accounting delivery asks Finance whether the earlier posting happened", true);
+      await stage("real-orders-reconcile");
+      await ord.locator('[data-test="transfer-earlier"]').selectOption("posted");
+      await ord.locator('[data-test="transfer-reference"]').fill("EXT-SMOKE-1");
+      await ord.locator('[data-test="transfer-retry"]').click();
+      await ord.locator('[data-test="invoice-external"]').filter({ hasText: "EXT-SMOKE-1" }).waitFor({ timeout: 45000 });
+      check("real: stating the earlier posting confirms the transfer with its reference and ends the retry", (await ord.locator('[data-test="transfer-retry"]').count()) === 0);
+    } finally {
+      siteConf("remove-config smartstock_accounting_destination");
+      siteConf("remove-config synthetic_mode");
+    }
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
     check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
