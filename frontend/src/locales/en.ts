@@ -294,6 +294,7 @@ export default {
   syncNotPosted: "Not posted",
   syncPosted: "Posted",
   syncRetry: "Send again",
+  syncRefresh: "Refresh transfer status",
   suppliersTitle: "Suppliers",
   suppliersEmpty: "No suppliers yet.",
   supplierName: "Supplier name",

@@ -685,7 +685,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await split.locator('[data-test="order-status"][data-status="dispatched"]').waitFor();
   await split.locator('[data-test="order-shipment"]').last().getByRole("button", { name: "Issue invoice", exact: true }).click();
   await invoicePanel.getByText(/20\.00 EUR/).waitFor();
-  check("two shipments list separate invoices for their shipped quantities", (await invoicePanel.locator('[data-test="invoice-number"]').innerText()) !== firstInvoice);
+  const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
+  check("two shipments list separate invoices for their shipped quantities", secondInvoice !== firstInvoice);
+  const refreshInvoice = "**/api/method/smartstock.api.v1.get_invoice?*";
+  await admin.route(refreshInvoice, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.message?.invoice === secondInvoice) {
+      body.message.synchronization = { status: "confirmed", destination: "default", external_reference: "EXT-SPLIT-2" };
+    }
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  const refreshRequest = admin.waitForRequest((request) => new URL(request.url()).pathname.endsWith(".get_invoice"));
+  await invoicePanel.locator('[data-test="transfer-refresh"]').click();
+  await invoicePanel.locator('[data-test="invoice-external"]').filter({ hasText: "EXT-SPLIT-2" }).waitFor();
+  const refreshed = await refreshRequest;
+  check("refresh reads the open shipment invoice and shows its new status in place",
+    refreshed.method() === "GET" && new URL(refreshed.url()).searchParams.has("shipment_id") &&
+    (await invoicePanel.locator('[data-test="invoice-number"]').innerText()) === secondInvoice &&
+    (await invoicePanel.locator('[data-test="invoice-sync"]').innerText()) === "Sent to accounting" &&
+    (await invoicePanel.locator('[data-test="transfer-retry"]').count()) === 0);
   await firstShipment.getByRole("button", { name: "Shipping label", exact: true }).click();
   const carrier = firstShipment.locator('[data-test="carrier-label"]');
   await carrier.getByLabel("Shipping carrier").selectOption("DPD");

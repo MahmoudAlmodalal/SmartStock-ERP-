@@ -296,6 +296,7 @@ const de: typeof en = {
   syncNotPosted: "Nicht gebucht",
   syncPosted: "Gebucht",
   syncRetry: "Erneut senden",
+  syncRefresh: "Übertragungsstatus aktualisieren",
   suppliersTitle: "Lieferanten",
   suppliersEmpty: "Noch keine Lieferanten.",
   supplierName: "Name des Lieferanten",

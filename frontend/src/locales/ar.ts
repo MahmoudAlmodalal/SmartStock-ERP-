@@ -296,6 +296,7 @@ const ar: typeof en = {
   syncNotPosted: "ما انحجزت",
   syncPosted: "انحجزت",
   syncRetry: "ابعت مرة تانية",
+  syncRefresh: "حدّث حالة التحويل",
   suppliersTitle: "الموردون",
   suppliersEmpty: "لا يوجد موردون بعد.",
   supplierName: "اسم المورد",

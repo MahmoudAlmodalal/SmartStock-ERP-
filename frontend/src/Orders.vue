@@ -98,6 +98,12 @@ const showInvoice = (o: Order, shipmentId?: string) =>
     invoicePanel.value = invoicePanel.value?.order_id === o.order_id && invoicePanel.value.shipmentId === shipmentId
       ? null : { order_id: o.order_id, shipmentId, data: await api.getInvoice(props.companyId, o.order_id, shipmentId) };
   });
+const refreshInvoiceStatus = () => run(async () => {
+  const panel = invoicePanel.value;
+  if (!panel) return;
+  const data = await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId);
+  if (invoicePanel.value === panel) panel.data.synchronization = data.synchronization;
+});
 const earlier = ref<"posted" | "not_posted">("not_posted");
 const earlierRef = ref("");
 const retryTransfer = (o: Order) =>
@@ -451,9 +457,10 @@ onMounted(load);
             </table>
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
-              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
+              <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="busy" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
               <div v-if="invoicePanel.data.synchronization.destination !== 'DATEV' && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
                 <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
                   <label class="me-2">{{ t("syncEarlier") }}

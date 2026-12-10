@@ -223,15 +223,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
     await stage("real-orders-invoiced");
     try {
-      await ord.locator('[data-test="transfer-retry"]').waitFor({ timeout: 45000 });
-      // A background delivery may settle the transfer after the panel was opened. Reopen the panel to read the stored state; click "send again" only if it still waits.
-      for (let i = 0; i < 6 && (await ord.locator('[data-test="transfer-earlier"]').count()) === 0; i++) {
-        await admin.waitForTimeout(3000);
-        await ord.locator('[data-test="invoice-show"]').click();
-        await admin.waitForTimeout(300);
-        if ((await ord.locator('[data-test="invoice-panel"]').count()) === 0) await ord.locator('[data-test="invoice-show"]').click();
-        await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 20000 });
+      // Read the stored state while the background worker processes the transfer.
+      const invoiceNumber = await ord.locator('[data-test="invoice-number"]').innerText();
+      for (let i = 0; i < 6; i++) {
+        if (i > 0) await admin.waitForTimeout(3000);
+        const [response] = await Promise.all([
+          admin.waitForResponse((response) =>
+            response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(".get_invoice"),
+            { timeout: 20000 },
+          ),
+          ord.locator('[data-test="transfer-refresh"]').click(),
+        ]);
+        if (!response.ok()) throw new Error("Invoice status refresh failed");
+        const refreshed = (await response.json()).message;
+        if (refreshed.invoice !== invoiceNumber) throw new Error("Invoice refresh read a different invoice");
+        if (refreshed.synchronization.status === "needs_reconciliation") {
+          await ord.locator('[data-test="transfer-earlier"]').waitFor();
+          break;
+        }
       }
+      check("real: transfer status refresh keeps the same invoice open", await ord.locator('[data-test="invoice-number"]').innerText() === invoiceNumber);
       if ((await ord.locator('[data-test="transfer-earlier"]').count()) === 0) {
         await ord.locator('[data-test="transfer-retry"]').click();
       }
