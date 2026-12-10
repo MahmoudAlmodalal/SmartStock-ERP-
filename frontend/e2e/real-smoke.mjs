@@ -280,6 +280,37 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-order-limit"]')?.value === "500" && document.querySelector('[data-test="profile-notify-dispatch"]')?.checked === true, null, { timeout: 30000 });
     check("real: the dispatch notification setting and the order line limit are kept after a reload", true);
     await stage("real-members-profile");
+    // A member whose role may be changed (not the signed-in administrator): change role, deactivate, reload, then restore.
+    const rows = admin.locator('[data-test="member"]');
+    const total = await rows.count();
+    let target = null;
+    for (let i = 0; i < total && !target; i++) {
+      const row = rows.nth(i);
+      if (await row.locator('[data-test="role"]').isEnabled()) target = await row.getAttribute("data-user");
+    }
+    check("real: a member whose role can be changed exists", target !== null);
+    if (target) {
+      const row = () => admin.locator(`[data-test="member"][data-user="${target}"]`);
+      const original = await row().locator('[data-test="role"]').inputValue();
+      const other = original === "Viewer" ? "Warehouse Staff" : "Viewer";
+      const options = await row().locator('[data-test="role"] option').evaluateAll((o) => o.map((x) => x.value));
+      const next = options.includes(other) ? other : options.find((v) => v !== original);
+      await row().locator('[data-test="role"]').selectOption(next);
+      await admin.waitForFunction(([u, v]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === v && !document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`).disabled, [target, next], { timeout: 30000 });
+      await admin.reload();
+      await admin.waitForSelector(`[data-test="member"][data-user="${target}"]`, { timeout: 45000 });
+      await admin.waitForFunction(([u, v]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === v, [target, next], { timeout: 30000 });
+      check("real: a changed member role is kept after a reload", true);
+      await row().locator('[data-test="toggle-active"]').click();
+      await admin.waitForFunction((u) => /–/.test(document.querySelector(`[data-test="member"][data-user="${u}"]`)?.textContent ?? ""), target, { timeout: 30000 });
+      check("real: a member can be deactivated", true);
+      await stage("real-members-role");
+      await row().locator('[data-test="toggle-active"]').click();
+      await admin.waitForFunction((u) => /✓/.test(document.querySelector(`[data-test="member"][data-user="${u}"]`)?.textContent ?? ""), target, { timeout: 30000 });
+      await row().locator('[data-test="role"]').selectOption(original);
+      await admin.waitForFunction(([u, v]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === v && !document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`).disabled, [target, original], { timeout: 30000 });
+      check("real: the member is reactivated and the role restored", true);
+    }
   } catch (error) {
     console.log("members flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
