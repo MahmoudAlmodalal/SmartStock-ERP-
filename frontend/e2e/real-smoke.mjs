@@ -486,6 +486,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await second.waitForFunction(([u]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === "Owner", [OWNER], { timeout: 30000 });
     restored = true;
     check("real: ownership is handed back and the original owner is restored", (await roleOf(second, NEXT)) === "Administrator");
+    // Refusal: an administrator who is not the owner must not reach the transfer at all.
+    const adminPage = await signIn(process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    check("real: a non-owner administrator is not offered the ownership transfer form", (await adminPage.locator('[data-test="transfer"]').count()) === 0);
+    check("real: a non-owner administrator cannot promote a member to Owner", (await adminPage.locator(`[data-test="member"][data-user="${NEXT}"] [data-test="role"] option[value="Owner"]`).count()) === 0);
+    check("real: a non-owner administrator cannot change the owner's role", await adminPage.locator(`[data-test="member"][data-user="${OWNER}"] [data-test="role"]`).isDisabled());
+    await stage("real-owner-refusals");
   } catch (error) {
     console.log("owner transfer flow failed:", String(error).slice(0, 400));
     check("real: owner transfer flow", false);
