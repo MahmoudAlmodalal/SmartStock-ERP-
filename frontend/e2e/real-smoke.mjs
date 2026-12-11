@@ -284,6 +284,102 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Accounting transfer failure paths as the fixture administrator: a rejected delivery retries until the
+// destination recovers, and a "not posted" answer reposts an unclear transfer. Synthetic destination only.
+{
+  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await adminCtx.newPage();
+  const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
+  const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
+  try {
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.waitForSelector('[data-test="signin"]', { timeout: 30000 });
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForSelector('[data-test="nav-orders"]', { timeout: 45000 });
+    await admin.click('[data-test="nav-orders"]');
+    await admin.waitForSelector('[data-test="import-file"]', { timeout: 30000 });
+    const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    const importOrder = async (orderId) => {
+      await admin.fill('[data-test="import-seller"]', "Smoke Seller");
+      await admin.fill('[data-test="import-marketplace"]', "DE");
+      await admin.fill('[data-test="import-file"]', [H, `${orderId}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+      await admin.click('[data-test="import-run"]');
+      const ord = admin.locator('[data-test="order"]').filter({ hasText: orderId });
+      await ord.first().waitFor({ timeout: 30000 });
+      return ord;
+    };
+    const dispatch = async (ord) => {
+      await ord.locator('[data-test="order-confirm"]').click();
+      await ord.locator('[data-status="confirmed"]').waitFor({ timeout: 45000 });
+      await ord.locator('[data-test="order-picklist"]').click();
+      await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
+      await ord.locator('[data-test="pick-collected"]').click();
+      await ord.locator('[data-status="picked"]').waitFor({ timeout: 45000 });
+      await ord.locator('[data-test="order-dispatch"]').click();
+      await ord.locator('[data-status="dispatched"]').waitFor({ timeout: 45000 });
+    };
+    // Poll the stored transfer state until the panel offers the given control (the delivery job runs in the background).
+    const refreshUntil = async (ord, selector, rounds = 8) => {
+      for (let i = 0; i < rounds; i++) {
+        if ((await ord.locator(selector).count()) === 1) return true;
+        await ord.locator('[data-test="transfer-refresh"]').click();
+        await admin.waitForTimeout(3000);
+      }
+      return (await ord.locator(selector).count()) === 1;
+    };
+
+    // A rejecting destination: the delivery stays pending and only confirms once the destination recovers.
+    siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
+    siteConf("set-config synthetic_mode reject");
+    const ordA = await importOrder("SMOKE-101-1");
+    await dispatch(ordA);
+    await ordA.locator('[data-test="invoice-issue"]').click();
+    await ordA.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
+    const offered = await refreshUntil(ordA, '[data-test="transfer-retry"]');
+    check("real: a rejected accounting delivery stays pending and offers a retry", offered);
+    await stage("real-transfer-rejected");
+    await ordA.locator('[data-test="transfer-retry"]').click();
+    await admin.waitForTimeout(1500);
+    check("real: retrying while the destination still rejects keeps the transfer pending", (await ordA.locator('[data-test="invoice-external"]').count()) === 0 && (await ordA.locator('[data-test="transfer-retry"]').count()) === 1);
+    siteConf("set-config synthetic_mode ''");
+    // A scheduled scan could deliver first; retry only while the retry is still offered.
+    await ordA.locator('[data-test="transfer-refresh"]').click();
+    await admin.waitForTimeout(1500);
+    if ((await ordA.locator('[data-test="transfer-retry"]').count()) === 1) await ordA.locator('[data-test="transfer-retry"]').click();
+    await ordA.locator('[data-test="invoice-external"]').waitFor({ timeout: 45000 });
+    check("real: the retry confirms the transfer once the destination recovers", (await ordA.locator('[data-test="transfer-retry"]').count()) === 0);
+    await stage("real-transfer-retry-confirmed");
+
+    // A lost acknowledgement: Finance states the earlier posting did not happen and the transfer reposts.
+    siteConf("set-config synthetic_mode lose_ack");
+    const ordB = await importOrder("SMOKE-102-1");
+    await dispatch(ordB);
+    await ordB.locator('[data-test="invoice-issue"]').click();
+    await ordB.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
+    const unclear = await refreshUntil(ordB, '[data-test="transfer-earlier"]');
+    check("real: a lost acknowledgement asks Finance to reconcile the second invoice", unclear);
+    // The destination recovers before Finance answers, so the repost below can confirm.
+    siteConf("set-config synthetic_mode ''");
+    await ordB.locator('[data-test="transfer-earlier"]').selectOption("not_posted");
+    await ordB.locator('[data-test="transfer-retry"]').click();
+    await ordB.locator('[data-test="invoice-external"]').waitFor({ timeout: 45000 });
+    check("real: stating no earlier posting reposts the transfer and confirms it", (await ordB.locator('[data-test="transfer-retry"]').count()) === 0);
+    await stage("real-transfer-not-posted");
+  } catch (error) {
+    console.log("transfer failure paths failed:", String(error).slice(0, 400));
+    console.log((await admin.locator("body").innerText()).slice(0, 800));
+    await stage("real-transfer-failures-failed");
+    check("real: transfer failure paths", false);
+  } finally {
+    // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
+    for (const key of ["smartstock_accounting_destination", "synthetic_mode"]) {
+      try { siteConf(`set-config ${key} ''`); } catch (e) { console.log("could not clear", key, String(e).slice(0, 200)); }
+    }
+  }
+}
+
 // Members screen as the fixture administrator: list, invite, revoke, company profile that survives a reload.
 {
   const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
