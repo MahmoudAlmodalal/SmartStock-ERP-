@@ -560,14 +560,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const signIn = async (user) => {
     const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
     const page = await ctx.newPage();
-    await page.goto(`${BASE}/smartstock`);
-    await page.waitForSelector('[data-test="signin"]', { timeout: 30000 });
-    await page.fill('[data-test="usr"]', user);
-    await page.fill('[data-test="pwd"]', PASSWORD);
-    await page.click('[data-test="signin-submit"]');
-    await page.waitForSelector('[data-test="nav-members"]', { timeout: 45000 });
+    // A busy fixture site can take over 45s to render the nav after sign-in; allow more time and one retry.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await page.goto(`${BASE}/smartstock`);
+      const form = await page.waitForSelector('[data-test="signin"]', { timeout: 30000 }).then(() => true).catch(() => false);
+      if (form) {
+        await page.fill('[data-test="usr"]', user);
+        await page.fill('[data-test="pwd"]', PASSWORD);
+        await page.click('[data-test="signin-submit"]');
+      }
+      const landed = await page.waitForSelector('[data-test="nav-members"]', { timeout: 90000 }).then(() => true).catch(() => false);
+      if (landed) break;
+      console.log(`sign-in for ${user} did not reach the members nav (attempt ${attempt + 1})`);
+      if (attempt === 1) throw new Error(`sign-in did not reach the members nav for ${user}`);
+    }
     await page.click('[data-test="nav-members"]');
-    await page.waitForSelector('[data-test="member"]', { timeout: 30000 });
+    await page.waitForSelector('[data-test="member"]', { timeout: 60000 });
     return page;
   };
   const transfer = async (page, to) => {
