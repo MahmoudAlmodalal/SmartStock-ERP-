@@ -330,6 +330,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       return (await ord.locator(selector).count()) === 1;
     };
 
+    // Poll the open panel until the transfer confirms: the periodic scan (every 5 minutes) can deliver a
+    // pending transfer in the background, so re-read and retry only while the retry is still offered.
+    const awaitConfirmed = async (ord, rounds = 15) => {
+      for (let i = 0; i < rounds; i++) {
+        if ((await ord.locator('[data-test="invoice-external"]').count()) === 1) return true;
+        await ord.locator('[data-test="transfer-refresh"]').click();
+        await admin.waitForTimeout(2000);
+        if ((await ord.locator('[data-test="invoice-external"]').count()) === 1) return true;
+        if ((await ord.locator('[data-test="transfer-retry"]').count()) === 1) {
+          await ord.locator('[data-test="transfer-retry"]').click();
+        }
+        await admin.waitForTimeout(2000);
+      }
+      return (await ord.locator('[data-test="invoice-external"]').count()) === 1;
+    };
+
     // A rejecting destination: the delivery stays pending and only confirms once the destination recovers.
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
     siteConf("set-config synthetic_mode reject");
@@ -344,12 +360,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForTimeout(1500);
     check("real: retrying while the destination still rejects keeps the transfer pending", (await ordA.locator('[data-test="invoice-external"]').count()) === 0 && (await ordA.locator('[data-test="transfer-retry"]').count()) === 1);
     siteConf("set-config synthetic_mode ''");
-    // A scheduled scan could deliver first; retry only while the retry is still offered.
-    await ordA.locator('[data-test="transfer-refresh"]').click();
-    await admin.waitForTimeout(1500);
-    if ((await ordA.locator('[data-test="transfer-retry"]').count()) === 1) await ordA.locator('[data-test="transfer-retry"]').click();
-    await ordA.locator('[data-test="invoice-external"]').waitFor({ timeout: 45000 });
-    check("real: the retry confirms the transfer once the destination recovers", (await ordA.locator('[data-test="transfer-retry"]').count()) === 0);
+    check("real: the retry confirms the transfer once the destination recovers", (await awaitConfirmed(ordA)) && (await ordA.locator('[data-test="transfer-retry"]').count()) === 0);
     await stage("real-transfer-retry-confirmed");
 
     // A lost acknowledgement: Finance states the earlier posting did not happen and the transfer reposts.
@@ -364,8 +375,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     siteConf("set-config synthetic_mode ''");
     await ordB.locator('[data-test="transfer-earlier"]').selectOption("not_posted");
     await ordB.locator('[data-test="transfer-retry"]').click();
-    await ordB.locator('[data-test="invoice-external"]').waitFor({ timeout: 45000 });
-    check("real: stating no earlier posting reposts the transfer and confirms it", (await ordB.locator('[data-test="transfer-retry"]').count()) === 0);
+    check("real: stating no earlier posting reposts the transfer and confirms it", (await awaitConfirmed(ordB)) && (await ordB.locator('[data-test="transfer-retry"]').count()) === 0);
     await stage("real-transfer-not-posted");
   } catch (error) {
     console.log("transfer failure paths failed:", String(error).slice(0, 400));
