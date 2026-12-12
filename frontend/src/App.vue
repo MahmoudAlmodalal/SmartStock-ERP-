@@ -247,7 +247,7 @@ async function send(request: ReceiptRequest) {
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
-    clearPending(localStorage, receiptKey);
+    clearPending(localStorage, receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     pending.value = null;
     result.value = data;
@@ -256,7 +256,7 @@ async function send(request: ReceiptRequest) {
     await refresh();
   } catch (e) {
     const failure = e as ApiError;
-    if (!failure.uncertain && failure.code !== "authentication_required") clearPending(localStorage, receiptKey);
+    if (!failure.uncertain && failure.code !== "authentication_required") clearPending(localStorage, receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     error.value = failure;
     noteSession(failure);
@@ -295,7 +295,7 @@ function confirm() {
 
 const retryPending = () => pending.value && send(pending.value);
 function discardPending() {
-  clearPending(localStorage, key.value);
+  if (pending.value) clearPending(localStorage, key.value, pending.value.operation_ref);
   pending.value = null;
   error.value = null;
 }

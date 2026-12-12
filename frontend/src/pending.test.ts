@@ -19,10 +19,21 @@ describe("pending receipt store", () => {
     expect(loadPending(localStorage, pendingKey("https://b.test", "c1", "u@x"))).toBeNull();
   });
 
+  it("leaves a newer receipt in the slot when the older receipt settles", () => {
+    const key = pendingKey("o", "c", "u");
+    const newer = { ...request, operation_ref: "newer" };
+    savePending(localStorage, key, request);
+    savePending(localStorage, key, newer);
+    clearPending(localStorage, key, request.operation_ref);
+    expect(loadPending(localStorage, key)).toEqual(newer);
+    clearPending(localStorage, key, newer.operation_ref);
+    expect(loadPending(localStorage, key)).toBeNull();
+  });
+
   it("clears and ignores corrupt data", () => {
     const key = pendingKey("o", "c", "u");
     savePending(localStorage, key, request);
-    clearPending(localStorage, key);
+    clearPending(localStorage, key, request.operation_ref);
     expect(loadPending(localStorage, key)).toBeNull();
     localStorage.setItem(key, "{broken");
     expect(loadPending(localStorage, key)).toBeNull();

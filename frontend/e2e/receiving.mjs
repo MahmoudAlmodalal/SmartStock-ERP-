@@ -119,6 +119,48 @@ async function receive(page, shelfSearch, shelfText, qty) {
     (await page.locator('[data-test="movement"]').count()) === 1 && (await page.locator('[data-test="total"]').innerText()) === "4");
 }
 
+// An older receipt response must not clear a newer uncertain receipt in another tab.
+{
+  const first = await open("both");
+  const second = await first.context().newPage();
+  await second.goto(BASE);
+  for (const [page, quantity] of [[first, "3"], [second, "5"]]) {
+    await page.selectOption('[data-test="product"]', { index: 1 });
+    await page.fill('[data-test="shelf-search"]', "B-03");
+    await page.getByRole("radio").first().check();
+    await page.fill('[data-test="quantity"]', quantity);
+    await page.click('[data-test="review"]');
+  }
+  const isReceipt = url => url.pathname.endsWith(".post_receipt");
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await first.route(isReceipt, async route => {
+    await held;
+    await route.continue();
+  });
+  const started = first.waitForRequest(request => isReceipt(new URL(request.url())));
+  await first.click('[data-test="confirm"]');
+  await started;
+  await scenario({ dropNext: true });
+  await second.click('[data-test="confirm"]');
+  await second.waitForSelector('[data-test="pending"]');
+  release();
+  await first.waitForSelector('[data-test="done"]');
+  await second.reload();
+  await second.waitForSelector('[data-test="product"]');
+  const retained = await second.locator('[data-test="pending"]').isVisible();
+  check("an older receipt acknowledgement does not erase a newer pending receipt in a second tab", retained);
+  if (retained) {
+    await second.click('[data-test="retry-pending"]');
+    await second.waitForSelector('[data-test="done"]');
+    check("both tab receipts are posted only once even after retry",
+      /already posted/.test(await second.locator('[data-test="done"]').innerText()) &&
+      (await second.locator('[data-test="movement"]').count()) === 2 &&
+      (await second.locator('[data-test="total"]').innerText()) === "8");
+  }
+  await first.context().close();
+}
+
 // 4. Viewer is denied.
 {
   const page = await open("viewer");
