@@ -13,6 +13,8 @@ const seller = ref("");
 const marketplace = ref("");
 const fileText = ref("");
 const result = ref<ImportResult | null>(null);
+// A reply describes one set of inputs only; clear synchronously before setting a save result.
+watch([seller, marketplace, fileText], () => { result.value = null; }, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const collect = ref<Record<string, number>>({});
@@ -58,13 +60,16 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 
-const send = (dry: boolean) =>
-  run(async () => {
-    result.value = await api.importOrders({
-      company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value, dry_run: dry ? "1" : "0",
-    });
+function send(dry: boolean) {
+  if (busy.value || !fileText.value.trim()) return;
+  const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
+  result.value = null;
+  return run(async () => {
+    const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
     if (!dry) fileText.value = "";
+    result.value = response;
   });
+}
 const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
 async function loadPortalReturns(order: Order) {
   const { returns } = await api.portalStaffReturns(props.companyId, order.order_id);
@@ -292,9 +297,9 @@ onMounted(load);
     <template v-if="loaded && !(error && error.code === 'permission_denied')">
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="send(false)">
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
-        <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" autocomplete="off" :class="input" data-test="import-seller" /></label>
-        <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
-        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file"></textarea></label>
+        <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" :readonly="busy" autocomplete="off" :class="input" data-test="import-seller" /></label>
+        <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" :readonly="busy" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
+        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" :readonly="busy" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file"></textarea></label>
         <div class="flex gap-2">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !fileText.trim()" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !fileText.trim()" data-test="import-run">{{ t("importRun") }}</button>

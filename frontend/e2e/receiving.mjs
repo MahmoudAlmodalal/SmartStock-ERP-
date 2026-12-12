@@ -622,9 +622,37 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="import-preview"]');
   await admin.waitForSelector('[data-test="import-result"]');
   check("a preview says nothing was saved and lists no orders", (await admin.locator('[data-test="import-result"]').innerText()).includes("Nothing was saved") && (await admin.locator('[data-test="order"]').count()) === 0);
+  const importEndpoint = "**/api/method/smartstock.api.v1.import_orders";
+  let releasePreview;
+  const previewBarrier = new Promise((resolve) => { releasePreview = resolve; });
+  await admin.route(importEndpoint, async (route) => {
+    await previewBarrier;
+    await route.continue();
+  });
+  const startedPreview = admin.waitForRequest((r) => new URL(r.url()).pathname.endsWith(".import_orders"));
+  await admin.click('[data-test="import-preview"]');
+  await startedPreview;
+  const importFields = ["import-seller", "import-marketplace", "import-file"].map((name) => admin.locator(`[data-test="${name}"]`));
+  check("the original preview is hidden and inputs are read-only while a new check is pending",
+    (await admin.locator('[data-test="import-result"]').count()) === 0 &&
+    (await Promise.all(importFields.map((field) => field.isEditable()))).every((editable) => !editable));
+  releasePreview();
+  await admin.waitForSelector('[data-test="import-result"]');
+  await admin.unroute(importEndpoint);
+  const edits = ["Other Seller", "FR", H];
+  for (const [i, field] of importFields.entries()) {
+    const original = await field.inputValue();
+    await field.fill(edits[i]);
+    check(`changing import field ${i + 1} hides its stale preview`, (await admin.locator('[data-test="import-result"]').count()) === 0);
+    await field.fill(original);
+    await admin.click('[data-test="import-preview"]');
+    await admin.waitForSelector('[data-test="import-result"]');
+  }
   await admin.click('[data-test="import-run"]');
   await admin.waitForSelector('[data-test="order"]');
   check("import adds two orders and sends the unknown SKU to review", (await admin.locator('[data-test="order"]').count()) === 2 && (await admin.locator('[data-test="import-review"]').innerText()).includes("1") && (await admin.locator('[data-test="import-problem"]').count()) === 1);
+  check("successful import clears the file but keeps the saved result",
+    (await importFields[2].inputValue()) === "" && (await admin.locator('[data-test="import-result"]').count()) === 1);
   check("the import review panel lists the bad line", (await admin.locator('[data-test="review-row"]').count()) === 1 && (await admin.locator('[data-test="review-row"]').innerText()).includes("100-3"));
   await shot(admin, "erp-orders-review");
   await admin.click('[data-test="review-resolve"]');
