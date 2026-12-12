@@ -96,6 +96,84 @@ await page.click('[data-test="nav-receiving"]');
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
 
+// Read-only stock exports on ERPNext: verify a fixture receipt and ignore a late CSV after switching companies.
+{
+  const companyA = "a0000000-0000-4000-8000-000000000001";
+  const companyB = "a0000000-0000-4000-8000-000000000002";
+  const endpoint = (company) => (url) => url.pathname.endsWith(".stock_report_csv") && url.searchParams.get("company_id") === company;
+  const previous = endpoint(companyA);
+  const next = endpoint(companyB);
+  const button = '[data-test="report-download"]';
+  const stockContext = await smokeContext({ ignoreHTTPSErrors: true, acceptDownloads: true });
+  const owner = await stockContext.newPage();
+  let release;
+  try {
+    await page.click('[data-test="nav-stock"]');
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(button)]);
+    const rows = readFileSync(await download.path(), "utf8").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+    const header = "warehouse,shelf,sku,unit,on_hand,reserved,available,unavailable,stock_value,currency";
+    const ram = page.locator('[data-test="balance"]').filter({ hasText: "RAM-001" });
+    const visible = await ram.locator("tbody tr").evaluateAll(entries => entries.map(tr => {
+      const code = tr.cells[0].querySelector("span").textContent.trim();
+      const warehouse = tr.cells[0].textContent.trim().slice(0, -code.length).trim();
+      return [warehouse, code, Number(tr.cells[1].textContent.trim())];
+    }));
+    const body = rows.slice(1).map(row => row.split(","));
+    check("real: the stock CSV matches displayed ERPNext quantities for both A-01 shelves",
+      download.suggestedFilename() === "stock-report.csv" && rows[0] === header &&
+      visible.filter(([, code]) => code === "A-01").length === 2 &&
+      visible.every(([warehouse, code, quantity]) => body.some(([wh, shelf, sku, unit, onHand]) =>
+        wh === warehouse && shelf === code && sku === "RAM-001" && unit === "pcs" && Number(onHand) === quantity)));
+
+    await owner.goto(`${BASE}/smartstock?company=${companyA}`);
+    await owner.waitForSelector('[data-test="signin"]');
+    await owner.fill('[data-test="usr"]', "owner@smartstock.example.com");
+    await owner.fill('[data-test="pwd"]', PASSWORD);
+    await owner.click('[data-test="signin-submit"]');
+    await owner.waitForURL(`**#/${companyA}/receiving`);
+    await owner.click('[data-test="nav-stock"]');
+    await owner.evaluate(() => {
+      window.stockExportClicks = 0;
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download === "stock-report.csv") window.stockExportClicks++;
+        return click.call(this);
+      };
+    });
+    const held = new Promise(resolve => { release = resolve; });
+    await owner.route(previous, async route => {
+      await held;
+      await route.continue();
+    });
+    const started = owner.waitForRequest(request => previous(new URL(request.url())));
+    await owner.click(button);
+    await started;
+    await owner.selectOption('[data-test="company"]', companyB);
+    await owner.waitForURL(`**#/${companyB}/stock`);
+    const [nextFile, nextReply] = await Promise.all([
+      owner.waitForEvent("download"),
+      owner.waitForResponse(response => next(new URL(response.url()))),
+      owner.click(button),
+    ]);
+    check("real: the second company's stock CSV contains no first-company rows",
+      nextReply.ok() && readFileSync(await nextFile.path(), "utf8").replace(/^\uFEFF/, "").trim() === header);
+    const previousReply = owner.waitForResponse(response => previous(new URL(response.url())));
+    release();
+    const oldResponse = await previousReply;
+    await oldResponse.finished();
+    await owner.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("real: a delayed stock report from a previously selected company does not download",
+      oldResponse.ok() && (await owner.evaluate(() => window.stockExportClicks)) === 1);
+  } catch (error) {
+    console.log("stock export flow failed:", String(error).slice(0, 400));
+    check("real: stock export flow", false);
+  } finally {
+    release?.();
+    await stockContext.close();
+    await page.click('[data-test="nav-receiving"]');
+  }
+}
+
 // Catalog flow as the fixture administrator: supplier, draft order, receive onto a shelf, return.
 {
   const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
