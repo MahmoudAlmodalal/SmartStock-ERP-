@@ -5,6 +5,8 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { countReply, loseNextCountReply } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
@@ -504,7 +506,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="count-product"]', { index: 1 });
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
     await admin.fill('[data-test="count-qty"]', "500");
-    await admin.click('[data-test="count-save"]');
+    await loseNextCountReply(admin);
+    const first = await countReply(admin, '[data-test="count-save"]');
+    await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 30000 });
+    await admin.reload();
+    await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 45000 });
+    check("real: an unconfirmed count survives a browser reload", await admin.locator('[data-test="count-save"]').isDisabled());
+    const replay = await countReply(admin, '[data-test="count-retry"]');
+    await admin.locator('[data-test="count-saved"]').waitFor({ timeout: 30000 });
+    assert.deepEqual(replay.body, first.body);
+    assert.ok(first.count.stock_entry, "the fixture count must create an ERPNext correction");
+    check("real: a lost reply reuses the same count and ERPNext stock entry", replay.count.replayed &&
+      replay.count.count_id === first.count.count_id && replay.count.stock_entry === first.count.stock_entry);
     await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
     check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("500") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("500"));
     await stage("real-stock-count");

@@ -2,6 +2,7 @@
 // Usage: npm run mock & npm run dev & node e2e/receiving.mjs   (CHROME=/path/to/chrome, SHOTS=dir)
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
+import { countReply, isCountPost, loseNextCountReply } from "./count-recovery.mjs";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:5173/smartstock/";
 const SHOTS = process.env.SHOTS ?? "/downloads";
@@ -385,26 +386,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.selectOption('[data-test="count-product"]', { index: 1 });
   await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
   const countPosts = [];
-  const countPostEndpoint = /smartstock\.api\.v1\.count_stock$/;
-  await admin.route(countPostEndpoint, async (route) => {
-    countPosts.push(route.request().postDataJSON());
-    if (countPosts.length === 1) {
-      // The fixture applies the write, but the browser never receives its reply.
-      const posted = await route.fetch();
-      assert.equal(posted.ok(), true);
-      await route.abort("failed");
-    } else await route.continue();
-  });
+  const recordCount = (request) => { if (isCountPost(request)) countPosts.push(request.postDataJSON()); };
+  admin.on("request", recordCount);
   await admin.fill('[data-test="count-qty"]', "7");
-  await admin.click('[data-test="count-save"]');
+  await loseNextCountReply(admin);
+  const firstCount = await countReply(admin, '[data-test="count-save"]');
   await admin.locator('[data-test="count-pending"]').waitFor();
   await admin.reload();
   await admin.locator('[data-test="count-pending"]').waitFor();
   check("an unconfirmed count survives reload and blocks a second count", await admin.locator('[data-test="count-save"]').isDisabled());
-  await admin.click('[data-test="count-retry"]');
+  const replay = await countReply(admin, '[data-test="count-retry"]');
   await admin.locator('[data-test="count-saved"]').waitFor();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 1);
-  assert.deepEqual(countPosts[0], countPosts[1]);
+  assert.deepEqual(replay.body, firstCount.body);
+  assert.equal(replay.count.replayed, true);
+  assert.equal(replay.count.count_id, firstCount.count.count_id);
+  assert.equal(replay.count.stock_entry, firstCount.count.stock_entry);
   check("retrying the exact count after a lost reply leaves one history row and one correction", (await admin.locator('[data-test="count-row"]').innerText()).includes("0 → 7 (+7)"));
 
   const countHistoryEndpoint = /smartstock\.api\.v1\.list_counts(?:\?|$)/;
@@ -424,7 +421,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="count-history-refresh"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 2);
   check("refreshing history does not send another count", countPosts.length === 3);
-  await admin.unroute(countPostEndpoint);
+  admin.off("request", recordCount);
   await admin.unroute(countHistoryEndpoint);
   const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();
   check("the counts list shows system, counted and difference, newest first", rows[0].includes("7 → 5 (-2)") && rows[1].includes("0 → 7 (+7)"));
