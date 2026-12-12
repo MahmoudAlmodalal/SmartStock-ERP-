@@ -290,6 +290,7 @@ export default {
   returnScrap: "Approve and scrap",
   creditNote: "Credit note",
   syncReference: "Accounting reference",
+  syncChooseOutcome: "Select the outcome of the earlier attempt",
   syncEarlier: "What happened to the earlier attempt?",
   syncNotPosted: "Not posted",
   syncPosted: "Posted",

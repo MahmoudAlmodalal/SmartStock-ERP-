@@ -292,6 +292,7 @@ const de: typeof en = {
   returnScrap: "Freigeben und ausbuchen",
   creditNote: "Gutschrift",
   syncReference: "Buchhaltungsreferenz",
+  syncChooseOutcome: "Ergebnis des vorherigen Versuchs auswählen",
   syncEarlier: "Was ist mit dem früheren Versuch passiert?",
   syncNotPosted: "Nicht gebucht",
   syncPosted: "Gebucht",

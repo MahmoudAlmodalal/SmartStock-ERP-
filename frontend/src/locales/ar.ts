@@ -292,6 +292,7 @@ const ar: typeof en = {
   returnScrap: "اعتماد وشطب التالف",
   creditNote: "إشعار دائن",
   syncReference: "مرجع المحاسبة",
+  syncChooseOutcome: "اختَر نتيجة المحاولة السابقة",
   syncEarlier: "شو صار بالمحاولة السابقة؟",
   syncNotPosted: "ما انحجزت",
   syncPosted: "انحجزت",

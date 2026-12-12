@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
@@ -104,15 +104,33 @@ const refreshInvoiceStatus = () => run(async () => {
   const data = await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId);
   if (invoicePanel.value === panel) panel.data.synchronization = data.synchronization;
 });
-const earlier = ref<"posted" | "not_posted">("not_posted");
+const earlier = ref<"" | "posted" | "not_posted">("");
 const earlierRef = ref("");
-const retryTransfer = (o: Order) =>
-  run(async () => {
-    const d = invoicePanel.value!.data;
-    const body = { company_id: props.companyId, invoice: d.invoice, operation_reference: crypto.randomUUID() };
-    const r = await api.retryTransfer(d.synchronization.status === "needs_reconciliation" ? { ...body, earlier_posting: earlier.value, external_reference: earlier.value === "posted" ? earlierRef.value : undefined } : body);
-    d.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
+const transferStatus = computed(() => invoicePanel.value?.data.synchronization.status);
+watch([invoicePanel, transferStatus], () => {
+  earlier.value = "";
+  earlierRef.value = "";
+});
+const canRetryTransfer = computed(() => {
+  const sync = invoicePanel.value?.data.synchronization;
+  return !!sync && sync.destination !== "DATEV" && (
+    sync.status === "pending" || (sync.status === "needs_reconciliation" &&
+      (earlier.value === "not_posted" || (earlier.value === "posted" && !!earlierRef.value.trim())))
+  );
+});
+function retryTransfer() {
+  const data = invoicePanel.value?.data;
+  if (!data || busy.value || !canRetryTransfer.value) return;
+  const earlierPosting = earlier.value;
+  const body = { company_id: props.companyId, invoice: data.invoice, operation_reference: crypto.randomUUID() };
+  const payload = transferStatus.value === "needs_reconciliation" && earlierPosting
+    ? { ...body, earlier_posting: earlierPosting, external_reference: earlierPosting === "posted" ? earlierRef.value.trim() : undefined }
+    : body;
+  return run(async () => {
+    const r = await api.retryTransfer(payload);
+    data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
   });
+}
 type QuantityChoice = Pick<ReturnOption, "item_code" | "sku" | "quantity"> & { selected: number | string };
 type ReturnChoice = ReturnOption & { selected: number | string; selectedSerials: string[]; lotQuantities: Record<string, number> };
 const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: ReturnChoice[] } | null>(null);
@@ -464,11 +482,11 @@ onMounted(load);
               <div v-if="invoicePanel.data.synchronization.destination !== 'DATEV' && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
                 <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
                   <label class="me-2">{{ t("syncEarlier") }}
-                    <select v-model="earlier" :class="input" data-test="transfer-earlier"><option value="not_posted">{{ t("syncNotPosted") }}</option><option value="posted">{{ t("syncPosted") }}</option></select>
+                    <select v-model="earlier" :class="input" data-test="transfer-earlier"><option disabled value="">{{ t("syncChooseOutcome") }}</option><option value="not_posted">{{ t("syncNotPosted") }}</option><option value="posted">{{ t("syncPosted") }}</option></select>
                   </label>
-                  <input v-if="earlier === 'posted'" v-model="earlierRef" :class="input" :placeholder="t('syncReference')" data-test="transfer-reference" />
+                  <input v-if="earlier === 'posted'" v-model="earlierRef" :class="input" :aria-label="t('syncReference')" :placeholder="t('syncReference')" data-test="transfer-reference" />
                 </template>
-                <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="busy" data-test="transfer-retry" @click="retryTransfer(o)">{{ t("syncRetry") }}</button>
+                <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="busy || !canRetryTransfer" data-test="transfer-retry" @click="retryTransfer">{{ t("syncRetry") }}</button>
               </div>
               <div v-for="(line, index) in invoicePanel.data.lines" :key="index">
                 <p>{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</p>

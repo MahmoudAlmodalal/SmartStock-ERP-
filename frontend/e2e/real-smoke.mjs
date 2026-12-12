@@ -338,9 +338,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         await ord.locator('[data-test="transfer-refresh"]').click();
         await admin.waitForTimeout(2000);
         if ((await ord.locator('[data-test="invoice-external"]').count()) === 1) return true;
-        if ((await ord.locator('[data-test="transfer-retry"]').count()) === 1) {
-          await ord.locator('[data-test="transfer-retry"]').click();
-        }
+        const retry = ord.locator('[data-test="transfer-retry"]');
+        if (await retry.count() === 1 && await retry.isEnabled()) await retry.click();
         await admin.waitForTimeout(2000);
       }
       return (await ord.locator('[data-test="invoice-external"]').count()) === 1;
@@ -371,6 +370,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ordB.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     const unclear = await refreshUntil(ordB, '[data-test="transfer-earlier"]');
     check("real: a lost acknowledgement asks Finance to reconcile the second invoice", unclear);
+    check("real: a lost acknowledgement cannot be retried before Finance selects an outcome", await ordB.locator('[data-test="transfer-retry"]').isDisabled());
     // The destination recovers before Finance answers, so the repost below can confirm.
     siteConf("set-config synthetic_mode ''");
     await ordB.locator('[data-test="transfer-earlier"]').selectOption("not_posted");
