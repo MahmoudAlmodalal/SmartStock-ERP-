@@ -295,18 +295,39 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.waitForSelector('[data-test="members-error"]');
   check("the last owner cannot be deactivated", (await page.locator('[data-test="members-error"]').innerText()).includes("at least one active owner"));
   await shot(page, "erp-members-last-owner");
-  await page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]').selectOption("Owner");
-  await page.waitForTimeout(300);
-  check("a second owner can be granted", (await page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]').inputValue()) === "Owner");
-  await page.fill('[data-test="invite-email"]', "new.person@example.com");
+  const adminRole = page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]');
+  await adminRole.selectOption("Owner");
+  await page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]:enabled').waitFor();
+  check("a second owner can be granted", (await adminRole.inputValue()) === "Owner");
+  const invitee = "new.person@example.com";
+  await page.fill('[data-test="invite-email"]', invitee);
   await page.selectOption('[data-test="invite-role"]', "Viewer");
-  await page.click('[data-test="invite-send"]');
-  await page.waitForSelector('[data-test="invite-link"]');
-  check("invitation link shown once with the pending entry", (await page.locator('[data-test="invitation"]').count()) === 1);
+  const listRoute = (url) => url.pathname.endsWith(".list_invitations");
+  let releaseList;
+  const listing = new Promise(resolve => { releaseList = resolve; });
+  await page.route(listRoute, async route => {
+    await listing;
+    await route.continue();
+  });
+  const pending = page.locator('[data-test="invitation"]').filter({ hasText: invitee });
+  const link = page.locator('[data-test="invite-link"]');
+  try {
+    await page.click('[data-test="invite-send"]');
+    await link.waitFor();
+    check("a slow invitation list does not hide the one-time link", (await pending.count()) === 0);
+  } finally {
+    releaseList();
+  }
+  await pending.waitFor();
+  await page.unroute(listRoute);
+  check("invitation link and its pending entry are shown", (await link.count()) === 1 && (await pending.count()) === 1);
   await shot(page, "erp-members-invite");
-  await page.click('[data-test="revoke"]');
-  await page.waitForTimeout(300);
-  check("revoked invitation disappears", (await page.locator('[data-test="invitation"]').count()) === 0);
+  await page.reload();
+  await pending.waitFor();
+  check("reopening members keeps the pending invitation without showing its token again", (await link.count()) === 0);
+  await pending.locator('[data-test="revoke"]').click();
+  await pending.waitFor({ state: "hidden" });
+  check("revoked invitation disappears", (await pending.count()) === 0);
   await page.fill('[data-test="profile-legal-name"]', "Fixture A GmbH");
   await page.fill('[data-test="profile-email"]', "office@example.com");
   await page.fill('[data-test="profile-address"]', "Hauptstr. 1, 10115 Berlin");
