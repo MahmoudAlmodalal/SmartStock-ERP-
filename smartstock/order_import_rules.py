@@ -147,6 +147,9 @@ def parse(text: str) -> ParsedFile:
     missing = [c for c in REQUIRED if c not in header]
     if missing:
         raise FileError("Missing columns: " + ", ".join(missing))
+    duplicates = [c for c in REQUIRED if header.count(c) > 1]
+    if duplicates:
+        raise FileError("Duplicate required columns: " + ", ".join(duplicates))
     index = {c: header.index(c) for c in REQUIRED}
     address_index = _address_index(header)
     parsed = ParsedFile()
@@ -157,11 +160,12 @@ def parse(text: str) -> ParsedFile:
         parsed.rows += 1
         if parsed.rows > MAX_ROWS:
             raise FileError(f"The file has more than {MAX_ROWS} rows.")
-        if len(cells) < len(header):
+        if len(cells) != len(header):
             # Keep a recognizable order reference so the importer cannot save only its other lines.
             position = index["order-id"]
             order_id = cells[position].strip() if position < len(cells) else ""
-            parsed.malformed.append((number, order_id if ORDER_ID.fullmatch(order_id) else "", "The row has too few columns."))
+            detail = "The row has too few columns." if len(cells) < len(header) else "The row has too many columns."
+            parsed.malformed.append((number, order_id if ORDER_ID.fullmatch(order_id) else "", detail))
             continue
         value = {c: cells[i].strip() for c, i in index.items()}
         order_id = value["order-id"]

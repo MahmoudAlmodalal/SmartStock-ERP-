@@ -60,6 +60,17 @@ class TestSellerFilePreflight(unittest.TestCase):
         result = check_sample(io.BytesIO(HEADER + FIRST + broken + FIRST))
         self.assertEqual(result, {"compatible": False, "file_error": "The file could not be read as CSV or TSV."})
 
+    def test_ambiguous_column_diagnostics_do_not_reveal_sample_data(self):
+        header = HEADER.rstrip(b"\n") + b", SKU \n"
+        self.assertEqual(check_sample(io.BytesIO(header + FIRST)), {
+            "compatible": False, "file_error": "Duplicate required columns: sku",
+        })
+        result = check_sample(io.BytesIO(HEADER + FIRST + SECOND.rstrip(b"\n") + b",surplus-private-value\n"))
+        self.assertFalse(result["compatible"])
+        self.assertEqual(result["orders_blocked_by_malformed_rows"], 1)
+        self.assertEqual(result["row_errors"], [{"data_row": 2, "reason": "The row has too many columns."}])
+        self.assertNotIn("surplus-private-value", json.dumps(result))
+
     def test_cli_exit_and_output_for_file_and_stdin(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "private-filename.csv"

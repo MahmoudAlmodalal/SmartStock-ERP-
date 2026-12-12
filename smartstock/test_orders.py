@@ -135,6 +135,29 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual(result, "validation_error")
             self.assertEqual((frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)), before)
 
+    def test_duplicate_quantity_header_rejects_the_file_without_writes(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = (frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT))
+            result = code(self, lambda: import_orders({
+                "company_id": COMPANY_A, "seller_account": "Seller A", "marketplace": "DE",
+                "file_text": f"{HEADER}\t Quantity-Purchased \nHEADER-1\ti1\t2026-12-01\tRAM-001\t1\t50",
+            }))
+            self.assertEqual(result, "validation_error")
+            self.assertEqual((frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)), before)
+
+    def test_surplus_column_blocks_only_the_affected_order(self):
+        with signed_in_as(ADMINISTRATOR):
+            result = run(
+                "WIDE-1\ti1\t2026-12-01\tRAM-001\t1",
+                "WIDE-1\ti2\t2026-12-01\tRAM-001\t1\tspare field",
+                "WIDE-2\ti1\t2026-12-01\tRAM-001\t1",
+            )
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "WIDE-2")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["order_id"], problem["detail"]), ("WIDE-1", "The row has too many columns."))
+
     def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
         with signed_in_as(ADMINISTRATOR):
             row = "AD-1\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"

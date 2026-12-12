@@ -66,6 +66,22 @@ class TestParse(unittest.TestCase):
         self.assertEqual(parsed.orders["A-1"][0].recipient.name, 'First "Nickname"\nLast')
         self.assertEqual(parsed.orders["A-2"][0].row, 2)
 
+    def test_duplicate_required_header_is_rejected_after_normalization(self):
+        for delimiter in ("\t", ","):
+            header = HEADER.replace("\t", delimiter) + delimiter + " Quantity-Purchased "
+            with self.subTest(delimiter=delimiter), self.assertRaisesRegex(rules.FileError, "Duplicate required columns: quantity-purchased"):
+                rules.parse(header)
+
+    def test_surplus_columns_are_not_silently_ignored_but_named_columns_are(self):
+        header = HEADER + "\tgift-message"
+        valid = 'WIDE-1\ti1\t2026-12-01\tA\t1\tName\t"gift\twith tab"'
+        for extra in ("\tunexpected", "\t"):
+            row = valid.replace("i1", "i2") + extra
+            with self.subTest(extra=extra):
+                parsed = rules.parse(f"{header}\n{valid}\n{row}")
+                self.assertEqual(len(parsed.orders["WIDE-1"]), 1)
+                self.assertEqual(parsed.malformed, [(2, "WIDE-1", "The row has too many columns.")])
+
     def test_unreadable_files_are_rejected(self):
         for text in ("", "sku\tquantity\n1\t2"):
             with self.assertRaises(rules.FileError):
