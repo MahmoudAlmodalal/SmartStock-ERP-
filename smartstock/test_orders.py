@@ -89,7 +89,7 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual((second["orders_new"], second["orders_duplicate"]), (0, 1))
             orders = list_orders(COMPANY_A)["orders"]
             self.assertEqual(len(orders), 1)
-            self.assertEqual(sorted(line["quantity"] for line in orders[0]["lines"]), [1, 2])
+            self.assertEqual([line["quantity"] for line in orders[0]["lines"]], [2, 1])
             self.assertEqual(orders[0]["external_order_id"], "111-1")
 
     def test_repeated_file_item_goes_to_review_without_importing_partial_order(self):

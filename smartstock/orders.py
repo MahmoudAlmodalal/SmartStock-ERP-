@@ -12,6 +12,7 @@ from smartstock.members import _record_audit
 from smartstock.receipt_rules import page_window
 
 ORDER = "SmartStock Order"
+ORDER_LINE = "SmartStock Order Line"
 REVIEW = "SmartStock Import Review"
 PRODUCT = "SmartStock Company Product"
 REVIEW_LIMIT = 100
@@ -154,13 +155,31 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
         if reference:
             filters["external_order_id"] = reference
     total = frappe.db.count(ORDER, filters)
-    names = frappe.get_all(ORDER, filters, pluck="name", order_by="creation desc, name asc", limit_start=offset, limit_page_length=size)
+    rows = frappe.get_all(
+        ORDER, filters,
+        [
+            "name", "channel", "seller_account", "marketplace", "external_order_id", "marketplace_hold", "status",
+            "source_ref", "recipient_name", "shipping_address", "sales_order", "work_order", "sales_invoice",
+            "credit_note", "delivery_return", "partial_return_id", "shortage",
+        ],
+        order_by="creation desc, name asc", limit_start=offset, limit_page_length=size,
+    )
+    names = [row.name for row in rows]
+    lines_by_order = {}
+    if names:
+        # Scope children to the selected company's page, and keep each order's original line order.
+        for line in frappe.get_all(
+            ORDER_LINE, {"parent": ["in", names], "parenttype": ORDER, "parentfield": "lines"},
+            ["parent", "product", "seller_sku", "quantity"], order_by="parent asc, idx asc",
+        ):
+            lines_by_order.setdefault(line.parent, []).append(
+                {"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity}
+            )
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
         by_order.setdefault(row.order, []).append(shipments.public(row))
     out = []
-    for name in names:
-        doc = frappe.get_doc(ORDER, name)
+    for doc in rows:
         out.append(
             {
                 "order_id": doc.name,
@@ -181,7 +200,7 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
                 "partial_return_id": doc.partial_return_id or None,
                 "shipments": by_order.get(doc.name, []),
                 "shortages": frappe.parse_json(doc.shortage) if doc.shortage else [],
-                "lines": [{"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity} for line in doc.lines],
+                "lines": lines_by_order.get(doc.name, []),
             }
         )
     return {"orders": out, "page": page, "page_size": size, "total": total}
