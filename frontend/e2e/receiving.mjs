@@ -511,11 +511,47 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const two = admin.locator('[data-test="supplier-order"]').nth(2);
   await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
   check("a two-line draft offers a quantity box per line", (await two.locator('[data-test="part-qty"]').count()) === 2);
+  const receiptEndpoint = /smartstock\.api\.v1\.receive_supplier_order$/;
+  const receiptRequests = [];
+  await admin.route(receiptEndpoint, async (route) => {
+    receiptRequests.push(route.request().postDataJSON());
+    if (receiptRequests.length === 1) {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      await route.abort("failed");
+    } else await route.continue();
+  });
   await two.locator('[data-test="part-qty"]').first().fill("2");
   await two.locator('[data-test="order-receive-part"]').click();
-  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("partial"));
+  await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
+  await admin.reload();
+  await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
+  await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+  check("an unresolved partial receipt survives reload and blocks a fresh receipt for its order", await two.locator('[data-test="order-receive"]').isDisabled());
+  await admin.click('[data-test="supplier-receipt-retry"]');
+  await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden" });
+  assert.deepEqual(receiptRequests[0], receiptRequests[1]);
   check("a part receipt marks the order partial and shows received/ordered", (await two.innerText()).includes("2/5"));
+  check("replaying a committed partial receipt does not receive another two units", !(await two.innerText()).includes("4/5"));
   await shot(admin, "erp-catalog-supplier-partial");
+
+  const orderListEndpoint = /smartstock\.api\.v1\.list_supplier_orders(?:\?|$)/;
+  let failOrderList = true;
+  await admin.route(orderListEndpoint, async (route) => {
+    if (failOrderList) {
+      failOrderList = false;
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await two.locator('[data-test="part-qty"]').first().fill("2");
+  await two.locator('[data-test="order-receive-part"]').click();
+  await admin.locator('[data-test="supplier-order-refresh-error"]').waitFor();
+  check("a genuinely new delivery with the same quantity posts with a new reference", receiptRequests[2].reference !== receiptRequests[1].reference && (await two.innerText()).includes("4/5"));
+  await admin.click('[data-test="supplier-order-refresh"]');
+  await admin.locator('[data-test="supplier-order-refresh-error"]').waitFor({ state: "hidden" });
+  check("refreshing the purchase order list does not replay an acknowledged receipt", receiptRequests.length === 3 && await admin.locator('[data-test="supplier-receipt-pending"]').count() === 0);
+  await admin.unroute(receiptEndpoint);
+  await admin.unroute(orderListEndpoint);
   await two.locator('[data-test="part-qty"]').first().fill("9");
   await two.locator('[data-test="order-receive-part"]').click();
   await admin.waitForSelector('[data-test="error"], [role="alert"]');

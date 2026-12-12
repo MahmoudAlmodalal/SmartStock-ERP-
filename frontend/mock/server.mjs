@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierReceipts: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -449,6 +449,13 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const so2 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so2) return fail(res, 404, "order_not_found", "Not found.");
+      const key = `${body.company_id}:${body.order_id}:${body.reference ?? ""}`;
+      const fingerprint = JSON.stringify([body.location_id, Object.entries(Object.fromEntries((body.lines ?? []).map((l) => [l.product_id, l.quantity]))).sort()]);
+      const earlier = body.reference && state.supplierReceipts.get(key);
+      if (earlier) {
+        if (earlier !== fingerprint) return fail(res, 409, "idempotency_conflict", "This receipt reference was already used for a different receipt.");
+        return send(res, 200, { message: so2 });
+      }
       if (so2.status === "draft" || so2.status === "partial") {
         so2.lines = so2.lines ?? [{ product_id: so2.product_id, quantity: so2.quantity }];
         const want = body.lines ?? so2.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity - (l.received_quantity ?? 0) })).filter((l) => l.quantity > 0);
@@ -466,6 +473,7 @@ createServer(async (req, res) => {
         so2.status = so2.lines.every((l) => l.received_quantity >= l.quantity) ? "received" : "partial";
         so2.location_id = body.location_id;
         so2.stock_entry = randomUUID();
+        if (body.reference) state.supplierReceipts.set(key, fingerprint);
       }
       return send(res, 200, { message: so2 });
     }
