@@ -2,11 +2,15 @@
 
 import csv
 import io
+from datetime import date
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock.access import AccessError
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, SINGLE_RECEIVER, VIEWER
+from smartstock.operations_report import stock_ageing, summary
 from smartstock.stock_count import count_stock
 from smartstock.stock_reads import list_balances
 from smartstock.stock_report import _cell, stock_report
@@ -20,6 +24,26 @@ def rows(report):
 
 
 class TestStockReport(IntegrationTestCase):
+    def test_operations_report_uses_the_site_day_for_defaults_and_the_ageing_limit(self):
+        original_getdate = frappe.utils.getdate
+
+        def site_getdate(value=None, *args, **kwargs):
+            return date(2027, 1, 1) if value is None else original_getdate(value, *args, **kwargs)
+
+        keys = ("business_date", "period_start", "period_end")
+        with signed_in_as(ADMINISTRATOR), patch.object(frappe.utils, "getdate", side_effect=site_getdate):
+            defaults = summary(COMPANY_A)
+            self.assertEqual(tuple(defaults[key] for key in keys), ("2027-01-01",) * 3)
+            manual = summary(COMPANY_A, "2026-12-12", "2026-12-31")
+            self.assertEqual(tuple(manual[key] for key in keys), ("2027-01-01", "2026-12-12", "2026-12-31"))
+            with self.assertRaises(AccessError) as bad_range:
+                summary(COMPANY_A, "2026-12-12")
+            self.assertIn("period_end", bad_range.exception.fields)
+            with self.assertRaises(AccessError) as future:
+                stock_ageing(COMPANY_A, "2027-01-02")
+            self.assertEqual(future.exception.code, "validation_error")
+            self.assertIn("as_of", future.exception.fields)
+
     def test_the_report_totals_match_the_erpnext_balance_and_the_stock_view(self):
         with signed_in_as(ADMINISTRATOR):
             put_stock(6)

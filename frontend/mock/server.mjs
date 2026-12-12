@@ -617,7 +617,10 @@ createServer(async (req, res) => {
       if (m[1] === "stock_ageing_csv") {
         return send(res, 200, { message: { filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
       }
-      return send(res, 200, { message: { sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
+      const business_date = new Date().toISOString().slice(0, 10);
+      const period_start = q.get("period_start") ?? business_date.slice(0, 8) + "01";
+      const period_end = q.get("period_end") ?? business_date;
+      return send(res, 200, { message: { business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
     }
     case "manufacturing_boms":
     case "manufacturing_overview":

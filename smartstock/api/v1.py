@@ -505,7 +505,7 @@ def decide_datev_batch():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def operations_summary(company_id: str, period_start: str, period_end: str):
+def operations_summary(company_id: str, period_start: str | None = None, period_end: str | None = None):
     return _guard(lambda: operations_report.summary(company_id, period_start, period_end))
 
 

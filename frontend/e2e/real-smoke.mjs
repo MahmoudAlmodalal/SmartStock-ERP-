@@ -664,7 +664,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.waitForEvent("download", { timeout: 30000 }),
       reports.getByRole("button", { name: /ageing/i }).click(),
     ]);
-    check("real: the stock ageing report downloads as a CSV file", /\.csv$/i.test(download.suggestedFilename()));
+    const cutoff = await reports.locator('input[type="date"]').nth(1).inputValue();
+    check("real: the stock ageing CSV filename uses the displayed cutoff", !!cutoff &&
+      download.suggestedFilename() === `stock-ageing-${cutoff}.csv`);
     await stage("real-reports");
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));

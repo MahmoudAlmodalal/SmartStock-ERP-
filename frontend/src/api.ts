@@ -218,7 +218,7 @@ export interface ShipmentReturn { return_id: string | null; delivery_return: str
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
 export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
-export interface OperationsSummary { sales: { currency: string; total: string }[]; purchases: { currency: string; total: string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
+export interface OperationsSummary { business_date: string; period_start: string; period_end: string; sales: { currency: string; total: string }[]; purchases: { currency: string; total: string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
 export interface ManufacturingOverview {
   currency: string;
   work_orders: {
@@ -458,7 +458,7 @@ export const api = {
     call<{ filename: string; file_base64: string }>("GET", "download_datev_batch", { company_id, batch_id }).then((r) => r.data),
   decideDatevBatch: (body: { company_id: string; batch_id: string; status: "accepted" | "rejected" | "voided"; reference: string }) =>
     call<DatevBatch>("POST", "decide_datev_batch", body).then((r) => r.data),
-  operationsSummary: (company_id: string, period_start: string, period_end: string) =>
+  operationsSummary: (company_id: string, period_start?: string, period_end?: string) =>
     call<OperationsSummary>("GET", "operations_summary", { company_id, period_start, period_end }).then((r) => r.data),
   manufacturingOverview: (company_id: string, period_start: string, period_end: string) =>
     call<ManufacturingOverview>("GET", "manufacturing_overview", { company_id, period_start, period_end }).then((r) => r.data),

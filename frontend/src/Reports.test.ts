@@ -36,6 +36,7 @@ describe("stock ageing report download", () => {
       static revokeObjectURL = revokeObjectURL;
     });
     vi.spyOn(api, "operationsSummary").mockResolvedValue({
+      business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
       sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
       stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
     });
@@ -64,6 +65,39 @@ describe("stock ageing report download", () => {
     await flush();
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(click).not.toHaveBeenCalled();
+  });
+
+  it("uses the site date and month even when the browser still shows December", async () => {
+    vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
+    const summary = {
+      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
+    };
+    const load = vi.spyOn(api, "operationsSummary").mockResolvedValue(summary);
+    const request = vi.spyOn(api, "stockAgeing").mockResolvedValue({ ...report, filename: "stock-ageing-2027-01-01.csv" });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await mount();
+    const dates = [...root.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+    expect(dates.map(input => input.value)).toEqual(["2027-01-01", "2027-01-01"]);
+    expect(load.mock.calls[0]).toEqual(["company-a"]);
+    expect(download().disabled).toBe(false);
+    download().click();
+    await flush();
+    expect(request).toHaveBeenCalledWith("company-a", "2027-01-01");
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("stock-ageing-2027-01-01.csv");
+    dates[1].value = "2027-01-02";
+    dates[1].dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(download().disabled).toBe(true);
+
+    // Applying an explicit range can refresh the site day without replacing the chosen dates.
+    load.mockResolvedValue({ ...summary, business_date: "2027-01-03" });
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(load).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-02");
+    expect(dates.map(input => input.value)).toEqual(["2027-01-01", "2027-01-02"]);
+    expect(download().disabled).toBe(false);
   });
 
   it("downloads the file and releases its URL while the view remains active", async () => {
