@@ -101,8 +101,15 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.click('[data-test="confirm"]');
   await page.waitForSelector('[data-test="error"]');
   check("network error says it may have posted", /may or may not/.test(await page.locator('[data-test="error"]').innerText()));
+  const review = page.locator('[data-test="review"]');
+  check("a pending stock receipt blocks starting another receipt",
+    await review.isDisabled() && await page.locator('[data-test="retry-pending"]').isEnabled());
+  await page.evaluate(() => document.querySelector('[data-test="review"]').form.dispatchEvent(new Event("submit", { cancelable: true })));
+  check("submitting the pending receipt form cannot open a fresh review",
+    (await page.locator('[data-test="confirm"]').count()) === 0);
   await page.reload();
   await page.waitForSelector('[data-test="pending"]');
+  check("reloading keeps the new receipt blocked until the saved reference is resolved", await review.isDisabled());
   await shot(page, "erp-pending-retry");
   // Switch company: the pending notice stays with company A.
   await page.selectOption('[data-test="company"]', { label: "Fixture Company B" });

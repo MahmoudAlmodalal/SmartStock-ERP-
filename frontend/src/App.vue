@@ -52,6 +52,7 @@ const result = ref<ReceiptResult | null>(null);
 const replayed = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
+const receiptDiscardError = ref(false);
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const canManageMembers = computed(() => caps.value.includes("manage_memberships") || caps.value.includes("manage_non_owner_memberships"));
@@ -115,7 +116,7 @@ async function loadCompany() {
   error.value = null;
   fieldErrors.value = {};
   pending.value = null;
-  receiptStorageError.value = false;
+  receiptStorageError.value = receiptDiscardError.value = false;
 
   try {
     const selected = await api.context(id);
@@ -249,7 +250,7 @@ function validate(): boolean {
 }
 
 function toReview() {
-  if (expired.value) return;
+  if (expired.value || busy.value || pending.value || !companyReady.value) return;
   error.value = null;
   receiptStorageError.value = false;
   if (validate()) step.value = "review";
@@ -300,6 +301,7 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
+  if (expired.value || busy.value || pending.value || !companyReady.value) return;
   const request: ReceiptRequest = {
     company_id: companyId.value,
     product_id: productId.value,
@@ -323,11 +325,21 @@ function confirm() {
   return send(request);
 }
 
-const retryPending = () => pending.value && send(pending.value);
+function retryPending() {
+  receiptDiscardError.value = false;
+  if (pending.value) return send(pending.value);
+}
 function discardPending() {
-  if (pending.value) clearPending(localStorage, key.value, pending.value.operation_ref);
+  if (busy.value || !pending.value) return;
+  try {
+    clearPending(localStorage, key.value, pending.value.operation_ref);
+  } catch {
+    receiptDiscardError.value = true;
+    return;
+  }
   pending.value = null;
-  error.value = null;
+  receiptDiscardError.value = false;
+  again();
 }
 function again() {
   step.value = "form";
@@ -430,6 +442,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
+          <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
+          <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-3 flex gap-3">
             <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
@@ -500,7 +514,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
@@ -511,7 +525,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
               <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired || !!pending" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
