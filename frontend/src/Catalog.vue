@@ -50,6 +50,12 @@ onBeforeUnmount(() => {
 const warehouses = ref<Warehouse[]>([]);
 const shelves = ref<ShelfRow[]>([]);
 const warehouseId = ref("");
+const loadingShelves = ref(false);
+const shelfError = ref<ApiError | null>(null);
+let shelfRevision = 0;
+const activeShelves = computed(() => loadingShelves.value || shelfError.value
+  ? [] : shelves.value.filter((shelf) => shelf.active && shelf.warehouse_id === warehouseId.value));
+const hasShelf = (id: string | undefined) => activeShelves.value.some((shelf) => shelf.location_id === id);
 const warehouseName = ref("");
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -126,7 +132,7 @@ async function saveSupplierOrder() {
 }
 async function receiveOrder(o: SupplierOrder) {
   const shelf = receiveShelf.value[o.order_id];
-  if (!shelf) return;
+  if (!shelf || !hasShelf(shelf)) return;
   await run(async () => {
     await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
@@ -137,7 +143,7 @@ async function receivePart(o: SupplierOrder) {
   const lines = o.lines
     .map((l) => ({ product_id: l.product_id, quantity: Number((partQty.value[o.order_id + ":" + l.product_id] || "").trim()) }))
     .filter((l) => l.quantity > 0);
-  if (!shelf || !lines.length || lines.some((l) => !Number.isInteger(l.quantity))) return;
+  if (!shelf || !hasShelf(shelf) || !lines.length || lines.some((l) => !Number.isInteger(l.quantity))) return;
   const key = o.order_id + JSON.stringify([shelf, lines]);
   const reference = partRef.get(key) ?? `PART-${crypto.randomUUID().slice(0, 12)}`;
   partRef.set(key, reference);
@@ -170,7 +176,7 @@ const recordPayment = (order: SupplierOrder) => run(async () => {
   delete paymentRef.value[order.order_id];
 });
 async function saveCount() {
-  countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !countShelf.value;
+  countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !hasShelf(countShelf.value);
   if (countInvalid.value) return;
   await run(async () => {
     await api.countStock({ company_id: props.companyId, location_id: countShelf.value, product_id: countProduct.value, counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() });
@@ -194,8 +200,10 @@ async function load() {
     products.value = p.products;
     if (productQuery.value) scheduleProductSearch(productQuery.value, false);
     warehouses.value = w.warehouses;
-    if (!warehouses.value.some((x) => x.warehouse_id === warehouseId.value)) warehouseId.value = warehouses.value[0]?.warehouse_id ?? "";
-    shelves.value = warehouseId.value ? (await api.shelves(props.companyId, warehouseId.value)).locations : [];
+    const selectedWarehouse = warehouses.value.some((x) => x.warehouse_id === warehouseId.value)
+      ? warehouseId.value : warehouses.value[0]?.warehouse_id ?? "";
+    if (selectedWarehouse !== warehouseId.value) warehouseId.value = selectedWarehouse;
+    else await loadShelves(selectedWarehouse);
     counts.value = (await api.listCounts(props.companyId)).counts;
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
@@ -263,15 +271,30 @@ const addShelf = () =>
     shelfCode.value = shelfLabel.value = "";
   });
 const toggleShelf = (s: ShelfRow) => run(() => api.updateShelf({ company_id: props.companyId, location_id: s.location_id, active: s.active ? 0 : 1 }));
-watch(warehouseId, async (id) => {
-  if (!loaded.value || !id || busy.value) return;
+async function loadShelves(id: string) {
+  const request = ++shelfRevision;
+  shelfError.value = null;
+  loadingShelves.value = !!id;
+  if (!id) return;
   try {
     const result = await api.shelves(props.companyId, id);
-    if (id === warehouseId.value) shelves.value = result.locations;
+    if (request === shelfRevision) shelves.value = result.locations;
   } catch (failure) {
-    if (id === warehouseId.value) error.value = failure as ApiError;
+    if (request === shelfRevision) {
+      shelves.value = [];
+      shelfError.value = failure as ApiError;
+    }
+  } finally {
+    if (request === shelfRevision) loadingShelves.value = false;
   }
-});
+}
+watch(warehouseId, (id) => {
+  shelves.value = [];
+  countShelf.value = "";
+  receiveShelf.value = {};
+  void loadShelves(id);
+}, { flush: "sync" });
+onBeforeUnmount(() => { ++shelfRevision; });
 onMounted(load);
 </script>
 
@@ -344,11 +367,13 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("warehouse") }}</span>
           <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
         </label>
-        <ul class="mt-3 space-y-2">
+        <p v-if="loadingShelves" role="status" class="mt-3" data-test="shelves-loading">{{ t("loading") }}</p>
+        <p v-else-if="shelfError" role="alert" class="mt-3 text-red-800 dark:text-red-300">{{ t("errors." + shelfError.code) }}</p>
+        <ul class="mt-3 space-y-2" :aria-busy="loadingShelves">
           <li v-for="s in shelves" :key="s.location_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="shelf">
             <span class="code">{{ s.location_code }}</span>
             <span :class="s.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ s.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span>
-            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-shelf" @click="toggleShelf(s)">{{ s.active ? t("archive") : t("restore") }}</button>
+            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || loadingShelves" data-test="toggle-shelf" @click="toggleShelf(s)">{{ s.active ? t("archive") : t("restore") }}</button>
           </li>
         </ul>
         <form novalidate class="mt-4 space-y-3" @submit.prevent="addShelf">
@@ -378,9 +403,9 @@ onMounted(load);
             <template v-if="o.status === 'draft' || o.status === 'partial'">
               <label v-for="l in o.lines.filter((x) => o.status === 'partial' || o.lines.length > 1)" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
                 <input v-model="partQty[o.order_id + ':' + l.product_id]" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(l.remaining_quantity ?? l.quantity)" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
-              <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+              <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
               <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
@@ -435,7 +460,7 @@ onMounted(load);
           <select v-model="countProduct" :class="input" data-test="count-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
         </label>
         <label class="block"><span class="font-medium">{{ t("colShelf") }} ({{ warehouses.find((w) => w.warehouse_id === warehouseId)?.name }})</span>
-          <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+          <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
         </label>
         <label class="block"><span class="font-medium">{{ t("countCounted") }}</span>
           <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />

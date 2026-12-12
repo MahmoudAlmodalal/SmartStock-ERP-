@@ -86,3 +86,56 @@ describe("catalog product editor", () => {
     expect(formValue()).toBe("Product B");
   });
 });
+
+describe("catalog warehouse switching", () => {
+  const warehouses = ["A", "B", "C"].map((id) => ({
+    warehouse_id: id, name: "Warehouse " + id, active: true, locations: 1,
+  }));
+  const locations = (id: string) => ({ locations: [{
+    location_id: id + "-01", warehouse_id: id, location_code: id + "-01", label: "", active: true,
+  }] });
+
+  beforeEach(() => {
+    vi.spyOn(api, "catalog").mockResolvedValue({ products, total: products.length });
+    vi.spyOn(api, "warehouses").mockResolvedValue({ warehouses });
+    vi.spyOn(api, "listCounts").mockResolvedValue({ counts: [] });
+    vi.spyOn(api, "suppliers").mockResolvedValue({ suppliers: [] });
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [] });
+  });
+  afterEach(() => {
+    app.unmount();
+    vi.restoreAllMocks();
+  });
+
+  const select = async (name: string, value: string) => {
+    const input = root.querySelector<HTMLSelectElement>(`[data-test="${name}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event("change"));
+    await flush();
+  };
+  const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
+  const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
+
+  it("clears the previous shelf choice immediately and rejects out-of-order warehouse results", async () => {
+    let finishB!: (rows: ReturnType<typeof locations>) => void;
+    const slowB = new Promise<ReturnType<typeof locations>>((resolve) => { finishB = resolve; });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => id === "B" ? slowB : Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company" });
+    app.mount(root);
+    await flush();
+    expect(listedShelves()).toEqual(["A-01"]);
+    await select("count-shelf", "A-01");
+    expect(countShelfValue()).toBe("A-01");
+    await select("warehouse", "B");
+    expect(listedShelves()).toEqual([]);
+    expect(countShelfValue()).toBe("");
+    expect(root.querySelector('[data-test="shelves-loading"]')).not.toBeNull();
+    await select("warehouse", "C");
+    expect(listedShelves()).toEqual(["C-01"]);
+    finishB(locations("B"));
+    await flush();
+    expect(listedShelves()).toEqual(["C-01"]);
+    expect(countShelfValue()).toBe("");
+  });
+});
