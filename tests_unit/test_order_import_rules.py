@@ -82,6 +82,22 @@ class TestParse(unittest.TestCase):
                 self.assertEqual(len(parsed.orders["WIDE-1"]), 1)
                 self.assertEqual(parsed.malformed, [(2, "WIDE-1", "The row has too many columns.")])
 
+    def test_purchase_date_rejects_impossible_calendar_clock_and_offset_values(self):
+        for bad in ("2026-02-29", "2026-04-31", "0000-01-01", "2026-13-01", "2026-12-01T24:00",
+                    "2026-12-01T23:60", "2026-12-01T23:59:60Z", "2026-12-01T10:00+24:00", "2026-12-01T10:00-0160"):
+            with self.subTest(bad=bad):
+                parsed = rules.parse(f"{HEADER}\nA-1\ti1\t{bad}\tSKU-A\t1\tx")
+                self.assertEqual(parsed.orders, {})
+                self.assertEqual(parsed.malformed, [(1, "A-1", "The purchase date is not a valid ISO date or time.")])
+
+    def test_supported_valid_purchase_dates_are_preserved(self):
+        for valid in ("2024-02-29", "2026-12-01T09:00", "2026-12-01T09:00:30Z",
+                      "2026-12-01T09:00+05:30", "2026-12-01T09:00:30-0430"):
+            with self.subTest(valid=valid):
+                parsed = rules.parse(f"{HEADER}\nA-1\ti1\t{valid}\tSKU-A\t1\tx")
+                self.assertEqual(parsed.malformed, [])
+                self.assertEqual(parsed.orders["A-1"][0].purchased_at, valid)
+
     def test_unreadable_files_are_rejected(self):
         for text in ("", "sku\tquantity\n1\t2"):
             with self.assertRaises(rules.FileError):

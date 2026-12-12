@@ -13,6 +13,7 @@ import io
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date, time
 
 REQUIRED = ("order-id", "order-item-id", "purchase-date", "sku", "quantity-purchased")
 ADDRESS = {
@@ -40,7 +41,10 @@ MAX_BYTES = 1_000_000
 MAX_ROWS = 2000
 ORDER_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_.]{0,59}$")
 ITEM_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_.]{0,59}$")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?)?$")
+DATE = re.compile(
+    r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})"
+    r"(?:T(?P<time>[0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?)?"
+)
 CHANNEL = "amazon"
 MARKETPLACE = re.compile(r"^[A-Z0-9]{2,20}$")
 SELLER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_. ]{0,59}$")
@@ -128,6 +132,20 @@ def _recipient(cells: list[str], address_index: dict[str, list[tuple[str, int]]]
     return Recipient(**values), None
 
 
+def _valid_purchase_date(value: str) -> bool:
+    # Preserve seller text (and its offset); validate rather than converting it.
+    matched = DATE.fullmatch(value)
+    if not matched:
+        return False
+    try:
+        date.fromisoformat(matched["date"])
+        if clock := matched["time"]:
+            time.fromisoformat(clock)
+    except ValueError:
+        return False
+    return True
+
+
 def _records(text: str) -> Iterator[list[str]]:
     first = text.split("\n", 1)[0]
     try:
@@ -174,8 +192,8 @@ def parse(text: str) -> ParsedFile:
             problem, order_id = "The order ID is missing or not valid.", ""
         elif not ITEM_ID.match(value["order-item-id"]):
             problem = "The order item ID is missing or not valid."
-        elif not DATE.match(value["purchase-date"]):
-            problem = "The purchase date is not an ISO date."
+        elif not _valid_purchase_date(value["purchase-date"]):
+            problem = "The purchase date is not a valid ISO date or time."
         elif not value["sku"] or len(value["sku"]) > 64:
             problem = "The SKU is missing or longer than 64 characters."
         elif not re.fullmatch(r"[1-9]\d{0,5}", value["quantity-purchased"]):

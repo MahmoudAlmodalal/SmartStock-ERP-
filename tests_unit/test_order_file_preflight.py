@@ -71,6 +71,14 @@ class TestSellerFilePreflight(unittest.TestCase):
         self.assertEqual(result["row_errors"], [{"data_row": 2, "reason": "The row has too many columns."}])
         self.assertNotIn("surplus-private-value", json.dumps(result))
 
+    def test_impossible_purchase_date_holds_its_order_without_exposing_the_date(self):
+        broken = FIRST.replace(b"item-1", b"item-3").replace(b"2026-12-12", b"2026-04-31")
+        result = check_sample(io.BytesIO(HEADER + FIRST + broken + SECOND))
+        self.assertFalse(result["compatible"])
+        self.assertEqual(result["orders_blocked_by_malformed_rows"], 1)
+        self.assertEqual(result["row_errors"], [{"data_row": 2, "reason": "The purchase date is not a valid ISO date or time."}])
+        self.assertNotIn("2026-04-31", json.dumps(result))
+
     def test_cli_exit_and_output_for_file_and_stdin(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "private-filename.csv"

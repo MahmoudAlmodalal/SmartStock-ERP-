@@ -158,6 +158,20 @@ class TestOrders(IntegrationTestCase):
             (problem,) = result["problems"]
             self.assertEqual((problem["order_id"], problem["detail"]), ("WIDE-1", "The row has too many columns."))
 
+    def test_impossible_purchase_date_holds_only_its_order_for_review(self):
+        with signed_in_as(ADMINISTRATOR):
+            result = run(
+                "BAD-DATE\ti1\t2026-04-30\tRAM-001\t1",
+                "BAD-DATE\ti2\t2026-04-31\tRAM-001\t1",
+                "GOOD-DATE\ti1\t2024-02-29T12:30:00+01:00\tRAM-001\t1",
+            )
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "GOOD-DATE")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["order_id"], problem["row"]), ("BAD-DATE", 2))
+            self.assertEqual(frappe.db.get_value(ORDER, order["order_id"], "purchased_at"), "2024-02-29T12:30:00+01:00")
+
     def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
         with signed_in_as(ADMINISTRATOR):
             row = "AD-1\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"
