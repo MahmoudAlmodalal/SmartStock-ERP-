@@ -9,6 +9,7 @@
 | `8181682` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48975422276) | A stock count was posted, the browser lost the reply, and retry after reload returned the same ERPNext Stock Entry. | Physical count accuracy or recovery for a real operator session. |
 | `cfc240e` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48977293537) | A partial supplier receipt replay returned its original Stock Entry; a separate delivery of the same quantity produced a different entry. All 66 browser checks passed. | A real supplier delivery or review of warehouse procedures. |
 | `cdef17a` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48979949250) | 67 browser checks passed, including receipt history across separate deliveries, and restoration to a second disposable site passed. | Customer backup recovery targets, live accounting reconciliation, or approval to open writes. |
+| `ba33b7e` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48982076296) | 67 browser checks passed, including accounting retry and ownership transfer in the selected company. Second-site restoration passed. | Live Finance acceptance or an ownership change outside a disposable fixture. |
 
 Fixture results apply only to the listed commits and synthetic data. If the candidate changes, record the new commit and evidence below. Keep screenshots and test data private if they contain real people or business records.
 
@@ -23,6 +24,17 @@ Fixture results apply only to the listed commits and synthetic data. If the cand
 | Pilot start and stop authority | Project owner | The operator and Finance reviewers, pilot time window, and the person who can pause the pilot. |
 
 Do not attach credentials, secret keys, unredacted order files, customer addresses or production backups to the repository or GitHub issues.
+
+### Check the seller sample locally
+
+From the repository root, run the same parser used by SmartStock without starting ERPNext:
+
+```sh
+python3 -m smartstock.order_file_preflight docs/pilot/seller-order-sample.tsv
+python3 -m smartstock.order_file_preflight /path/to/redacted-seller-sample.csv
+```
+
+The [checked-in sample](seller-order-sample.tsv) is fictional. The checker prints counts and row errors, not order IDs, SKUs, addresses or filenames. Data rows start at 1 after the header; additional lines inside a quoted field do not affect the row number. It exits 0 when the sample passes the format check and 1 when it needs work. This check does not confirm SKU mappings, account permissions, company settings, order deduplication or posting.
 
 ## Run record
 
