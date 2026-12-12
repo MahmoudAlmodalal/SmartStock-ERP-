@@ -2,7 +2,20 @@
 
 **Status: inputs pending.** No operator pilot, live accounting check, or production cutover is recorded here. Use the [pilot runbook](runbook.md) for the sequence and pause rules. Fill a copy of this record for each candidate build.
 
-## Fixture evidence on the development branch
+## Latest verified development build
+
+[`52e9ab1` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49015463965) passed 74 of 74 real-browser checks and a restore onto a second disposable site. Valid import previews left orders, reviews and audit unchanged; an unknown mode was rejected, and an explicit save wrote one order and one review from the synthetic file. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site.
+
+| Rehearsal safeguard | Fixture evidence | Still needed for the pilot |
+|---|---|---|
+| Opening balances and values | [`2f0cdf4`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49000960214) posted exact opening balances in ERPNext. Retrying the same input reused the posted reconciliation; changed input was refused. | Operator and Finance compare approved quantities and values against the physical count and approve the reconciliation. |
+| No Amazon intake on the rehearsal target | [`aa0e39c`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49011329412) prevented scheduled and already-queued intake, and refused rehearsal with an enabled seller profile. | Supply an approved file shape for manual import. No seller account was connected. |
+| No SmartStock notifications from the rehearsal target | [`8bb8c6d`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49012397180) left notifications pending without resolving a delivery channel and stopped new operations reminders. | Configure and check alerts separately for the intended deployment. No live notification was sent. |
+| No accounting transfers from the rehearsal target | [`baf535e`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49013584606) stopped automatic delivery and manual retry without clearing pending transfers. | Finance chooses the destination and checks amounts, taxes and references in an approved test environment. No live destination was verified. |
+
+Use the [offline checks below](#check-the-seller-sample-locally) to validate the seller-file shape and opening-stock export before loading anything. Keep the migration rehearsal target isolated. Run Finance transfer acceptance separately, using only the approved test destination, rather than enabling delivery on the rehearsal target.
+
+## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |
 |---|---|---|
