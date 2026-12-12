@@ -340,15 +340,34 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const found = await ord.count();
     console.log("imported orders matching:", found, "of", await admin.locator('[data-test="order"]').count());
     check("real: an order is imported", found === 1);
-    await ord.locator('[data-test="order-confirm"]').click();
-    await admin.waitForSelector('[data-status="confirmed"]', { timeout: 45000 });
-    check("real: the order is confirmed and stock reserved", true);
+    // Fail only the first read after the confirmed write on the isolated site.
+    const isOrdersList = (url) => url.pathname.endsWith(".list_orders");
+    const confirmButton = ord.locator('[data-test="order-confirm"]');
+    let confirmationPosts = 0;
+    const recordConfirm = (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".confirm_order")) confirmationPosts++;
+    };
+    admin.on("request", recordConfirm);
+    await admin.route(isOrdersList, route => route.abort("failed"), { times: 1 });
+    const confirmed = await fixturePostReply(admin, "confirm_order", () => confirmButton.click());
+    await admin.locator('[data-test="orders-refresh-error"]').waitFor();
+    check("real: losing the order list refresh blocks actions on the stale row without undoing confirmation",
+      confirmed.data.status === "confirmed" && await confirmButton.isDisabled() &&
+      (await ord.locator('[data-test="order-status"]').getAttribute("data-status")) === "imported");
+    await admin.locator('[data-test="orders-refresh"]').click();
+    await ord.locator('[data-test="order-status"][data-status="confirmed"]').waitFor({ timeout: 45000 });
+    check("real: refreshing shows the confirmed order without a second confirmation request",
+      confirmationPosts === 1 && (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
+    admin.off("request", recordConfirm);
     const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
     await pl.waitForLoadState();
     check("real: the pick list printout opens from the backend", (await pl.content()).includes("Kommissionierliste"));
     await pl.close();
     await ord.locator('[data-test="order-picklist"]').click();
-    await admin.waitForSelector('[data-test="pick-collected"]', { timeout: 30000 });
+    await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
+    const reserved = ord.locator('[data-test="collect-qty"]');
+    check("real: the recovered order still has exactly its one reserved unit to pick",
+      await reserved.count() === 1 && await reserved.inputValue() === "1");
     await ord.locator('[data-test="pick-collected"]').click();
     await admin.waitForSelector('[data-status="picked"]', { timeout: 45000 });
     check("real: the order is picked", true);
