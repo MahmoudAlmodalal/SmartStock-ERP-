@@ -1,0 +1,46 @@
+# Warehouse pilot acceptance record
+
+**Status: inputs pending.** No operator pilot, live accounting check, or production cutover is recorded here. Use the [pilot runbook](runbook.md) for the sequence and pause rules. Fill a copy of this record for each candidate build.
+
+## Fixture evidence on the development branch
+
+| Candidate and evidence | What passed | What it does not establish |
+|---|---|---|
+| `8181682` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48975422276) | A stock count was posted, the browser lost the reply, and retry after reload returned the same ERPNext Stock Entry. | Physical count accuracy or recovery for a real operator session. |
+| `cfc240e` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48977293537) | A partial supplier receipt replay returned its original Stock Entry; a separate delivery of the same quantity produced a different entry. All 66 browser checks passed. | A real supplier delivery or review of warehouse procedures. |
+| `cdef17a` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48979949250) | 67 browser checks passed, including receipt history across separate deliveries, and restoration to a second disposable site passed. | Customer backup recovery targets, live accounting reconciliation, or approval to open writes. |
+
+Fixture results apply only to the listed commits and synthetic data. If the candidate changes, record the new commit and evidence below. Keep screenshots and test data private if they contain real people or business records.
+
+## Required before scheduling the pilot
+
+| Input | Who provides it | Evidence to record |
+|---|---|---|
+| Seller order-file shape | Seller or project owner | One header row and a few redacted or synthetic rows matching the real export. Include a ready-made item and a build-to-order item; preserve delimiters, dates and quantity formats. |
+| Warehouse setup and opening balances | Warehouse operator | One warehouse, shelf codes, units and precision; an approved opening-stock source and the person who reconciles totals against the physical count. |
+| Accounting destination and transfer method | Finance | Program name, test import method, approved rate source and a redacted account/tax mapping. Identify who is allowed to issue invoices and approve reconciliation. |
+| Test environment and recovery owner | Operator | Candidate commit and image digest, isolated site, approved backup location, and target recovery time and point. |
+| Pilot start and stop authority | Project owner | The operator and Finance reviewers, pilot time window, and the person who can pause the pilot. |
+
+Do not attach credentials, secret keys, unredacted order files, customer addresses or production backups to the repository or GitHub issues.
+
+## Run record
+
+| Field | Evidence |
+|---|---|
+| Candidate commit, image digest and date | Pending |
+| Isolated environment and synthetic or expressly approved dataset | Pending |
+| Warehouse operator and Finance reviewer | Pending |
+| Ready-made order reference and build-to-order reference | Pending |
+| Baseline measurements | Pending |
+
+| Acceptance check | Evidence required for a pass | Result |
+|---|---|---|
+| Order import and stock | Both approved examples import once. Physical counts match before and after pick, staging and dispatch. Record the order, shelf and delivery-note references. | Pending |
+| Assembly | Component quantities match the BOM and finished stock matches the build. Record the work order and any approved variance. | Pending |
+| Accounting | One invoice per approved shipment, matching amount, taxes and currency in the chosen test accounting program. Record the invoice, external reference and Finance decision. | Pending |
+| Operator workflow | The operator verifies printed pick list, parts list, delivery note and invoice. Log corrections and compare the [baseline measures](runbook.md#baseline-record-before-the-pilot-same-measures-after). | Pending |
+| Return or interrupted operation | Show how a return or lost response is reconciled. Prove no second stock entry or invoice was created. Record the decision and follow-up. | Pending |
+| Backup and recovery | Restore the approved backup to an isolated target, then verify stock, roles, attachments and queued work. Record the recovery time and what was checked. | Pending |
+
+**Release decision:** pending. A fixture CI pass is not authorization to migrate production data, activate a live connector, merge the development branch, or open customer writes.

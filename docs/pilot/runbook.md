@@ -2,6 +2,8 @@
 
 This is a working draft for the pilot. Every box below stays empty until the people named fill it in. Nothing here is accepted, and no pilot has run. [Plan 14](../plans/14-release-and-warehouse-pilot.md) · [Migration strategy](../migration/strategy.md) · [Deployment guide](../deployment/guide.md)
 
+Use the [pilot acceptance record](acceptance-evidence.md) to collect these inputs and attach evidence to the candidate build.
+
 ## Inputs the pilot needs from people
 
 | Input | Owner | Status |
