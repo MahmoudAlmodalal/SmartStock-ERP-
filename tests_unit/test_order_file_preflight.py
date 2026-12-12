@@ -55,6 +55,11 @@ class TestSellerFilePreflight(unittest.TestCase):
         self.assertIn("UTF-8", check_sample(io.BytesIO(b"\xff"))["file_error"])
         self.assertIn("larger than", check_sample(io.BytesIO(b"x" * (MAX_BYTES + 1)))["file_error"])
 
+    def test_unclosed_quote_returns_a_file_error_without_identifying_values(self):
+        broken = SECOND.replace(b"Other Customer", b'"Other Customer')
+        result = check_sample(io.BytesIO(HEADER + FIRST + broken + FIRST))
+        self.assertEqual(result, {"compatible": False, "file_error": "The file could not be read as CSV or TSV."})
+
     def test_cli_exit_and_output_for_file_and_stdin(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "private-filename.csv"

@@ -125,6 +125,16 @@ class TestOrders(IntegrationTestCase):
             (problem,) = result["problems"]
             self.assertEqual((problem["order_id"], problem["row"], problem["reason"]), ("CAT-12", 3, "malformed"))
 
+    def test_broken_quoting_rejects_the_file_before_writing_any_orders_or_reviews(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = (frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT))
+            result = code(self, lambda: run_address(
+                "QUOTE-1\ti1\t2026-12-01\tRAM-001\t1\tSample Person\tSample Street\t\t\tBerlin\tBerlin\t10115\tDE",
+                'QUOTE-2\ti1\t2026-12-01\tRAM-001\t1\t"Unclosed name\tSample Street\t\t\tBerlin\tBerlin\t10115\tDE',
+            ))
+            self.assertEqual(result, "validation_error")
+            self.assertEqual((frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)), before)
+
     def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
         with signed_in_as(ADMINISTRATOR):
             row = "AD-1\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"

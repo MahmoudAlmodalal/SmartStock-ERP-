@@ -11,6 +11,7 @@ import csv
 import hashlib
 import io
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 REQUIRED = ("order-id", "order-item-id", "purchase-date", "sku", "quantity-purchased")
@@ -127,12 +128,18 @@ def _recipient(cells: list[str], address_index: dict[str, list[tuple[str, int]]]
     return Recipient(**values), None
 
 
+def _records(text: str) -> Iterator[list[str]]:
+    first = text.split("\n", 1)[0]
+    try:
+        yield from csv.reader(io.StringIO(text, newline=""), delimiter="\t" if "\t" in first else ",", strict=True)
+    except csv.Error:
+        raise FileError("The file could not be read as CSV or TSV.") from None
+
+
 def parse(text: str) -> ParsedFile:
     if len(text.encode()) > MAX_BYTES:
         raise FileError("The file is larger than 1 MB.")
-    text = text.lstrip("\ufeff")
-    first = text.split("\n", 1)[0]
-    reader = csv.reader(io.StringIO(text), delimiter="\t" if "\t" in first else ",")
+    reader = _records(text.lstrip("\ufeff"))
     try:
         header = [h.strip().lower() for h in next(reader)]
     except StopIteration:

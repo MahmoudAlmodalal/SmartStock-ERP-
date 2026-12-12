@@ -1,7 +1,6 @@
 """Offline shape check for a redacted seller sample. Does not load Frappe or write data."""
 
 import argparse
-import csv
 import json
 import sys
 from pathlib import Path
@@ -24,10 +23,8 @@ def check_sample(source: BinaryIO) -> dict:
     try:
         parsed = parse(text)
     except FileError as problem:
-        # The parser emits fixed size/header messages and required column names only.
+        # File errors are fixed messages or lists of required header names.
         return {"compatible": False, "file_error": str(problem)}
-    except csv.Error:
-        return {"compatible": False, "file_error": "The sample could not be read as CSV or TSV."}
 
     if not parsed.rows:
         return {"compatible": False, "file_error": "Include at least one sample row after the header.", "rows": 0}

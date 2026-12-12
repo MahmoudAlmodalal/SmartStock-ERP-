@@ -49,6 +49,23 @@ class TestParse(unittest.TestCase):
         parsed = rules.parse(f"{reordered}\ni1")
         self.assertEqual(parsed.malformed, [(1, "", "The row has too few columns.")])
 
+    def test_broken_quoted_field_rejects_the_file_instead_of_swallowing_rows(self):
+        for delimiter in ("\t", ","):
+            header = HEADER.replace("\t", delimiter)
+            good = delimiter.join(("A-1", "i1", "2026-12-01", "SKU-A", "1", "Person"))
+            for invalid in ('"Unclosed field', '"Closed field"junk'):
+                bad = delimiter.join(("A-2", "i2", "2026-12-01", "SKU-A", "1", invalid))
+                with self.subTest(delimiter=delimiter, invalid=invalid):
+                    with self.assertRaisesRegex(rules.FileError, "The file could not be read as CSV or TSV"):
+                        rules.parse(f"{header}\n{good}\n{bad}\n{good}\n")
+
+    def test_valid_multiline_quoted_fields_keep_their_data_row_number(self):
+        first = 'A-1\ti1\t2026-12-01\tSKU-A\t1\t"First ""Nickname""\nLast"'
+        second = "A-2\ti1\t2026-12-01\tSKU-A\t2\tOther Person"
+        parsed = rules.parse(f"{HEADER}\n{first}\n{second}\n")
+        self.assertEqual(parsed.orders["A-1"][0].recipient.name, 'First "Nickname"\nLast')
+        self.assertEqual(parsed.orders["A-2"][0].row, 2)
+
     def test_unreadable_files_are_rejected(self):
         for text in ("", "sku\tquantity\n1\t2"):
             with self.assertRaises(rules.FileError):
