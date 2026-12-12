@@ -135,6 +135,25 @@ class TestMigration(IntegrationTestCase):
         self.assertEqual(frappe.db.get_value("SmartStock Company Product", e["products"][0]["id"], "sku"), "RH-001")
         self.assertEqual(frappe.db.count("SmartStock Warehouse Assignment", {"warehouse": e["warehouses"][0]["id"]}), 1)
 
+    def test_rerun_refuses_stale_warehouse_assignments_and_rolls_back_new_ones(self):
+        e = synthetic()
+        first, second = e["warehouses"][0]["id"], u("another-hall")
+        e["warehouses"].append({"id": second, "company_id": COMPANY_ID, "name": "Another Rehearsal Hall"})
+        success = rehearse(e)
+        self.assertTrue(success["reconciliation"]["companies"][0]["warehouse_assignments_match"])
+        member = frappe.db.get_value("SmartStock Company Membership", {
+            "company": COMPANY_ID, "user": "rehearsal-worker@example.test",
+        })
+        before = counts()
+        e["memberships"][2]["warehouse_ids"] = [second]
+        with self.assertRaises(MigrationRefused) as refused:
+            rehearse(e)
+        result = json.loads(str(refused.exception))["reconciliation"]
+        self.assertFalse(result["companies"][0]["warehouse_assignments_match"])
+        self.assertFalse(result["match"])
+        self.assertEqual(counts(), before)
+        self.assertEqual(frappe.get_all("SmartStock Warehouse Assignment", {"membership": member}, pluck="warehouse"), [first])
+
     def test_opening_stock_posts_exact_balances_once_and_refuses_changed_replay(self):
         e = synthetic()
         company = e["companies"][0]["name"]

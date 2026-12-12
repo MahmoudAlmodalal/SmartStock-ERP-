@@ -77,16 +77,32 @@ def _apply(export: dict[str, Any]) -> None:
 
 def reconcile(export: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     """Compare the target against the export, company by company."""
+    emails = {u["id"]: u["email"].strip().lower() for u in export["users"]}
+    assignments: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for member in export["memberships"]:
+        assignments[member["company_id"]].update(
+            (emails[member["user_id"]], warehouse) for warehouse in member.get("warehouse_ids", [])
+        )
     rows = []
     for company, expected in report["counts"].items():
+        members = {m.name: m.user for m in frappe.get_all(MEMBERSHIP, {"company": company}, ["name", "user"])}
+        actual_assignments = {
+            (members[row.membership], row.warehouse)
+            for row in frappe.get_all(ASSIGNMENT, {"membership": ["in", list(members)]}, ["membership", "warehouse"])
+        } if members else set()
+        assignment_match = actual_assignments == assignments[company]
         found = {
-            "memberships": frappe.db.count(MEMBERSHIP, {"company": company}),
+            "memberships": len(members),
             "products": frappe.db.count(PRODUCT, {"company": company}),
             "warehouses": frappe.db.count(WAREHOUSE, {"company": company}),
             "locations": len(frappe.get_all(LOCATION, {"warehouse": ["in", frappe.get_all(WAREHOUSE, {"company": company}, pluck="name") or [""]]}, pluck="name")),
         }
         owners = frappe.db.count(MEMBERSHIP, {"company": company, "role": "Owner", "active": 1})
-        rows.append({"company": company, "expected": expected, "found": found, "active_owners": owners, "match": found == expected and owners == 1})
+        rows.append({
+            "company": company, "expected": expected, "found": found, "active_owners": owners,
+            "warehouse_assignments_match": assignment_match,
+            "match": found == expected and owners == 1 and assignment_match,
+        })
     return {"companies": rows, "match": all(r["match"] for r in rows)}
 
 
