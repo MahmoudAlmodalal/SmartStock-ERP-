@@ -314,3 +314,41 @@ def ensure_device_bom() -> str:
     bom.submit()
     frappe.db.commit()
     return f"{bom.name}|{free}"
+
+
+def seed_browser_assembly() -> str:
+    """Create a dedicated device using two pieces and a known component balance for the real browser smoke."""
+    if not re.fullmatch(r"fixture-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-a\.smartstock\.localhost", frappe.local.site):
+        raise ValueError("Browser assembly requires a disposable Company A fixture site.")
+
+    from smartstock.catalog import create_product
+
+    previous_user = frappe.session.user
+    try:
+        frappe.set_user(data.ADMINISTRATOR)
+        common = {"company_id": data.COMPANY_A, "unit_code": "pcs"}
+        part = create_product({**common, "sku": "SMOKE-BUILD-PART", "name": "Synthetic assembly part", "approved_rate": "10.00"})
+        device = create_product({**common, "sku": "SMOKE-BUILD-DEVICE", "name": "Synthetic assembled device", "sales_rate": "40.00"})
+        part_item = frappe.db.get_value("SmartStock Company Product", part["product_id"], "item")
+        device_item = frappe.db.get_value("SmartStock Company Product", device["product_id"], "item")
+        shelf = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+        company = frappe.db.get_value("Warehouse", shelf, "company")
+
+        receipt = frappe.get_doc({
+            "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company, "to_warehouse": shelf,
+            "items": [{"item_code": part_item, "qty": 5, "t_warehouse": shelf, "basic_rate": 10, "set_basic_rate_manually": 1}],
+        })
+        receipt.flags.ignore_permissions = True
+        receipt.insert()
+        receipt.submit()
+        bom = frappe.get_doc({
+            "doctype": "BOM", "item": device_item, "quantity": 1, "company": company, "is_active": 1, "is_default": 1,
+            "items": [{"item_code": part_item, "qty": 2, "rate": 10}],
+        })
+        bom.flags.ignore_permissions = True
+        bom.insert()
+        bom.submit()
+        frappe.db.commit()
+        return bom.name
+    finally:
+        frappe.set_user(previous_user)

@@ -596,6 +596,69 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Build-to-order: a dedicated mapped product, one default BOM, and five fresh shelf components.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const ref = "SMOKE-BUILD-1";
+  const part = "SMOKE-BUILD-PART";
+  const device = "SMOKE-BUILD-DEVICE";
+  try {
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.seed_browser_assembly`, { stdio: "pipe", timeout: 60000 });
+    const entry = new URL("/smartstock", BASE);
+    entry.searchParams.set("company", company);
+    await admin.goto(entry.href);
+    await admin.waitForSelector('[data-test="signin"]');
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForURL(`**#/${company}/receiving`);
+    await admin.click('[data-test="nav-orders"]');
+    await admin.fill('[data-test="import-seller"]', "Assembly Smoke Seller");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    await admin.fill('[data-test="import-file"]', `${header}\n${ref}\ti1\t2026-12-01\t${device}\t1`);
+    await admin.click('[data-test="import-run"]');
+    const order = admin.locator('[data-test="order"]').filter({ has: admin.getByText(ref, { exact: true }) });
+    const action = (method, selector) => fixturePostReply(admin, method, () => order.locator(selector).click());
+    const started = (await action("assemble_order", '[data-test="order-assemble"]')).data;
+    await order.locator('[data-status="assembling"]').waitFor();
+    check("real: assembly reserves a work order for the default BOM", started.status === "assembling" && !!started.work_order);
+    const [parts] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="build-print"]').click()]);
+    await parts.getByRole("heading", { name: "Kommissionierliste Montage", exact: true }).waitFor();
+    const partRow = parts.locator("tbody tr").filter({ hasText: part });
+    const partCells = await partRow.locator("td").allTextContents();
+    check("real: the assembly parts list shows the component, shelf and two pieces",
+      partCells[0]?.trim() === "A-01" && partCells[1]?.trim() === part && partCells[3]?.trim() === "2");
+    await parts.close();
+
+    const picked = (await action("pick_build", '[data-test="build-pick"]')).data;
+    const completed = (await action("complete_build", '[data-test="build-complete"]')).data;
+    await order.locator('[data-status="picked"]').waitFor();
+    check("real: picking and completion produce one finished device ready to ship",
+      picked.work_order === started.work_order && picked.status === "picked" && completed.work_order === started.work_order &&
+      completed.status === "completed" && completed.produced === 1 && !!completed.stock_entry);
+    const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
+    await order.locator('[data-status="dispatched"]').waitFor();
+    const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
+    await delivery.getByRole("heading", { name: "Lieferschein", exact: true }).waitFor();
+    const deliveryCells = await delivery.locator("tbody tr").filter({ hasText: device }).locator("td").allTextContents();
+    check("real: the assembled device dispatches with a matching delivery note",
+      sent.order_id === started.order_id && sent.status === "dispatched" && !!sent.delivery_note &&
+      (await delivery.locator("body").innerText()).includes(ref) && deliveryCells[0]?.trim() === device && deliveryCells[2]?.trim() === "1");
+    await delivery.close();
+    await admin.screenshot({ path: `${SHOTS}/real-assembly-dispatched.png`, fullPage: true });
+  } catch (error) {
+    const message = error.stderr?.toString().trim().split("\n").slice(-3).join(" ") ?? String(error);
+    console.log("assembly flow failed:", message.slice(0, 400));
+    try { await admin.screenshot({ path: `${SHOTS}/real-assembly-failed.png`, fullPage: true }); } catch {}
+    check("real: build-to-order browser flow", false);
+  } finally {
+    await ctx.close();
+  }
+}
+
 // Ownership transfer between two fixture accounts, then back, so later runs see the original owner. Synthetic users only.
 {
   const OWNER = "owner@smartstock.example.com";
