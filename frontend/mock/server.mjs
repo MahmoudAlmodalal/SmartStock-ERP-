@@ -551,7 +551,12 @@ createServer(async (req, res) => {
       const sk = `${body.product_id}|${body.location_id}`;
       state.counts = state.counts ?? new Map();
       const done = state.counts.get(body.operation_reference);
-      if (done) return send(res, 200, { message: { ...done, replayed: true } });
+      if (done) {
+        if (done.location_id !== body.location_id || done.product_id !== body.product_id || done.counted_quantity !== Number(body.counted_quantity)) {
+          return fail(res, 409, "idempotency_conflict", "This count reference was used for a different count.");
+        }
+        return send(res, 200, { message: { ...done, replayed: true } });
+      }
       const system = state.stock.get(sk) ?? 0;
       const row = { count_id: randomUUID(), location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity, difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
       state.stock.set(sk, body.counted_quantity);

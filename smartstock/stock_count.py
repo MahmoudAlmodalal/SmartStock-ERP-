@@ -51,7 +51,7 @@ def _reference(payload: dict[str, Any]) -> str:
 
 
 def count_stock(payload: dict[str, Any]) -> dict[str, Any]:
-    """Record one count of one product at one shelf and post the correction. A repeat with the same reference returns the first result."""
+    """Record one count of one product at one shelf and post the correction. An exact repeat with the same reference returns the first result."""
     unknown = sorted(set(payload) - {"company_id", "location_id", "product_id", "counted_quantity", "operation_reference"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
@@ -65,7 +65,10 @@ def count_stock(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     done = frappe.get_all(COUNT, filters={"count_key": key}, pluck="name")
     if done:
-        return _view(frappe.get_doc(COUNT, done[0]), replayed=True)
+        saved = frappe.get_doc(COUNT, done[0])
+        if (saved.location, saved.product, int(saved.counted_quantity)) != (location_id, product_id, counted):
+            raise AccessError("idempotency_conflict", 409, "This count reference was used for a different count.")
+        return _view(saved, replayed=True)
     location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active"], as_dict=True)
     if not location or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")

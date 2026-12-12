@@ -3,8 +3,9 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, OWNER, PRODUCT_A, VIEWER
-from smartstock.stock_count import count_stock, list_counts
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, OWNER, PRODUCT_A, PRODUCT_B, VIEWER
+from smartstock.members import AUDIT
+from smartstock.stock_count import COUNT, count_stock, list_counts
 from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_picking import reserved_orders
 from smartstock.test_receiving import signed_in_as
@@ -47,6 +48,30 @@ class TestStockCount(IntegrationTestCase):
             self.assertTrue(again["replayed"])
             self.assertEqual((again["count_id"], again["stock_entry"]), (first["count_id"], first["stock_entry"]))
             self.assertEqual((ledger(), balance()[0]), (moves, "7"))
+
+    def test_a_count_reference_cannot_be_reused_for_a_different_quantity_shelf_or_product(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            request = {
+                "company_id": COMPANY_A, "location_id": LOCATION_A1_A01, "product_id": PRODUCT_A,
+                "counted_quantity": 7, "operation_reference": "count-conflict",
+            }
+            first = count_stock(request)
+            audit_filters = {"company": COMPANY_A, "membership": first["count_id"], "action": "stock_counted"}
+            moves = ledger()
+            for change in (
+                {"counted_quantity": 8},
+                {"location_id": LOCATION_A1_B03},
+                {"product_id": PRODUCT_B},
+            ):
+                with self.subTest(change=change):
+                    self.assertEqual(code(self, lambda: count_stock(request | change)), "idempotency_conflict")
+            replay = count_stock(request | {"counted_quantity": "7"})
+            self.assertTrue(replay["replayed"])
+            self.assertEqual((replay["count_id"], replay["stock_entry"]), (first["count_id"], first["stock_entry"]))
+            self.assertEqual((ledger(), balance()[0]), (moves, "7"))
+            self.assertEqual(frappe.db.count(COUNT, {"company": COMPANY_A, "operation_reference": "count-conflict"}), 1)
+            self.assertEqual(frappe.db.count(AUDIT, audit_filters), 1)
 
     def test_an_empty_shelf_can_be_counted_up_and_a_count_below_the_reservation_is_refused(self):
         with signed_in_as(ADMINISTRATOR):
