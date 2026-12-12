@@ -75,6 +75,7 @@ jobs:
           runtime/compose config --quiet
           runtime/compose up -d --wait
       - name: Provision the fixture sites
+        id: fixtures
         run: |
           runtime/setup-tenant-fixtures "$RUN_ID"
           runtime/verify-tenant-fixtures "$RUN_ID"
@@ -86,6 +87,7 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
       - name: Receiving API and /smartstock over HTTPS
+        id: receiving
         if: always()
         run: |
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
@@ -115,6 +117,9 @@ jobs:
           path: ${{ runner.temp }}/shots-real
           if-no-files-found: ignore
       - name: Backup and restore rehearsal on a second site
+        # A browser failure still fails the job, but it must not hide whether restore works.
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
+        timeout-minutes: 10
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
       - name: Collect logs on failure
         if: failure()
