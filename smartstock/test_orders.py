@@ -260,10 +260,24 @@ class TestOrders(IntegrationTestCase):
 
     def test_a_preview_writes_nothing(self):
         with signed_in_as(ADMINISTRATOR):
-            before = frappe.db.count(ORDER) + frappe.db.count(REVIEW)
-            result = run("888-8\ti1\t2026-12-01\tRAM-001\t1", "999-9\ti1\t2026-12-01\tNOPE\t1", dry_run="1")
-            self.assertEqual((result["dry_run"], result["orders_new"], result["orders_review"]), (True, 1, 1))
-            self.assertEqual(frappe.db.count(ORDER) + frappe.db.count(REVIEW), before)
+            def counts():
+                return frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)
+
+            before = counts()
+            rows = ("888-8\ti1\t2026-12-01\tRAM-001\t1", "999-9\ti1\t2026-12-01\tNOPE\t1")
+            for mode in (True, 1, "1", " TRUE "):
+                with self.subTest(mode=mode):
+                    result = run(*rows, dry_run=mode)
+                    self.assertEqual((result["dry_run"], result["orders_new"], result["orders_review"]), (True, 1, 1))
+                    self.assertEqual(counts(), before)
+            with self.assertRaises(AccessError) as caught:
+                run(*rows, dry_run="preview")
+            self.assertEqual(caught.exception.code, "validation_error")
+            self.assertIn("dry_run", caught.exception.fields)
+            self.assertEqual(counts(), before)
+            committed = run(*rows, dry_run=False)
+            self.assertEqual((committed["dry_run"], committed["orders_new"], committed["orders_review"]), (False, 1, 1))
+            self.assertEqual(counts(), tuple(value + 1 for value in before))
 
     def test_roles_and_bad_input(self):
         for actor in (OWNER, VIEWER, SINGLE_RECEIVER):

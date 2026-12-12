@@ -44,7 +44,11 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     text = payload.get("file_text")
     if not isinstance(text, str):
         raise _invalid("file_text", "Send the file text.")
-    dry_run = str(payload.get("dry_run", "0")) in ("1", "true", "True")
+    mode = payload.get("dry_run", "0")
+    normalized = str(mode).strip().lower() if isinstance(mode, (str, int)) else ""
+    if normalized not in ("0", "1", "false", "true"):
+        raise _invalid("dry_run", "Use true for a preview or false to save orders.")
+    dry_run = normalized in ("1", "true")
     try:
         parsed = rules.parse(text)
     except rules.FileError as problem:

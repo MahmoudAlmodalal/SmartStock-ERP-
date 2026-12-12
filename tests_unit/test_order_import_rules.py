@@ -1,13 +1,33 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import conftest  # noqa: F401
 
 from smartstock import order_import_rules as rules
+from smartstock import orders
+from smartstock.access import AccessError
 
 HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tbuyer-name"
+
+
+class TestImportModeValidation(unittest.TestCase):
+    def test_unknown_modes_are_rejected_before_opening_the_company_for_import(self):
+        payload = {
+            "company_id": "0c1b32d8-e466-454c-ad2b-a31f448d0ced",
+            "seller_account": "Fixture Seller",
+            "marketplace": "DE",
+            "file_text": "order-id,order-item-id,purchase-date,sku,quantity-purchased\n9,1,2026-12-01,A,3",
+        }
+        with patch.object(orders, "_manager", side_effect=AssertionError("invalid mode reached import")):
+            for mode in ("preview", "", "2", -1, 1.0, None, ["1"]):
+                with self.subTest(mode=mode):
+                    with self.assertRaises(AccessError) as caught:
+                        orders.import_orders({**payload, "dry_run": mode})
+                    self.assertEqual(caught.exception.code, "validation_error")
+                    self.assertIn("dry_run", caught.exception.fields)
 
 
 class TestParse(unittest.TestCase):
