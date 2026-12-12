@@ -48,15 +48,18 @@ def _apply(export: dict[str, Any]) -> None:
     names: dict[str, str] = {}
     for w in export["warehouses"]:
         parent = frappe.db.get_value("Warehouse", {"company": erp[w["company_id"]], "is_group": 1, "parent_warehouse": ["is", "not set"]})
-        names[w["id"]] = w["name"].strip()
-        node = fixtures._record("Warehouse", f"{names[w['id']]} - {abbr[w['company_id']]}", company=erp[w["company_id"]], warehouse_name=names[w["id"]], parent_warehouse=parent, is_group=1, disabled=0)
+        label = names[w["id"]] = migration_rules.warehouse_label(w["name"])
+        target = migration_rules.warehouse_document_name(label, abbr[w["company_id"]])
+        node = fixtures._record("Warehouse", target, company=erp[w["company_id"]], warehouse_name=label, parent_warehouse=parent, is_group=1, disabled=0)
         fixtures._record(WAREHOUSE, w["id"], company=w["company_id"], warehouse=node, active=int(w.get("active", True)))
     company_of = {w["id"]: w["company_id"] for w in export["warehouses"]}
     for loc in export["locations"]:
         wid, code = loc["warehouse_id"], loc["code"].strip()
         parent = frappe.db.get_value(WAREHOUSE, wid, "warehouse")
-        leaf = fixtures._record("Warehouse", f"{names[wid]} {code} - {abbr[company_of[wid]]}", company=erp[company_of[wid]], warehouse_name=f"{names[wid]} {code}", parent_warehouse=parent, is_group=0, disabled=0)
-        fixtures._record(LOCATION, loc["id"], warehouse=wid, location_code=code, label=loc.get("label") or f"{names[wid]} {code}", erpnext_warehouse=leaf, active=int(loc.get("active", True)))
+        label = migration_rules.warehouse_label(names[wid], code)
+        target = migration_rules.warehouse_document_name(label, abbr[company_of[wid]])
+        leaf = fixtures._record("Warehouse", target, company=erp[company_of[wid]], warehouse_name=label, parent_warehouse=parent, is_group=0, disabled=0)
+        fixtures._record(LOCATION, loc["id"], warehouse=wid, location_code=code, label=loc.get("label") or label, erpnext_warehouse=leaf, active=int(loc.get("active", True)))
     email = {u["id"]: u["email"].strip().lower() for u in export["users"]}
     for u in export["users"]:
         # No password and no welcome email: each person activates the account again on the new site.

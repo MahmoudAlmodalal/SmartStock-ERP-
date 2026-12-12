@@ -57,6 +57,14 @@ def decode_export(raw: bytes) -> Any:
         raise ExportFileError("Provide a UTF-8 JSON export with unique field names and finite numbers.") from None
 
 
+def warehouse_label(warehouse: str, code: str | None = None) -> str:
+    return warehouse.strip() if code is None else f"{warehouse.strip()} {code.strip()}"
+
+
+def warehouse_document_name(label: str, company_abbr: str) -> str:
+    return f"{label} - {company_abbr}"
+
+
 def canonical_sku(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -211,11 +219,30 @@ def preflight(export: Any) -> dict[str, Any]:
             err("products", pid, "bad_name", "The product name needs 1 to 140 characters.")
         if p.get("unit") not in UNITS:
             err("products", pid, "bad_unit", "The unit is not an approved unit.")
+    company_abbr = {c["id"]: c["abbr"] for c in data["companies"]
+                    if _uuid(c.get("id")) and isinstance(c.get("abbr"), str) and ABBR.fullmatch(c["abbr"])}
+    warehouse_names: dict[str, str] = {}
+    target_names: set[str] = set()
+
+    def reserve_warehouse_target(entity: str, ident: Any, label: str, company: str) -> None:
+        if company not in company_abbr:
+            return
+        target = unicodedata.normalize("NFC", warehouse_document_name(label, company_abbr[company])).casefold()
+        if target in target_names:
+            err(entity, ident, "duplicate_warehouse_target", "Two warehouses or shelves would use the same ERPNext name.")
+        else:
+            target_names.add(target)
+
     for w in data["warehouses"]:
-        if not isinstance(w.get("name"), str) or not 1 <= len(w["name"].strip()) <= 60:
-            err("warehouses", w.get("id"), "bad_name", "The warehouse name needs 1 to 60 characters.")
-        if w.get("company_id") not in companies:
-            err("warehouses", w.get("id"), "tenant_mismatch", "The warehouse points to a company that is not in the export.")
+        wid, company, name = w.get("id"), w.get("company_id"), w.get("name")
+        valid_name = isinstance(name, str) and 1 <= len(name.strip()) <= 60
+        if not valid_name:
+            err("warehouses", wid, "bad_name", "The warehouse name needs 1 to 60 characters.")
+        if company not in companies:
+            err("warehouses", wid, "tenant_mismatch", "The warehouse points to a company that is not in the export.")
+        elif valid_name and _uuid(wid):
+            warehouse_names[wid] = name
+            reserve_warehouse_target("warehouses", wid, warehouse_label(name), company)
     codes: set[tuple] = set()
     unique("locations", "id", "duplicate_id")
     for loc in data["locations"]:
@@ -230,7 +257,10 @@ def preflight(export: Any) -> dict[str, Any]:
         elif (loc.get("warehouse_id"), code.strip()) in codes:
             err("locations", lid, "duplicate_code", "The code is used twice in this warehouse.")
         else:
-            codes.add((loc.get("warehouse_id"), code.strip()))
+            wid = loc.get("warehouse_id")
+            codes.add((wid, code.strip()))
+            if wid in warehouse_names and loc.get("company_id") == wh_company[wid]:
+                reserve_warehouse_target("locations", lid, warehouse_label(warehouse_names[wid], code), wh_company[wid])
     if "opening_stock" in export:
         stock = export["opening_stock"]
         if not isinstance(stock, list):

@@ -148,6 +148,21 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(sorted(x["code"] for x in report["errors"]), ["bad_email", "bad_role", "bad_unit", "duplicate_code", "duplicate_email"])
         self.assertTrue(all(x["entity"] and "message" in x for x in report["errors"]))
 
+    def test_warehouse_labels_must_not_map_two_records_to_the_same_target_name(self):
+        e = export()
+        first, second = e["warehouses"]
+        second["name"] = first["name"]
+        self.assertTrue(rules.preflight(e)["ok"], "Different company suffixes keep equal names separate.")
+        e["warehouses"].append({**first, "id": u(), "name": " hall 1 "})
+        self.assertEqual(codes(e), ["duplicate_warehouse_target"])
+
+    def test_shelf_label_does_not_reuse_a_warehouse_name(self):
+        e = export()
+        first = e["warehouses"][0]
+        e["locations"][0]["code"] = "A-01"
+        e["warehouses"].append({**first, "id": u(), "name": "Hall 1 a-01"})
+        self.assertEqual(codes(e), ["duplicate_warehouse_target"])
+
     def test_missing_names_abbreviations_and_bad_location_codes_fail(self):
         e = export()
         e["companies"][0]["abbr"] = "X"

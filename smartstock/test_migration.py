@@ -159,6 +159,16 @@ class TestMigration(IntegrationTestCase):
         self.assertTrue(result["reconciliation"]["match"])
         self.assertNotIn("opening_stock", result["reconciliation"])
 
+    def test_a_conflicting_shelf_and_warehouse_name_is_refused_before_import(self):
+        e = synthetic()
+        e["warehouses"].append({"id": u("shelf-clash"), "company_id": COMPANY_ID, "name": "Rehearsal Hall R-01"})
+        before = counts()
+        with patch("smartstock.migration._apply") as apply:
+            with self.assertRaisesRegex(MigrationRefused, "duplicate_warehouse_target"):
+                rehearse(e)
+            apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
     def test_the_import_reconciles_and_a_rerun_changes_no_counts_or_identifiers(self):
         e = synthetic()
         first = rehearse(e)
