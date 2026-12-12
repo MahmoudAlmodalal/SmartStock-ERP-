@@ -112,6 +112,19 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual(run(first)["orders_new"], 1)
             self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
 
+    def test_short_row_blocks_its_order_instead_of_importing_the_remaining_lines(self):
+        with signed_in_as(ADMINISTRATOR):
+            result = run(
+                "CAT-12\ti1\t2026-12-01\tRAM-001\t1",
+                "CAT-34\ti1\t2026-12-01\tRAM-001\t1",
+                "CAT-12\ti2",
+            )
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "CAT-34")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["order_id"], problem["row"], problem["reason"]), ("CAT-12", 3, "malformed"))
+
     def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
         with signed_in_as(ADMINISTRATOR):
             row = "AD-1\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"

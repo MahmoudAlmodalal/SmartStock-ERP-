@@ -38,6 +38,17 @@ class TestParse(unittest.TestCase):
         self.assertEqual(parsed.orders, {})
         self.assertEqual([m[0] for m in parsed.malformed], [1, 2, 3, 4, 5, 6])
 
+    def test_short_rows_keep_only_recognizable_order_ids(self):
+        parsed = rules.parse(f"{HEADER}\nABC-1\ti1\n invalid id \ti1\nABC-1\ti2\t2026-12-01\tA\t1\tx")
+        self.assertEqual(parsed.malformed, [
+            (1, "ABC-1", "The row has too few columns."),
+            (2, "", "The row has too few columns."),
+        ])
+        self.assertEqual(len(parsed.orders["ABC-1"]), 1)
+        reordered = HEADER.replace("order-id\torder-item-id", "order-item-id\torder-id")
+        parsed = rules.parse(f"{reordered}\ni1")
+        self.assertEqual(parsed.malformed, [(1, "", "The row has too few columns.")])
+
     def test_unreadable_files_are_rejected(self):
         for text in ("", "sku\tquantity\n1\t2"):
             with self.assertRaises(rules.FileError):

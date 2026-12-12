@@ -151,7 +151,10 @@ def parse(text: str) -> ParsedFile:
         if parsed.rows > MAX_ROWS:
             raise FileError(f"The file has more than {MAX_ROWS} rows.")
         if len(cells) < len(header):
-            parsed.malformed.append((number, "", "The row has too few columns."))
+            # Keep a recognizable order reference so the importer cannot save only its other lines.
+            position = index["order-id"]
+            order_id = cells[position].strip() if position < len(cells) else ""
+            parsed.malformed.append((number, order_id if ORDER_ID.fullmatch(order_id) else "", "The row has too few columns."))
             continue
         value = {c: cells[i].strip() for c, i in index.items()}
         order_id = value["order-id"]

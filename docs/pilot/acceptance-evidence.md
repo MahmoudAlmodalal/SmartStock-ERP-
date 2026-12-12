@@ -34,7 +34,7 @@ python3 -m smartstock.order_file_preflight docs/pilot/seller-order-sample.tsv
 python3 -m smartstock.order_file_preflight /path/to/redacted-seller-sample.csv
 ```
 
-The [checked-in sample](seller-order-sample.tsv) is fictional. The checker prints counts and row errors, not order IDs, SKUs, addresses or filenames. Data rows start at 1 after the header; additional lines inside a quoted field do not affect the row number. It exits 0 when the sample passes the format check and 1 when it needs work. If an item ID repeats within one order, the checker reports both data row numbers; the importer holds that order for review and can still import unrelated orders. The check does not verify SKU mappings, account permissions, company settings, duplicates against existing orders or posting.
+The [checked-in sample](seller-order-sample.tsv) is fictional. The checker prints counts and row errors, not order IDs, SKUs, addresses or filenames. Data rows start at 1 after the header; additional lines inside a quoted field do not affect the row number. It exits 0 when the sample passes the format check and 1 when it needs work. If an item ID repeats within one order, the checker reports both data row numbers; the importer holds that order for review and can still import unrelated orders. A short row with a valid order ID also holds that order for review; the importer does not save just the complete rows of that order. The check does not verify SKU mappings, account permissions, company settings, duplicates against existing orders or posting.
 
 ## Run record
 

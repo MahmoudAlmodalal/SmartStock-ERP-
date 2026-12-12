@@ -42,6 +42,13 @@ class TestSellerFilePreflight(unittest.TestCase):
         for hidden in ("secret-order", "item-1", "private-sku", "Private Customer", "Private Address"):
             self.assertNotIn(hidden, summary)
 
+    def test_short_row_with_known_order_is_blocking_without_exposing_the_id(self):
+        result = check_sample(io.BytesIO(HEADER + FIRST + b"secret-order-1,item-3\n" + SECOND))
+        self.assertFalse(result["compatible"])
+        self.assertEqual(result["orders_blocked_by_malformed_rows"], 1)
+        self.assertEqual(result["row_errors"], [{"data_row": 2, "reason": "The row has too few columns."}])
+        self.assertNotIn("secret-order", json.dumps(result))
+
     def test_reports_missing_header_empty_sample_and_invalid_encoding(self):
         self.assertIn("Missing columns", check_sample(io.BytesIO(b"bad-header\n"))["file_error"])
         self.assertIn("at least one sample row", check_sample(io.BytesIO(HEADER))["file_error"])
