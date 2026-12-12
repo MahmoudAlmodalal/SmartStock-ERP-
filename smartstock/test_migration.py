@@ -159,6 +159,19 @@ class TestMigration(IntegrationTestCase):
         self.assertTrue(result["reconciliation"]["match"])
         self.assertNotIn("opening_stock", result["reconciliation"])
 
+    def test_duplicate_company_name_is_refused_before_either_company_is_written(self):
+        e = synthetic()
+        company, owner = u("name-clash-company"), u("name-clash-owner")
+        e["companies"].append({"id": company, "name": " rehearsal CO ", "abbr": "DUP"})
+        e["users"].append({"id": owner, "email": "duplicate-company-owner@example.test"})
+        e["memberships"].append({"company_id": company, "user_id": owner, "role": "Owner", "active": True})
+        before = counts()
+        with patch("smartstock.migration._apply") as apply:
+            with self.assertRaisesRegex(MigrationRefused, "duplicate_company_name"):
+                rehearse(e)
+            apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
     def test_a_conflicting_shelf_and_warehouse_name_is_refused_before_import(self):
         e = synthetic()
         e["warehouses"].append({"id": u("shelf-clash"), "company_id": COMPANY_ID, "name": "Rehearsal Hall R-01"})

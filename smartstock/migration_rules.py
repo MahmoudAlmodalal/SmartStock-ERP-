@@ -57,6 +57,10 @@ def decode_export(raw: bytes) -> Any:
         raise ExportFileError("Provide a UTF-8 JSON export with unique field names and finite numbers.") from None
 
 
+def _target_name_key(name: str) -> str:
+    return unicodedata.normalize("NFC", name.strip()).casefold()
+
+
 def warehouse_label(warehouse: str, code: str | None = None) -> str:
     return warehouse.strip() if code is None else f"{warehouse.strip()} {code.strip()}"
 
@@ -147,16 +151,29 @@ def preflight(export: Any) -> dict[str, Any]:
         else:
             emails[email.strip().lower()] = u.get("id")
     active_companies: set[str] = set()
+    seen_company_names: set[str] = set()
+    seen_company_abbrs: set[str] = set()
     for c in data["companies"]:
         active = c.get("active", True)
         if type(active) is not bool:
             err("companies", c.get("id"), "bad_company_active", "The active field must be true or false.")
         elif active and _uuid(c.get("id")):
             active_companies.add(c["id"])
-        if not isinstance(c.get("name"), str) or not c["name"].strip():
+        name, abbreviation = c.get("name"), c.get("abbr")
+        if not isinstance(name, str) or not name.strip():
             err("companies", c.get("id"), "missing_name", "The company has no name.")
-        if not isinstance(c.get("abbr"), str) or not ABBR.match(c["abbr"]):
+        else:
+            key = _target_name_key(name)
+            if key in seen_company_names:
+                err("companies", c.get("id"), "duplicate_company_name", "Each company must have a distinct ERPNext company name.")
+            seen_company_names.add(key)
+        if not isinstance(abbreviation, str) or not ABBR.fullmatch(abbreviation):
             err("companies", c.get("id"), "bad_abbr", "The ERPNext company abbreviation needs 2 to 5 letters or digits.")
+        else:
+            key = _target_name_key(abbreviation)
+            if key in seen_company_abbrs:
+                err("companies", c.get("id"), "duplicate_company_abbr", "Each company must have a distinct ERPNext abbreviation.")
+            seen_company_abbrs.add(key)
 
     pairs: set[tuple] = set()
     owners: dict[str, list[str]] = {}
@@ -227,7 +244,7 @@ def preflight(export: Any) -> dict[str, Any]:
     def reserve_warehouse_target(entity: str, ident: Any, label: str, company: str) -> None:
         if company not in company_abbr:
             return
-        target = unicodedata.normalize("NFC", warehouse_document_name(label, company_abbr[company])).casefold()
+        target = _target_name_key(warehouse_document_name(label, company_abbr[company]))
         if target in target_names:
             err(entity, ident, "duplicate_warehouse_target", "Two warehouses or shelves would use the same ERPNext name.")
         else:

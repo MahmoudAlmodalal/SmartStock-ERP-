@@ -148,6 +148,17 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(sorted(x["code"] for x in report["errors"]), ["bad_email", "bad_role", "bad_unit", "duplicate_code", "duplicate_email"])
         self.assertTrue(all(x["entity"] and "message" in x for x in report["errors"]))
 
+    def test_company_names_cannot_merge_separate_company_ids(self):
+        e = export()
+        e["companies"][0]["name"] = "Café Warehouse"
+        e["companies"][1]["name"] = " cafe\u0301 warehouse "
+        self.assertEqual(codes(e), ["duplicate_company_name"])
+
+    def test_reused_company_abbreviation_is_rejected_even_for_distinct_company_names(self):
+        e = export()
+        e["companies"][1]["abbr"] = e["companies"][0]["abbr"].lower()
+        self.assertEqual(codes(e), ["duplicate_company_abbr"])
+
     def test_warehouse_labels_must_not_map_two_records_to_the_same_target_name(self):
         e = export()
         first, second = e["warehouses"]
