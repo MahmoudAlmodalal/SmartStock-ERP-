@@ -293,11 +293,26 @@ class TestReturn(IntegrationTestCase):
 
 
 SENT = []
+FIXTURE_MODE_KEY = "smartstock_ci_accounting_mode"
+
+
+def set_fixture_accounting_mode(mode: str) -> None:
+    """Set the browser fixture's mode in its database, not in a worker-local config cache."""
+    site = frappe.local.site or ""
+    if not site.startswith("fixture-") or not site.endswith("-a.smartstock.localhost"):
+        raise ValueError("Use a disposable SmartStock fixture site.")
+    if mode not in {"accept", "reject", "lose_ack"}:
+        raise ValueError("Invalid synthetic accounting mode.")
+    frappe.db.set_default(FIXTURE_MODE_KEY, mode)
+    frappe.db.commit()
 
 
 def synthetic(key, payload):
     """Synthetic destination: records postings by key and enforces the key like an idempotent API."""
     mode = frappe.conf.get("synthetic_mode")
+    if mode is None:
+        # Fresh per-call reads let Bench and browser workers see the same fixture state.
+        mode = frappe.db.get_value("DefaultValue", {"parent": "__default", "defkey": FIXTURE_MODE_KEY}, "defvalue", cache=False)
     if mode == "reject":
         raise DeliveryRejected()
     if not any(k == key for k, _ in SENT):
@@ -368,6 +383,18 @@ class TestAccounting(IntegrationTestCase):
             retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r"})
         done = retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r", "earlier_posting": "posted", "external_reference": "EXT-OLD"})
         self.assertEqual((done["status"], done["external_reference"]), ("confirmed", "EXT-OLD"))
+
+    def test_fixture_destination_reads_the_current_database_mode(self):
+        key = self.issued("ACC-MODE")
+        try:
+            frappe.db.set_default(FIXTURE_MODE_KEY, "reject")
+            self.assertEqual(deliver(key), "pending")
+            self.assertEqual(SENT, [])
+            frappe.db.set_default(FIXTURE_MODE_KEY, "accept")
+            self.assertEqual(deliver(key), "confirmed")
+            self.assertEqual([k for k, _ in SENT].count(key), 1)
+        finally:
+            frappe.db.set_default(FIXTURE_MODE_KEY, "accept")
 
     def test_a_rejected_delivery_stays_pending_and_other_roles_cannot_retry(self):
         key = self.issued("ACC-5")

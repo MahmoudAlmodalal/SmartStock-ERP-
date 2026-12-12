@@ -20,6 +20,9 @@ const browser = await chromium.launch({
   args: ["--no-sandbox", "--ignore-certificate-errors", `--host-resolver-rules=MAP ${SITE} 127.0.0.1`],
 });
 const execSync = (command, options = {}) => runCommand(command, { timeout: 90000, killSignal: "SIGKILL", ...options });
+function setAccountingMode(mode) {
+  execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.test_invoice.set_fixture_accounting_mode --kwargs '${JSON.stringify({ mode })}'`, { stdio: "pipe", timeout: 60000 });
+}
 async function smokeContext(options) {
   const context = await browser.newContext(options);
   context.setDefaultTimeout(30000);
@@ -249,7 +252,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     // Synthetic accounting destination that loses its acknowledgement: the outcome is unclear and Finance must reconcile.
     const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
-    siteConf("set-config synthetic_mode lose_ack");
+    setAccountingMode("lose_ack");
     await ord.locator('[data-test="invoice-issue"]').click();
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
@@ -292,9 +295,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       check("real: stating the earlier posting confirms the transfer with its reference and ends the retry", (await ord.locator('[data-test="transfer-retry"]').count()) === 0);
     } finally {
       // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
-      for (const key of ["smartstock_accounting_destination", "synthetic_mode"]) {
-        try { siteConf(`set-config ${key} ''`); } catch (e) { console.log("could not clear", key, String(e).slice(0, 200)); }
-      }
+      try { setAccountingMode("accept"); } catch (e) { console.log("could not reset fixture mode", String(e).slice(0, 200)); }
+      try { siteConf("set-config smartstock_accounting_destination ''"); } catch (e) { console.log("could not clear fixture destination", String(e).slice(0, 200)); }
     }
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
@@ -379,7 +381,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // A rejecting destination: the delivery stays pending and only confirms once the destination recovers.
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
-    siteConf("set-config synthetic_mode reject");
+    setAccountingMode("reject");
     const ordA = await importOrder("SMOKE-101-1");
     await dispatch(ordA);
     await ordA.locator('[data-test="invoice-issue"]').click();
@@ -390,12 +392,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ordA.locator('[data-test="transfer-retry"]').click();
     await admin.waitForTimeout(1500);
     check("real: retrying while the destination still rejects keeps the transfer pending", (await ordA.locator('[data-test="invoice-external"]').count()) === 0 && (await ordA.locator('[data-test="transfer-retry"]').count()) === 1);
-    siteConf("set-config synthetic_mode ''");
+    setAccountingMode("accept");
     check("real: the retry confirms the transfer once the destination recovers", (await awaitConfirmed(ordA)) && (await ordA.locator('[data-test="transfer-retry"]').count()) === 0);
     await stage("real-transfer-retry-confirmed");
 
     // A lost acknowledgement: Finance states the earlier posting did not happen and the transfer reposts.
-    siteConf("set-config synthetic_mode lose_ack");
+    setAccountingMode("lose_ack");
     const ordB = await importOrder("SMOKE-102-1");
     await dispatch(ordB);
     await ordB.locator('[data-test="invoice-issue"]').click();
@@ -404,7 +406,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a lost acknowledgement asks Finance to reconcile the second invoice", unclear);
     check("real: a lost acknowledgement cannot be retried before Finance selects an outcome", await ordB.locator('[data-test="transfer-retry"]').isDisabled());
     // The destination recovers before Finance answers, so the repost below can confirm.
-    siteConf("set-config synthetic_mode ''");
+    setAccountingMode("accept");
     await ordB.locator('[data-test="transfer-earlier"]').selectOption("not_posted");
     await ordB.locator('[data-test="transfer-retry"]').click();
     check("real: stating no earlier posting reposts the transfer and confirms it", (await awaitConfirmed(ordB)) && (await ordB.locator('[data-test="transfer-retry"]').count()) === 0);
@@ -416,9 +418,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: transfer failure paths", false);
   } finally {
     // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
-    for (const key of ["smartstock_accounting_destination", "synthetic_mode"]) {
-      try { siteConf(`set-config ${key} ''`); } catch (e) { console.log("could not clear", key, String(e).slice(0, 200)); }
-    }
+    try { setAccountingMode("accept"); } catch (e) { console.log("could not reset fixture mode", String(e).slice(0, 200)); }
+    try { siteConf("set-config smartstock_accounting_destination ''"); } catch (e) { console.log("could not clear fixture destination", String(e).slice(0, 200)); }
   }
 }
 
@@ -599,22 +600,39 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 {
   const OWNER = "owner@smartstock.example.com";
   const NEXT = "viewer@smartstock.example.com";
+  const ownerCompany = "a0000000-0000-4000-8000-000000000001";
   const signIn = async (user) => {
     const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
     const page = await ctx.newPage();
-    // A busy fixture site can take over 45s to render the nav after sign-in; allow more time and one retry.
+    const trace = [];
+    page.on("response", (response) => {
+      const url = new URL(response.url());
+      const endpoint = url.pathname.split("/").pop();
+      if (endpoint !== "login" && endpoint !== "smartstock.api.v1.context") return;
+      const company = url.searchParams.get("company_id");
+      trace.push({ endpoint, status: response.status(), company: company ? (company === ownerCompany ? "fixture-A" : "other") : "none" });
+      if (trace.length > 15) trace.shift();
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
-      await page.goto(`${BASE}/smartstock`);
-      const form = await page.waitForSelector('[data-test="signin"]', { timeout: 30000 }).then(() => true).catch(() => false);
-      if (form) {
+      await page.goto(`${BASE}/smartstock?company=${ownerCompany}#/${ownerCompany}/members`);
+      await page.locator('[data-test="signin"], [data-test="company"]').first().waitFor({ timeout: 45000 });
+      if (await page.locator('[data-test="signin"]').isVisible()) {
         await page.fill('[data-test="usr"]', user);
         await page.fill('[data-test="pwd"]', PASSWORD);
         await page.click('[data-test="signin-submit"]');
       }
-      const landed = await page.waitForSelector('[data-test="nav-members"]', { timeout: 90000 }).then(() => true).catch(() => false);
+      const landed = await page.waitForFunction((id) =>
+        document.querySelector('[data-test="company"]')?.value === id &&
+        !!document.querySelector('[data-test="nav-members"]'), ownerCompany, { timeout: 45000 })
+        .then(() => true).catch(() => false);
       if (landed) break;
-      console.log(`sign-in for ${user} did not reach the members nav (attempt ${attempt + 1})`);
-      if (attempt === 1) throw new Error(`sign-in did not reach the members nav for ${user}`);
+      console.log("owner fixture sign-in did not reach Company A:", JSON.stringify({
+        attempt: attempt + 1,
+        company: await page.locator('[data-test="company"]').evaluateAll((elements, id) =>
+          elements[0]?.value === id ? "fixture-A" : elements.length ? "other" : "none", ownerCompany),
+        trace,
+      }));
+      if (attempt === 1) throw new Error("Sign-in did not reach the Company A members nav.");
     }
     await page.click('[data-test="nav-members"]');
     await page.waitForSelector('[data-test="member"]', { timeout: 60000 });
