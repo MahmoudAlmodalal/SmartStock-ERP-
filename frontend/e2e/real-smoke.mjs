@@ -63,13 +63,46 @@ await page.selectOption('[data-test="product"]', { index: 1 });
 await page.fill('[data-test="shelf-search"]', "A-01");
 const shelfCount = await page.getByRole("radio").count();
 check("a real shelf matches the search", shelfCount >= 1);
-await page.getByRole("radio").nth(0).check();
+const selectedShelf = page.getByRole("radio").first();
+await selectedShelf.check();
+const receiptScope = {
+  company_id: new URL(page.url()).hash.split("/")[1],
+  product_id: await page.inputValue('[data-test="product"]'),
+  location_id: await selectedShelf.inputValue(),
+};
+const readShelf = () => page.evaluate(async scope => {
+  const params = new URLSearchParams({ ...scope, page_size: "100" });
+  const read = async method => {
+    const response = await fetch("/api/method/smartstock.api.v1." + method + "?" + params, { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Fixture shelf check failed: HTTP " + response.status);
+    return (await response.json()).message;
+  };
+  const [balances, ledger] = await Promise.all([read("list_balances"), read("list_movements")]);
+  return { quantity: Number(balances.balances[0]?.total_quantity ?? 0), movements: ledger.movements, total: ledger.total };
+}, receiptScope);
+const beforeReceipt = await readShelf();
 await page.fill('[data-test="quantity"]', "3");
 await page.click('[data-test="review"]');
-await page.click('[data-test="confirm"]');
+const sent = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="confirm"]'), { loseReply: true });
+await page.locator('[data-test="error"]').waitFor();
+check("real: an acknowledged server receipt with a lost browser reply blocks a fresh receipt",
+  !!sent.data.movement_id && await page.locator('[data-test="review"]').isDisabled());
+await page.reload();
+await page.locator('[data-test="pending"]').waitFor();
+check("real: the new receipt stays blocked after reloading an unresolved reference",
+  await page.locator('[data-test="review"]').isDisabled());
+const replay = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="retry-pending"]'));
 await page.waitForSelector('[data-test="done"]', { timeout: 30000 });
+assert.deepEqual(replay.body, sent.body);
+assert.deepEqual(replay.data, sent.data);
 const done = await page.locator('[data-test="done"]').innerText();
-check("the real receipt confirms with a non-mock reference", !/MOCK/.test(done));
+check("the real receipt confirms with the original non-mock reference on retry",
+  !/MOCK/.test(done) && done.includes(sent.data.movement_id) && /already posted/.test(done));
+const afterReceipt = await readShelf();
+const posted = afterReceipt.movements.filter(row => row.operation_ref === sent.body.operation_ref);
+check("real: retry leaves exactly one ERPNext movement and three added units",
+  afterReceipt.quantity === beforeReceipt.quantity + 3 && afterReceipt.total === beforeReceipt.total + 1 &&
+  posted.length === 1 && posted[0].movement_id === sent.data.movement_id && posted[0].quantity === "3");
 await shot("real-receipt-done");
 
 await page.reload();
