@@ -28,6 +28,8 @@ const expired = ref(false);
 const booting = ref(true);
 const authError = ref(false);
 const loadingCompany = ref(false);
+const reportPending = ref(false);
+const reportFailed = ref(false);
 let companyEpoch = 0;
 const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
 const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
@@ -101,6 +103,7 @@ async function loadCompany() {
   const id = companyId.value;
   const epoch = ++companyEpoch;
   loadingCompany.value = true;
+  reportPending.value = reportFailed.value = false;
   productId.value = locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   products.value = [];
   locations.value = [];
@@ -207,16 +210,26 @@ async function refresh() {
 }
 
 async function downloadReport() {
+  if (!companyReady.value || expired.value || reportPending.value) return;
+  const id = companyId.value;
+  const epoch = companyEpoch;
+  reportPending.value = true;
+  reportFailed.value = false;
   try {
-    const r = await api.stockReport(companyId.value);
+    const r = await api.stockReport(id);
+    if (!isCurrentCompany(id, epoch) || expired.value) return;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\ufeff" + r.csv], { type: "text/csv" }));
     link.download = r.filename;
     link.click();
     URL.revokeObjectURL(link.href);
   } catch (e) {
-    noteSession(e);
-    error.value = e as ApiError;
+    if (isCurrentCompany(id, epoch)) {
+      noteSession(e);
+      reportFailed.value = true;
+    }
+  } finally {
+    if (isCurrentCompany(id, epoch)) reportPending.value = false;
   }
 }
 
@@ -489,7 +502,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
-          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
           <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
           <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="font-medium"><span class="code">{{ b.sku }}</span> · {{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</p>

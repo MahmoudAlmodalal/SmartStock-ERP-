@@ -260,6 +260,52 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.unroute(isCompanyB);
 }
 
+// A report request made in one company must not download after switching to another.
+{
+  const page = await open("both");
+  await page.click('[data-test="nav-stock"]');
+  const select = page.locator('[data-test="company"]');
+  const [companyA, companyB] = await select.locator("option").evaluateAll(options => options.map(option => option.value));
+  const report = company => url => url.pathname.endsWith(".stock_report_csv") && url.searchParams.get("company_id") === company;
+  await page.evaluate(() => {
+    window.stockDownloads = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download) window.stockDownloads.push(this.download);
+      return click.call(this);
+    };
+  });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(report(companyA), async route => {
+    await held;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(request => report(companyA)(new URL(request.url())));
+  await page.click('[data-test="report-download"]');
+  await requested;
+  await select.selectOption(companyB);
+  await page.waitForSelector('[data-test="report-download"]');
+  const [newDownload] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
+  check("the selected company can download its report without waiting for the previous company",
+    newDownload.suggestedFilename() === "stock-report.csv" && new URL(page.url()).hash.includes(companyB));
+  const oldReply = page.waitForResponse(response => report(companyA)(new URL(response.url())));
+  release();
+  await (await oldReply).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check("a late stock report does not download in another company", (await page.evaluate(() => window.stockDownloads)).length === 1);
+  const reportB = report(companyB);
+  await page.route(reportB, route => route.abort("failed"));
+  await page.click('[data-test="report-download"]');
+  await page.waitForSelector('[data-test="report-error"]');
+  await page.unroute(reportB);
+  await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
+  check("a failed stock report shows a retryable error that clears on a successful retry",
+    (await page.locator('[data-test="report-error"]').count()) === 0);
+
+  await page.context().close();
+}
+
 // An explicit company link wins over the company remembered before sign-in.
 {
   await scenario({ reset: true, user: "both", expired: true });

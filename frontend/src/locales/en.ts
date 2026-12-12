@@ -354,6 +354,7 @@ export default {
   countInvalid: "Enter a whole number, zero or more, and choose a product and a shelf.",
   countSave: "Save count",
   reportDownload: "Download stock report (CSV)",
+  reportDownloadFailed: "The stock report could not be downloaded. Try again.",
   sync: {
     pending: "Waiting to be sent to accounting",
     in_flight: "Being sent to accounting",

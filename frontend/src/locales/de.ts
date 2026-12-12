@@ -356,6 +356,7 @@ const de: typeof en = {
   countInvalid: "Ganze Zahl ab null eingeben und Produkt sowie Regal wählen.",
   countSave: "Zählung speichern",
   reportDownload: "Bestandsbericht herunterladen (CSV)",
+  reportDownloadFailed: "Der Bestandsbericht konnte nicht heruntergeladen werden. Versuchen Sie es erneut.",
   sync: {
     pending: "Wartet auf Übergabe an die Buchhaltung",
     in_flight: "Wird an die Buchhaltung übergeben",
