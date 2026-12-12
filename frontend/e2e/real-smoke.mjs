@@ -650,7 +650,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await delivery.close();
     await admin.screenshot({ path: `${SHOTS}/real-assembly-dispatched.png`, fullPage: true });
   } catch (error) {
-    const message = error.stderr?.toString().trim().split("\n").slice(-3).join(" ") ?? String(error);
+    const details = [error.stderr, error.stdout].map((value) => value?.toString().trim()).filter(Boolean).join("\n");
+    const message = details ? details.split("\n").slice(-5).join(" ") : String(error);
     console.log("assembly flow failed:", message.slice(0, 400));
     try { await admin.screenshot({ path: `${SHOTS}/real-assembly-failed.png`, fullPage: true }); } catch {}
     check("real: build-to-order browser flow", false);

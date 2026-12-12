@@ -105,10 +105,9 @@ jobs:
           npm ci --no-audit --no-fund
           export PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
           export PASSWORD_FILE=../runtime/.local/tenant-fixtures/"$RUN_ID"/password
-          # The membership checks above leave the fixture administrator without an active role.
-          # Put the disposable fixture site back to its seeded state for the catalog flow.
-          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" execute frappe.db.set_value \
-            --kwargs '{"dt": "SmartStock Company Membership", "dn": {"user": "administrator@smartstock.example.com", "company": "a0000000-0000-4000-8000-000000000001"}, "field": {"role": "Administrator", "active": 1}}'
+          # The HTTPS race deactivates either the fixture owner or administrator.
+          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            execute smartstock.fixtures.reset_browser_memberships
           node e2e/real-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
