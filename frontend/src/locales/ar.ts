@@ -313,7 +313,7 @@ const ar: typeof en = {
   supplierReceiptHistory: "سجل الاستلام",
   supplierReceiptHistoryEmpty: "ما في عمليات استلام لهذا الطلب.",
   supplierReceiptPending: "الاستلام الجزئي مش مؤكّد. أعد محاولة الاستلام الأصلي.",
-  supplierReceiptStorageError: "لم يُرسل الاستلام لأن المتصفح ما قدر يحفظ مرجعه.",
+  receiptStorageError: "لم يُرسل الاستلام لأن المتصفح ما قدر يحفظ مرجعه.",
   supplierOrderRefreshError: "تعذّر تحديث طلبات الموردين. أعد تحديث القائمة من دون تسجيل استلام جديد.",
   supplierOrdersTitle: "طلبات الموردين",
   reorderTitle: "إعادة طلب المخزون",

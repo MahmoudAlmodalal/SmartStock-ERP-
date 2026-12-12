@@ -593,7 +593,7 @@ onMounted(load);
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
-        <p v-if="partialStorageError" role="alert">{{ t("supplierReceiptStorageError") }}</p>
+        <p v-if="partialStorageError" role="alert">{{ t("receiptStorageError") }}</p>
         <div v-if="pendingPartial && !busy" class="space-y-2" data-test="supplier-receipt-pending">
           <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingPartial.supplier }} · {{ pendingPartial.summary }}</bdi></p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retryPartial">{{ t("pendingRetry") }}</button>

@@ -313,7 +313,7 @@ const de: typeof en = {
   supplierReceiptHistory: "Wareneingangshistorie",
   supplierReceiptHistoryEmpty: "Keine Wareneingänge für diese Bestellung.",
   supplierReceiptPending: "Dieser Teilwareneingang ist nicht bestätigt. Wiederholen Sie den ursprünglichen Eingang.",
-  supplierReceiptStorageError: "Der Wareneingang wurde nicht gesendet, weil der Browser die Referenz nicht speichern konnte.",
+  receiptStorageError: "Der Wareneingang wurde nicht gesendet, weil der Browser die Referenz nicht speichern konnte.",
   supplierOrderRefreshError: "Lieferantenbestellungen konnten nicht geladen werden. Aktualisieren Sie nur die Liste.",
   supplierOrdersTitle: "Lieferantenbestellungen",
   reorderTitle: "Nachbestellung",

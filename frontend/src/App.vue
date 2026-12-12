@@ -51,6 +51,7 @@ const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean
 const result = ref<ReceiptResult | null>(null);
 const replayed = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
+const receiptStorageError = ref(false);
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const canManageMembers = computed(() => caps.value.includes("manage_memberships") || caps.value.includes("manage_non_owner_memberships"));
@@ -114,6 +115,7 @@ async function loadCompany() {
   error.value = null;
   fieldErrors.value = {};
   pending.value = null;
+  receiptStorageError.value = false;
 
   try {
     const selected = await api.context(id);
@@ -249,7 +251,16 @@ function validate(): boolean {
 function toReview() {
   if (expired.value) return;
   error.value = null;
+  receiptStorageError.value = false;
   if (validate()) step.value = "review";
+}
+
+function clearSettledReceipt(receiptKey: string, operationRef: string) {
+  try {
+    clearPending(localStorage, receiptKey, operationRef);
+  } catch {
+    // Browser cleanup cannot change the server's answer. A retained reference can be replayed.
+  }
 }
 
 async function send(request: ReceiptRequest) {
@@ -260,7 +271,7 @@ async function send(request: ReceiptRequest) {
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
-    clearPending(localStorage, receiptKey, request.operation_ref);
+    clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     pending.value = null;
     result.value = data;
@@ -269,7 +280,7 @@ async function send(request: ReceiptRequest) {
     await refresh();
   } catch (e) {
     const failure = e as ApiError;
-    if (!failure.uncertain && failure.code !== "authentication_required") clearPending(localStorage, receiptKey, request.operation_ref);
+    if (!failure.uncertain && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
     error.value = failure;
     noteSession(failure);
@@ -301,7 +312,13 @@ function confirm() {
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
   };
   // Keep the reference before sending so a reload can retry the same one.
-  savePending(localStorage, key.value, request);
+  receiptStorageError.value = false;
+  try {
+    savePending(localStorage, key.value, request);
+  } catch {
+    receiptStorageError.value = true;
+    return;
+  }
   pending.value = request;
   return send(request);
 }
@@ -492,6 +509,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
               </p>
               <p v-if="needsBatch" class="text-sm">{{ t("trackingBatchNumber") }} · <span class="code">{{ batchNumber }}</span></p>
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
+              <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
                 <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>

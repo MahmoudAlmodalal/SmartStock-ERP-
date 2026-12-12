@@ -161,6 +161,56 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await first.context().close();
 }
 
+// The stock receipt remains safe when the browser cannot write or clean up the retry reference.
+{
+  const page = await open("both");
+  const isReceipt = url => url.pathname.endsWith(".post_receipt");
+  let postCount = 0;
+  page.on("request", request => { if (isReceipt(new URL(request.url()))) postCount++; });
+  await page.selectOption('[data-test="product"]', { index: 1 });
+  await page.fill('[data-test="shelf-search"]', "B-03");
+  await page.getByRole("radio").first().check();
+  await page.fill('[data-test="quantity"]', "4");
+  await page.click('[data-test="review"]');
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    window.restoreReceiptSet = () => { Storage.prototype.setItem = set; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("smartstock:pending-receipt:")) throw new DOMException("No space", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+  });
+  await page.click('[data-test="confirm"]');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check("a failed retry-reference save explains that no stock receipt was sent",
+    postCount === 0 && await page.locator('[data-test="receipt-storage-error"]').isVisible());
+
+  await page.evaluate(() => {
+    window.restoreReceiptSet();
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      if (key.startsWith("smartstock:pending-receipt:")) throw new DOMException("Unavailable", "SecurityError");
+      return remove.call(this, key);
+    };
+  });
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => isReceipt(new URL(reply.url()))), page.click('[data-test="confirm"]'),
+  ]);
+  await response.finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check("a confirmed receipt still shows success when the browser cannot remove the saved reference",
+    response.status() === 201 && await page.locator('[data-test="done"]').isVisible());
+  await page.reload();
+  await page.waitForSelector('[data-test="pending"]');
+  await page.click('[data-test="retry-pending"]');
+  await page.waitForSelector('[data-test="done"]');
+  check("retrying the retained reference after reload leaves a single posting",
+    /already posted/.test(await page.locator('[data-test="done"]').innerText()) &&
+    (await page.locator('[data-test="movement"]').count()) === 1 &&
+    (await page.locator('[data-test="total"]').innerText()) === "4");
+  await page.context().close();
+}
+
 // 4. Viewer is denied.
 {
   const page = await open("viewer");
