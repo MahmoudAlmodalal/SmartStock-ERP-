@@ -143,6 +143,7 @@ def parse(text: str) -> ParsedFile:
     index = {c: header.index(c) for c in REQUIRED}
     address_index = _address_index(header)
     parsed = ParsedFile()
+    item_rows: dict[tuple[str, str], int] = {}
     for number, cells in enumerate(reader, start=1):
         if not any(c.strip() for c in cells):
             continue
@@ -171,12 +172,17 @@ def parse(text: str) -> ParsedFile:
         if problem:
             parsed.malformed.append((number, order_id, problem))
             continue
+        item_id = value["order-item-id"]
+        first_item_row = item_rows.setdefault((order_id, item_id), number)
+        if first_item_row != number:
+            parsed.malformed.append((number, order_id, f"This order item ID repeats data row {first_item_row}."))
+            continue
         rows = parsed.orders.setdefault(order_id, [])
         known = next((r.recipient for r in rows if r.recipient), None)
         if known and recipient and known != recipient:
             parsed.malformed.append((number, order_id, "The recipient address differs from another line of the same order."))
             continue
         rows.append(
-            OrderRow(number, order_id, value["order-item-id"], value["purchase-date"], value["sku"], int(value["quantity-purchased"]), recipient)
+            OrderRow(number, order_id, item_id, value["purchase-date"], value["sku"], int(value["quantity-purchased"]), recipient)
         )
     return parsed

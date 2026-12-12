@@ -33,6 +33,15 @@ class TestSellerFilePreflight(unittest.TestCase):
         for hidden in ("secret-order", "private-sku", "Private Customer", "Private Address"):
             self.assertNotIn(hidden, summary)
 
+    def test_duplicate_item_blocks_one_order_and_report_excludes_raw_values(self):
+        result = check_sample(io.BytesIO(HEADER + FIRST + SECOND + FIRST))
+        self.assertFalse(result["compatible"])
+        self.assertEqual(result["orders_blocked_by_malformed_rows"], 1)
+        self.assertEqual(result["row_errors"], [{"data_row": 3, "reason": "This order item ID repeats data row 1."}])
+        summary = json.dumps(result)
+        for hidden in ("secret-order", "item-1", "private-sku", "Private Customer", "Private Address"):
+            self.assertNotIn(hidden, summary)
+
     def test_reports_missing_header_empty_sample_and_invalid_encoding(self):
         self.assertIn("Missing columns", check_sample(io.BytesIO(b"bad-header\n"))["file_error"])
         self.assertIn("at least one sample row", check_sample(io.BytesIO(HEADER))["file_error"])

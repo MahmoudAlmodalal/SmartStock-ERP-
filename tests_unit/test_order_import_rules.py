@@ -19,6 +19,15 @@ class TestParse(unittest.TestCase):
         self.assertEqual({k: len(v) for k, v in parsed.orders.items()}, {"111-1": 2, "222-2": 1})
         self.assertEqual(parsed.malformed, [])
 
+    def test_repeated_item_id_in_one_order_is_malformed_even_if_quantity_changes(self):
+        first = "111-1\ti1\t2026-12-01\tSKU-A\t1\tx"
+        other_order = first.replace("111-1", "222-2")
+        for repeated in (first, first.replace("\t1\tx", "\t3\tx").replace("\ti1\t", "\t i1 \t")):
+            with self.subTest(repeated=repeated):
+                parsed = rules.parse(f"{HEADER}\n{first}\n{other_order}\n{repeated}")
+                self.assertEqual({key: len(rows) for key, rows in parsed.orders.items()}, {"111-1": 1, "222-2": 1})
+                self.assertEqual(parsed.malformed, [(3, "111-1", "This order item ID repeats data row 1.")])
+
     def test_comma_files_and_bom_work(self):
         parsed = rules.parse("\ufefforder-id,order-item-id,purchase-date,sku,quantity-purchased\n9,1,2026-12-01,A,3\n")
         self.assertEqual(parsed.orders["9"][0].quantity, 3)

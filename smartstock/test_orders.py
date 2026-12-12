@@ -92,6 +92,26 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual(sorted(line["quantity"] for line in orders[0]["lines"]), [1, 2])
             self.assertEqual(orders[0]["external_order_id"], "111-1")
 
+    def test_repeated_file_item_goes_to_review_without_importing_partial_order(self):
+        with signed_in_as(ADMINISTRATOR):
+            first = "REPEAT-1\ti1\t2026-12-01\tRAM-001\t1"
+            other = first.replace("REPEAT-1", "REPEAT-2")
+            repeated = first.removesuffix("1") + "2"
+            preview = run(first, other, repeated, dry_run="1")
+            self.assertEqual((preview["orders_new"], preview["orders_review"], preview["lines_new"]), (1, 1, 1))
+            self.assertEqual(list_orders(COMPANY_A)["orders"], [])
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+            result = run(first, other, repeated)
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "REPEAT-2")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["row"], problem["reason"], problem["detail"]),
+                             (3, "malformed", "This order item ID repeats data row 1."))
+            self.assertEqual(len(list_import_reviews(COMPANY_A)["reviews"]), 1)
+            self.assertEqual(run(first)["orders_new"], 1)
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+
     def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
         with signed_in_as(ADMINISTRATOR):
             row = "AD-1\ti1\t2026-12-01\tRAM-001\t1\tMax Mustermann\tHauptstr. 1\t\t\tBerlin\tBerlin\t10115\tDE"
