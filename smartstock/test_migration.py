@@ -1,5 +1,8 @@
 """Migration rehearsal tests on a fixture site with a synthetic export. Not a real legacy export."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import uuid
 from unittest.mock import patch
 
@@ -7,7 +10,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock import fixtures
-from smartstock.migration import MigrationRefused, rehearse
+from smartstock.migration import MigrationRefused, rehearse, rehearse_file
 
 TABLES = ("SmartStock Company", "SmartStock Warehouse", "SmartStock Location", "SmartStock Company Membership", "SmartStock Company Product", "SmartStock Warehouse Assignment", "Item", "User")
 
@@ -96,6 +99,27 @@ class TestMigration(IntegrationTestCase):
                 rehearse(e)
             apply.assert_not_called()
         self.assertEqual(counts(), before)
+
+    def test_file_rehearsal_refuses_duplicate_fields_before_applying_any_data(self):
+        before = counts()
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "synthetic.json"
+            source.write_bytes(b'{"opening_stock": [{"quantity": 1, "quantity": 2}]}')
+            with patch("smartstock.migration._apply") as apply:
+                with self.assertRaisesRegex(MigrationRefused, "unique field names"):
+                    rehearse_file(str(source))
+                apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
+    def test_file_rehearsal_accepts_a_utf8_bom_and_does_not_require_opening_stock(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "synthetic.json"
+            source.write_bytes(b"\xef\xbb\xbf" + json.dumps(synthetic()).encode())
+            with patch("builtins.print") as output:
+                rehearse_file(str(source))
+        result = json.loads(output.call_args.args[0])
+        self.assertTrue(result["reconciliation"]["match"])
+        self.assertNotIn("opening_stock", result["reconciliation"])
 
     def test_the_import_reconciles_and_a_rerun_changes_no_counts_or_identifiers(self):
         e = synthetic()

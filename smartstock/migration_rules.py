@@ -8,6 +8,7 @@ against a real export of the legacy database.
 
 import hashlib
 import json
+import math
 import re
 import unicodedata
 import uuid
@@ -21,6 +22,39 @@ CODE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_./]{0,31}$")
 ABBR = re.compile(r"^[A-Za-z0-9]{2,5}$")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 LISTS = ("users", "companies", "memberships", "products", "warehouses", "locations")
+
+
+class ExportFileError(ValueError):
+    """The export could not be decoded without ambiguity."""
+
+
+def _unique_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Repeated JSON key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_value):
+    raise ValueError("Non-finite JSON value")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON value")
+    return number
+
+
+def decode_export(raw: bytes) -> Any:
+    """Read the same UTF-8 JSON in offline checks and the Frappe rehearsal."""
+    try:
+        return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_members,
+                          parse_constant=_reject_constant, parse_float=_finite_float)
+    except (ValueError, RecursionError):
+        raise ExportFileError("Provide a UTF-8 JSON export with unique field names and finite numbers.") from None
 
 
 def canonical_sku(value: Any) -> str | None:

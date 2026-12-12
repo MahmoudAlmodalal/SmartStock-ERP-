@@ -22,6 +22,7 @@ class TestOpeningExport(unittest.TestCase):
         self.assertTrue(report["compatible"])
         self.assertEqual(report["records"]["opening_stock"], 1)
         self.assertEqual(report["error_groups"], [])
+        self.assertEqual(check_opening_export(io.BytesIO(b"\xef\xbb\xbf" + SAMPLE.read_bytes())), report)
 
     def test_reports_opening_stock_and_base_errors_without_source_values(self):
         row = self.sample["opening_stock"][0]
@@ -44,7 +45,7 @@ class TestOpeningExport(unittest.TestCase):
         self.assertNotIn("a5000000", json.dumps(report))
 
     def test_missing_opening_stock_and_duplicate_json_keys_refuse_the_input(self):
-        for payload in (b"{}", b'{"opening_stock":[]}', b'{"secret-name":1,"secret-name":2}', b'{"opening_stock":[NaN]}', b"\xff"):
+        for payload in (b"{}", b'{"opening_stock":[]}', b'{"secret-name":1,"secret-name":2}', b'{"opening_stock":[NaN]}', b'{"opening_stock":[1e999]}', b"\xff"):
             with self.subTest(payload=payload):
                 report = check_opening_export(io.BytesIO(payload))
                 self.assertFalse(report["compatible"])

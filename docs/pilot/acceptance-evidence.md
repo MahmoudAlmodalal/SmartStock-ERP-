@@ -49,7 +49,7 @@ python3 -m smartstock.migration_preflight docs/pilot/opening-stock-sample.json
 python3 -m smartstock.migration_preflight /path/to/approved-opening-export.json
 ```
 
-The [sample](opening-stock-sample.json) is fictional. The checker requires the migration JSON with its company, product and shelf mappings, plus at least one opening balance. It checks for duplicate product/shelf balances, invalid quantities or valuation rates, and cross-company references. It reads up to 5 MB, makes no network calls and changes nothing. The report shows only record counts and grouped error codes, not source IDs, SKU values, emails, prices or file paths. Exit 0 means the file passed these checks; it does not certify physical counts, approve valuation rates, or create Stock Reconciliation entries.
+The [sample](opening-stock-sample.json) is fictional. The checker requires the migration JSON with its company, product and shelf mappings, plus at least one opening balance. The checker and file-based rehearsal both accept UTF-8 with or without a byte-order mark (BOM) and reject repeated JSON keys or non-finite numbers. It checks for duplicate product/shelf balances, invalid quantities or valuation rates, and cross-company references. It reads up to 5 MB, makes no network calls and changes nothing. The report shows only record counts and grouped error codes, not source IDs, SKU values, emails, prices or file paths. Exit 0 means the file passed these checks; it does not certify physical counts, approve valuation rates, or create Stock Reconciliation entries.
 
 ## Run record
 

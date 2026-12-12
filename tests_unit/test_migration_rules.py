@@ -38,6 +38,15 @@ def codes(e):
 
 
 class TestPreflight(unittest.TestCase):
+    def test_export_decoder_allows_bom_and_metadata_without_opening_stock(self):
+        self.assertEqual(rules.decode_export(b'\xef\xbb\xbf{"users": []}'), {"users": []})
+
+    def test_export_decoder_refuses_ambiguous_values_without_echoing_the_file(self):
+        for raw in (b'{"private-key": 1, "private-key": 2}', b'{"x": Infinity}', b'{"x": -Infinity}',
+                    b'{"x": NaN}', b'{"x": 1e999}', b'{"opening_stock": [{"quantity": 1, "quantity": 2}]}', b"\xff"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(rules.ExportFileError, "unique field names and finite numbers"):
+                rules.decode_export(raw)
+
     def test_opening_stock_uses_one_valued_balance_per_product_and_shelf(self):
         data = export()
         company, product, shelf = data["companies"][0], data["products"][0], data["locations"][0]

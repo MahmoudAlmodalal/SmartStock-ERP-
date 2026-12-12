@@ -157,5 +157,9 @@ def rehearse(export: Any) -> dict[str, Any]:
 
 
 def rehearse_file(path: str) -> None:
-    with open(path, encoding="utf-8") as handle:
-        print(json.dumps(rehearse(json.load(handle)), indent=2))
+    try:
+        with open(path, "rb") as handle:
+            export = migration_rules.decode_export(handle.read())
+    except migration_rules.ExportFileError as error:
+        raise MigrationRefused(str(error)) from None
+    print(json.dumps(rehearse(export), indent=2))

@@ -6,22 +6,9 @@ from pathlib import Path
 import sys
 from typing import BinaryIO, TextIO
 
-from smartstock.migration_rules import LISTS, preflight
+from smartstock.migration_rules import LISTS, ExportFileError, decode_export, preflight
 
 MAX_BYTES = 5_000_000
-
-
-def _unique_members(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Repeated JSON key")
-        result[key] = value
-    return result
-
-
-def _reject_constant(_value):
-    raise ValueError("Non-finite JSON value")
 
 
 def _failure(reason):
@@ -36,9 +23,9 @@ def check_opening_export(source: BinaryIO) -> dict:
     if len(raw) > MAX_BYTES:
         return _failure("The export is larger than 5 MB.")
     try:
-        export = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_members, parse_constant=_reject_constant)
-    except (ValueError, RecursionError):
-        return _failure("Provide a UTF-8 JSON export with unique field names and finite numbers.")
+        export = decode_export(raw)
+    except ExportFileError as error:
+        return _failure(str(error))
     if not isinstance(export, dict):
         return _failure("The export must be one JSON object.")
     if not isinstance(export.get("opening_stock"), list) or not export["opening_stock"]:
