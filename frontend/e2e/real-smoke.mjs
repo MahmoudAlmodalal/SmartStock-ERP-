@@ -613,35 +613,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       trace.push({ endpoint, status: response.status(), company: company ? (company === ownerCompany ? "fixture-A" : "other") : "none" });
       if (trace.length > 15) trace.shift();
     });
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await page.goto(`${BASE}/smartstock`);
-      await page.locator('[data-test="signin"], [data-test="company"]').first().waitFor({ timeout: 45000 });
-      if (await page.locator('[data-test="signin"]').isVisible()) {
-        await page.fill('[data-test="usr"]', user);
-        await page.fill('[data-test="pwd"]', PASSWORD);
-        await page.click('[data-test="signin-submit"]');
-      }
-      const landed = await (async () => {
-        // Login can land on another allowed company. Choose the intended
-        // company through the same dropdown the owner uses before asserting nav.
-        const company = page.locator('[data-test="company"]');
-        await company.waitFor({ timeout: 45000 });
-        if (await company.inputValue() !== ownerCompany) {
-          await company.selectOption(ownerCompany, { timeout: 30000 });
-        }
-        await page.waitForFunction((id) =>
-          document.querySelector('[data-test="company"]')?.value === id &&
-          !!document.querySelector('[data-test="nav-members"]'), ownerCompany, { timeout: 45000 });
-        return true;
-      })().catch(() => false);
-      if (landed) break;
+    // Request the fixture company at the start, before the UI's first context
+    // load. The login reload preserves this link even if the account has multiple companies.
+    const entry = new URL("/smartstock", BASE);
+    entry.searchParams.set("company", ownerCompany);
+    try {
+      await page.goto(entry.href);
+      await page.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+      await page.fill('[data-test="usr"]', user);
+      await page.fill('[data-test="pwd"]', PASSWORD);
+      await page.click('[data-test="signin-submit"]');
+      await page.waitForFunction((id) =>
+        document.querySelector('[data-test="company"]')?.value === id &&
+        document.querySelector('[data-test="nav-members"]')?.hash === `#/${id}/members`, ownerCompany, { timeout: 45000 });
+      assert.ok(trace.some(({ endpoint, company, status }) =>
+        endpoint === "smartstock.api.v1.context" && company === "fixture-A" && status === 200),
+      "The fixture must load its Company A context from ERPNext");
+    } catch (error) {
       console.log("owner fixture sign-in did not reach Company A:", JSON.stringify({
-        attempt: attempt + 1,
         company: await page.locator('[data-test="company"]').evaluateAll((elements, id) =>
           elements[0]?.value === id ? "fixture-A" : elements.length ? "other" : "none", ownerCompany),
         trace,
       }));
-      if (attempt === 1) throw new Error("Sign-in did not reach the Company A members nav.");
+      throw error;
     }
     await page.click('[data-test="nav-members"]');
     await page.waitForSelector('[data-test="member"]', { timeout: 60000 });

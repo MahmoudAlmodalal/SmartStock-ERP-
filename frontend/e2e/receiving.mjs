@@ -189,6 +189,33 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await scenario({ expired: false });
 }
 
+// An explicit company link wins over the company remembered before sign-in.
+{
+  await scenario({ reset: true, user: "both", expired: true });
+  const fixtureA = "a0000000-0000-4000-8000-000000000001";
+  const fixtureB = "a0000000-0000-4000-8000-000000000002";
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 }, locale: "en" });
+  await context.addInitScript((id) => localStorage.setItem("smartstock:company", id), fixtureB);
+  const linked = await context.newPage();
+  const entry = new URL(BASE);
+  entry.searchParams.set("company", fixtureA);
+  await linked.goto(entry.href);
+  await linked.waitForSelector('[data-test="signin"]');
+  await linked.fill('[data-test="usr"]', "both-receiver@smartstock.example.com");
+  await linked.fill('[data-test="pwd"]', "good");
+  const companyReply = linked.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith(".context") && url.searchParams.get("company_id") === fixtureA && response.ok();
+  });
+  await linked.click('[data-test="signin-submit"]');
+  await companyReply;
+  await linked.waitForURL(`**#/${fixtureA}/receiving`);
+  const selector = linked.locator('[data-test="company"]');
+  check("a company link survives login and overrides the remembered company",
+    (await selector.inputValue()) === fixtureA && (await selector.locator("option").count()) === 2);
+  await context.close();
+}
+
 // 7. Sign-in, password reset, contrast, keyboard, tablet and Arabic shell.
 const contrast = (page, selectors) => page.evaluate((sels) => {
   const parse = (c) => c.match(/[\d.]+/g).map(Number);
