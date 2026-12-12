@@ -4,9 +4,9 @@
 //      CHROME, SHOTS (SMOKE_USER optional). Synthetic fixture data only; the receipt posts to a disposable site.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
-import { countReply, loseNextCountReply } from "./count-recovery.mjs";
+import { countReply } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
@@ -19,10 +19,17 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
   args: ["--no-sandbox", "--ignore-certificate-errors", `--host-resolver-rules=MAP ${SITE} 127.0.0.1`],
 });
+const execSync = (command, options = {}) => runCommand(command, { timeout: 90000, killSignal: "SIGKILL", ...options });
+async function smokeContext(options) {
+  const context = await browser.newContext(options);
+  context.setDefaultTimeout(30000);
+  context.setDefaultNavigationTimeout(45000);
+  return context;
+}
 const results = [];
 const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" : "FAIL", name); };
 
-const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+const context = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
 const page = await context.newPage();
 
 // Real sign-in through the app's own form on /smartstock, the same path a user takes.
@@ -88,7 +95,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Catalog flow as the fixture administrator: supplier, draft order, receive onto a shelf, return.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -172,7 +179,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Orders flow as the fixture administrator: import, reserve, pick, dispatch and both printouts, on the real backend.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -289,7 +296,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 // Accounting transfer failure paths as the fixture administrator: a rejected delivery retries until the
 // destination recovers, and a "not posted" answer reposts an unclear transfer. Synthetic destination only.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
@@ -394,7 +401,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Members screen as the fixture administrator: list, invite, revoke, company profile that survives a reload.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -487,7 +494,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Stock count as the fixture administrator: a count posts one correction and is listed; the form refuses empty input.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -506,8 +513,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="count-product"]', { index: 1 });
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
     await admin.fill('[data-test="count-qty"]', "500");
-    await loseNextCountReply(admin);
-    const first = await countReply(admin, '[data-test="count-save"]');
+    const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
     await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
     await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 45000 });
@@ -531,7 +537,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Reports as the fixture administrator: summary figures, period change, audit history and the stock ageing download.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, acceptDownloads: true, viewport: { width: 900, height: 1300 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, acceptDownloads: true, viewport: { width: 900, height: 1300 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -571,7 +577,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const OWNER = "owner@smartstock.example.com";
   const NEXT = "viewer@smartstock.example.com";
   const signIn = async (user) => {
-    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+    const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
     const page = await ctx.newPage();
     // A busy fixture site can take over 45s to render the nav after sign-in; allow more time and one retry.
     for (let attempt = 0; attempt < 2; attempt++) {

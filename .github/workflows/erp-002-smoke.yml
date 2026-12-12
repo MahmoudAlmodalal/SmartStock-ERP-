@@ -92,6 +92,7 @@ jobs:
             clear-cache
           python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
       - name: Browser smoke against the real backend
+        timeout-minutes: 15
         working-directory: frontend
         env:
           CHROME: /usr/bin/google-chrome

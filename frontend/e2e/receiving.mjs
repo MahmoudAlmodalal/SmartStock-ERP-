@@ -2,7 +2,7 @@
 // Usage: npm run mock & npm run dev & node e2e/receiving.mjs   (CHROME=/path/to/chrome, SHOTS=dir)
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
-import { countReply, isCountPost, loseNextCountReply } from "./count-recovery.mjs";
+import { countReply, isCountPost } from "./count-recovery.mjs";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:5173/smartstock/";
 const SHOTS = process.env.SHOTS ?? "/downloads";
@@ -389,8 +389,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const recordCount = (request) => { if (isCountPost(request)) countPosts.push(request.postDataJSON()); };
   admin.on("request", recordCount);
   await admin.fill('[data-test="count-qty"]', "7");
-  await loseNextCountReply(admin);
-  const firstCount = await countReply(admin, '[data-test="count-save"]');
+  const firstCount = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
   await admin.locator('[data-test="count-pending"]').waitFor();
   await admin.reload();
   await admin.locator('[data-test="count-pending"]').waitFor();

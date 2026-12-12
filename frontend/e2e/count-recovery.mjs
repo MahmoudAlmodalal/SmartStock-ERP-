@@ -1,32 +1,38 @@
-// The browser sends a real request to whichever disposable fixture this test uses.
-// Drop only the app's acknowledgement after the server has replied successfully.
-export async function loseNextCountReply(page) {
-  await page.evaluate(() => {
-    const fetchNormally = window.fetch.bind(window);
-    window.fetch = async (url, options) => {
-      const isCount = options?.method === "POST" &&
-        new URL(url, window.location.href).pathname.endsWith("smartstock.api.v1.count_stock");
-      if (!isCount) return fetchNormally(url, options);
-      window.fetch = fetchNormally;
-      const response = await fetchNormally(url, options);
-      if (response.ok) throw new TypeError("Fixture: acknowledgement lost after count commit");
-      return response;
-    };
-  });
-}
-
 export function isCountPost(request) {
   return request.method() === "POST" && new URL(request.url()).pathname.endsWith("smartstock.api.v1.count_stock");
 }
 
-export async function countReply(page, selector) {
-  const [response] = await Promise.all([
-    page.waitForResponse((r) => isCountPost(r.request()), { timeout: 45000 }),
-    page.click(selector),
-  ]);
-  const reply = await response.json();
-  if (!response.ok() || !reply.message?.count_id) {
-    throw new Error(`Fixture count request failed (HTTP ${response.status()})`);
+// Intercept a single fixture call. Read the actual acknowledgement inside the
+// browser before optionally hiding it from the app; no unbounded CDP body read.
+export async function countReply(page, selector, { loseReply = false } = {}) {
+  await page.evaluate((lose) => {
+    const fetchNormally = window.fetch.bind(window);
+    delete window.__fixtureCountReply;
+    window.fetch = async (url, options) => {
+      const target = new URL(url, window.location.href).pathname;
+      if (options?.method !== "POST" || !target.endsWith("smartstock.api.v1.count_stock")) {
+        return fetchNormally(url, options);
+      }
+      window.fetch = fetchNormally;
+      try {
+        const response = await fetchNormally(url, options);
+        const reply = await response.clone().json();
+        window.__fixtureCountReply = {
+          status: response.status, body: JSON.parse(options.body), count: reply.message,
+        };
+        if (lose && response.ok) throw new TypeError("Fixture: acknowledgement lost after count commit");
+        return response;
+      } catch (error) {
+        window.__fixtureCountReply ??= { failure: String(error) };
+        throw error;
+      }
+    };
+  }, loseReply);
+  await page.click(selector, { timeout: 30000 });
+  const handle = await page.waitForFunction(() => window.__fixtureCountReply, null, { timeout: 45000 });
+  const reply = await handle.jsonValue();
+  if (!reply.count?.count_id || reply.status < 200 || reply.status >= 300) {
+    throw new Error(`Fixture count request failed: ${reply.failure ?? "HTTP " + reply.status}`);
   }
-  return { body: response.request().postDataJSON(), count: reply.message };
+  return { body: reply.body, count: reply.count };
 }
