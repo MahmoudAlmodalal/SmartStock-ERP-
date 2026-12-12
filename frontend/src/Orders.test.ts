@@ -102,6 +102,29 @@ describe("order pick list selection", () => {
     expect(row("A").querySelector('[data-test="order-status"]')?.getAttribute("data-status")).toBe("confirmed");
   });
 
+  it("keeps separate quantities when the same SKU is reserved twice on the same shelf", async () => {
+    const line = pick("A").lines[0];
+    vi.spyOn(api, "pickList").mockResolvedValue({ lines: [
+      { ...line, reservation_id: "first-reservation", quantity: 2 },
+      { ...line, reservation_id: "second-reservation", quantity: 3 },
+    ] });
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picking" });
+    await mount();
+    button("A").click();
+    await flush();
+    const inputs = [...row("A").querySelectorAll<HTMLInputElement>('[data-test="collect-qty"]')];
+    inputs[0].value = "1";
+    inputs[0].dispatchEvent(new Event("input"));
+    await flush();
+    expect(inputs.map(input => input.value)).toEqual(["1", "3"]);
+    row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!.click();
+    await flush();
+    expect(confirm).toHaveBeenCalledWith({ company_id: "fixture-company", order_id: "A", picked: [
+      { reservation_id: "first-reservation", location_id: line.location_id, sku: line.sku, quantity: 1 },
+      { reservation_id: "second-reservation", location_id: line.location_id, sku: line.sku, quantity: 3 },
+    ] });
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

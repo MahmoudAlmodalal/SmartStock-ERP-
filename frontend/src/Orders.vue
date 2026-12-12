@@ -24,7 +24,7 @@ let pickListRevision = 0;
 onBeforeUnmount(() => { ++pickListRevision; });
 const collect = ref<Record<string, number>>({});
 const collectSerials = ref<Record<string, string>>({});
-const lineKey = (line: PickLine) => line.location_id + ":" + line.sku;
+const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
 const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
 const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
 const selectedReturnShelf = ref<Record<string, string>>({});
@@ -285,7 +285,8 @@ const pickCollected = (o: Order) =>
     if (selected?.order_id !== o.order_id) return;
     const picked = selected.lines.map((line) => {
       const serials = line.requires_serials ? scans(line) : [];
-      return { location_id: line.location_id, sku: line.sku, quantity: line.requires_serials ? serials.length : Number(collect.value[lineKey(line)] ?? 0),
+      return { ...(line.reservation_id ? { reservation_id: line.reservation_id } : {}),
+        location_id: line.location_id, sku: line.sku, quantity: line.requires_serials ? serials.length : Number(collect.value[lineKey(line)] ?? 0),
         ...(serials.length ? { serial_numbers: serials } : {}) };
     });
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
@@ -402,7 +403,7 @@ onMounted(load);
               </span>
             </div>
             <ul class="mt-2">
-              <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
+              <li v-for="(l, index) in o.lines" :key="index"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
             <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
             <section v-if="portalReturns?.orderId === o.order_id" class="mt-2 space-y-2">
@@ -545,7 +546,7 @@ onMounted(load);
             </div>
             <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>
             <p v-if="buildShort?.order_id === o.order_id && o.status !== 'assembling'" role="status" class="mt-2 text-sm" data-test="build-short">! {{ t("buildShort") }}: {{ buildShort.count }}</p>
-            <p v-for="l in o.status === 'picking' ? picklist?.picked ?? [] : []" :key="'p' + l.location_id + l.sku" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
+            <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
           </li>
         </ul>
