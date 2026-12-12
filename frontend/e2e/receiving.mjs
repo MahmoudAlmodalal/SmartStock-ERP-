@@ -426,6 +426,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();
   check("the counts list shows system, counted and difference, newest first", rows[0].includes("7 → 5 (-2)") && rows[1].includes("0 → 7 (+7)"));
   await shot(admin, "erp-catalog-count");
+  await admin.selectOption('[data-test="warehouse"]', { index: 1 });
+  await admin.waitForFunction(() => !document.querySelector('[data-test="shelves-loading"]'));
+  check("count history still names the counted warehouse and shelf after switching warehouses", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("North Receiving / 40-10-2"));
+
   await admin.click('[data-test="nav-warehouse"]');
   await admin.waitForSelector('[data-test="warehouse-shelf"]');
   const north = admin.locator('[data-test="warehouse-shelf"]').filter({ hasText: "North Receiving" }).filter({ hasText: "40-10-2" });

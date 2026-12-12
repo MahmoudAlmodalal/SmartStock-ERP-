@@ -558,7 +558,9 @@ onMounted(load);
         </div>
         <ul class="text-sm" data-test="count-list">
           <li v-for="c in counts" :key="c.count_id" data-test="count-row">
-            {{ products.find((p) => p.product_id === c.product_id)?.sku }} · {{ shelves.find((s) => s.location_id === c.location_id)?.location_code }}:
+            <bdi>{{ c.sku ?? (skuOf(c.product_id) || "–") }}</bdi> ·
+            <template v-if="c.warehouse_name">{{ c.warehouse_name }} / </template>
+            <bdi>{{ c.location_code ?? shelves.find((s) => s.location_id === c.location_id)?.location_code ?? "–" }}</bdi>:
             {{ c.system_quantity }} → {{ c.counted_quantity }} ({{ c.difference > 0 ? "+" : "" }}{{ c.difference }})
           </li>
         </ul>

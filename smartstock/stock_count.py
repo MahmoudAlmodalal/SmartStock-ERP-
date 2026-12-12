@@ -131,10 +131,48 @@ def list_counts(company_id: str, location_id: str | None = None) -> dict[str, An
     if location_id:
         filters["location"] = public_uuid(location_id, "location_id")
     rows = frappe.get_all(COUNT, filters=filters, fields=["name", "location", "product", "system_quantity", "counted_quantity", "difference", "stock_entry"], order_by="creation desc", limit=100)
+    if not rows:
+        return {"counts": []}
+    locations = {
+        r.name: r for r in frappe.get_all(
+            LOCATION, {"name": ["in", list({r.location for r in rows})]},
+            ["name", "warehouse", "erpnext_warehouse", "location_code"],
+        )
+    }
+    warehouses = {
+        r.name: r.warehouse for r in frappe.get_all(
+            WAREHOUSE, {"name": ["in", list({r.warehouse for r in locations.values()}) or [""]],
+                        "company": access.company_id}, ["name", "warehouse"],
+        )
+    }
+    warehouse_names = {
+        r.name: r.warehouse_name for r in frappe.get_all(
+            "Warehouse", {"name": ["in", list(warehouses.values()) or [""]], "company": access.erpnext_company},
+            ["name", "warehouse_name"],
+        )
+    }
+    products = {
+        r.name: r for r in frappe.get_all(
+            PRODUCT, {"name": ["in", list({r.product for r in rows})], "company": access.company_id},
+            ["name", "item", "sku"],
+        )
+    }
     out = []
+    balances = {}
     for r in rows:
-        shelf = frappe.db.get_value(LOCATION, r.location, "erpnext_warehouse")
-        item = frappe.db.get_value(PRODUCT, r.product, "item")
-        now = frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, "actual_qty")
-        out.append(_view(frappe._dict(r)) | {"quantity_now": int(now or 0)})
+        shelf = locations.get(r.location)
+        warehouse = warehouses.get(shelf.warehouse) if shelf else None
+        product = products.get(r.product)
+        now = 0
+        if warehouse and product:
+            key = (shelf.erpnext_warehouse, product.item)
+            if key not in balances:
+                balances[key] = frappe.db.get_value("Bin", {"warehouse": key[0], "item_code": key[1]}, "actual_qty")
+            now = int(balances[key] or 0)
+        out.append(_view(frappe._dict(r)) | {
+            "quantity_now": now,
+            "warehouse_name": warehouse_names.get(warehouse),
+            "location_code": shelf.location_code if warehouse else None,
+            "sku": product.sku if product else None,
+        })
     return {"counts": out}

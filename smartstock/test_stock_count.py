@@ -3,7 +3,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, OWNER, PRODUCT_A, PRODUCT_B, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, OWNER, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.members import AUDIT
 from smartstock.stock_count import COUNT, count_stock, list_counts
 from smartstock.test_orders import balance, code, put_stock
@@ -82,6 +82,18 @@ class TestStockCount(IntegrationTestCase):
             self.assertEqual(code(self, lambda: count(int(reserved) - 1, "c6")), "count_below_reserved")
             self.assertEqual((ledger(), balance()[0]), (moves, on_hand))
             self.assertEqual(count(int(reserved), "c7")["counted_quantity"], int(reserved))
+
+    def test_count_history_distinguishes_matching_shelf_codes_across_warehouses(self):
+        with signed_in_as(ADMINISTRATOR):
+            north = count(0, "north-history", LOCATION_A1_A01)
+            south = count(0, "south-history", LOCATION_A2_A01)
+            rows = {r["count_id"]: r for r in list_counts(COMPANY_A)["counts"]}
+            self.assertEqual((rows[north["count_id"]]["warehouse_name"], rows[north["count_id"]]["location_code"], rows[north["count_id"]]["sku"]),
+                             ("North Receiving", "A-01", "RAM-001"))
+            self.assertEqual((rows[south["count_id"]]["warehouse_name"], rows[south["count_id"]]["location_code"], rows[south["count_id"]]["sku"]),
+                             ("South Receiving", "A-01", "RAM-001"))
+            filtered = list_counts(COMPANY_A, LOCATION_A1_A01)["counts"]
+            self.assertEqual([r["count_id"] for r in filtered], [north["count_id"]])
 
     def test_bad_input_and_other_roles_are_refused_and_the_list_shows_the_quantity_now(self):
         with signed_in_as(ADMINISTRATOR):
