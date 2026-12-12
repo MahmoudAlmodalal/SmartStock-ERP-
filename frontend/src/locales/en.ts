@@ -141,6 +141,8 @@ export default {
   navOrders: "Orders",
   ordersTitle: "Orders",
   ordersEmpty: "No orders yet. Import a seller file above.",
+  ordersRefreshFailed: "Could not refresh the orders. Reload the list before taking another action.",
+  ordersRefreshRetry: "Refresh orders",
   importTitle: "Import orders",
   importSeller: "Seller account",
   importMarketplace: "Marketplace",

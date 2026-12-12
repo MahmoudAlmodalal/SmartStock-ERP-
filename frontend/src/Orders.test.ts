@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type Order } from "./api";
+import { api, ApiError, type Order } from "./api";
 import Orders from "./Orders.vue";
 
 const order = (id: string): Order => ({
@@ -80,6 +80,26 @@ describe("order pick list selection", () => {
     action("B").click();
     expect(confirm).toHaveBeenLastCalledWith({ company_id: "fixture-company", order_id: "B" });
     await flush();
+  });
+
+  it("refreshes the list without sending an acknowledged order change again", async () => {
+    const imported = { ...order("A"), status: "imported" };
+    const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [imported], total: 1 })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValue({ orders: [order("A")], total: 1 });
+    const confirm = vi.spyOn(api, "confirmOrder").mockResolvedValue({ order_id: "A", status: "confirmed" });
+    await mount();
+    const change = row("A").querySelector<HTMLButtonElement>('[data-test="order-confirm"]')!;
+    change.click();
+    await flush();
+    expect(change.disabled).toBe(true);
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-refresh"]')!.click();
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).toBeNull();
+    expect(row("A").querySelector('[data-test="order-status"]')?.getAttribute("data-status")).toBe("confirmed");
   });
 
   it("can close a loading list without opening it again when the request finishes", async () => {

@@ -143,6 +143,8 @@ const ar: typeof en = {
   navOrders: "الطلبات",
   ordersTitle: "الطلبات",
   ordersEmpty: "لا توجد طلبات بعد. استورد ملف البائع أعلاه.",
+  ordersRefreshFailed: "ما قدرنا نحدّث الطلبات. حدّث القائمة قبل أي إجراء جديد.",
+  ordersRefreshRetry: "حدّث الطلبات",
   importTitle: "استيراد الطلبات",
   importSeller: "حساب البائع",
   importMarketplace: "السوق",
