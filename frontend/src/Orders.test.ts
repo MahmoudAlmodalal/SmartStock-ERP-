@@ -19,7 +19,7 @@ const flush = async () => {
 };
 async function mount() {
   root = document.createElement("div");
-  app = createApp(Orders, { companyId: "fixture-company" });
+  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user" });
   app.mount(root);
   await flush();
 }
@@ -34,6 +34,7 @@ function delayed() {
 
 describe("order pick list selection", () => {
   beforeEach(() => {
+    sessionStorage.clear();
     vi.spyOn(api, "orders").mockResolvedValue({ orders: [order("A"), order("B")], total: 2 });
     vi.spyOn(api, "importReviews").mockResolvedValue({ reviews: [] });
   });
@@ -123,6 +124,35 @@ describe("order pick list selection", () => {
       { reservation_id: "first-reservation", location_id: line.location_id, sku: line.sku, quantity: 1 },
       { reservation_id: "second-reservation", location_id: line.location_id, sku: line.sku, quantity: 3 },
     ] });
+  });
+
+  it("retries an unconfirmed split shipment with the same reference and quantities after reload", async () => {
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [{ ...order("A"), status: "picked" }], total: 1 });
+    vi.spyOn(api, "shipmentOptions").mockResolvedValue({ lines: [{ item_code: "RAM-001", sku: "RAM-001", quantity: 5 }] });
+    const send = vi.spyOn(api, "dispatchOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValue({ status: "partially_dispatched", delivery_note: "DN-A" });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="shipment-select"]')!.click();
+    await flush();
+    const form = row("A").querySelector<HTMLFormElement>('[data-test="shipment-quantities"]')!;
+    const quantity = form.querySelector("input")!;
+    quantity.value = "1";
+    quantity.dispatchEvent(new Event("input"));
+    await nextTick();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    const original = send.mock.calls[0][0];
+    expect(original.lines).toEqual([{ item_code: "RAM-001", quantity: 1 }]);
+    expect(original.operation_reference).toBeTruthy();
+    app!.unmount();
+    app = undefined;
+    await mount();
+    expect(row("A").querySelector<HTMLButtonElement>('[data-test="shipment-select"]')!.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-test="shipment-retry"]')!.click();
+    await flush();
+    expect(send.mock.calls.map(([request]) => request)).toEqual([original, original]);
+    expect(root.querySelector('[data-test="shipment-pending"]')).toBeNull();
   });
 
   it("can close a loading list without opening it again when the request finishes", async () => {

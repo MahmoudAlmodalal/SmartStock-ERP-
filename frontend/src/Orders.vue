@@ -4,7 +4,7 @@ import { api, ApiError, type BillingDetails, type ImportResult, type ImportRevie
 import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
 const orders = ref<Order[]>([]);
 const error = ref<ApiError | null>(null);
 const refreshError = ref<ApiError | null>(null);
@@ -310,20 +310,96 @@ async function print(o: Order, document: "pick_list" | "delivery_note", shipment
     error.value = e as ApiError;
   }
 }
-const dispatch = (o: Order) => run(() => api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id }));
+type ShipmentLine = { item_code: string; quantity: number };
+type DispatchAttempt = {
+  request: { company_id: string; order_id: string; operation_reference: string; lines: ShipmentLine[] };
+  orderLabel: string;
+};
+const shipmentKey = "smartstock:pending-shipment:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingShipment = ref<DispatchAttempt | null>(readPendingShipment());
+const shipmentStorageError = ref(false);
 const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
-const dispatchReferences = new Map<string, string>();
+
+function validShipmentLines(lines: unknown): lines is ShipmentLine[] {
+  return Array.isArray(lines) && lines.length >= 1 && lines.length <= 100 &&
+    lines.every(line => line && typeof line.item_code === "string" && line.item_code.length > 0 &&
+      Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= 999999) &&
+    new Set(lines.map(line => line.item_code)).size === lines.length;
+}
+function readPendingShipment(): DispatchAttempt | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(shipmentKey) ?? "null");
+    const request = saved?.request;
+    if (request?.company_id === props.companyId && typeof request.order_id === "string" &&
+        typeof request.operation_reference === "string" && validShipmentLines(request.lines) &&
+        typeof saved.orderLabel === "string") return saved;
+  } catch { /* No usable attempt to recover. */ }
+  return null;
+}
+function clearShipment(attempt: DispatchAttempt): boolean {
+  try {
+    if (readPendingShipment()?.request.operation_reference === attempt.request.operation_reference) {
+      sessionStorage.removeItem(shipmentKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function discardShipment() {
+  if (busy.value || !pendingShipment.value) return;
+  shipmentStorageError.value = !clearShipment(pendingShipment.value);
+  if (!shipmentStorageError.value) {
+    pendingShipment.value = null;
+    dispatchSelection.value = null;
+    error.value = null;
+  }
+}
+async function postShipment(attempt: DispatchAttempt, retry: boolean) {
+  try {
+    await api.dispatchOrder(attempt.request);
+    clearShipment(attempt);
+    pendingShipment.value = null;
+    dispatchSelection.value = null;
+  } catch (failure) {
+    // The shipment-specific pending banner already explains an uncertain outcome.
+    if (failure instanceof ApiError && failure.uncertain) return;
+    if (!retry && failure instanceof ApiError && failure.code !== "authentication_required" &&
+        clearShipment(attempt)) pendingShipment.value = null;
+    throw failure;
+  }
+}
+const retryShipment = () => run(async () => {
+  shipmentStorageError.value = false;
+  if (pendingShipment.value) await postShipment(pendingShipment.value, true);
+});
+const dispatch = (o: Order) => run(async () => {
+  if (!pendingShipment.value) await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id });
+});
 const chooseShipment = (o: Order) => run(async () => {
+  if (pendingShipment.value) return;
   const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
   dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
 });
-const dispatchShipment = (o: Order, lines?: ReturnLine[]) => run(async () => {
-  const key = JSON.stringify([o.order_id, lines]);
-  const reference = dispatchReferences.get(key) ?? crypto.randomUUID();
-  dispatchReferences.set(key, reference);
-  await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id, operation_reference: reference, lines });
-  dispatchReferences.delete(key);
-  dispatchSelection.value = null;
+const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
+  if (pendingShipment.value) return;
+  // Freeze remaining quantities too: an exact retry must not use a later idea of "remaining".
+  const selected = lines ?? (await api.shipmentOptions(props.companyId, o.order_id)).lines
+    .map(({ item_code, quantity }) => ({ item_code, quantity }));
+  if (!validShipmentLines(selected)) throw new ApiError("validation_error", 400, "Invalid shipment quantities.");
+  const attempt: DispatchAttempt = {
+    request: { company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), lines: selected },
+    orderLabel: o.external_order_id,
+  };
+  shipmentStorageError.value = false;
+  try {
+    sessionStorage.setItem(shipmentKey, JSON.stringify(attempt));
+  } catch {
+    shipmentStorageError.value = true;
+    return;
+  }
+  pendingShipment.value = attempt;
+  await postShipment(attempt, false);
 });
 const giveBack = (o: Order) => run(() => api.confirmReturn({ company_id: props.companyId, order_id: o.order_id }));
 onMounted(load);
@@ -340,6 +416,12 @@ onMounted(load);
       <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad">{{ t("ordersRefreshRetry") }}</button>
     </div>
     <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
+      <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
+      <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
+        <p role="alert">{{ t("shipmentPending", { order: pendingShipment.orderLabel }) }}</p>
+        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="discardShipment">{{ t("shipmentDiscard") }}</button>
+      </div>
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="send(false)">
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
         <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-seller" /></label>
@@ -395,9 +477,9 @@ onMounted(load);
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-busy="loadingPickOrder === o.order_id" :aria-expanded="picklist?.order_id === o.order_id" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
-                <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
-                <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
-                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
+                <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
+                <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
+                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
                 <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
                 <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
               </span>
@@ -423,7 +505,7 @@ onMounted(load);
                 <span>{{ line.sku }} · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
                 <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
               </label>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="dispatchSelection = null">{{ t("cancel") }}</button>
             </form>
             <ul v-if="o.shipments?.length" class="mt-3 space-y-2">
