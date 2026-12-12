@@ -36,6 +36,13 @@ class TestOpeningExport(unittest.TestCase):
         for private in ("98765432.123", "bad-location-secret", "a5000000", "SAMPLE-PART", "owner@example.invalid"):
             self.assertNotIn(private, visible)
 
+    def test_opening_stock_checker_reports_invalid_membership_assignments_without_ids(self):
+        self.sample["memberships"][0]["warehouse_ids"] = ["a5000000-0000-4000-8000-000000000099"]
+        report = check(self.sample)
+        self.assertEqual(report["error_groups"], [{"entity": "memberships", "code": "unknown_assignment_warehouse", "count": 1}])
+        self.assertFalse(report["compatible"])
+        self.assertNotIn("a5000000", json.dumps(report))
+
     def test_missing_opening_stock_and_duplicate_json_keys_refuse_the_input(self):
         for payload in (b"{}", b'{"opening_stock":[]}', b'{"secret-name":1,"secret-name":2}', b'{"opening_stock":[NaN]}', b"\xff"):
             with self.subTest(payload=payload):

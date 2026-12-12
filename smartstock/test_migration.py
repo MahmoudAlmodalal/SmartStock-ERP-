@@ -82,6 +82,21 @@ class TestMigration(IntegrationTestCase):
         self.assertIn("owner_count", str(caught.exception))
         self.assertEqual(counts(), before)
 
+    def test_a_cross_company_warehouse_assignment_is_refused_before_any_record_is_applied(self):
+        e = synthetic()
+        other_company, other_owner, other_warehouse = u("other-c"), u("other-o"), u("other-w")
+        e["companies"].append({"id": other_company, "name": "Other synthetic company", "abbr": "OTR"})
+        e["users"].append({"id": other_owner, "email": "other-rehearsal-owner@example.test"})
+        e["memberships"].append({"company_id": other_company, "user_id": other_owner, "role": "Owner", "active": True})
+        e["warehouses"].append({"id": other_warehouse, "company_id": other_company, "name": "Other synthetic warehouse"})
+        e["memberships"][2]["warehouse_ids"] = [other_warehouse]
+        before = counts()
+        with patch("smartstock.migration._apply") as apply:
+            with self.assertRaisesRegex(MigrationRefused, "warehouse_assignment_tenant_mismatch"):
+                rehearse(e)
+            apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
     def test_the_import_reconciles_and_a_rerun_changes_no_counts_or_identifiers(self):
         e = synthetic()
         first = rehearse(e)

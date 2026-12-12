@@ -83,6 +83,7 @@ def preflight(export: Any) -> dict[str, Any]:
     users = unique("users", "id", "duplicate_id")
     companies = unique("companies", "id", "duplicate_id")
     warehouses = unique("warehouses", "id", "duplicate_id")
+    wh_company = {w["id"]: w.get("company_id") for w in data["warehouses"] if _uuid(w.get("id"))}
     emails: dict[str, str] = {}
     for u in data["users"]:
         email = u.get("email")
@@ -112,6 +113,23 @@ def preflight(export: Any) -> dict[str, Any]:
         if key in pairs:
             err("memberships", ident, "duplicate_membership", "One membership per company and user.")
         pairs.add(key)
+        assigned = m.get("warehouse_ids", [])
+        if not isinstance(assigned, list):
+            err("memberships", ident, "bad_warehouse_assignments", "Warehouse assignments must be a list of warehouse UUIDs.")
+        else:
+            assigned_ids: set[str] = set()
+            for warehouse_id in assigned:
+                if not _uuid(warehouse_id):
+                    err("memberships", ident, "bad_assignment_warehouse_id", "A warehouse assignment needs a valid UUID.")
+                    continue
+                if warehouse_id in assigned_ids:
+                    err("memberships", ident, "duplicate_warehouse_assignment", "A warehouse is assigned twice to this member.")
+                    continue
+                assigned_ids.add(warehouse_id)
+                if warehouse_id not in warehouses:
+                    err("memberships", ident, "unknown_assignment_warehouse", "The assigned warehouse is not in the export.")
+                elif wh_company[warehouse_id] != m.get("company_id"):
+                    err("memberships", ident, "warehouse_assignment_tenant_mismatch", "The assigned warehouse must belong to the member's company.")
         if m.get("role") == "Owner" and m.get("active") is True:
             owners[m.get("company_id")] = owners.get(m.get("company_id"), 0) + 1
     for c in sorted(companies):
@@ -137,7 +155,6 @@ def preflight(export: Any) -> dict[str, Any]:
             err("products", pid, "bad_name", "The product name needs 1 to 140 characters.")
         if p.get("unit") not in UNITS:
             err("products", pid, "bad_unit", "The unit is not an approved unit.")
-    wh_company = {w.get("id"): w.get("company_id") for w in data["warehouses"]}
     for w in data["warehouses"]:
         if not isinstance(w.get("name"), str) or not 1 <= len(w["name"].strip()) <= 60:
             err("warehouses", w.get("id"), "bad_name", "The warehouse name needs 1 to 60 characters.")

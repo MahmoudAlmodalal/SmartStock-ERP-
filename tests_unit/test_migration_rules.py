@@ -86,6 +86,25 @@ class TestPreflight(unittest.TestCase):
         e["products"][0]["sku"] = "CAFE\u0301-1"
         self.assertEqual(codes(e), ["sku_not_composed"])
 
+    def test_warehouse_assignments_are_unique_and_belong_to_the_members_company(self):
+        e = export()
+        home, other = [warehouse["id"] for warehouse in e["warehouses"]]
+        member = e["memberships"][1]
+        member["warehouse_ids"] = [home]
+        self.assertTrue(rules.preflight(e)["ok"])
+        member["warehouse_ids"] = [home, home, other, u(), False, {}]
+        self.assertEqual(codes(e), [
+            "bad_assignment_warehouse_id", "bad_assignment_warehouse_id", "duplicate_warehouse_assignment",
+            "unknown_assignment_warehouse", "warehouse_assignment_tenant_mismatch",
+        ])
+
+    def test_warehouse_assignment_must_be_a_list_not_a_single_string_or_null(self):
+        for value in (u(), None, {"id": u()}):
+            with self.subTest(value=value):
+                e = export()
+                e["memberships"][1]["warehouse_ids"] = value
+                self.assertEqual(codes(e), ["bad_warehouse_assignments"])
+
     def test_tenant_mismatches_fail(self):
         e = export()
         e["locations"][0]["company_id"] = e["companies"][1]["id"]
