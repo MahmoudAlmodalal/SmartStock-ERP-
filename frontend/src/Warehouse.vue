@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
 
@@ -9,23 +9,32 @@ const search = ref("");
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
+let revision = 0;
 
-async function load() {
-  error.value = null;
+async function load(request: number, query?: string) {
   try {
-    data.value = await api.shelfContents(props.companyId, search.value.trim() || undefined);
+    const shelves = await api.shelfContents(props.companyId, query);
+    if (request === revision) data.value = shelves;
   } catch (e) {
-    error.value = e as ApiError;
+    if (request === revision) error.value = e as ApiError;
   } finally {
-    loaded.value = true;
+    if (request === revision) loaded.value = true;
   }
 }
-onMounted(load);
-
-function onSearch() {
+onMounted(() => load(++revision));
+onBeforeUnmount(() => {
+  revision++;
   clearTimeout(timer);
-  timer = setTimeout(load, 250);
-}
+});
+
+watch(search, (query) => {
+  // Invalidate an in-flight response immediately, not after the debounce.
+  const request = ++revision;
+  clearTimeout(timer);
+  loaded.value = false;
+  error.value = null;
+  timer = setTimeout(() => load(request, query.trim() || undefined), 250);
+}, { flush: "sync" });
 
 const num = (q: string) => numberFormat.value.format(Number(q));
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
@@ -39,7 +48,7 @@ const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-whi
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseIntro") }}</p>
       <label class="mt-3 block text-sm font-medium">
         {{ t("warehouseSearch") }}
-        <input v-model="search" :class="input" type="search" data-test="warehouse-search" @input="onSearch" />
+        <input v-model="search" :class="input" type="search" data-test="warehouse-search" />
       </label>
 
       <p v-if="error" role="alert" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="warehouse-denied">
