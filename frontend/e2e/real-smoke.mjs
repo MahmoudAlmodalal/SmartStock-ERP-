@@ -649,6 +649,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await delivery.locator("body").innerText()).includes(ref) && deliveryCells[0]?.trim() === device && deliveryCells[2]?.trim() === "1");
     await delivery.close();
     await admin.screenshot({ path: `${SHOTS}/real-assembly-dispatched.png`, fullPage: true });
+    // The isolated fixture has no live accounting destination. Verify the ERPNext invoice and its print.
+    const billed = (await action("issue_invoice", '[data-test="invoice-issue"]')).data;
+    const number = order.locator('[data-test="invoice-number"]');
+    await number.waitFor();
+    check("real: the assembled delivery is invoiced for one device at the selling price",
+      !!billed.invoice && billed.order_id === sent.order_id && billed.delivery_note === sent.delivery_note && billed.currency === "EUR" &&
+      Number(billed.total) === 40 && billed.lines.length === 1 && billed.lines[0].quantity === 1 &&
+      Number(billed.lines[0].rate) === 40 && (await number.innerText()).trim() === billed.invoice);
+    const [bill] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="invoice-print"]').click()]);
+    await bill.getByRole("heading", { name: "Rechnung", exact: true }).waitFor();
+    const billText = await bill.locator("body").innerText();
+    const itemCells = await bill.locator("tbody tr").filter({ hasText: "Synthetic assembled device" }).locator("td").allTextContents();
+    check("real: the assembled device invoice print matches its invoice, delivery and amount",
+      billText.includes(billed.invoice) && billText.includes(sent.delivery_note) &&
+      itemCells[1]?.trim() === "1" && Number(itemCells[2]?.trim()) === 40 && Number(itemCells[3]?.trim()) === 40);
+    await bill.close();
+
+    await admin.reload();
+    await order.locator('[data-test="invoice-show"]').click();
+    await number.waitFor();
+    check("real: reopening the assembled order shows the same invoice and no new issue action",
+      (await number.innerText()).trim() === billed.invoice && (await order.locator('[data-test="invoice-issue"]').count()) === 0);
+    await admin.screenshot({ path: `${SHOTS}/real-assembly-invoiced.png`, fullPage: true });
   } catch (error) {
     const details = [error.stderr, error.stdout].map((value) => value?.toString().trim()).filter(Boolean).join("\n");
     const message = details ? details.split("\n").slice(-5).join(" ") : String(error);

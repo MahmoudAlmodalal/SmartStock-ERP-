@@ -80,7 +80,7 @@ class TestInvoice(IntegrationTestCase):
             frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
             put_stock(5)
             for sku, rate in (("DEV-RATE", "25.50"), ("DEV-NORATE", None)):
-                product = create_product({"company_id": COMPANY_A, "sku": sku, "name": sku, "unit_code": "pcs", **({"approved_rate": rate} if rate else {})})
+                product = create_product({"company_id": COMPANY_A, "sku": sku, "name": sku, "unit_code": "pcs", **({"approved_rate": "10.00", "sales_rate": rate} if rate else {})})
                 device = frappe.db.get_value("SmartStock Company Product", product["product_id"], "item")
                 bom = make_bom(2, device)
                 run(f"D-{sku}\ti1\t2026-12-01\t{sku}\t1")
@@ -88,12 +88,20 @@ class TestInvoice(IntegrationTestCase):
                 wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
                 pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p"})
                 complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c"})
-                dispatch_order({"company_id": COMPANY_A, "order_id": order})
+                sent = dispatch_order({"company_id": COMPANY_A, "order_id": order})
                 if rate:
+                    moves = ledger()
+                    sales = frappe.db.count("Sales Invoice")
                     invoice = issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})
                     self.assertEqual((invoice["lines"][0]["item_code"], invoice["lines"][0]["quantity"], invoice["total"]), (device, 1, "25.5"))
-                    note = frappe.get_doc("Delivery Note", invoice["delivery_note"])
+                    self.assertEqual(invoice["delivery_note"], sent["delivery_note"])
+                    doc = frappe.get_doc("Sales Invoice", invoice["invoice"])
+                    self.assertEqual((doc.update_stock, doc.items[0].delivery_note), (0, sent["delivery_note"]))
+                    note = frappe.get_doc("Delivery Note", sent["delivery_note"])
                     self.assertEqual(note.items[0].against_sales_order, invoice["sales_order"])
+                    self.assertEqual(issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i-again"}), invoice)
+                    self.assertEqual(frappe.db.count("Sales Invoice"), sales + 1)
+                    self.assertEqual(ledger(), moves)
                 else:
                     self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})), "invoice_rate_missing")
 
