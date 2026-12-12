@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
@@ -12,6 +12,8 @@ const summary = ref<OperationsSummary>();
 const audit = ref<Awaited<ReturnType<typeof api.operationsAudit>>>();
 const error = ref<ApiError>();
 const busy = ref(false);
+let active = true;
+onBeforeUnmount(() => { active = false; });
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
@@ -35,7 +37,9 @@ const loadAudit = (page: number) => run(async () => {
   audit.value = await api.operationsAudit(props.companyId, page);
 });
 const downloadAgeing = () => run(async () => {
-  const report = await api.stockAgeing(props.companyId, end.value);
+  const company = props.companyId;
+  const report = await api.stockAgeing(company, end.value);
+  if (!active || props.companyId !== company) return;
   const url = URL.createObjectURL(new Blob(["\ufeff" + report.csv], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;
