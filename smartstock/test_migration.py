@@ -1,5 +1,6 @@
 """Migration rehearsal tests on a fixture site with a synthetic export. Not a real legacy export."""
 
+from decimal import Decimal
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -133,6 +134,65 @@ class TestMigration(IntegrationTestCase):
         self.assertEqual(sorted(frappe.get_all("SmartStock Company Product", pluck="name")), ids)
         self.assertEqual(frappe.db.get_value("SmartStock Company Product", e["products"][0]["id"], "sku"), "RH-001")
         self.assertEqual(frappe.db.count("SmartStock Warehouse Assignment", {"warehouse": e["warehouses"][0]["id"]}), 1)
+
+    def test_opening_stock_posts_exact_balances_once_and_refuses_changed_replay(self):
+        e = synthetic()
+        company = e["companies"][0]["name"]
+        root = frappe.db.get_value("Account", {
+            "company": company, "root_type": "Asset", "is_group": 1, "parent_account": ["is", "not set"],
+        })
+        self.assertTrue(root, "The fixture company must have an asset account tree.")
+        account = frappe.get_doc({
+            "doctype": "Account", "account_name": "SmartStock Rehearsal Opening Offset",
+            "company": company, "parent_account": root, "is_group": 0,
+        }).insert(ignore_permissions=True).name
+        e["opening_stock"] = [
+            {"company_id": COMPANY_ID, "product_id": e["products"][0]["id"], "location_id": e["locations"][0]["id"],
+             "quantity": 3, "valuation_rate": "21.25"},
+            {"company_id": COMPANY_ID, "product_id": e["products"][1]["id"], "location_id": e["locations"][1]["id"],
+             "quantity": 2, "valuation_rate": "7.10"},
+        ]
+        docs = {"company": company, "purpose": "Opening Stock", "docstatus": 1}
+
+        def bin_balances():
+            rows = []
+            for balance in e["opening_stock"]:
+                item = frappe.db.get_value("SmartStock Company Product", balance["product_id"], "item")
+                shelf = frappe.db.get_value("SmartStock Location", balance["location_id"], "erpnext_warehouse")
+                stock = frappe.db.get_value("Bin", {"item_code": item, "warehouse": shelf}, ["actual_qty", "stock_value"], as_dict=True)
+                self.assertIsNotNone(stock)
+                rows.append((Decimal(str(stock.actual_qty)), Decimal(str(stock.stock_value))))
+            return rows
+
+        def ledger_ids():
+            return {
+                table: frappe.get_all(table, {"company": company, "is_cancelled": 0}, pluck="name", order_by="name")
+                for table in ("Stock Ledger Entry", "GL Entry")
+            }
+
+        with patch.dict(frappe.conf, {"smartstock_migration_opening_accounts": {COMPANY_ID: account}}):
+            first = rehearse(e)
+            (opening,) = first["reconciliation"]["opening_stock"]
+            self.assertEqual((opening["company_id"], opening["lines"], Decimal(opening["value"])),
+                             (COMPANY_ID, 2, Decimal("77.95")))
+            self.assertEqual(frappe.get_all("Stock Reconciliation", docs, pluck="name"), [opening["stock_reconciliation"]])
+            self.assertEqual(frappe.db.get_value("Stock Reconciliation", opening["stock_reconciliation"], "expense_account"), account)
+            expected = [(3, Decimal("63.75")), (2, Decimal("14.20"))]
+            self.assertEqual(bin_balances(), expected)
+            posted = ledger_ids()
+            self.assertEqual(len(posted["Stock Ledger Entry"]), 2)
+            self.assertTrue(posted["GL Entry"])
+            self.assertEqual(rehearse(e), first)
+
+            e["opening_stock"][0]["quantity"] = 4
+            e["products"][0]["approved_rate"] = "99.99"
+            with self.assertRaisesRegex(MigrationRefused, "balances differ from the posted opening"):
+                rehearse(e)
+            self.assertEqual(frappe.get_all("Stock Reconciliation", docs, pluck="name"), [opening["stock_reconciliation"]])
+            self.assertEqual(bin_balances(), expected)
+            self.assertEqual(ledger_ids(), posted)
+            rate = frappe.db.get_value("SmartStock Company Product", e["products"][0]["id"], "approved_rate")
+            self.assertEqual(Decimal(str(rate)), Decimal("12.50"))
 
     def test_imported_users_have_no_password_session_or_welcome_mail(self):
         rehearse(synthetic())
