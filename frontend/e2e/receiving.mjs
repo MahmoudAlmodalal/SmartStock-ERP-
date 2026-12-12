@@ -517,6 +517,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   };
   admin.on("request", recordReceipt);
   await two.locator('[data-test="part-qty"]').first().fill("2");
+  await two.locator('[data-test="part-qty"]').last().fill("oops");
+  check("typed partial quantities disable the receive-everything button", await two.locator('[data-test="order-receive"]').isDisabled());
+  await two.locator('[data-test="order-receive-part"]').click();
+  await two.locator('[data-test="part-input-error"]').waitFor();
+  check("one invalid quantity prevents posting every line of the receipt", receiptRequests.length === 0 &&
+    await two.locator('[data-test="part-qty"]').last().getAttribute("aria-invalid") === "true");
+  await two.locator('[data-test="part-qty"]').last().fill("");
   const firstPart = await fixturePostReply(admin, "receive_supplier_order",
     () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), { loseReply: true });
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
