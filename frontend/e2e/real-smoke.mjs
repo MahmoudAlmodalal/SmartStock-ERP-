@@ -614,17 +614,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (trace.length > 15) trace.shift();
     });
     for (let attempt = 0; attempt < 2; attempt++) {
-      await page.goto(`${BASE}/smartstock?company=${ownerCompany}#/${ownerCompany}/members`);
+      await page.goto(`${BASE}/smartstock`);
       await page.locator('[data-test="signin"], [data-test="company"]').first().waitFor({ timeout: 45000 });
       if (await page.locator('[data-test="signin"]').isVisible()) {
         await page.fill('[data-test="usr"]', user);
         await page.fill('[data-test="pwd"]', PASSWORD);
         await page.click('[data-test="signin-submit"]');
       }
-      const landed = await page.waitForFunction((id) =>
-        document.querySelector('[data-test="company"]')?.value === id &&
-        !!document.querySelector('[data-test="nav-members"]'), ownerCompany, { timeout: 45000 })
-        .then(() => true).catch(() => false);
+      const landed = await (async () => {
+        // Login can land on another allowed company. Choose the intended
+        // company through the same dropdown the owner uses before asserting nav.
+        const company = page.locator('[data-test="company"]');
+        await company.waitFor({ timeout: 45000 });
+        if (await company.inputValue() !== ownerCompany) {
+          await company.selectOption(ownerCompany, { timeout: 30000 });
+        }
+        await page.waitForFunction((id) =>
+          document.querySelector('[data-test="company"]')?.value === id &&
+          !!document.querySelector('[data-test="nav-members"]'), ownerCompany, { timeout: 45000 });
+        return true;
+      })().catch(() => false);
       if (landed) break;
       console.log("owner fixture sign-in did not reach Company A:", JSON.stringify({
         attempt: attempt + 1,
