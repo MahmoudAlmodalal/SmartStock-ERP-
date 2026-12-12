@@ -271,18 +271,24 @@ class TestMigration(IntegrationTestCase):
             for product in ("p1", "p2")
         ]
         company = export["companies"][0]["name"]
+
+        def posted_documents():
+            # The shared fixture company may already have synthetic stock from another test.
+            return {
+                table: frappe.get_all(table, {"company": company}, pluck="name", order_by="name")
+                for table in ("Stock Reconciliation", "Stock Ledger Entry", "GL Entry")
+            }
+
         for field in ("has_serial_no", "has_batch_no"):
             with self.subTest(field=field):
                 frappe.db.set_value("Item", tracked, {"has_serial_no": 0, "has_batch_no": 0, **{field: 1}})
-                before = counts()
+                before = (counts(), posted_documents())
                 with patch("smartstock.migration._apply") as apply:
                     with self.assertRaisesRegex(MigrationRefused, "^Opening stock row 2 maps to a tracked item") as refused:
                         rehearse(export)
                     apply.assert_not_called()
                 self.assertNotIn(tracked, str(refused.exception))
-                self.assertEqual(counts(), before)
-                self.assertFalse(frappe.db.exists("Stock Reconciliation", {"company": company, "purpose": "Opening Stock"}))
-                self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"company": company}))
+                self.assertEqual((counts(), posted_documents()), before)
 
     def test_opening_stock_posts_exact_balances_once_and_refuses_changed_replay(self):
         e = synthetic()
