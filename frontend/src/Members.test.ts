@@ -1,0 +1,45 @@
+import { createApp, nextTick } from "vue";
+import { expect, it, vi } from "vitest";
+import Members from "./Members.vue";
+import { api } from "./api";
+
+const flush = async () => {
+  for (let i = 0; i < 16; i++) await Promise.resolve();
+  await nextTick();
+};
+
+it("preserves a profile draft while refreshing revoked invitations", async () => {
+  vi.spyOn(api, "members").mockResolvedValue({
+    members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
+  });
+  vi.spyOn(api, "invitations")
+    .mockResolvedValueOnce({ invitations: [{ invitation_id: "invite", email: "fixture@example.invalid", role: "Viewer", can_receive: false, expires_at: "2027-01-01 00:00:00" }] })
+    .mockResolvedValue({ invitations: [] });
+  vi.spyOn(api, "revokeInvitation").mockResolvedValue({ invitation_id: "invite", status: "revoked" });
+  const company = { company_id: "A", name: "Fixture", legal_name: "Old Company", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 };
+  const profile = vi.spyOn(api, "profile").mockResolvedValue(company);
+  const save = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...company, legal_name: "New Company" });
+  vi.spyOn(api, "setNotifications").mockResolvedValue({ notify_dispatch: false });
+  vi.spyOn(api, "setOrderLimit").mockResolvedValue({ max_line_quantity: 0 });
+  const root = document.createElement("div");
+  const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
+  try {
+    app.mount(root);
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-test="profile-legal-name"]')!;
+    input.value = "New Company";
+    input.dispatchEvent(new Event("input"));
+    root.querySelector<HTMLButtonElement>('[data-test="revoke"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="invitation"]')).toBeNull();
+    expect(input.value).toBe("New Company");
+    expect(profile).toHaveBeenCalledTimes(1);
+    root.querySelector('[data-test="profile"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(save).toHaveBeenCalledWith({ company_id: "A", legal_name: "New Company", contact_email: "", address: "" });
+    expect(root.querySelector('[data-test="profile-saved"]')).not.toBeNull();
+  } finally {
+    app.unmount();
+    vi.restoreAllMocks();
+  }
+});

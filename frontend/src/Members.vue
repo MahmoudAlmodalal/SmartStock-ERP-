@@ -16,6 +16,7 @@ const profile = ref({ legal_name: "", contact_email: "", address: "" });
 const notifyDispatch = ref(false);
 const orderLimit = ref(0);
 const profileSaved = ref(false);
+const loadingProfile = ref(false);
 const newOwner = ref("");
 const transferred = ref(false);
 const shownLink = ref<{ path: string; expires: string } | null>(null);
@@ -29,18 +30,25 @@ const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-whi
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
 
 async function loadProfile() {
-  const p = await api.profile(props.companyId);
-  profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
-  notifyDispatch.value = p.notify_dispatch;
-  orderLimit.value = p.max_line_quantity;
+  if (loadingProfile.value) return;
+  loadingProfile.value = true;
+  try {
+    const p = await api.profile(props.companyId);
+    if (!props.canEditProfile) return;
+    profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
+    notifyDispatch.value = p.notify_dispatch;
+    orderLimit.value = p.max_line_quantity;
+  } finally {
+    loadingProfile.value = false;
+  }
 }
 
-async function load() {
+async function load(includeProfile = false) {
   try {
     const [m, i] = await Promise.all([api.members(props.companyId), api.invitations(props.companyId)]);
     members.value = m.members;
     invitations.value = i.invitations;
-    if (props.canEditProfile) await loadProfile();
+    if (includeProfile && props.canEditProfile) await loadProfile();
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -48,7 +56,8 @@ async function load() {
   }
 }
 
-async function run(action: () => Promise<unknown>) {
+async function run(action: () => Promise<unknown>, refreshMembers = true) {
+  if (busy.value) return;
   busy.value = true;
   error.value = null;
   try {
@@ -56,8 +65,8 @@ async function run(action: () => Promise<unknown>) {
   } catch (e) {
     error.value = e as ApiError;
   } finally {
+    if (refreshMembers) await load();
     busy.value = false;
-    await load(); // always show what the server holds now
   }
 }
 
@@ -74,13 +83,17 @@ async function sendInvite() {
 }
 
 async function saveProfile() {
+  if (busy.value || loadingProfile.value || !props.canEditProfile) return;
   profileSaved.value = false;
+  const body = { company_id: props.companyId, ...profile.value };
+  const notifications = { company_id: props.companyId, notify_dispatch: notifyDispatch.value };
+  const limit = { company_id: props.companyId, max_line_quantity: orderLimit.value };
   await run(async () => {
-    await api.saveProfile({ company_id: props.companyId, ...profile.value });
-    await api.setNotifications({ company_id: props.companyId, notify_dispatch: notifyDispatch.value });
-    await api.setOrderLimit({ company_id: props.companyId, max_line_quantity: orderLimit.value });
+    await api.saveProfile(body);
+    await api.setNotifications(notifications);
+    await api.setOrderLimit(limit);
     profileSaved.value = true;
-  });
+  }, false);
 }
 
 async function transfer() {
@@ -96,7 +109,7 @@ const candidates = computed(() => members.value.filter((m) => m.active && m.enab
 
 const revoke = (i: Invitation) => run(() => api.revokeInvitation({ company_id: props.companyId, invitation_id: i.invitation_id }));
 const day = (value: string) => dateFormat.value.format(new Date(value.replace(" ", "T") + "Z"));
-onMounted(load);
+onMounted(() => load(true));
 // The capabilities can arrive after this screen opens (for example after a reload): fetch the profile then.
 watch(() => props.canEditProfile, async (can) => {
   if (!can) return;
@@ -155,12 +168,14 @@ watch(() => props.canEditProfile, async (can) => {
 
     <form v-if="loaded && members.length && canEditProfile" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="profile" @submit.prevent="saveProfile">
       <h2 class="text-lg font-semibold">{{ t("profileTitle") }}</h2>
-      <label class="block"><span class="font-medium">{{ t("profileLegalName") }}</span><input v-model="profile.legal_name" maxlength="140" :class="input" data-test="profile-legal-name" /></label>
-      <label class="block"><span class="font-medium">{{ t("profileEmail") }}</span><input v-model="profile.contact_email" type="email" :class="input" data-test="profile-email" /></label>
-      <label class="block"><span class="font-medium">{{ t("profileAddress") }}</span><textarea v-model="profile.address" rows="3" :class="input" data-test="profile-address"></textarea></label>
-      <label class="flex items-center gap-2"><input v-model="notifyDispatch" type="checkbox" class="h-5 w-5" data-test="profile-notify-dispatch" /><span class="font-medium">{{ t("profileNotifyDispatch") }}</span></label>
-      <label class="block"><span class="font-medium">{{ t("profileOrderLimit") }}</span><input v-model.number="orderLimit" type="number" min="0" max="100000" step="1" :class="input" data-test="profile-order-limit" /><span class="block text-sm text-slate-600 dark:text-slate-300">{{ t("profileOrderLimitHint") }}</span></label>
-      <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="profile-save">{{ t("profileSave") }}</button>
+      <fieldset :disabled="busy || loadingProfile" class="space-y-3">
+        <label class="block"><span class="font-medium">{{ t("profileLegalName") }}</span><input v-model="profile.legal_name" maxlength="140" :class="input" data-test="profile-legal-name" /></label>
+        <label class="block"><span class="font-medium">{{ t("profileEmail") }}</span><input v-model="profile.contact_email" type="email" :class="input" data-test="profile-email" /></label>
+        <label class="block"><span class="font-medium">{{ t("profileAddress") }}</span><textarea v-model="profile.address" rows="3" :class="input" data-test="profile-address"></textarea></label>
+        <label class="flex items-center gap-2"><input v-model="notifyDispatch" type="checkbox" class="h-5 w-5" data-test="profile-notify-dispatch" /><span class="font-medium">{{ t("profileNotifyDispatch") }}</span></label>
+        <label class="block"><span class="font-medium">{{ t("profileOrderLimit") }}</span><input v-model.number="orderLimit" type="number" min="0" max="100000" step="1" :class="input" data-test="profile-order-limit" /><span class="block text-sm text-slate-600 dark:text-slate-300">{{ t("profileOrderLimitHint") }}</span></label>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="profile-save">{{ t("profileSave") }}</button>
+      </fieldset>
       <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
     </form>
 
