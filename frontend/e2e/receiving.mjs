@@ -1031,6 +1031,34 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const datevDownload = admin.waitForEvent("download");
   await admin.click('[data-test="datev-download"]');
   check("Finance can download a DATEV batch", (await datevDownload).suggestedFilename() === "EXTF_SmartStock_mock.csv");
+  const isDatev = url => url.pathname.endsWith(".download_datev_batch");
+  await admin.evaluate(() => {
+    window.lateDatevDownloads = 0;
+    const click = HTMLAnchorElement.prototype.click;
+    window.restoreDatevClick = () => { HTMLAnchorElement.prototype.click = click; };
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download === "EXTF_SmartStock_mock.csv") window.lateDatevDownloads++;
+      return click.call(this);
+    };
+  });
+  let releaseDatev;
+  const heldDatev = new Promise(resolve => { releaseDatev = resolve; });
+  await admin.route(isDatev, async route => {
+    await heldDatev;
+    await route.continue();
+  }, { times: 1 });
+  const datevStarted = admin.waitForRequest(request => isDatev(new URL(request.url())));
+  await admin.click('[data-test="datev-download"]');
+  await datevStarted;
+  await admin.click('[data-test="nav-catalog"]');
+  await admin.waitForSelector('[data-test="warehouse-name"]');
+  const lateDatev = admin.waitForResponse(response => isDatev(new URL(response.url())));
+  releaseDatev();
+  await (await lateDatev).finished();
+  await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check("a late DATEV download is suppressed after leaving Finance", (await admin.evaluate(() => window.lateDatevDownloads)) === 0);
+  await admin.evaluate(() => window.restoreDatevClick());
+  await admin.click('[data-test="nav-finance"]');
   await admin.fill('[data-test="datev-reference"]', "DATEV-IMPORT-01");
   await admin.click('[data-test="datev-accept"]');
   await admin.locator('[data-test="datev-batch"]').getByText("DATEV-IMPORT-01").waitFor();

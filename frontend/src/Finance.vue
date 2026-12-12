@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type DatevBatch } from "./api";
 import { t } from "./i18n";
 
@@ -11,6 +11,8 @@ const references = ref<Record<string, string>>({});
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const loaded = ref(false);
+let active = true;
+onBeforeUnmount(() => { active = false; });
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
 const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
@@ -39,7 +41,9 @@ const create = () => run(async () => {
 });
 
 const download = (batch: DatevBatch) => run(async () => {
-  const file = await api.downloadDatevBatch(props.companyId, batch.batch_id);
+  const company = props.companyId;
+  const file = await api.downloadDatevBatch(company, batch.batch_id);
+  if (!active || props.companyId !== company) return;
   const bytes = Uint8Array.from(atob(file.file_base64), (char) => char.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "text/csv;charset=windows-1252" }));
   const link = document.createElement("a");
