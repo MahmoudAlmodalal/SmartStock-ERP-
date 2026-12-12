@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
@@ -17,6 +17,9 @@ const result = ref<ImportResult | null>(null);
 watch([seller, marketplace, fileText], () => { result.value = null; }, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
+const loadingPickOrder = ref("");
+let pickListRevision = 0;
+onBeforeUnmount(() => { ++pickListRevision; });
 const collect = ref<Record<string, number>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.location_id + ":" + line.sku;
@@ -216,26 +219,42 @@ const assemble = (o: Order) =>
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
-const cancel = (o: Order) => run(() => api.cancelOrder({ company_id: props.companyId, order_id: o.order_id }));
+const cancel = (o: Order) => run(() => {
+  if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
+  return api.cancelOrder({ company_id: props.companyId, order_id: o.order_id });
+});
+function closePickList() {
+  pickListRevision++;
+  loadingPickOrder.value = "";
+  picklist.value = null;
+}
 function openPickList(o: Order, data: Awaited<ReturnType<typeof api.pickList>>) {
   picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
   collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), line.quantity]));
   collectSerials.value = {};
 }
 const showPickList = async (o: Order) => {
+  if (busy.value) return;
+  const wasSelected = loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id;
+  closePickList();
+  if (wasSelected) return;
   error.value = null;
+  loadingPickOrder.value = o.order_id;
+  const revision = pickListRevision;
   try {
-    if (picklist.value?.order_id === o.order_id) {
-      picklist.value = null;
-      return;
-    }
-    openPickList(o, await api.pickList(props.companyId, o.order_id));
+    const data = await api.pickList(props.companyId, o.order_id);
+    if (revision === pickListRevision) openPickList(o, data);
   } catch (e) {
-    error.value = e as ApiError;
+    if (revision === pickListRevision) error.value = e as ApiError;
+  } finally {
+    if (revision === pickListRevision) loadingPickOrder.value = "";
   }
 };
 const pick = (o: Order) => run(async () => {
+  closePickList();
+  const revision = pickListRevision;
   const data = await api.pickList(props.companyId, o.order_id);
+  if (revision !== pickListRevision) return;
   if (data.lines.some((line) => line.requires_serials)) {
     openPickList(o, data);
     return;
@@ -245,7 +264,9 @@ const pick = (o: Order) => run(async () => {
 });
 const pickCollected = (o: Order) =>
   run(async () => {
-    const picked = (picklist.value?.lines ?? []).map((line) => {
+    const selected = picklist.value;
+    if (selected?.order_id !== o.order_id) return;
+    const picked = selected.lines.map((line) => {
       const serials = line.requires_serials ? scans(line) : [];
       return { location_id: line.location_id, sku: line.sku, quantity: line.requires_serials ? serials.length : Number(collect.value[lineKey(line)] ?? 0),
         ...(serials.length ? { serial_numbers: serials } : {}) };
@@ -348,7 +369,7 @@ onMounted(load);
                 <button v-if="o.channel === 'direct'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="portalReturns?.orderId === o.order_id" @click="showPortalReturns(o)">{{ t("portalCustomerReturns") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
-                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-busy="loadingPickOrder === o.order_id" :aria-expanded="picklist?.order_id === o.order_id" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
                 <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>

@@ -1,0 +1,73 @@
+import { createApp, nextTick, type App } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type Order } from "./api";
+import Orders from "./Orders.vue";
+
+const order = (id: string): Order => ({
+  order_id: id, external_order_id: id, seller_account: "Fixture Seller", marketplace: "DE",
+  status: "confirmed", sales_order: "SO-" + id, shortages: [], lines: [{ seller_sku: "RAM-001", quantity: 5 }],
+});
+const pick = (id: string) => ({
+  lines: [{ sku: "RAM-001", name: "Memory", location_id: id + "-shelf", location_code: id, quantity: 5 }],
+});
+
+let root: HTMLDivElement;
+let app: App | undefined;
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  await nextTick();
+};
+async function mount() {
+  root = document.createElement("div");
+  app = createApp(Orders, { companyId: "fixture-company" });
+  app.mount(root);
+  await flush();
+}
+const row = (id: string) => [...root.querySelectorAll('[data-test="order"]')]
+  .find(entry => entry.querySelector('[data-test="order-ref"]')?.textContent === id)!;
+const button = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="order-picklist"]')!;
+function delayed() {
+  let resolve!: (data: ReturnType<typeof pick>) => void;
+  const reply = new Promise<ReturnType<typeof pick>>(done => { resolve = done; });
+  return { reply, resolve };
+}
+
+describe("order pick list selection", () => {
+  beforeEach(() => {
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [order("A"), order("B")], total: 2 });
+    vi.spyOn(api, "importReviews").mockResolvedValue({ reviews: [] });
+  });
+  afterEach(() => {
+    app?.unmount();
+    app = undefined;
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {
+    const waiting = delayed();
+    vi.spyOn(api, "pickList").mockReturnValueOnce(waiting.reply).mockResolvedValueOnce(pick("B"));
+    await mount();
+    button("A").click();
+    button("B").click();
+    await flush();
+    const collected = row("B").querySelector<HTMLInputElement>('[data-test="collect-qty"]')!;
+    collected.value = "2";
+    collected.dispatchEvent(new Event("input"));
+    waiting.resolve(pick("A"));
+    await flush();
+    expect(row("A").querySelector('[data-test="picklist"]')).toBeNull();
+    expect(row("B").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("2");
+  });
+
+  it("can close a loading list without opening it again when the request finishes", async () => {
+    const waiting = delayed();
+    const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);
+    await mount();
+    button("A").click();
+    button("A").click();
+    waiting.resolve(pick("A"));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(row("A").querySelector('[data-test="picklist"]')).toBeNull();
+  });
+});
