@@ -262,6 +262,33 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="import-result"]')).not.toBeNull();
   });
 
+  it("finds an order beyond the current page and retries the same submitted reference", async () => {
+    const list = vi.spyOn(api, "orders")
+      .mockResolvedValueOnce({ orders: [order("FIRST")], page: 1, total: 101 })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ orders: [order("LAST")], page: 1, total: 1 })
+      .mockResolvedValueOnce({ orders: [order("FIRST")], page: 1, total: 101 });
+    await mount();
+    const search = root.querySelector<HTMLInputElement>('[data-test="orders-search"]');
+    expect(search).not.toBeNull();
+    search!.value = " LAST ";
+    search!.dispatchEvent(new Event("input"));
+    await nextTick();
+    search!.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(row("FIRST")).toBeDefined();
+    expect(list).toHaveBeenLastCalledWith("fixture-company", 1, "LAST");
+    root.querySelector<HTMLButtonElement>('[data-test="orders-refresh"]')!.click();
+    await flush();
+    expect(row("LAST")).toBeDefined();
+    expect(list).toHaveBeenLastCalledWith("fixture-company", 1, "LAST");
+    expect(root.querySelector('[data-test="orders-page"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-search-clear"]')!.click();
+    await flush();
+    expect(row("FIRST")).toBeDefined();
+    expect(list).toHaveBeenLastCalledWith("fixture-company", 1);
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

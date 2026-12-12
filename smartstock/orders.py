@@ -142,12 +142,19 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None) -> dict[str, Any]:
     from smartstock import shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
-    total = frappe.db.count(ORDER, {"company": access.company_id})
-    names = frappe.get_all(ORDER, {"company": access.company_id}, pluck="name", order_by="creation desc, name asc", limit_start=offset, limit_page_length=size)
+    filters = {"company": access.company_id}
+    if order_reference is not None:
+        if not isinstance(order_reference, str) or len(order_reference.strip()) > 60:
+            raise _invalid("order_reference", "Enter an order reference of at most 60 characters.")
+        reference = order_reference.strip()
+        if reference:
+            filters["external_order_id"] = reference
+    total = frappe.db.count(ORDER, filters)
+    names = frappe.get_all(ORDER, filters, pluck="name", order_by="creation desc, name asc", limit_start=offset, limit_page_length=size)
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
         by_order.setdefault(row.order, []).append(shipments.public(row))

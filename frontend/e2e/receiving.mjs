@@ -884,6 +884,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="import-run"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="import-dup"]')?.textContent?.includes("1"));
   check("importing the same order again adds nothing", (await admin.locator('[data-test="order"]').count()) === 2);
+  await admin.fill('[data-test="orders-search"]', "100-2");
+  await admin.click('[data-test="orders-search-submit"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 1);
+  check("order search shows only the exact reference", await admin.locator('[data-test="order-ref"]').innerText() === "100-2");
+  await admin.click('[data-test="orders-search-clear"]');
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 2);
+  check("clearing the order search restores all orders", await admin.inputValue('[data-test="orders-search"]') === "");
   const first = admin.locator('[data-test="order"]').filter({ hasText: "100-1" });
   await first.locator('[data-test="order-confirm"]').click();
   await admin.waitForSelector('[data-status="confirmed"]');

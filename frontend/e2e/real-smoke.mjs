@@ -997,6 +997,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.getByText(newRef, { exact: true }).waitFor();
     check("real: adding a new order while on page two shows the new draft on page one",
       await rows.count() === 100 && await prev.isDisabled());
+
+    const offPage = pageTwo.find(ref => imported.has(ref));
+    assert.ok(offPage);
+    assert.ok(!(await rows.allTextContents()).includes(offPage));
+    await admin.fill('[data-test="orders-search"]', offPage);
+    await admin.click('[data-test="orders-search-submit"]');
+    await admin.getByText(offPage, { exact: true }).waitFor();
+    check("real: finding a full order reference searches beyond the first page",
+      await rows.count() === 1 && await next.count() === 0);
+    await admin.fill('[data-test="orders-search"]', offPage.slice(0, -1));
+    await admin.click('[data-test="orders-search-submit"]');
+    await admin.locator('[data-test="orders-empty"]').waitFor();
+    check("real: a partial order reference does not produce an exact match", await rows.count() === 0);
+    await admin.click('[data-test="orders-search-clear"]');
+    await admin.getByText(newRef, { exact: true }).waitFor();
+    check("real: clearing an order search restores the first page", await rows.count() === 100 && await prev.isDisabled());
   } catch (error) {
     console.log("real order pagination failed:", String(error).slice(0, 350));
     check("real: order pagination across 101 synthetic drafts", false);

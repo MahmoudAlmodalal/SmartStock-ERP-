@@ -355,5 +355,12 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual((len(a), len(b)), (1, 1))
             self.assertNotEqual(a[0]["order_id"], b[0]["order_id"])
             self.assertNotEqual(a[0]["lines"][0]["product_id"], b[0]["lines"][0]["product_id"])
+            for company, expected in ((COMPANY_A, a[0]), (COMPANY_B, b[0])):
+                ref = expected["external_order_id"]
+                page = list_orders(company, page=1, page_size=1, order_reference=f" {ref} ")
+                self.assertEqual((page["total"], page["orders"]), (1, [expected]))
+                self.assertEqual(list_orders(company, page=2, page_size=1, order_reference=ref)["orders"], [])
+                self.assertEqual(list_orders(company, order_reference=ref[:-1])["total"], 0)
+                self.assertEqual(code(self, lambda: list_orders(company, order_reference="A" * 61)), "validation_error")
             # An order of company A cannot be confirmed through company B.
             self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")

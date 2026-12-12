@@ -271,7 +271,10 @@ createServer(async (req, res) => {
         return fail(res, 400, "validation_error", "Invalid order page.");
       }
       const offset = (page - 1) * page_size;
-      return send(res, 200, { message: { orders: state.orders.slice(offset, offset + page_size), total: state.orders.length, page, page_size } });
+      const ref = (q.get("order_reference") ?? "").trim().toLowerCase();
+      if (ref.length > 60) return fail(res, 400, "validation_error", "Invalid order reference.");
+      const orders = ref ? state.orders.filter(row => row.external_order_id.toLowerCase() === ref) : state.orders;
+      return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
     }
     case "portal_staff_access":
     case "set_portal_access": {

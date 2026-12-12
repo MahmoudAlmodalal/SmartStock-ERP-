@@ -12,6 +12,9 @@ const ordersTotal = ref(0);
 const orderPageSize = ref(100);
 const lastOrderPage = computed(() => Math.max(1, Math.ceil(ordersTotal.value / orderPageSize.value)));
 let requestedOrderPage = 1;
+const orderQuery = ref("");
+const appliedOrderQuery = ref("");
+let requestedOrderQuery = "";
 const error = ref<ApiError | null>(null);
 const refreshError = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -60,16 +63,19 @@ const STATUS: Record<string, string> = { imported: "statusImported", assembling:
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
 
-async function load(page = orderPage.value) {
+async function load(page = orderPage.value, query = appliedOrderQuery.value) {
   requestedOrderPage = page;
+  requestedOrderQuery = query;
   try {
-    const [list, review] = await Promise.all([api.orders(props.companyId, page), api.importReviews(props.companyId)]);
+    const listing = query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
+    const [list, review] = await Promise.all([listing, api.importReviews(props.companyId)]);
     if (list.orders.some((order) => order.status === "return_inspection" || order.shipments?.some((shipment) => shipment.status === "return_inspection")) && returnShelves.value === null) {
       returnShelves.value = (await api.returnLocations(props.companyId)).locations;
     }
     const nextPage = list.page ?? page;
-    const pageChanged = nextPage !== orderPage.value;
-    if (pageChanged) closeOrderPanels();
+    const viewChanged = nextPage !== orderPage.value || query !== appliedOrderQuery.value;
+    if (viewChanged) closeOrderPanels();
+    appliedOrderQuery.value = query;
     orderPage.value = nextPage;
     orderPageSize.value = list.page_size ?? 100;
     ordersTotal.value = list.total;
@@ -77,7 +83,7 @@ async function load(page = orderPage.value) {
     reviews.value = review.reviews;
     refreshError.value = null;
     loaded.value = true;
-    if (pageChanged) {
+    if (viewChanged) {
       await nextTick();
       orderHeading.value?.focus();
     }
@@ -86,17 +92,23 @@ async function load(page = orderPage.value) {
   }
 }
 
-async function retryLoad(page = requestedOrderPage) {
+async function retryLoad(page = requestedOrderPage, query = requestedOrderQuery) {
   if (busy.value) return;
   busy.value = true;
   try {
-    await load(page);
+    await load(page, query);
   } finally {
     busy.value = false;
   }
 }
 
-async function run(action: () => Promise<unknown>, refreshPage?: () => number | undefined) {
+function searchOrders(clear = false) {
+  if (actionsBlocked.value) return;
+  if (clear) orderQuery.value = "";
+  return retryLoad(1, orderQuery.value.trim());
+}
+
+async function run(action: () => Promise<unknown>, refreshAfterImport?: () => boolean) {
   if (actionsBlocked.value) return;
   busy.value = true;
   error.value = null;
@@ -107,7 +119,12 @@ async function run(action: () => Promise<unknown>, refreshPage?: () => number | 
       error.value = e as ApiError;
     }
     // The actions still show the old order state until the refresh settles.
-    await load(refreshPage?.());
+    if (refreshAfterImport?.()) {
+      orderQuery.value = "";
+      await load(1, "");
+    } else {
+      await load();
+    }
   } finally {
     busy.value = false;
   }
@@ -125,7 +142,7 @@ function send(dry: boolean) {
       createdOrders = response.orders_new > 0;
     }
     result.value = response;
-  }, () => createdOrders ? 1 : undefined);
+  }, () => createdOrders);
 }
 const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
 async function loadPortalReturns(order: Order) {
@@ -499,7 +516,14 @@ onMounted(() => load());
 
       <div :class="card">
         <h2 ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
-        <p v-if="!orders.length" data-test="orders-empty">{{ t("ordersEmpty") }}</p>
+        <form class="mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
+          <label class="min-w-44 flex-1"><span>{{ t("ordersSearchLabel") }}</span>
+            <input v-model="orderQuery" :readonly="actionsBlocked" maxlength="60" autocomplete="off" :class="input" data-test="orders-search" />
+          </label>
+          <button type="submit" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked || !orderQuery.trim()" data-test="orders-search-submit">{{ t("ordersSearch") }}</button>
+          <button v-if="orderQuery || appliedOrderQuery" type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked" data-test="orders-search-clear" @click="searchOrders(true)">{{ t("ordersSearchClear") }}</button>
+        </form>
+        <p v-if="!orders.length" role="status" data-test="orders-empty">{{ t(appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
             <div class="flex flex-wrap items-center gap-3">
