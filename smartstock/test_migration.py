@@ -137,22 +137,28 @@ class TestMigration(IntegrationTestCase):
 
     def test_rerun_refuses_stale_warehouse_assignments_and_rolls_back_new_ones(self):
         e = synthetic()
-        first, second = e["warehouses"][0]["id"], u("another-hall")
-        e["warehouses"].append({"id": second, "company_id": COMPANY_ID, "name": "Another Rehearsal Hall"})
+        warehouse = e["warehouses"][0]["id"]
         success = rehearse(e)
         self.assertTrue(success["reconciliation"]["companies"][0]["warehouse_assignments_match"])
-        member = frappe.db.get_value("SmartStock Company Membership", {
-            "company": COMPANY_ID, "user": "rehearsal-worker@example.test",
-        })
+        filters = {"company": COMPANY_ID}
+        member = frappe.db.get_value("SmartStock Company Membership", {**filters, "user": "rehearsal-worker@example.test"})
+        owner = frappe.db.get_value("SmartStock Company Membership", {**filters, "user": "rehearsal-owner@example.test"})
+        self.assertIsNotNone(member)
+        self.assertIsNotNone(owner)
         before = counts()
-        e["memberships"][2]["warehouse_ids"] = [second]
+        # Move the same warehouse in the source instead of adding another warehouse
+        # to the company fixture shared with the subsequent migration tests.
+        e["memberships"][2]["warehouse_ids"] = []
+        e["memberships"][0]["warehouse_ids"] = [warehouse]
         with self.assertRaises(MigrationRefused) as refused:
             rehearse(e)
         result = json.loads(str(refused.exception))["reconciliation"]
+        self.assertEqual(result["companies"][0]["found"], result["companies"][0]["expected"])
         self.assertFalse(result["companies"][0]["warehouse_assignments_match"])
         self.assertFalse(result["match"])
         self.assertEqual(counts(), before)
-        self.assertEqual(frappe.get_all("SmartStock Warehouse Assignment", {"membership": member}, pluck="warehouse"), [first])
+        self.assertEqual(frappe.get_all("SmartStock Warehouse Assignment", {"membership": member}, pluck="warehouse"), [warehouse])
+        self.assertEqual(frappe.get_all("SmartStock Warehouse Assignment", {"membership": owner}, pluck="warehouse"), [])
 
     def test_opening_stock_posts_exact_balances_once_and_refuses_changed_replay(self):
         e = synthetic()
