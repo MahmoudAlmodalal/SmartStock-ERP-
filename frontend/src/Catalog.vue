@@ -180,6 +180,9 @@ async function saveCount() {
   });
 }
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string } | null>(null);
+const loadingProduct = ref(false);
+let editRevision = 0;
+onBeforeUnmount(() => { ++editRevision; });
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
@@ -225,20 +228,29 @@ const addProduct = () =>
     tracking.value = "none";
   });
 async function edit(p: Product) {
+  if (busy.value) return;
+  const request = ++editRevision;
+  editing.value = null;
+  loadingProduct.value = true;
   error.value = null;
   try {
     const full = await api.product(props.companyId, p.product_id);
+    if (request !== editRevision) return;
     editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "" };
   } catch (e) {
-    error.value = e as ApiError;
+    if (request === editRevision) error.value = e as ApiError;
+  } finally {
+    if (request === editRevision) loadingProduct.value = false;
   }
 }
-const saveEdit = () =>
-  run(async () => {
-    const e = editing.value!;
+function saveEdit() {
+  const e = editing.value;
+  if (!e || busy.value) return;
+  return run(async () => {
     await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), approved_rate: e.rate.trim(), sales_rate: e.salesRate.trim() });
     editing.value = null;
   });
+}
 const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
 const addWarehouse = () => run(async () => {
   const warehouse = await api.createWarehouse({ company_id: props.companyId, name: warehouseName.value.trim() });
@@ -292,6 +304,7 @@ onMounted(load);
         </div>
       </div>
 
+      <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
       <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
         <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
