@@ -349,6 +349,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelector('[data-test="edit-sales-rate"]')?.value === "21.30");
   check("the selling price and receipt valuation are maintained separately", (await admin.inputValue('[data-test="edit-rate"]')) === "12.50");
   await admin.click('[data-test="edit-cancel"]');
+  const catalogSearch = admin.locator('[data-test="catalog-search"]');
+  const productRows = admin.locator('[data-test="product"]');
+  await catalogSearch.fill(" ram-002 ");
+  await admin.waitForFunction(() => {
+    const rows = document.querySelectorAll('[data-test="product"]');
+    return rows.length === 1 && rows[0].textContent.includes("RAM-002");
+  });
+  check("catalog search finds a SKU regardless of case or surrounding spaces", await productRows.count() === 1);
+  await catalogSearch.fill("NO-SUCH-SKU");
+  await admin.locator('[data-test="catalog-search-empty"]').waitFor();
+  check("catalog search shows a clear empty result without removing other forms", await productRows.count() === 0 && await admin.locator('[data-test="product-add"]').isVisible());
+  await catalogSearch.fill("");
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="product"]').length === 2);
+  check("clearing catalog search restores the original product list", await productRows.count() === 2);
   await admin.locator('[data-test="product"]').first().locator('[data-test="toggle-product"]').click();
   await admin.waitForTimeout(300);
   await shot(admin, "erp-catalog-products");

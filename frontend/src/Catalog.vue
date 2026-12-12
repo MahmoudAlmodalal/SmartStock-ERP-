@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type TrackingMode, type Warehouse } from "./api";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
@@ -7,6 +7,46 @@ import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string }>();
 const products = ref<Product[]>([]);
+const productSearch = ref("");
+const productQuery = computed(() => productSearch.value.trim());
+const productMatches = ref<Product[]>([]);
+const productMatchCount = ref(0);
+const productSearching = ref(false);
+const productSearchError = ref<ApiError | null>(null);
+const displayedProducts = computed(() => productQuery.value ? productMatches.value : products.value);
+let productSearchRevision = 0;
+let productSearchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleProductSearch(query: string, debounce: boolean) {
+  const revision = ++productSearchRevision;
+  clearTimeout(productSearchTimer);
+  productSearchError.value = null;
+  productSearching.value = !!query;
+  if (!query) {
+    productMatches.value = [];
+    productMatchCount.value = 0;
+    return;
+  }
+  const search = async () => {
+    try {
+      const result = await api.catalog(props.companyId, query);
+      if (revision !== productSearchRevision) return;
+      productMatches.value = result.products;
+      productMatchCount.value = result.total;
+    } catch (failure) {
+      if (revision === productSearchRevision) productSearchError.value = failure as ApiError;
+    } finally {
+      if (revision === productSearchRevision) productSearching.value = false;
+    }
+  };
+  if (debounce) productSearchTimer = setTimeout(search, 250);
+  else void search();
+}
+watch(productQuery, (query) => scheduleProductSearch(query, true), { flush: "sync" });
+onBeforeUnmount(() => {
+  ++productSearchRevision;
+  clearTimeout(productSearchTimer);
+});
 const warehouses = ref<Warehouse[]>([]);
 const shelves = ref<ShelfRow[]>([]);
 const warehouseId = ref("");
@@ -149,6 +189,7 @@ async function load() {
   try {
     const [p, w] = await Promise.all([api.catalog(props.companyId), api.warehouses(props.companyId)]);
     products.value = p.products;
+    if (productQuery.value) scheduleProductSearch(productQuery.value, false);
     warehouses.value = w.warehouses;
     if (!warehouses.value.some((x) => x.warehouse_id === warehouseId.value)) warehouseId.value = warehouses.value[0]?.warehouse_id ?? "";
     shelves.value = warehouseId.value ? (await api.shelves(props.companyId, warehouseId.value)).locations : [];
@@ -229,11 +270,18 @@ onMounted(load);
     <template v-if="loaded && error?.code !== 'permission_denied'">
       <div :class="card">
         <h2 class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
-        <div class="overflow-x-auto">
+        <label class="mb-3 block text-sm font-medium">{{ t("catalogSearchSku") }}
+          <input v-model="productSearch" :class="input" type="search" maxlength="64" data-test="catalog-search" />
+        </label>
+        <p v-if="productSearching" role="status">{{ t("loading") }}</p>
+        <p v-else-if="productSearchError" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + productSearchError.code) }}</p>
+        <p v-else-if="productQuery && !displayedProducts.length" role="status" data-test="catalog-search-empty">{{ t("catalogSearchEmpty") }}</p>
+        <div v-else class="overflow-x-auto">
+          <p v-if="productQuery && productMatchCount > displayedProducts.length" role="status" class="mb-2 text-sm">{{ t("catalogSearchRefine") }}</p>
           <table class="w-full text-sm">
             <thead><tr class="text-slate-700 dark:text-slate-300"><th class="text-start">SKU</th><th class="text-start">{{ t("productName") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="p in products" :key="p.product_id" class="border-t border-slate-200 dark:border-slate-700" data-test="product">
+              <tr v-for="p in displayedProducts" :key="p.product_id" class="border-t border-slate-200 dark:border-slate-700" data-test="product">
                 <td class="py-2 pe-2"><span class="code">{{ p.sku }}</span></td>
                 <td>{{ p.name }}</td>
                 <td><span :class="p.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ p.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span></td>
