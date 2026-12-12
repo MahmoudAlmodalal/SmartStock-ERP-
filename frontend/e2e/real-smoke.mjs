@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
-import { countReply } from "./count-recovery.mjs";
+import { countReply, fixturePostReply } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
@@ -153,10 +153,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     await two.locator('[data-test="part-qty"]').first().fill("2");
-    await two.locator('[data-test="order-receive-part"]').click();
-    await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("partial"), null, { timeout: 45000 });
-    check("real: a part receipt makes the order partial (2/5)", (await two.innerText()).includes("2/5"));
+    const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",
+      () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), options);
+    const firstPart = await receivePart({ loseReply: true });
+    assert.ok(firstPart.data.stock_entry, "the fixture partial delivery must create a Stock Entry");
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
+    await admin.reload();
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 45000 });
+    await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    check("real: an unresolved partial delivery survives reload and blocks a new receipt", await two.locator('[data-test="order-receive"]').isDisabled());
+    const replay = await fixturePostReply(admin, "receive_supplier_order",
+      () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden", timeout: 30000 });
+    assert.deepEqual(replay.body, firstPart.body);
+    check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
+    await two.locator('[data-test="part-qty"]').first().fill("2");
+    const secondPart = await receivePart();
+    await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("4/5"), null, { timeout: 45000 });
+    check("real: a separate delivery of the same quantity creates a different stock entry", !!secondPart.data.stock_entry &&
+      secondPart.data.stock_entry !== firstPart.data.stock_entry && secondPart.body.reference !== firstPart.body.reference);
     await two.locator('[data-test="order-receive"]').click();
     await two.locator('[data-test="invoice-amount"]').waitFor({ timeout: 45000 });
     check("real: receiving the rest completes the order", !(await two.innerText()).includes("partial"));
