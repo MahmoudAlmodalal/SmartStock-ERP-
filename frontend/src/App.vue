@@ -358,7 +358,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes v-if="view === 'quotes'" :key="companyId" :company-id="companyId" />
         <Repairs v-if="view === 'repairs' && canManageOrders" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
-        <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
+        <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" />
         <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">

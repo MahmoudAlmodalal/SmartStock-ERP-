@@ -40,7 +40,7 @@ describe("catalog product editor", () => {
     vi.spyOn(api, "suppliers").mockResolvedValue({ suppliers: [] });
     vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [] });
     root = document.createElement("div");
-    app = createApp(Catalog, { companyId: "company" });
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
   });
@@ -121,7 +121,7 @@ describe("catalog warehouse switching", () => {
     const slowB = new Promise<ReturnType<typeof locations>>((resolve) => { finishB = resolve; });
     vi.spyOn(api, "shelves").mockImplementation((_company, id) => id === "B" ? slowB : Promise.resolve(locations(id)));
     root = document.createElement("div");
-    app = createApp(Catalog, { companyId: "company" });
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
     expect(listedShelves()).toEqual(["A-01"]);

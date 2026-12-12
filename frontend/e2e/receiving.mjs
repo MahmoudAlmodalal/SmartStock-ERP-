@@ -384,12 +384,48 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a count without a product, shelf and number is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
   await admin.selectOption('[data-test="count-product"]', { index: 1 });
   await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
+  const countPosts = [];
+  const countPostEndpoint = /smartstock\.api\.v1\.count_stock$/;
+  await admin.route(countPostEndpoint, async (route) => {
+    countPosts.push(route.request().postDataJSON());
+    if (countPosts.length === 1) {
+      // The fixture applies the write, but the browser never receives its reply.
+      const posted = await route.fetch();
+      assert.equal(posted.ok(), true);
+      await route.abort("failed");
+    } else await route.continue();
+  });
   await admin.fill('[data-test="count-qty"]', "7");
   await admin.click('[data-test="count-save"]');
+  await admin.locator('[data-test="count-pending"]').waitFor();
+  await admin.reload();
+  await admin.locator('[data-test="count-pending"]').waitFor();
+  check("an unconfirmed count survives reload and blocks a second count", await admin.locator('[data-test="count-save"]').isDisabled());
+  await admin.click('[data-test="count-retry"]');
+  await admin.locator('[data-test="count-saved"]').waitFor();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 1);
+  assert.deepEqual(countPosts[0], countPosts[1]);
+  check("retrying the exact count after a lost reply leaves one history row and one correction", (await admin.locator('[data-test="count-row"]').innerText()).includes("0 → 7 (+7)"));
+
+  const countHistoryEndpoint = /smartstock\.api\.v1\.list_counts(?:\?|$)/;
+  let failHistoryOnce = true;
+  await admin.route(countHistoryEndpoint, async (route) => {
+    if (failHistoryOnce) {
+      failHistoryOnce = false;
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await admin.selectOption('[data-test="count-product"]', { index: 1 });
+  await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
   await admin.fill('[data-test="count-qty"]', "5");
   await admin.click('[data-test="count-save"]');
+  await admin.locator('[data-test="count-history-error"]').waitFor();
+  check("a failed history refresh does not mark an acknowledged count as pending", await admin.locator('[data-test="count-saved"]').isVisible() && await admin.locator('[data-test="count-retry"]').count() === 0);
+  await admin.click('[data-test="count-history-refresh"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="count-row"]').length === 2);
+  check("refreshing history does not send another count", countPosts.length === 3);
+  await admin.unroute(countPostEndpoint);
+  await admin.unroute(countHistoryEndpoint);
   const rows = await admin.locator('[data-test="count-row"]').allInnerTexts();
   check("the counts list shows system, counted and difference, newest first", rows[0].includes("7 → 5 (-2)") && rows[1].includes("0 → 7 (+7)"));
   await shot(admin, "erp-catalog-count");

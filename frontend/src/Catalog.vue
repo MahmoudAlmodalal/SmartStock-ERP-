@@ -5,7 +5,7 @@ import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; userLogin: string }>();
 const products = ref<Product[]>([]);
 const productSearch = ref("");
 const productQuery = computed(() => productSearch.value.trim());
@@ -175,15 +175,93 @@ const recordPayment = (order: SupplierOrder) => run(async () => {
   delete paymentAmount.value[order.order_id];
   delete paymentRef.value[order.order_id];
 });
-async function saveCount() {
+type CountRequest = Parameters<typeof api.countStock>[0];
+type CountAttempt = { request: CountRequest; sku: string; shelf: string };
+const countKey = "smartstock:pending-count:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingCount = ref<CountAttempt | null>(readPendingCount());
+const countError = ref<ApiError | null>(null);
+const countStorageError = ref(false);
+const countSaved = ref(false);
+const historyError = ref(false);
+const historyLoading = ref(false);
+
+function readPendingCount(): CountAttempt | null {
+  try {
+    const attempt: CountAttempt | null = JSON.parse(sessionStorage.getItem(countKey) ?? "null");
+    const request = attempt?.request;
+    if (request?.company_id === props.companyId && typeof request.operation_reference === "string" &&
+        typeof request.product_id === "string" && typeof request.location_id === "string" &&
+        Number.isInteger(request.counted_quantity) && request.counted_quantity >= 0 &&
+        typeof attempt?.sku === "string" && typeof attempt?.shelf === "string") return attempt;
+  } catch {
+    // Storage may be disabled; require it before posting a new count.
+  }
+  return null;
+}
+function clearCountAttempt(attempt: CountAttempt) {
+  pendingCount.value = null;
+  try {
+    if (readPendingCount()?.request.operation_reference === attempt.request.operation_reference) {
+      sessionStorage.removeItem(countKey);
+    }
+  } catch { /* A stale stored attempt can only replay. */ }
+}
+async function refreshCountHistory() {
+  historyLoading.value = true;
+  historyError.value = false;
+  try {
+    counts.value = (await api.listCounts(props.companyId)).counts;
+  } catch {
+    historyError.value = true;
+  } finally {
+    historyLoading.value = false;
+  }
+}
+async function postCount(attempt: CountAttempt, retry: boolean) {
+  if (busy.value || historyLoading.value) return;
+  busy.value = true;
+  countError.value = null;
+  countSaved.value = false;
+  try {
+    await api.countStock(attempt.request);
+  } catch (failure) {
+    const error = failure as ApiError;
+    if (!retry && !error.uncertain) clearCountAttempt(attempt);
+    countError.value = error;
+    return;
+  } finally {
+    busy.value = false;
+  }
+  // The write was confirmed. Failure to reload history must not retry the write.
+  clearCountAttempt(attempt);
+  countQty.value = "";
+  countSaved.value = true;
+  await refreshCountHistory();
+}
+function saveCount() {
+  if (pendingCount.value || busy.value || historyLoading.value) return;
+  countStorageError.value = false;
+  countError.value = null;
+  countSaved.value = false;
   countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !hasShelf(countShelf.value);
   if (countInvalid.value) return;
-  await run(async () => {
-    await api.countStock({ company_id: props.companyId, location_id: countShelf.value, product_id: countProduct.value, counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() });
-    countQty.value = "";
-    counts.value = (await api.listCounts(props.companyId)).counts;
-    suppliers.value = (await api.suppliers(props.companyId)).suppliers;
-  });
+  const shelf = activeShelves.value.find((row) => row.location_id === countShelf.value)!;
+  const attempt: CountAttempt = {
+    request: { company_id: props.companyId, location_id: shelf.location_id, product_id: countProduct.value,
+      counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() },
+    sku: skuOf(countProduct.value), shelf: (warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name ?? "") + " / " + shelf.location_code,
+  };
+  try {
+    sessionStorage.setItem(countKey, JSON.stringify(attempt));
+  } catch {
+    countStorageError.value = true;
+    return;
+  }
+  pendingCount.value = attempt;
+  return postCount(attempt, false);
+}
+function retryCount() {
+  if (pendingCount.value) return postCount(pendingCount.value, true);
 }
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string } | null>(null);
 const loadingProduct = ref(false);
@@ -204,7 +282,7 @@ async function load() {
       ? warehouseId.value : warehouses.value[0]?.warehouse_id ?? "";
     if (selectedWarehouse !== warehouseId.value) warehouseId.value = selectedWarehouse;
     else await loadShelves(selectedWarehouse);
-    counts.value = (await api.listCounts(props.companyId)).counts;
+    await refreshCountHistory();
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   } catch (e) {
@@ -466,7 +544,18 @@ onMounted(load);
           <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
         </label>
         <p v-if="countInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="count-invalid">✕ {{ t("countInvalid") }}</p>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="count-save">{{ t("countSave") }}</button>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!pendingCount || historyLoading" data-test="count-save">{{ t("countSave") }}</button>
+        <p v-if="countStorageError" role="alert">{{ t("countStorageError") }}</p>
+        <div v-if="pendingCount && !busy" class="space-y-2" data-test="count-pending">
+          <p role="status">{{ t("countPending") }} <span class="code">{{ pendingCount.sku }} · {{ pendingCount.shelf }} · {{ pendingCount.request.counted_quantity }}</span></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="historyLoading" data-test="count-retry" @click="retryCount">{{ t("pendingRetry") }}</button>
+        </div>
+        <p v-if="countError" role="alert">{{ t("errors." + countError.code) }}</p>
+        <p v-if="countSaved" role="status" data-test="count-saved">{{ t("countSaved") }}</p>
+        <div v-if="historyError" data-test="count-history-error">
+          <p role="alert">{{ t("countHistoryError") }}</p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || historyLoading" data-test="count-history-refresh" @click="refreshCountHistory">{{ t("retry") }}</button>
+        </div>
         <ul class="text-sm" data-test="count-list">
           <li v-for="c in counts" :key="c.count_id" data-test="count-row">
             {{ products.find((p) => p.product_id === c.product_id)?.sku }} · {{ shelves.find((s) => s.location_id === c.location_id)?.location_code }}:
