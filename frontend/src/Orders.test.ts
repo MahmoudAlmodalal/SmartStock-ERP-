@@ -59,6 +59,29 @@ describe("order pick list selection", () => {
     expect(row("B").querySelector<HTMLInputElement>('[data-test="collect-qty"]')?.value).toBe("2");
   });
 
+  it("blocks another order change until the first change has refreshed the list", async () => {
+    const current = [{ ...order("A"), status: "imported" }, { ...order("B"), status: "imported" }];
+    const updated = [order("A"), current[1]];
+    let resume!: (data: { orders: Order[]; total: number }) => void;
+    const refreshing = new Promise<{ orders: Order[]; total: number }>(done => { resume = done; });
+    vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: current, total: 2 })
+      .mockReturnValueOnce(refreshing).mockResolvedValue({ orders: updated, total: 2 });
+    const confirm = vi.spyOn(api, "confirmOrder").mockResolvedValue({ order_id: "A", status: "confirmed" });
+    await mount();
+    const action = (id: string) => row(id).querySelector<HTMLButtonElement>('[data-test="order-confirm"]')!;
+    action("A").click();
+    await flush();
+    expect(action("B").disabled).toBe(true);
+    action("B").click();
+    expect(confirm.mock.calls).toEqual([[{ company_id: "fixture-company", order_id: "A" }]]);
+    resume({ orders: updated, total: 2 });
+    await flush();
+    expect(action("B").disabled).toBe(false);
+    action("B").click();
+    expect(confirm).toHaveBeenLastCalledWith({ company_id: "fixture-company", order_id: "B" });
+    await flush();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

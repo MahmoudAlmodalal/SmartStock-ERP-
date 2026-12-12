@@ -51,15 +51,19 @@ async function load() {
 }
 
 async function run(action: () => Promise<unknown>) {
+  if (busy.value) return;
   busy.value = true;
   error.value = null;
   try {
-    await action();
-  } catch (e) {
-    error.value = e as ApiError;
+    try {
+      await action();
+    } catch (e) {
+      error.value = e as ApiError;
+    }
+    // The actions still show the old order state until the refresh settles.
+    await load();
   } finally {
     busy.value = false;
-    await load();
   }
 }
 
