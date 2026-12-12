@@ -24,6 +24,14 @@ ADDRESS = {
 }
 
 
+def enabled_profiles(config) -> dict:
+    """Select only the seller profiles explicitly enabled with a JSON boolean."""
+    if not isinstance(config, dict):
+        return {}
+    return {company: profile for company, profile in config.items()
+            if isinstance(profile, dict) and profile.get("enabled") is True}
+
+
 class AmazonError(Exception):
     def __init__(self, code: str):
         self.code = code

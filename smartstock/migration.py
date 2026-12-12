@@ -12,7 +12,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import fixtures, migration_rules
+from smartstock import amazon_orders, fixtures, migration_rules
 from smartstock.catalog import UNIT_UOM
 from smartstock.orders import _as_erpnext
 
@@ -37,6 +37,8 @@ def _guard() -> None:
         raise MigrationRefused("This site is not marked as a migration target (site config smartstock_migration_target).")
     if any(frappe.conf.get(key) for key in ("smartstock_accounting_destination", "smartstock_notification_channel", "smartstock_datev", "smartstock_operations_email")):
         raise MigrationRefused("Accounting and notification delivery must be off on a rehearsal target.")
+    if amazon_orders.enabled_profiles(frappe.conf.get("smartstock_amazon")):
+        raise MigrationRefused("Amazon order intake must be off on a rehearsal target.")
 
 
 def _check_target_company_identities(export: dict[str, Any]) -> None:

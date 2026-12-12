@@ -18,6 +18,14 @@ def sample_order(**overrides):
 
 
 class AmazonOrdersTests(unittest.TestCase):
+    def test_only_an_explicitly_enabled_seller_profile_is_selected(self):
+        enabled = {"enabled": True}
+        self.assertEqual(amazon_orders.enabled_profiles({
+            "enabled": enabled, "false": {"enabled": False}, "string": {"enabled": "true"},
+            "numeric": {"enabled": 1}, "missing": {}, "malformed": None,
+        }), {"enabled": enabled})
+        self.assertEqual(amazon_orders.enabled_profiles(None), {})
+
     def test_maps_orders_including_recipient_to_the_standard_importer(self):
         order = sample_order()
         parsed = order_import_rules.parse(amazon_orders.seller_file(order))

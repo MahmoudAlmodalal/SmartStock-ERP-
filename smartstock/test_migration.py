@@ -77,6 +77,18 @@ class TestMigration(IntegrationTestCase):
         with self.assertRaises(MigrationRefused):
             rehearse(synthetic())
 
+    def test_enabled_amazon_profile_refuses_rehearsal_before_writes(self):
+        before = counts()
+        with patch.dict(frappe.conf, {"smartstock_amazon": {COMPANY_ID: {"enabled": True}}}), patch("smartstock.migration._apply") as apply:
+            with self.assertRaisesRegex(MigrationRefused, "Amazon order intake must be off"):
+                rehearse(synthetic())
+            apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
+    def test_disabled_amazon_profile_does_not_block_rehearsal(self):
+        with patch.dict(frappe.conf, {"smartstock_amazon": {COMPANY_ID: {"enabled": False}}}):
+            self.assertTrue(rehearse(synthetic())["reconciliation"]["match"])
+
     def test_a_failed_preflight_imports_nothing_and_says_why(self):
         e = synthetic()
         e["memberships"][0]["active"] = False
