@@ -1,0 +1,9 @@
+{
+  "users": [{"id": "a5000000-0000-4000-8000-000000000001", "email": "owner@example.invalid"}],
+  "companies": [{"id": "a5000000-0000-4000-8000-000000000002", "name": "Fictional warehouse", "abbr": "FW"}],
+  "memberships": [{"company_id": "a5000000-0000-4000-8000-000000000002", "user_id": "a5000000-0000-4000-8000-000000000001", "role": "Owner", "active": true}],
+  "products": [{"id": "a5000000-0000-4000-8000-000000000003", "company_id": "a5000000-0000-4000-8000-000000000002", "sku": "SAMPLE-PART", "name": "Fictional component", "unit": "pcs"}],
+  "warehouses": [{"id": "a5000000-0000-4000-8000-000000000004", "company_id": "a5000000-0000-4000-8000-000000000002", "name": "Sample warehouse"}],
+  "locations": [{"id": "a5000000-0000-4000-8000-000000000005", "company_id": "a5000000-0000-4000-8000-000000000002", "warehouse_id": "a5000000-0000-4000-8000-000000000004", "code": "S-01"}],
+  "opening_stock": [{"company_id": "a5000000-0000-4000-8000-000000000002", "product_id": "a5000000-0000-4000-8000-000000000003", "location_id": "a5000000-0000-4000-8000-000000000005", "quantity": 3, "valuation_rate": "21.25"}]
+}

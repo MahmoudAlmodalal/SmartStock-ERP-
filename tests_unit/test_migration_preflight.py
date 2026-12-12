@@ -1,0 +1,57 @@
+import io
+import json
+from pathlib import Path
+import unittest
+
+from smartstock.migration_preflight import MAX_BYTES, check_opening_export, main
+
+
+SAMPLE = Path(__file__).resolve().parents[1] / "docs/pilot/opening-stock-sample.json"
+
+
+def check(data):
+    return check_opening_export(io.BytesIO(json.dumps(data).encode()))
+
+
+class TestOpeningExport(unittest.TestCase):
+    def setUp(self):
+        self.sample = json.loads(SAMPLE.read_text())
+
+    def test_synthetic_pilot_example_passes(self):
+        report = check(self.sample)
+        self.assertTrue(report["compatible"])
+        self.assertEqual(report["records"]["opening_stock"], 1)
+        self.assertEqual(report["error_groups"], [])
+
+    def test_reports_opening_stock_and_base_errors_without_source_values(self):
+        row = self.sample["opening_stock"][0]
+        self.sample["opening_stock"].append({**row, "quantity": False, "valuation_rate": "98765432.123"})
+        self.sample["opening_stock"].append({**row, "location_id": "bad-location-secret"})
+        self.sample["products"].append({**self.sample["products"][0], "id": "a5000000-0000-4000-8000-000000000099"})
+        report = check(self.sample)
+        self.assertFalse(report["compatible"])
+        codes = {item["code"] for item in report["error_groups"]}
+        self.assertEqual(codes, {"bad_quantity", "bad_valuation_rate", "duplicate_opening_stock", "tenant_mismatch", "duplicate_sku"})
+        visible = json.dumps(report)
+        for private in ("98765432.123", "bad-location-secret", "a5000000", "SAMPLE-PART", "owner@example.invalid"):
+            self.assertNotIn(private, visible)
+
+    def test_missing_opening_stock_and_duplicate_json_keys_refuse_the_input(self):
+        for payload in (b"{}", b'{"opening_stock":[]}', b'{"secret-name":1,"secret-name":2}', b'{"opening_stock":[NaN]}', b"\xff"):
+            with self.subTest(payload=payload):
+                report = check_opening_export(io.BytesIO(payload))
+                self.assertFalse(report["compatible"])
+                self.assertNotIn("secret-name", json.dumps(report))
+
+    def test_unsupported_shapes_and_size_fail_closed(self):
+        self.sample["locations"][0]["warehouse_id"] = {"secret-nested": []}
+        self.assertEqual(check(self.sample), {"compatible": False, "file_error": "The export contains an unsupported field value."})
+        self.assertIn("larger than 5 MB", check_opening_export(io.BytesIO(b" " * (MAX_BYTES + 1)))["file_error"])
+
+    def test_cli_supports_file_and_stdin(self):
+        report = io.StringIO()
+        self.assertEqual(main([str(SAMPLE)], stdout=report), 0)
+        self.assertNotIn(SAMPLE.name, report.getvalue())
+        report = io.StringIO()
+        self.assertEqual(main(["-"], stdin=io.BytesIO(b"{}"), stdout=report), 1)
+        self.assertFalse(json.loads(report.getvalue())["compatible"])

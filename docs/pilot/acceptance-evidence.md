@@ -13,6 +13,7 @@
 | `5efa5de` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48990719041) | All 67 real-browser checks passed, including ownership transfer and hand-back. The disposable-site restore passed. | Recovery targets for a production site, or pilot sign-off. |
 | `36d8fb3` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48992810671) | Restore ran and verified stock, memberships, audit, attachments and pending work even though the browser job failed. | A passing browser suite. The assembly fixture and ownership browser checks failed in this run. |
 | `5a55e34` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48994087429) | 71 of 71 real-browser checks passed. An imported build-to-order device reserved its default BOM; the printout showed two parts on shelf A-01. Picking and assembly produced one device, and dispatch produced a matching delivery printout. Ownership hand-back and second-site restore also passed. | Real stock reconciliation, an invoice for this build-to-order case, or operator/Finance approval. |
+| `87e6ae8` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48996843130) | 74 of 74 real-browser checks passed. The assembled device invoice matched its delivery note, quantity, selling price and printout; reopening showed the original invoice. The server test confirmed retries created no duplicate invoice or stock movement, and restore passed. | Finance approval of live prices, taxes, accounting transfer or access to open customer writes. |
 
 Fixture results apply only to the listed commits and synthetic data. If the candidate changes, record the new commit and evidence below. Keep screenshots and test data private if they contain real people or business records.
 
@@ -38,6 +39,17 @@ python3 -m smartstock.order_file_preflight /path/to/redacted-seller-sample.csv
 ```
 
 The [checked-in sample](seller-order-sample.tsv) is fictional. The checker prints counts and row errors, not order IDs, SKUs, addresses or filenames. Data rows start at 1 after the header; additional lines inside a quoted field do not affect the row number. It exits 0 when the sample passes the format check and 1 when it needs work. If an item ID repeats within one order, the checker reports both data row numbers; the importer holds that order for review and can still import unrelated orders. Every data row must match the header width, including empty trailing fields. A row with too few or too many columns holds its order for review when the order ID is readable. Extra named columns are allowed, but repeated required headers are not. Broken CSV or TSV quoting rejects the entire file before import, since a broken field can hide subsequent rows. Purchase dates and times must be valid calendar and clock values. The original time zone offset, when supplied, is kept. The check does not verify SKU mappings, account permissions, company settings, duplicates against existing orders or posting.
+
+### Check an opening-stock export locally
+
+Use the same validation rules as the migration rehearsal before loading anything into ERPNext:
+
+```sh
+python3 -m smartstock.migration_preflight docs/pilot/opening-stock-sample.json
+python3 -m smartstock.migration_preflight /path/to/approved-opening-export.json
+```
+
+The [sample](opening-stock-sample.json) is fictional. The checker requires the migration JSON with its company, product and shelf mappings, plus at least one opening balance. It checks for duplicate product/shelf balances, invalid quantities or valuation rates, and cross-company references. It reads up to 5 MB, makes no network calls and changes nothing. The report shows only record counts and grouped error codes, not source IDs, SKU values, emails, prices or file paths. Exit 0 means the file passed these checks; it does not certify physical counts, approve valuation rates, or create Stock Reconciliation entries.
 
 ## Run record
 
