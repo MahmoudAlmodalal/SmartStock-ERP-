@@ -4,6 +4,7 @@
 //      CHROME, SHOTS (SMOKE_USER optional). Synthetic fixture data only; the receipt posts to a disposable site.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
 import { countReply, fixturePostReply } from "./count-recovery.mjs";
@@ -932,6 +933,66 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: owner transfer flow", false);
   }
   if (!restored) console.log("WARNING: fixture ownership was not restored; the fixture site is disposable");
+}
+
+// Keep the bulk import last so its 101 synthetic drafts do not hide other test orders.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Bulk import requires a disposable fixture site");
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-orders"]');
+    const randomPrefix = randomUUID().slice(0, 8);
+    const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
+    const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    await admin.fill('[data-test="import-seller"]', "Smoke Pagination");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    await admin.fill('[data-test="import-file"]', [header, ...refs.map(ref => `${ref}\ti1\t2026-12-01\tRAM-001\t1`)].join("\n"));
+    const { data } = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(data.orders_new, 101);
+    assert.equal(data.orders_review, 0);
+
+    const rows = admin.locator('[data-test="order-ref"]');
+    const next = admin.locator('[data-test="orders-next"]');
+    const prev = admin.locator('[data-test="orders-prev"]');
+    const waitForRows = n => admin.waitForFunction(({ n, prefix }) =>
+      [...document.querySelectorAll('[data-test="order-ref"]')].filter(el => el.textContent.startsWith(prefix)).length === n,
+      { n, prefix: `SMOKE-PAGE-${randomPrefix}-` });
+    await waitForRows(100);
+    check("real: orders page one displays the first 100 synthetic drafts", await rows.count() === 100 && await prev.isDisabled());
+
+    const pageOne = await rows.allTextContents();
+    const [pageTwoResponse] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".list_orders") && url.searchParams.get("page") === "2" && response.ok();
+      }),
+      next.click(),
+    ]);
+    const { message: listing } = await pageTwoResponse.json();
+    await waitForRows(1);
+    const pageTwo = await rows.allTextContents();
+    assert.equal(listing.page, 2);
+    assert.equal(listing.page_size, 100);
+    assert.deepEqual(pageTwo, listing.orders.map(order => order.external_order_id));
+    const imported = new Set(refs);
+    const seen = [...pageOne, ...pageTwo].filter(ref => imported.has(ref));
+    check("real: page two shows the 101st synthetic draft with no duplicate or omission across pages",
+      seen.length === refs.length && new Set(seen).size === refs.length);
+    await prev.click();
+    await waitForRows(100);
+    check("real: Previous returns to the same first page in the same order",
+      await prev.isDisabled() && JSON.stringify(await rows.allTextContents()) === JSON.stringify(pageOne));
+  } catch (error) {
+    console.log("real order pagination failed:", String(error).slice(0, 350));
+    check("real: order pagination across 101 synthetic drafts", false);
+  } finally {
+    await ctx.close();
+  }
 }
 
 await browser.close();
