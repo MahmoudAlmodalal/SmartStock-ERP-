@@ -2,6 +2,9 @@ import type en from "./en";
 
 const ar: typeof en = {
   pickScanSerials: "امسح أو اكتب سيريال واحد بكل سطر",
+  pickInvalidQuantity: "أدخل عددًا صحيحًا من 0 إلى {maximum}.",
+  pickInvalidSerials: "أدخل أرقامًا تسلسلية مختلفة لما لا يزيد عن {maximum} قطعة وبحد أقصى 1,000 رقم.",
+  pickAtLeastOne: "سجّل قطعة واحدة على الأقل قبل التأكيد.",
   appName: "SmartStock ERP",
   language: "اللغة",
   company: "الشركة",

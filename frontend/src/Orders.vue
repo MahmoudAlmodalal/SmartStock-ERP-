@@ -22,10 +22,26 @@ const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] }
 const loadingPickOrder = ref("");
 let pickListRevision = 0;
 onBeforeUnmount(() => { ++pickListRevision; });
-const collect = ref<Record<string, number>>({});
+const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
 const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
+function collectedQuantity(line: PickLine): number {
+  if (line.requires_serials) return scans(line).length;
+  const value = collect.value[lineKey(line)];
+  return value === "" ? NaN : Number(value);
+}
+const serialFormat = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+function invalidCollected(line: PickLine): boolean {
+  const quantity = collectedQuantity(line);
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > line.quantity) return true;
+  if (!line.requires_serials) return false;
+  const serials = scans(line);
+  return serials.length > 1000 || serials.some(value => !serialFormat.test(value)) ||
+    new Set(serials.map(value => value.toLowerCase())).size !== serials.length;
+}
+const hasCollected = computed(() => (picklist.value?.lines ?? []).some(line => collectedQuantity(line) > 0));
+const canConfirmCollected = computed(() => hasCollected.value && !(picklist.value?.lines ?? []).some(invalidCollected));
 const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
 const selectedReturnShelf = ref<Record<string, string>>({});
 const carrierTarget = ref("");
@@ -282,11 +298,11 @@ const pick = (o: Order) => run(async () => {
 const pickCollected = (o: Order) =>
   run(async () => {
     const selected = picklist.value;
-    if (selected?.order_id !== o.order_id) return;
+    if (selected?.order_id !== o.order_id || !canConfirmCollected.value) return;
     const picked = selected.lines.map((line) => {
       const serials = line.requires_serials ? scans(line) : [];
       return { ...(line.reservation_id ? { reservation_id: line.reservation_id } : {}),
-        location_id: line.location_id, sku: line.sku, quantity: line.requires_serials ? serials.length : Number(collect.value[lineKey(line)] ?? 0),
+        location_id: line.location_id, sku: line.sku, quantity: collectedQuantity(line),
         ...(serials.length ? { serial_numbers: serials } : {}) };
     });
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
@@ -599,13 +615,17 @@ onMounted(load);
               <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3">
                   <label v-if="l.requires_serials">{{ t("pickScanSerials") }}
-                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" data-test="pick-scan-serials"></textarea>
+                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" :aria-invalid="invalidCollected(l)" data-test="pick-scan-serials"></textarea>
                     <span>{{ scans(l).length }} / {{ l.quantity }}</span>
                   </label>
-                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                  <p v-if="invalidCollected(l)" class="text-sm text-red-800 dark:text-red-300">
+                    {{ t(l.requires_serials ? "pickInvalidSerials" : "pickInvalidQuantity", { maximum: l.quantity }) }}
+                  </p>
                 </td></tr>
             </table>
-            <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
+            <p v-if="picklist?.order_id === o.order_id && !hasCollected" class="mt-2 text-sm">{{ t("pickAtLeastOne") }}</p>
+            <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !canConfirmCollected" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
               <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>

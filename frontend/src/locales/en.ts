@@ -1,5 +1,8 @@
 export default {
   pickScanSerials: "Scan or enter one serial per line",
+  pickInvalidQuantity: "Enter a whole quantity from 0 to {maximum}.",
+  pickInvalidSerials: "Use unique serial numbers, up to {maximum} units and at most 1,000 scans.",
+  pickAtLeastOne: "Collect at least one unit before confirming.",
   appName: "SmartStock ERP",
   language: "Language",
   company: "Company",

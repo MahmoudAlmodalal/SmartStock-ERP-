@@ -155,6 +155,62 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="shipment-pending"]')).toBeNull();
   });
 
+  it("blocks invalid pick quantities before sending and accepts a valid partial count", async () => {
+    vi.spyOn(api, "pickList").mockResolvedValue(pick("A"));
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picking" });
+    await mount();
+    button("A").click();
+    await flush();
+    const quantity = row("A").querySelector<HTMLInputElement>('[data-test="collect-qty"]')!;
+    const confirmButton = row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!;
+    for (const invalid of ["", "-1", "1.5", "6"]) {
+      quantity.value = invalid;
+      quantity.dispatchEvent(new Event("input"));
+      await flush();
+      expect(quantity.getAttribute("aria-invalid")).toBe("true");
+      expect(confirmButton.disabled).toBe(true);
+    }
+    quantity.value = "0";
+    quantity.dispatchEvent(new Event("input"));
+    await flush();
+    expect(confirmButton.disabled).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    quantity.value = "2";
+    quantity.dispatchEvent(new Event("input"));
+    await flush();
+    expect(confirmButton.disabled).toBe(false);
+    confirmButton.click();
+    await flush();
+    expect(confirm).toHaveBeenCalledWith({ company_id: "fixture-company", order_id: "A", picked: [
+      { location_id: "A-shelf", sku: "RAM-001", quantity: 2 },
+    ] });
+  });
+
+  it("rejects duplicate scans ignoring case and allows a distinct serial", async () => {
+    vi.spyOn(api, "pickList").mockResolvedValue({ lines: [{ ...pick("A").lines[0], requires_serials: true }] });
+    const confirm = vi.spyOn(api, "confirmPick").mockResolvedValue({ status: "picking" });
+    await mount();
+    button("A").click();
+    await flush();
+    const scans = row("A").querySelector<HTMLTextAreaElement>('[data-test="pick-scan-serials"]')!;
+    const confirmButton = row("A").querySelector<HTMLButtonElement>('[data-test="pick-collected"]')!;
+    scans.value = "ITEM-01\nitem-01";
+    scans.dispatchEvent(new Event("input"));
+    await flush();
+    expect(scans.getAttribute("aria-invalid")).toBe("true");
+    expect(confirmButton.disabled).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    scans.value = "ITEM-01";
+    scans.dispatchEvent(new Event("input"));
+    await flush();
+    expect(confirmButton.disabled).toBe(false);
+    confirmButton.click();
+    await flush();
+    expect(confirm).toHaveBeenCalledWith({ company_id: "fixture-company", order_id: "A", picked: [
+      { location_id: "A-shelf", sku: "RAM-001", quantity: 1, serial_numbers: ["ITEM-01"] },
+    ] });
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

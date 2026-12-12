@@ -2,6 +2,9 @@ import type en from "./en";
 
 const de: typeof en = {
   pickScanSerials: "Eine Seriennummer pro Zeile scannen oder eingeben",
+  pickInvalidQuantity: "Geben Sie eine ganze Menge von 0 bis {maximum} ein.",
+  pickInvalidSerials: "Verwenden Sie eindeutige Seriennummern, höchstens {maximum} Stück und maximal 1.000 Scans.",
+  pickAtLeastOne: "Erfassen Sie vor der Bestätigung mindestens ein Stück.",
   appName: "SmartStock ERP",
   language: "Sprache",
   company: "Gesellschaft",
