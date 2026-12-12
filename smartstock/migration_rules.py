@@ -22,6 +22,7 @@ CODE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_./]{0,31}$")
 ABBR = re.compile(r"^[A-Za-z0-9]{2,5}$")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 LISTS = ("users", "companies", "memberships", "products", "warehouses", "locations")
+OPENING_FIELDS = {"company_id", "product_id", "location_id", "quantity", "valuation_rate"}
 
 
 class ExportFileError(ValueError):
@@ -286,12 +287,21 @@ def preflight(export: Any) -> dict[str, Any]:
         data["opening_stock"] = [row for row in stock if isinstance(row, dict)]
         location_company = {loc.get("id"): loc.get("company_id") for loc in data["locations"]}
         product_company = {product.get("id"): product.get("company_id") for product in data["products"]}
+        unsupported_tracking = {
+            p["id"] for p in data["products"] if _uuid(p.get("id")) and p.get("tracking", "none") != "none"
+        }
         first_rows: dict[tuple[str, str], int] = {}
         for n, row in enumerate(stock, start=1):
             if not isinstance(row, dict):
                 err("opening_stock", "", "bad_opening_stock_row", "Each opening stock record must be an object.", row=n)
                 continue
+            if row.keys() - OPENING_FIELDS:
+                err("opening_stock", "", "unsupported_opening_fields",
+                    "Opening stock accepts only company, product, shelf, quantity and value.", row=n)
             product, location = row.get("product_id"), row.get("location_id")
+            if isinstance(product, str) and product in unsupported_tracking:
+                err("opening_stock", "", "tracked_opening_product",
+                    "A separate rehearsal is required to preserve serial or batch identities.", row=n)
             company, quantity = row.get("company_id"), row.get("quantity")
             key = (str(product), str(location))
             ident = "/".join(key)

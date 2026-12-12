@@ -260,6 +260,30 @@ class TestMigration(IntegrationTestCase):
         self.assertEqual(frappe.get_all("SmartStock Warehouse Assignment", {"membership": member}, pluck="warehouse"), [warehouse])
         self.assertEqual(frappe.get_all("SmartStock Warehouse Assignment", {"membership": owner}, pluck="warehouse"), [])
 
+    def test_tracked_target_item_refuses_opening_stock_before_writes(self):
+        export = synthetic()
+        rehearse(export)
+        tracked = frappe.db.get_value("SmartStock Company Product", u("p2"), "item")
+        self.assertIsNotNone(tracked)
+        export["opening_stock"] = [
+            {"company_id": COMPANY_ID, "product_id": u(product), "location_id": u("r01"),
+             "quantity": 2, "valuation_rate": "7.10"}
+            for product in ("p1", "p2")
+        ]
+        company = export["companies"][0]["name"]
+        for field in ("has_serial_no", "has_batch_no"):
+            with self.subTest(field=field):
+                frappe.db.set_value("Item", tracked, {"has_serial_no": 0, "has_batch_no": 0, **{field: 1}})
+                before = counts()
+                with patch("smartstock.migration._apply") as apply:
+                    with self.assertRaisesRegex(MigrationRefused, "^Opening stock row 2 maps to a tracked item") as refused:
+                        rehearse(export)
+                    apply.assert_not_called()
+                self.assertNotIn(tracked, str(refused.exception))
+                self.assertEqual(counts(), before)
+                self.assertFalse(frappe.db.exists("Stock Reconciliation", {"company": company, "purpose": "Opening Stock"}))
+                self.assertFalse(frappe.db.exists("Stock Ledger Entry", {"company": company}))
+
     def test_opening_stock_posts_exact_balances_once_and_refuses_changed_replay(self):
         e = synthetic()
         company = e["companies"][0]["name"]

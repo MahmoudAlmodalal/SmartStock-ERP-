@@ -44,6 +44,29 @@ class TestOpeningExport(unittest.TestCase):
         for private in ("98765432.123", "bad-location-secret", "a5000000", "SAMPLE-PART", "owner@example.invalid"):
             self.assertNotIn(private, visible)
 
+    def test_opening_stock_refuses_tracking_metadata_without_echoing_it(self):
+        for field in ("serial_numbers", "batches", "private-key"):
+            with self.subTest(field=field):
+                row = {**self.sample["opening_stock"][0], field: ["private-identity"]}
+                report = check({**self.sample, "opening_stock": [row]})
+                self.assertFalse(report["compatible"])
+                self.assertEqual(report["opening_stock_row_errors"], [{"row": 1, "code": "unsupported_opening_fields"}])
+                self.assertNotIn(field, json.dumps(report))
+                self.assertNotIn("private-identity", json.dumps(report))
+
+    def test_opening_stock_checks_explicit_product_tracking_without_guessing_from_sku(self):
+        product = self.sample["products"][0]
+        product["sku"] = "SERIAL-LABEL"
+        product["tracking"] = "none"
+        self.assertTrue(check(self.sample)["compatible"])
+        for mode in ("serial", "batch", "serial_batch", None):
+            with self.subTest(mode=mode):
+                product["tracking"] = mode
+                report = check(self.sample)
+                self.assertFalse(report["compatible"])
+                self.assertEqual(report["opening_stock_row_errors"], [{"row": 1, "code": "tracked_opening_product"}])
+                self.assertNotIn("SERIAL-LABEL", json.dumps(report))
+
     def test_opening_stock_checker_reports_invalid_membership_assignments_without_ids(self):
         self.sample["memberships"][0]["warehouse_ids"] = ["a5000000-0000-4000-8000-000000000099"]
         report = check(self.sample)

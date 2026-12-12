@@ -138,6 +138,22 @@ def reconcile(export: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     return {"companies": rows, "match": all(r["match"] for r in rows)}
 
 
+def _check_opening_item_tracking(export: dict[str, Any]) -> None:
+    """The opening balance document cannot preserve serial or batch identities."""
+    checked: set[str] = set()
+    for index, row in enumerate(export.get("opening_stock", []), start=1):
+        product = row["product_id"]
+        if product in checked:
+            continue
+        checked.add(product)
+        mapped = frappe.db.get_value(PRODUCT, product, "item")
+        item = frappe.db.get_value(
+            "Item", mapped or {"item_code": product}, ["has_serial_no", "has_batch_no"], as_dict=True,
+        )
+        if item and (item.has_serial_no or item.has_batch_no):
+            raise MigrationRefused(f"Opening stock row {index} maps to a tracked item and requires a separate rehearsal.")
+
+
 def _opening_stock(export: dict[str, Any]) -> list[dict]:
     companies = defaultdict(dict)
     for row in export.get("opening_stock", []):
@@ -192,6 +208,7 @@ def rehearse(export: Any) -> dict[str, Any]:
     frappe.db.savepoint("smartstock_migration")
     try:
         _check_target_company_identities(export)
+        _check_opening_item_tracking(export)
         _apply(export)
         result = reconcile(export, report)
         if not result["match"]:
