@@ -27,6 +27,10 @@ const joined = ref(false);
 const expired = ref(false);
 const booting = ref(true);
 const authError = ref(false);
+const loadingCompany = ref(false);
+let companyEpoch = 0;
+const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
+const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
 const products = ref<Product[]>([]);
 const locations = ref<Location[]>([]);
 const balances = ref<Balance[]>([]);
@@ -94,24 +98,47 @@ async function boot() {
 }
 
 async function loadCompany() {
-  const selected = await api.context(companyId.value);
-  ctx.value = { ...ctx.value!, ...selected };
-  localStorage.setItem("smartstock:company", companyId.value);
-  syncHash();
-  productId.value = locationId.value = quantity.value = shelfSearch.value = "";
+  const id = companyId.value;
+  const epoch = ++companyEpoch;
+  loadingCompany.value = true;
+  productId.value = locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
+  products.value = [];
+  locations.value = [];
+  balances.value = [];
+  movements.value = [];
   step.value = "form";
   result.value = null;
   error.value = null;
   fieldErrors.value = {};
-  pending.value = loadPending(localStorage, key.value);
-  await refresh();
+  pending.value = null;
+
+  try {
+    const selected = await api.context(id);
+    if (!isCurrentCompany(id, epoch)) return;
+    if (selected.company_id !== id) throw new ApiError("permission_denied", 403, "Company context did not match");
+    ctx.value = selected;
+    localStorage.setItem("smartstock:company", id);
+    syncHash();
+    pending.value = loadPending(localStorage, key.value);
+    await refresh();
+  } catch (e) {
+    if (isCurrentCompany(id, epoch)) {
+      noteSession(e);
+      error.value = e as ApiError;
+    }
+  } finally {
+    if (isCurrentCompany(id, epoch)) loadingCompany.value = false;
+  }
 }
 
 async function refreshCapabilities() {
+  const id = companyId.value;
+  const epoch = companyEpoch;
   try {
-    ctx.value = { ...ctx.value!, ...(await api.context(companyId.value)) };
+    const selected = await api.context(id);
+    if (isCurrentCompany(id, epoch) && selected.company_id === id) ctx.value = selected;
   } catch (e) {
-    noteSession(e);
+    if (isCurrentCompany(id, epoch)) noteSession(e);
   }
 }
 
@@ -158,17 +185,20 @@ async function signOut() {
 
 async function refresh() {
   const id = companyId.value;
+  const epoch = companyEpoch;
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     api.locations(id),
     api.balances(id),
     api.movements(id),
   ]).catch((e) => {
-    noteSession(e);
-    error.value = e as ApiError;
+    if (isCurrentCompany(id, epoch)) {
+      noteSession(e);
+      error.value = e as ApiError;
+    }
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value }, { movements: movements.value }] as const;
   });
-  if (id !== companyId.value) return; // the user switched company meanwhile
+  if (!isCurrentCompany(id, epoch)) return;
   products.value = p.products;
   locations.value = l.locations;
   balances.value = b.balances;
@@ -210,12 +240,15 @@ function toReview() {
 }
 
 async function send(request: ReceiptRequest) {
-  if (expired.value) return;
+  if (expired.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
+  const receiptKey = key.value;
+  const isCurrentReceipt = () => companyReady.value && key.value === receiptKey && pending.value?.operation_ref === request.operation_ref;
   busy.value = true;
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
-    clearPending(localStorage, key.value);
+    clearPending(localStorage, receiptKey);
+    if (!isCurrentReceipt()) return;
     pending.value = null;
     result.value = data;
     replayed.value = status === 200;
@@ -223,6 +256,8 @@ async function send(request: ReceiptRequest) {
     await refresh();
   } catch (e) {
     const failure = e as ApiError;
+    if (!failure.uncertain && failure.code !== "authentication_required") clearPending(localStorage, receiptKey);
+    if (!isCurrentReceipt()) return;
     error.value = failure;
     noteSession(failure);
     if (failure.code === "authentication_required") {
@@ -231,7 +266,6 @@ async function send(request: ReceiptRequest) {
     } else if (failure.uncertain) {
       step.value = "form";
     } else {
-      clearPending(localStorage, key.value);
       pending.value = null;
       step.value = failure.code === "unit_mismatch" ? "form" : "review";
       if (failure.code === "unit_mismatch") await refresh();
@@ -304,7 +338,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
           <option v-for="c in ctx.companies" :key="c.company_id" :value="c.company_id">{{ c.name }}</option>
         </select>
       </label>
-      <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
+      <nav v-if="companyReady" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
         <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (!['orders', 'quotes', 'repairs'].includes(x) || canManageOrders) && (x !== 'finance' || canManageFinance))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
@@ -332,7 +366,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
     </header>
 
     <main id="main" tabindex="-1" class="mx-auto max-w-3xl space-y-6 p-4">
-      <p v-if="booting" role="status">{{ t("loading") }}</p>
+      <p v-if="booting || loadingCompany" role="status">{{ t("loading") }}</p>
 
       <div v-if="expired && ctx" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="expired">
         <p class="font-semibold">{{ t("sessionExpiredTitle") }}</p>
@@ -351,7 +385,9 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <p v-else-if="ctx && !ctx.companies.length" role="alert">{{ t("noCompanies") }}</p>
 
-      <template v-else-if="ctx">
+      <p v-else-if="ctx && companyId && !companyReady && !loadingCompany && error" role="alert" data-test="company-load-error">{{ t("errors." + error.code) }}</p>
+
+      <template v-else-if="ctx && companyReady">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />

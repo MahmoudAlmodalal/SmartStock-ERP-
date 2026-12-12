@@ -189,6 +189,35 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await scenario({ expired: false });
 }
 
+// A late context response must never replace the company selected most recently.
+{
+  const page = await open("both");
+  const select = page.locator('[data-test="company"]');
+  const [companyA, companyB] = await select.locator("option").evaluateAll(options => options.map(option => option.value));
+  const isCompanyB = url => url.pathname.endsWith(".context") && url.searchParams.get("company_id") === companyB;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(isCompanyB, async route => {
+    await held;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(request => isCompanyB(new URL(request.url())));
+  await select.selectOption(companyB);
+  await requested;
+  check("switching company hides the old receiving form while context is pending",
+    (await page.locator('[data-test="product"]').count()) === 0);
+  await select.selectOption(companyA);
+  await page.waitForSelector('[data-test="product"]');
+  const late = page.waitForResponse(response => isCompanyB(new URL(response.url())));
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check("a late company response cannot replace the current receiving permissions",
+    (await select.inputValue()) === companyA && page.url().includes(companyA) &&
+    (await page.locator('[data-test="product"]').count()) === 1 && (await page.locator('[data-test="denied"]').count()) === 0);
+  await page.unroute(isCompanyB);
+}
+
 // An explicit company link wins over the company remembered before sign-in.
 {
   await scenario({ reset: true, user: "both", expired: true });
