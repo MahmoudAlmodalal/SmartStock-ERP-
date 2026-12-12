@@ -87,10 +87,15 @@ def opening_rate(value: Any) -> Decimal:
 
 def preflight(export: Any) -> dict[str, Any]:
     """Return {ok, errors, counts, checksums}. Nothing is dropped silently: every problem is one reviewable error."""
-    errors: list[dict[str, str]] = []
+    errors: list[dict[str, str | int]] = []
 
-    def err(entity: str, ident: Any, code: str, message: str) -> None:
-        errors.append({"entity": entity, "id": str(ident), "code": code, "message": message})
+    def err(entity: str, ident: Any, code: str, message: str, *, row: int | None = None, first_row: int | None = None) -> None:
+        detail: dict[str, str | int] = {"entity": entity, "id": str(ident), "code": code, "message": message}
+        if row is not None:
+            detail["row"] = row
+        if first_row is not None:
+            detail["first_row"] = first_row
+        errors.append(detail)
 
     if not isinstance(export, dict):
         return {"ok": False, "errors": [{"entity": "export", "id": "", "code": "not_an_object", "message": "The export must be one JSON object."}], "counts": {}, "checksums": {}}
@@ -211,30 +216,34 @@ def preflight(export: Any) -> dict[str, Any]:
             codes.add((loc.get("warehouse_id"), code.strip()))
     if "opening_stock" in export:
         stock = export["opening_stock"]
-        if not isinstance(stock, list) or not all(isinstance(r, dict) for r in stock):
+        if not isinstance(stock, list):
             err("opening_stock", "", "bad_list", "Opening stock must be a list of objects.")
             stock = []
-        data["opening_stock"] = stock
+        data["opening_stock"] = [row for row in stock if isinstance(row, dict)]
         location_company = {loc.get("id"): loc.get("company_id") for loc in data["locations"]}
         product_company = {product.get("id"): product.get("company_id") for product in data["products"]}
-        pairs = set()
-        for row in stock:
+        first_rows: dict[tuple[str, str], int] = {}
+        for n, row in enumerate(stock, start=1):
+            if not isinstance(row, dict):
+                err("opening_stock", "", "bad_opening_stock_row", "Each opening stock record must be an object.", row=n)
+                continue
             product, location = row.get("product_id"), row.get("location_id")
             company, quantity = row.get("company_id"), row.get("quantity")
             key = (str(product), str(location))
             ident = "/".join(key)
             if not (_uuid(company) and _uuid(product) and _uuid(location) and product in product_ids and
                     product_company[product] == company == location_company.get(location)):
-                err("opening_stock", ident, "tenant_mismatch", "The product and shelf must belong to this company.")
-            if key in pairs:
-                err("opening_stock", ident, "duplicate_opening_stock", "There must be one opening balance per product and shelf.")
-            pairs.add(key)
+                err("opening_stock", ident, "tenant_mismatch", "The product and shelf must belong to this company.", row=n)
+            first = first_rows.setdefault(key, n)
+            if first != n:
+                err("opening_stock", ident, "duplicate_opening_stock", "There must be one opening balance per product and shelf.",
+                    row=n, first_row=first)
             if type(quantity) is not int or not 0 < quantity < 1_000_000_000:
-                err("opening_stock", ident, "bad_quantity", "Use a positive whole quantity.")
+                err("opening_stock", ident, "bad_quantity", "Use a positive whole quantity.", row=n)
             try:
                 opening_rate(row.get("valuation_rate"))
             except ValueError as error:
-                err("opening_stock", ident, "bad_valuation_rate", str(error))
+                err("opening_stock", ident, "bad_valuation_rate", str(error), row=n)
 
     counts: dict[str, dict[str, int]] = {}
     for c in sorted(companies):

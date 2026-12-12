@@ -33,6 +33,13 @@ class TestOpeningExport(unittest.TestCase):
         self.assertFalse(report["compatible"])
         codes = {item["code"] for item in report["error_groups"]}
         self.assertEqual(codes, {"bad_quantity", "bad_valuation_rate", "duplicate_opening_stock", "tenant_mismatch", "duplicate_sku"})
+        self.assertEqual(report["opening_stock_row_errors"], [
+            {"row": 2, "code": "duplicate_opening_stock", "first_row": 1},
+            {"row": 2, "code": "bad_quantity"},
+            {"row": 2, "code": "bad_valuation_rate"},
+            {"row": 3, "code": "tenant_mismatch"},
+        ])
+        self.assertEqual(report["opening_stock_row_errors_omitted"], 0)
         visible = json.dumps(report)
         for private in ("98765432.123", "bad-location-secret", "a5000000", "SAMPLE-PART", "owner@example.invalid"):
             self.assertNotIn(private, visible)
@@ -43,6 +50,23 @@ class TestOpeningExport(unittest.TestCase):
         self.assertEqual(report["error_groups"], [{"entity": "memberships", "code": "unknown_assignment_warehouse", "count": 1}])
         self.assertFalse(report["compatible"])
         self.assertNotIn("a5000000", json.dumps(report))
+
+    def test_reports_malformed_row_in_original_position_and_keeps_later_diagnostics(self):
+        row = self.sample["opening_stock"][0]
+        self.sample["opening_stock"] = [row, "private row", {**row, "quantity": 0}]
+        self.assertEqual(check(self.sample)["opening_stock_row_errors"], [
+            {"row": 2, "code": "bad_opening_stock_row"},
+            {"row": 3, "code": "duplicate_opening_stock", "first_row": 1},
+            {"row": 3, "code": "bad_quantity"},
+        ])
+
+    def test_caps_row_details_but_still_counts_all_errors(self):
+        row = self.sample["opening_stock"][0]
+        self.sample["opening_stock"] = [row] * 102
+        report = check(self.sample)
+        self.assertEqual(len(report["opening_stock_row_errors"]), 100)
+        self.assertEqual(report["opening_stock_row_errors_omitted"], 1)
+        self.assertEqual(report["error_groups"], [{"entity": "opening_stock", "code": "duplicate_opening_stock", "count": 101}])
 
     def test_missing_opening_stock_and_duplicate_json_keys_refuse_the_input(self):
         for payload in (b"{}", b'{"opening_stock":[]}', b'{"secret-name":1,"secret-name":2}', b'{"opening_stock":[NaN]}', b'{"opening_stock":[1e999]}', b"\xff"):

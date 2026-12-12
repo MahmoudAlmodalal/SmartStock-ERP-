@@ -9,6 +9,7 @@ from typing import BinaryIO, TextIO
 from smartstock.migration_rules import LISTS, ExportFileError, decode_export, preflight
 
 MAX_BYTES = 5_000_000
+MAX_ROW_ERRORS = 100
 
 
 def _failure(reason):
@@ -34,12 +35,17 @@ def check_opening_export(source: BinaryIO) -> dict:
         report = preflight(export)
     except (TypeError, ValueError, RecursionError):
         return _failure("The export contains an unsupported field value.")
-    # The full rehearsal report can contain source IDs or raw SKUs. Share only counts and fixed codes.
+    # The full rehearsal report can contain source IDs or raw SKUs. Share counts, fixed codes and positions only.
     groups = Counter((item["entity"], item["code"]) for item in report["errors"])
+    opening_errors = [item for item in report["errors"] if item["entity"] == "opening_stock" and "row" in item]
+    row_errors = [{key: item[key] for key in ("row", "code", "first_row") if key in item}
+                  for item in opening_errors[:MAX_ROW_ERRORS]]
     return {
         "compatible": report["ok"],
         "records": {name: len(rows) if isinstance(rows := export.get(name), list) else 0 for name in (*LISTS, "opening_stock")},
         "error_groups": [{"entity": entity, "code": code, "count": count} for (entity, code), count in sorted(groups.items())],
+        "opening_stock_row_errors": row_errors,
+        "opening_stock_row_errors_omitted": len(opening_errors) - len(row_errors),
     }
 
 
