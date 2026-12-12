@@ -182,6 +182,34 @@ class TestMigration(IntegrationTestCase):
             apply.assert_not_called()
         self.assertEqual(counts(), before)
 
+    def test_target_company_mapping_cannot_be_reassigned_or_renamed_by_a_rehearsal(self):
+        source = synthetic()
+        rehearse(source)
+        before = counts()
+        different_id = json.loads(json.dumps(source).replace(COMPANY_ID, u("another-company-id")))
+        different_name = synthetic()
+        different_name["companies"][0]["name"] = "A different ERPNext company"
+        for candidate, message in (
+            (different_id, "already linked to a different SmartStock company ID"),
+            (different_name, "already linked to a different ERPNext company"),
+        ):
+            with self.subTest(message=message), patch("smartstock.migration._apply") as apply:
+                with self.assertRaisesRegex(MigrationRefused, message):
+                    rehearse(candidate)
+                apply.assert_not_called()
+        self.assertEqual(counts(), before)
+        self.assertEqual(frappe.db.get_value("SmartStock Company", COMPANY_ID, "company"), source["companies"][0]["name"])
+
+    def test_an_existing_erpnext_company_must_match_the_export_abbreviation(self):
+        e = synthetic()
+        e["companies"][0]["abbr"] = "DIFF"
+        before = counts()
+        with patch("smartstock.migration._apply") as apply:
+            with self.assertRaisesRegex(MigrationRefused, "exact name and abbreviation"):
+                rehearse(e)
+            apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
     def test_the_import_reconciles_and_a_rerun_changes_no_counts_or_identifiers(self):
         e = synthetic()
         first = rehearse(e)

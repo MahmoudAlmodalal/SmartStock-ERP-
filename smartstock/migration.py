@@ -39,6 +39,24 @@ def _guard() -> None:
         raise MigrationRefused("Accounting and notification delivery must be off on a rehearsal target.")
 
 
+def _check_target_company_identities(export: dict[str, Any]) -> None:
+    """Prevent a new export from reusing or changing an existing company's identity."""
+    for company in export["companies"]:
+        public_id, name, abbreviation = company["id"], company["name"].strip(), company["abbr"]
+        linked_name = frappe.db.get_value(COMPANY, public_id, "company")
+        if linked_name and linked_name != name:
+            raise MigrationRefused("This SmartStock company ID is already linked to a different ERPNext company.")
+        linked_id = frappe.db.get_value(COMPANY, {"company": name}, "name")
+        if linked_id and linked_id != public_id:
+            raise MigrationRefused("This ERPNext company is already linked to a different SmartStock company ID.")
+        existing = frappe.db.get_value("Company", {"name": name}, ["name", "abbr"], as_dict=True)
+        if existing and (existing.name != name or existing.abbr != abbreviation):
+            raise MigrationRefused("Use the exact name and abbreviation of the existing ERPNext company.")
+        by_abbreviation = frappe.db.get_value("Company", {"abbr": abbreviation}, "name")
+        if by_abbreviation and by_abbreviation != name:
+            raise MigrationRefused("This abbreviation is already used by a different ERPNext company.")
+
+
 def _apply(export: dict[str, Any]) -> None:
     abbr = {c["id"]: c["abbr"] for c in export["companies"]}
     erp = {c["id"]: c["name"].strip() for c in export["companies"]}
@@ -171,6 +189,7 @@ def rehearse(export: Any) -> dict[str, Any]:
         raise MigrationRefused(json.dumps({"preflight": report["errors"]}))
     frappe.db.savepoint("smartstock_migration")
     try:
+        _check_target_company_identities(export)
         _apply(export)
         result = reconcile(export, report)
         if not result["match"]:
