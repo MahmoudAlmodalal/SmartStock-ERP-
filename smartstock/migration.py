@@ -60,10 +60,10 @@ def _apply(export: dict[str, Any]) -> None:
     email = {u["id"]: u["email"].strip().lower() for u in export["users"]}
     for u in export["users"]:
         # No password and no welcome email: each person activates the account again on the new site.
-        fixtures._user(email[u["id"]], enabled=bool(u.get("enabled", True)))
+        fixtures._user(email[u["id"]], enabled=u.get("enabled", True))
     for m in export["memberships"]:
         assigned = [a for a in m.get("warehouse_ids", [])]
-        membership = fixtures._record(MEMBERSHIP, {"company": m["company_id"], "user": email[m["user_id"]]}, role=m["role"], active=int(bool(m.get("active"))), can_receive=int(bool(assigned)))
+        membership = fixtures._record(MEMBERSHIP, {"company": m["company_id"], "user": email[m["user_id"]]}, role=m["role"], active=int(m.get("active", False)), can_receive=int(bool(assigned)))
         for wid in assigned:
             fixtures._record(ASSIGNMENT, {"membership": membership, "warehouse": wid})
     group = frappe.db.get_value("Item Group", {"is_group": 0})
@@ -79,13 +79,18 @@ def reconcile(export: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     """Compare the target against the export, company by company."""
     emails = {u["id"]: u["email"].strip().lower() for u in export["users"]}
     assignments: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    active_companies = {c["id"] for c in export["companies"] if c.get("active", True)}
+    expected_owners = {}
     for member in export["memberships"]:
+        if member["role"] == "Owner" and member.get("active", False):
+            expected_owners[member["company_id"]] = emails[member["user_id"]]
         assignments[member["company_id"]].update(
             (emails[member["user_id"]], warehouse) for warehouse in member.get("warehouse_ids", [])
         )
     rows = []
     for company, expected in report["counts"].items():
-        members = {m.name: m.user for m in frappe.get_all(MEMBERSHIP, {"company": company}, ["name", "user"])}
+        memberships = frappe.get_all(MEMBERSHIP, {"company": company}, ["name", "user", "role", "active"])
+        members = {m.name: m.user for m in memberships}
         actual_assignments = {
             (members[row.membership], row.warehouse)
             for row in frappe.get_all(ASSIGNMENT, {"membership": ["in", list(members)]}, ["membership", "warehouse"])
@@ -97,11 +102,15 @@ def reconcile(export: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
             "warehouses": frappe.db.count(WAREHOUSE, {"company": company}),
             "locations": len(frappe.get_all(LOCATION, {"warehouse": ["in", frappe.get_all(WAREHOUSE, {"company": company}, pluck="name") or [""]]}, pluck="name")),
         }
-        owners = frappe.db.count(MEMBERSHIP, {"company": company, "role": "Owner", "active": 1})
+        owners = [m.user for m in memberships if m.role == "Owner" and m.active == 1]
+        enabled_owner_match = company not in active_companies or (
+            len(owners) == 1 and owners[0] == expected_owners.get(company)
+            and bool(frappe.db.exists("User", {"name": owners[0], "enabled": 1}))
+        )
         rows.append({
-            "company": company, "expected": expected, "found": found, "active_owners": owners,
-            "warehouse_assignments_match": assignment_match,
-            "match": found == expected and owners == 1 and assignment_match,
+            "company": company, "expected": expected, "found": found, "active_owners": len(owners),
+            "warehouse_assignments_match": assignment_match, "enabled_owner_match": enabled_owner_match,
+            "match": found == expected and len(owners) == 1 and assignment_match and enabled_owner_match,
         })
     return {"companies": rows, "match": all(r["match"] for r in rows)}
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import fixtures
+from smartstock import fixtures, migration
 from smartstock.migration import MigrationRefused, rehearse, rehearse_file
 
 TABLES = ("SmartStock Company", "SmartStock Warehouse", "SmartStock Location", "SmartStock Company Membership", "SmartStock Company Product", "SmartStock Warehouse Assignment", "Item", "User")
@@ -85,6 +85,43 @@ class TestMigration(IntegrationTestCase):
             rehearse(e)
         self.assertIn("owner_count", str(caught.exception))
         self.assertEqual(counts(), before)
+
+    def test_disabled_sole_owner_is_refused_without_migration_writes(self):
+        e = synthetic()
+        e["users"][0]["enabled"] = False
+        before = counts()
+        with patch("smartstock.migration._apply") as apply:
+            with self.assertRaisesRegex(MigrationRefused, "owner_user_disabled"):
+                rehearse(e)
+            apply.assert_not_called()
+        self.assertEqual(counts(), before)
+
+    def test_reconciliation_requires_the_same_enabled_target_owner(self):
+        e = synthetic()
+        result = rehearse(e)
+        self.assertTrue(result["reconciliation"]["companies"][0]["enabled_owner_match"])
+        before = counts()
+        real_apply = migration._apply
+
+        def disable_fixture_owner(export):
+            real_apply(export)
+            frappe.db.set_value("User", e["users"][0]["email"], "enabled", 0)
+
+        with patch("smartstock.migration._apply", disable_fixture_owner):
+            with self.assertRaisesRegex(MigrationRefused, r'"enabled_owner_match": false'):
+                rehearse(e)
+        self.assertEqual(frappe.db.get_value("User", e["users"][0]["email"], "enabled"), 1)
+        self.assertEqual(counts(), before)
+
+    def test_rehearsal_preserves_an_intentionally_disabled_non_owner(self):
+        e = synthetic()
+        e["users"][1]["enabled"] = False
+        try:
+            result = rehearse(e)
+            self.assertTrue(result["reconciliation"]["companies"][0]["enabled_owner_match"])
+            self.assertEqual(frappe.db.get_value("User", e["users"][1]["email"], "enabled"), 0)
+        finally:
+            rehearse(synthetic())  # Restore the baseline shared with other fixture tests.
 
     def test_a_cross_company_warehouse_assignment_is_refused_before_any_record_is_applied(self):
         e = synthetic()

@@ -80,6 +80,22 @@ class TestPreflight(unittest.TestCase):
         e["memberships"][0]["active"] = False
         self.assertEqual(codes(e), ["owner_count"])
 
+    def test_active_company_rejects_its_disabled_owner_but_keeps_disabled_non_owners(self):
+        e = export()
+        e["users"][2]["enabled"] = False
+        self.assertTrue(rules.preflight(e)["ok"])
+        e["users"][0]["enabled"] = False
+        self.assertEqual(codes(e), ["owner_user_disabled"])
+        e["companies"][0]["active"] = False
+        self.assertTrue(rules.preflight(e)["ok"])
+
+    def test_owner_related_state_flags_require_json_booleans(self):
+        e = export()
+        e["users"][2]["enabled"] = "false"
+        e["companies"][0]["active"] = 1
+        e["memberships"][1]["active"] = None
+        self.assertEqual(codes(e), ["bad_company_active", "bad_membership_active", "bad_user_enabled"])
+
     def test_two_active_owners_fail(self):
         e = export()
         e["memberships"][1]["role"] = "Owner"

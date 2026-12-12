@@ -124,7 +124,13 @@ def preflight(export: Any) -> dict[str, Any]:
     warehouses = unique("warehouses", "id", "duplicate_id")
     wh_company = {w["id"]: w.get("company_id") for w in data["warehouses"] if _uuid(w.get("id"))}
     emails: dict[str, str] = {}
+    disabled_users: set[str] = set()
     for u in data["users"]:
+        enabled = u.get("enabled", True)
+        if type(enabled) is not bool:
+            err("users", u.get("id"), "bad_user_enabled", "The enabled field must be true or false.")
+        elif not enabled and _uuid(u.get("id")):
+            disabled_users.add(u["id"])
         email = u.get("email")
         if not isinstance(email, str) or not EMAIL.match(email.strip()):
             err("users", u.get("id"), "bad_email", "The email is not valid.")
@@ -132,16 +138,24 @@ def preflight(export: Any) -> dict[str, Any]:
             err("users", u.get("id"), "duplicate_email", "The email belongs to another user.")
         else:
             emails[email.strip().lower()] = u.get("id")
+    active_companies: set[str] = set()
     for c in data["companies"]:
+        active = c.get("active", True)
+        if type(active) is not bool:
+            err("companies", c.get("id"), "bad_company_active", "The active field must be true or false.")
+        elif active and _uuid(c.get("id")):
+            active_companies.add(c["id"])
         if not isinstance(c.get("name"), str) or not c["name"].strip():
             err("companies", c.get("id"), "missing_name", "The company has no name.")
         if not isinstance(c.get("abbr"), str) or not ABBR.match(c["abbr"]):
             err("companies", c.get("id"), "bad_abbr", "The ERPNext company abbreviation needs 2 to 5 letters or digits.")
 
     pairs: set[tuple] = set()
-    owners: dict[str, int] = {}
+    owners: dict[str, list[str]] = {}
     for m in data["memberships"]:
         ident = f"{m.get('company_id')}/{m.get('user_id')}"
+        if type(m.get("active", False)) is not bool:
+            err("memberships", ident, "bad_membership_active", "The active field must be true or false.")
         if m.get("company_id") not in companies:
             err("memberships", ident, "unknown_company", "The membership points to a company that is not in the export.")
         if m.get("user_id") not in users:
@@ -170,10 +184,13 @@ def preflight(export: Any) -> dict[str, Any]:
                 elif wh_company[warehouse_id] != m.get("company_id"):
                     err("memberships", ident, "warehouse_assignment_tenant_mismatch", "The assigned warehouse must belong to the member's company.")
         if m.get("role") == "Owner" and m.get("active") is True:
-            owners[m.get("company_id")] = owners.get(m.get("company_id"), 0) + 1
+            owners.setdefault(m.get("company_id"), []).append(m.get("user_id"))
     for c in sorted(companies):
-        if owners.get(c, 0) != 1:
-            err("companies", c, "owner_count", f"A company needs exactly one active owner, found {owners.get(c, 0)}.")
+        active_owners = owners.get(c, [])
+        if len(active_owners) != 1:
+            err("companies", c, "owner_count", f"A company needs exactly one active owner, found {len(active_owners)}.")
+        elif c in active_companies and active_owners[0] in disabled_users:
+            err("companies", c, "owner_user_disabled", "An active company's owner must have an enabled account.")
 
     product_ids = unique("products", "id", "duplicate_id")
     skus: dict[tuple, str] = {}
