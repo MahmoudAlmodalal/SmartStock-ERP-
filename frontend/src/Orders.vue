@@ -96,7 +96,7 @@ async function retryLoad(page = requestedOrderPage) {
   }
 }
 
-async function run(action: () => Promise<unknown>) {
+async function run(action: () => Promise<unknown>, refreshPage?: () => number | undefined) {
   if (actionsBlocked.value) return;
   busy.value = true;
   error.value = null;
@@ -107,7 +107,7 @@ async function run(action: () => Promise<unknown>) {
       error.value = e as ApiError;
     }
     // The actions still show the old order state until the refresh settles.
-    await load();
+    await load(refreshPage?.());
   } finally {
     busy.value = false;
   }
@@ -117,11 +117,15 @@ function send(dry: boolean) {
   if (actionsBlocked.value || !fileText.value.trim()) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
+  let createdOrders = false;
   return run(async () => {
     const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
-    if (!dry) fileText.value = "";
+    if (!dry) {
+      fileText.value = "";
+      createdOrders = response.orders_new > 0;
+    }
     result.value = response;
-  });
+  }, () => createdOrders ? 1 : undefined);
 }
 const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
 async function loadPortalReturns(order: Order) {

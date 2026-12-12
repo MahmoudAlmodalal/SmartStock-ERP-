@@ -235,6 +235,33 @@ describe("order pick list selection", () => {
     ]);
   });
 
+  it.each([
+    { dry: true, newOrders: 1, target: 2 },
+    { dry: false, newOrders: 0, target: 2 },
+    { dry: false, newOrders: 1, target: 1 },
+  ])("refreshes page $target after an order import (preview: $dry, new: $newOrders)", async ({ dry, newOrders, target }) => {
+    const list = vi.spyOn(api, "orders")
+      .mockImplementation(async (_company, page = 1) => ({ orders: [order(page === 1 ? "FIRST" : "LAST")], page, total: 101 }));
+    const save = vi.spyOn(api, "importOrders").mockResolvedValue({
+      dry_run: dry, rows: 1, orders_new: newOrders, orders_duplicate: 1 - newOrders, orders_review: 0, problems: [],
+    });
+    await mount();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-next"]')!.click();
+    await flush();
+    expect(row("LAST")).toBeDefined();
+    const file = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    file.value = "synthetic order";
+    file.dispatchEvent(new Event("input"));
+    await nextTick();
+    if (dry) root.querySelector<HTMLButtonElement>('[data-test="import-preview"]')!.click();
+    else file.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenLastCalledWith("fixture-company", target);
+    expect(row(target === 1 ? "FIRST" : "LAST")).toBeDefined();
+    expect(root.querySelector('[data-test="import-result"]')).not.toBeNull();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

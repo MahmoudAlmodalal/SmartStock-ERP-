@@ -987,6 +987,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await waitForRows(100);
     check("real: Previous returns to the same first page in the same order",
       await prev.isDisabled() && JSON.stringify(await rows.allTextContents()) === JSON.stringify(pageOne));
+
+    await next.click();
+    await waitForRows(1);
+    const newRef = `SMOKE-NEW-${randomPrefix}`;
+    await admin.fill('[data-test="import-file"]', [header, `${newRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    const extra = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(extra.data.orders_new, 1);
+    await admin.getByText(newRef, { exact: true }).waitFor();
+    check("real: adding a new order while on page two shows the new draft on page one",
+      await rows.count() === 100 && await prev.isDisabled());
   } catch (error) {
     console.log("real order pagination failed:", String(error).slice(0, 350));
     check("real: order pagination across 101 synthetic drafts", false);
