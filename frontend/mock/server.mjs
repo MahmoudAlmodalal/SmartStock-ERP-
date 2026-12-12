@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierReceipts: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -441,8 +441,14 @@ createServer(async (req, res) => {
       }
       const lines = raw.map((l) => ({ product_id: l.product_id, quantity: Number(l.quantity) }));
       const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: lines[0].product_id, quantity: lines.reduce((s, l) => s + l.quantity, 0), lines, status: "draft" };
-      state.supplierOrders.push({ ...so, location_id: null, stock_entry: null });
+      state.supplierOrders.push({ ...so, company_id: body.company_id, location_id: null, stock_entry: null });
       return send(res, 200, { message: so });
+    }
+    case "list_supplier_receipts": {
+      if (company(companyId) !== true) return;
+      const order = state.supplierOrders.find((x) => x.order_id === q.get("order_id") && x.company_id === companyId);
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      return send(res, 200, { message: { receipts: state.supplierReceiptHistory.get(order.order_id) ?? [] } });
     }
     case "receive_supplier_order": {
       if (company(body.company_id) !== true) return;
@@ -473,6 +479,12 @@ createServer(async (req, res) => {
         so2.status = so2.lines.every((l) => l.received_quantity >= l.quantity) ? "received" : "partial";
         so2.location_id = body.location_id;
         so2.stock_entry = randomUUID();
+        const shelf = [...LOCATIONS, ...state.newLocs].find((l) => l.id === body.location_id);
+        const history = state.supplierReceiptHistory.get(so2.order_id) ?? [];
+        history.push({ stock_entry: so2.stock_entry, reference: body.reference ?? null, location_code: shelf?.code ?? null,
+          warehouse_name: WAREHOUSES[shelf?.wh]?.name ?? null, lines: want.map((l) => ({ ...l, sku: (PRODUCTS[l.product_id] ?? state.catalog.find((p) => p.product_id === l.product_id))?.sku ?? null })) });
+        state.supplierReceiptHistory.set(so2.order_id, history);
+
         if (body.reference) state.supplierReceipts.set(key, fingerprint);
       }
       return send(res, 200, { message: so2 });

@@ -233,6 +233,7 @@ export interface ImportResult { dry_run: boolean; rows: number; orders_new: numb
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
+export interface SupplierReceipt { stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null; lines: { product_id: string; sku: string | null; quantity: number }[] }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number }[]; status: string; location_id: string | null; stock_entry: string | null; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
@@ -403,6 +404,8 @@ export const api = {
     call<{ suppliers: Supplier[] }>("GET", "list_suppliers", { company_id }).then((r) => r.data),
   addSupplier: (body: { company_id: string; name: string; email: string }): Promise<Supplier> =>
     call<Supplier>("POST", "add_supplier", body).then((r) => r.data),
+  supplierReceipts: (company_id: string, order_id: string) =>
+    call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }).then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[] }> =>
     call<{ orders: SupplierOrder[] }>("GET", "list_supplier_orders", { company_id }).then((r) => r.data),
   reorderRules: (company_id: string) =>

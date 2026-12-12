@@ -310,6 +310,8 @@ const ar: typeof en = {
   supplierPartInvalid: "أدخل رقماً صحيحاً ما يقلّ عن صفر للصنف {sku}.",
   supplierPartTooMany: "المتبقي للصنف {sku} هو {remaining} فقط.",
   supplierPartDraftHelp: "استخدم الاستلام الجزئي للكميات المدخلة، أو امسحها لاستلام كل المتبقي.",
+  supplierReceiptHistory: "سجل الاستلام",
+  supplierReceiptHistoryEmpty: "ما في عمليات استلام لهذا الطلب.",
   supplierReceiptPending: "الاستلام الجزئي مش مؤكّد. أعد محاولة الاستلام الأصلي.",
   supplierReceiptStorageError: "لم يُرسل الاستلام لأن المتصفح ما قدر يحفظ مرجعه.",
   supplierOrderRefreshError: "تعذّر تحديث طلبات الموردين. أعد تحديث القائمة من دون تسجيل استلام جديد.",

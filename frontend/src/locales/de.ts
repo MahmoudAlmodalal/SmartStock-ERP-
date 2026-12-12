@@ -310,6 +310,8 @@ const de: typeof en = {
   supplierPartInvalid: "Geben Sie für {sku} eine ganze Zahl ab null ein.",
   supplierPartTooMany: "Für {sku} sind nur noch {remaining} offen.",
   supplierPartDraftHelp: "Nutzen Sie den Teilwareneingang oder löschen Sie die Eingaben, um alles Offene zu empfangen.",
+  supplierReceiptHistory: "Wareneingangshistorie",
+  supplierReceiptHistoryEmpty: "Keine Wareneingänge für diese Bestellung.",
   supplierReceiptPending: "Dieser Teilwareneingang ist nicht bestätigt. Wiederholen Sie den ursprünglichen Eingang.",
   supplierReceiptStorageError: "Der Wareneingang wurde nicht gesendet, weil der Browser die Referenz nicht speichern konnte.",
   supplierOrderRefreshError: "Lieferantenbestellungen konnten nicht geladen werden. Aktualisieren Sie nur die Liste.",

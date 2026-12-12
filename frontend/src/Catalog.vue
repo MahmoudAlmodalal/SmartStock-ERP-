@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type TrackingMode, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
@@ -76,6 +76,31 @@ const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
 const supplierOrders = ref<SupplierOrder[]>([]);
+const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
+let supplierHistoryRevision = 0;
+onBeforeUnmount(() => { ++supplierHistoryRevision; });
+
+function closeSupplierHistory(orderId: string) {
+  if (supplierHistory.value?.orderId === orderId) {
+    ++supplierHistoryRevision;
+    supplierHistory.value = null;
+  }
+}
+async function toggleSupplierHistory(orderId: string) {
+  if (supplierHistory.value?.orderId === orderId) {
+    closeSupplierHistory(orderId);
+    return;
+  }
+  const revision = ++supplierHistoryRevision;
+  supplierHistory.value = { orderId };
+  try {
+    const result = await api.supplierReceipts(props.companyId, orderId);
+    if (revision === supplierHistoryRevision) supplierHistory.value = { orderId, rows: result.receipts };
+  } catch (failure) {
+    if (revision === supplierHistoryRevision) supplierHistory.value = { orderId, error: failure as ApiError };
+  }
+}
+
 const orderSupplier = ref("");
 const orderProduct = ref("");
 const orderQty = ref("");
@@ -185,6 +210,7 @@ async function receiveOrder(o: SupplierOrder) {
   if (busy.value || pendingOrder(o.order_id) || hasReceiptDraft(o) || !shelf || !hasShelf(shelf)) return;
   await run(async () => {
     await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
+    closeSupplierHistory(o.order_id);
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
@@ -195,6 +221,7 @@ async function postPartial(attempt: PartialReceipt, retry: boolean) {
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
     clearPartial(attempt);
+    closeSupplierHistory(attempt.request.order_id);
     supplierOrders.value = supplierOrders.value.map((order) => order.order_id === updated.order_id ? updated : order);
     for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
   } catch (failure) {
@@ -613,6 +640,20 @@ onMounted(load);
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || pendingOrder(o.order_id)" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
+            <button v-if="o.stock_entry" type="button" :class="[button, 'border border-slate-500']"
+              :aria-expanded="supplierHistory?.orderId === o.order_id" data-test="supplier-receipt-history" @click="toggleSupplierHistory(o.order_id)">{{ t("supplierReceiptHistory") }}</button>
+            <div v-if="supplierHistory?.orderId === o.order_id" class="basis-full rounded border border-slate-300 p-2" data-test="supplier-receipt-list">
+              <p v-if="supplierHistory.error" role="alert">{{ t("errors." + supplierHistory.error.code) }}</p>
+              <p v-else-if="!supplierHistory.rows" role="status">{{ t("loading") }}</p>
+              <p v-else-if="!supplierHistory.rows.length" role="status">{{ t("supplierReceiptHistoryEmpty") }}</p>
+              <ol v-else class="space-y-1">
+                <li v-for="receipt in supplierHistory.rows" :key="receipt.stock_entry" data-test="supplier-receipt-row">
+                  <bdi>{{ receipt.stock_entry }}</bdi><template v-if="receipt.reference"> · <bdi>{{ receipt.reference }}</bdi></template>
+                  <template v-if="receipt.location_code"> · {{ receipt.warehouse_name }} / <bdi>{{ receipt.location_code }}</bdi></template>
+                  · {{ receipt.lines.map((line) => (line.sku || skuOf(line.product_id) || "–") + " × " + line.quantity).join(", ") }}
+                </li>
+              </ol>
+            </div>
           </li>
         </ul>
         <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>

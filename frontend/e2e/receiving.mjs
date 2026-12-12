@@ -469,7 +469,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("an invoiced order has a return button but no cancel", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"]').count()) === 0);
   await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').click();
   await admin.waitForSelector('[data-test="order-invoice-voided"]');
-  check("returning an invoiced order voids the invoice and shows it", (await admin.locator('[data-test="supplier-order"]').first().innerText()).includes("INV-100") && (await admin.locator('[data-test="supplier-order"]').first().locator("button").count()) === 0);
+  const returnedInvoice = admin.locator('[data-test="supplier-order"]').first();
+  check("returning an invoiced order voids the invoice but keeps the receipt history", (await returnedInvoice.innerText()).includes("INV-100") &&
+    await returnedInvoice.locator('[data-test="supplier-receipt-history"]').isVisible() &&
+    (await returnedInvoice.locator('button:not([data-test="supplier-receipt-history"])').count()) === 0);
   await shot(admin, "erp-catalog-supplier-invoice-voided");
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
@@ -505,7 +508,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("received"));
   await third.locator('[data-test="order-return"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("returned"));
-  check("a received supplier order is returned and loses its buttons", (await third.locator("button").count()) === 0);
+  check("a received supplier order is returned and loses its write controls", (await third.locator('button:not([data-test="supplier-receipt-history"])').count()) === 0);
   await shot(admin, "erp-catalog-supplier-returned");
   // Partial receipt on the two-line draft (third order): 2 of 5 on the first line only.
   const two = admin.locator('[data-test="supplier-order"]').nth(2);
@@ -565,6 +568,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await two.locator('[data-test="order-receive"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("received") && !document.querySelectorAll('[data-test="supplier-order"]')[2]?.textContent?.includes("partial"));
   check("receiving the rest completes the order", true);
+  await two.locator('[data-test="supplier-receipt-history"]').click();
+  await two.locator('[data-test="supplier-receipt-row"]').first().waitFor();
+  const receiptRows = await two.locator('[data-test="supplier-receipt-row"]').allInnerTexts();
+  check("supplier receipt history keeps the three separate stock entries, not a fourth after retry", receiptRows.length === 3 &&
+    receiptRows[0].includes(firstPart.data.stock_entry) && receiptRows[0].includes("North Receiving / A-01"));
+
 
   await admin.getByRole("button", { name: "Stock replenishment", exact: true }).click();
   const replenishment = admin.locator("section").filter({ has: admin.getByRole("button", { name: "Stock replenishment", exact: true }) }).last();

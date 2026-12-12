@@ -308,6 +308,8 @@ export default {
   supplierPartInvalid: "Enter a whole number of zero or more for {sku}.",
   supplierPartTooMany: "Only {remaining} remain for {sku}.",
   supplierPartDraftHelp: "Use partial receipt for these quantities, or clear them to receive everything still open.",
+  supplierReceiptHistory: "Receipt history",
+  supplierReceiptHistoryEmpty: "No receipts for this order.",
   supplierReceiptPending: "This partial receipt is not confirmed. Retry the original receipt.",
   supplierReceiptStorageError: "The receipt was not sent because the browser could not store its reference.",
   supplierOrderRefreshError: "Could not refresh supplier orders. Retry the list refresh without sending stock again.",

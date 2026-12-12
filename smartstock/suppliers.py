@@ -158,6 +158,37 @@ def _receipts(order_name: str, *, for_update: bool = False) -> list[dict[str, An
     return []
 
 
+def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
+    """Read the original receipts of one authorized supplier order, even after a return."""
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "view_catalog" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Not allowed.")
+    order_id = public_uuid(order_id, "order_id")
+    if not frappe.db.exists(SUPPLIER_ORDER, {"name": order_id, "company": access.company_id}):
+        raise AccessError("order_not_found", 404, "The supplier order was not found in this company.")
+
+    locations: dict[str, dict[str, Any]] = {}
+    products: dict[str, str | None] = {}
+    rows = []
+    for receipt in _receipts(order_id):
+        location_id = receipt["location"]
+        if location_id not in locations:
+            shelf = frappe.db.get_value(LOCATION, location_id, ["location_code", "warehouse"], as_dict=True) if location_id else None
+            warehouse = frappe.db.get_value(WAREHOUSE, {"name": shelf.warehouse, "company": access.company_id}, "warehouse") if shelf else None
+            locations[location_id] = {
+                "warehouse_name": frappe.db.get_value("Warehouse", warehouse, "warehouse_name") if warehouse else None,
+                "location_code": shelf.location_code if warehouse else None,
+            }
+        lines = []
+        for product_id, quantity in receipt["lines"].items():
+            if product_id not in products:
+                products[product_id] = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, "sku")
+            lines.append({"product_id": product_id, "sku": products[product_id], "quantity": quantity})
+        rows.append({"stock_entry": receipt["stock_entry"], "reference": receipt["reference"],
+                     **locations[location_id], "lines": lines})
+    return {"receipts": rows}
+
+
 def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
     total: dict[str, int] = {}
     for receipt in _receipts(order_name, for_update=for_update):

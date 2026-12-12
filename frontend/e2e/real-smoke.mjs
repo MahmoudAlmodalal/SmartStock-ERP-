@@ -176,6 +176,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="order-receive"]').click();
     await two.locator('[data-test="invoice-amount"]').waitFor({ timeout: 45000 });
     check("real: receiving the rest completes the order", !(await two.innerText()).includes("partial"));
+    await two.locator('[data-test="supplier-receipt-history"]').click();
+    const history = two.locator('[data-test="supplier-receipt-row"]');
+    await history.first().waitFor({ timeout: 30000 });
+    const stockEntries = await history.allInnerTexts();
+    check("real: supplier history distinguishes separate deliveries but does not duplicate a replay", stockEntries.length === 3 &&
+      stockEntries[0].includes(firstPart.data.stock_entry) && stockEntries[1].includes(secondPart.data.stock_entry));
+
     await two.locator('[data-test="invoice-amount"]').fill("65");
     await two.locator('[data-test="invoice-ref"]').fill("SMOKE-INV-1");
     await two.locator('[data-test="invoice-save"]').click();

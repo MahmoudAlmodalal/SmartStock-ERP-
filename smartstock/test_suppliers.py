@@ -8,7 +8,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
 from smartstock.members import AUDIT
 from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
-from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
+from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_supplier_receipts, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
 from smartstock.orders import _as_erpnext
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code
@@ -332,6 +332,24 @@ class TestPartialReceipts(IntegrationTestCase):
         self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second)), (before[0] + 10, before[1] + 6))
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_part_received"}), 1)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_received"}), 1)
+
+    def test_receipt_history_preserves_both_stock_entries_and_is_read_only(self):
+        self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"], [])
+        lines = [{"product_id": PRODUCT_A, "quantity": 2}]
+        first = self.receive(lines, "HISTORY-1")
+        self.receive(lines, "HISTORY-1")
+        second = self.receive(lines, "HISTORY-2")
+        self.assertNotEqual(first["stock_entry"], second["stock_entry"])
+        before = self.stock(PRODUCT_A)
+        rows = list_supplier_receipts(COMPANY_A, self.order)["receipts"]
+        self.assertEqual([r["stock_entry"] for r in rows], [first["stock_entry"], second["stock_entry"]])
+        self.assertEqual([r["reference"] for r in rows], ["HISTORY-1", "HISTORY-2"])
+        self.assertEqual(rows[0]["lines"], [{"product_id": PRODUCT_A, "sku": "RAM-001", "quantity": 2}])
+        self.assertEqual((rows[0]["warehouse_name"], rows[0]["location_code"]), ("North Receiving", "A-01"))
+        self.assertEqual(self.stock(PRODUCT_A), before)
+        reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"], rows)
+        self.assertEqual(code(self, lambda: list_supplier_receipts(COMPANY_A, "00000000-0000-4000-8000-000000000001")), "order_not_found")
 
     def test_a_repeated_reference_posts_nothing_and_a_changed_one_conflicts(self):
         before = self.stock(PRODUCT_A)
