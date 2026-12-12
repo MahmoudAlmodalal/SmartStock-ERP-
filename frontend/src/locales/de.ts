@@ -439,6 +439,7 @@ const de: typeof en = {
     datev_empty: "In diesem Zeitraum gibt es keine unzugeordneten Rechnungen oder Gutschriften.",
     invoice_rate_missing: "Ein Produkt dieser Bestellung hat keinen freigegebenen Preis und kann nicht berechnet werden.",
     transfer_not_found: "Zu dieser Rechnung gibt es keine Übertragung.",
+    transfer_rehearsal_disabled: "Die Buchhaltungsübertragung ist auf dieser Migrations-Testumgebung deaktiviert.",
     transfer_not_retryable: "Diese Übertragung läuft oder ist bereits gesendet.",
     count_below_reserved: "Die Zählung liegt unter der für Aufträge reservierten Menge.",
     count_rate_missing: "Das Produkt hat keinen freigegebenen Preis, ein Überschuss kann nicht bewertet werden.",

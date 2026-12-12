@@ -439,6 +439,7 @@ const ar: typeof en = {
     datev_empty: "لا توجد فواتير أو إشعارات دائنة غير مصدّرة في هذه الفترة.",
     invoice_rate_missing: "منتج بهالطلب ما إلو سعر معتمد، فما بنقدر نصدر فاتورة.",
     transfer_not_found: "ما في تحويل لهالفاتورة.",
+    transfer_rehearsal_disabled: "إرسال قيود المحاسبة معطّل على موقع تجربة الترحيل.",
     transfer_not_retryable: "هالتحويل قيد الإرسال أو انبعت.",
     count_below_reserved: "الجرد أقل من الكمية المحجوزة للطلبات.",
     count_rate_missing: "المنتج ما إلو سعر معتمد، فما بنقدر نقيّم الزيادة.",

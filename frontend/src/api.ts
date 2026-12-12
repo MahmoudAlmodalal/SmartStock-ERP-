@@ -42,6 +42,7 @@ export type ApiErrorCode =
   | "count_rate_missing"
   | "transfer_not_found"
   | "transfer_not_retryable"
+  | "transfer_rehearsal_disabled"
   | "bom_not_found"
   | "bom_mismatch"
   | "bom_not_approved"
@@ -94,6 +95,7 @@ const KNOWN: ApiErrorCode[] = [
   "count_rate_missing",
   "transfer_not_found",
   "transfer_not_retryable",
+  "transfer_rehearsal_disabled",
   "bom_not_found",
   "bom_mismatch",
   "bom_not_approved",

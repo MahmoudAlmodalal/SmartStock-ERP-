@@ -9,7 +9,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.assembly import assemble_order, complete_build, pick_build
-from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, retry_transfer, scan
+from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, enqueue_after_commit, retry_transfer, scan
 from smartstock.catalog import create_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
@@ -364,6 +364,26 @@ class TestAccounting(IntegrationTestCase):
         self.assertEqual(scan()["delivered"], 0)
         self.assertEqual(deliver(key), "skipped")
         self.assertEqual([k for k, _ in SENT].count(key), 1)
+
+    def test_rehearsal_target_does_not_send_or_queue_accounting_transfers(self):
+        key, invoice = f"{COMPANY_A}:accounting-isolation-fixture", "ACCOUNTING-ISOLATION-FIXTURE"
+        table = "SmartStock Accounting Transfer"
+        self.addCleanup(frappe.db.delete, table, {"name": key})
+        frappe.get_doc({
+            "doctype": table, "company": COMPANY_A, "invoice": invoice,
+            "destination": "default", "transfer_key": key, "status": "pending", "payload": "{}",
+        }).insert(ignore_permissions=True)
+        with patch.dict(frappe.conf, {"smartstock_migration_target": True}):
+            with patch.object(frappe, "get_attr") as get_attr, patch.object(frappe, "enqueue") as enqueue:
+                enqueue_after_commit(key)
+                self.assertEqual(deliver(key), "not_configured")
+                self.assertEqual(scan(), {"delivered": 0, "pending": 0})
+            get_attr.assert_not_called()
+            enqueue.assert_not_called()
+            request = {"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "fixture"}
+            self.assertEqual(code(self, lambda: retry_transfer(request)), "transfer_rehearsal_disabled")
+        self.assertEqual(self.status(key).status, "pending")
+        self.assertEqual(SENT, [])
 
     def test_a_claimed_transfer_is_skipped_by_a_second_job(self):
         key = self.issued("ACC-2")

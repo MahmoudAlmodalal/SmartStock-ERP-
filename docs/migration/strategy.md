@@ -14,7 +14,7 @@ Move company data from PostgreSQL to Frappe and ERPNext with a logical export, a
 
 Freeze legacy writes for the tenant, take a final snapshot and import the final delta. Compare the reconciliation report before enabling writes in SmartStock. Verify sign-in, company roles, both fulfillment paths, and a Finance-approved invoice transfer in the destination accounting program. Capture operator sign-off and the cutover timestamp.
 
-Keep accounting, notification delivery and Amazon order intake disabled on a site marked as a migration rehearsal target. Amazon polling, queued Amazon intake and SmartStock notification delivery skip targets with this marker. Operations reminders are not queued there; pending test records remain visible for reconciliation.
+Keep accounting, notification delivery and Amazon order intake disabled on a site marked as a migration rehearsal target. Amazon polling, queued Amazon intake and SmartStock notification delivery skip targets with this marker. Automatic accounting delivery, manual accounting retries and operations reminders are also disabled there; pending test records remain visible for reconciliation.
 
 Before target writes open, rollback can restore routing to the preserved legacy application. After target writes open, pause both sides, identify target-only transactions and reconcile stock, shipments, invoices and external accounting effects before changing routing. Validate this decision tree in a rehearsal. [Test strategy](../testing/strategy.md)
 

@@ -437,6 +437,7 @@ export default {
     datev_empty: "There are no unassigned invoices or credit notes in this period.",
     invoice_rate_missing: "A product of this order has no approved rate, so it cannot be invoiced.",
     transfer_not_found: "A transfer cannot be found for this invoice.",
+    transfer_rehearsal_disabled: "Accounting delivery is disabled on this migration rehearsal site.",
     transfer_not_retryable: "This transfer is in flight or already sent.",
     count_below_reserved: "The count is below the quantity reserved for orders.",
     count_rate_missing: "The product has no approved rate, so a surplus cannot be valued.",
