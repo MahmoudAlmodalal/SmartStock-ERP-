@@ -146,6 +146,7 @@ export default {
   ordersEmpty: "No orders yet. Import a seller file above.",
   ordersRefreshFailed: "Could not refresh the orders. Reload the list before taking another action.",
   ordersRefreshRetry: "Refresh orders",
+  ordersPage: "Page {page} of {pages}",
   importTitle: "Import orders",
   importSeller: "Seller account",
   importMarketplace: "Marketplace",

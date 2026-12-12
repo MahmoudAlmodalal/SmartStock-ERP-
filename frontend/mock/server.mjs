@@ -265,7 +265,13 @@ createServer(async (req, res) => {
     case "list_orders": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { orders: state.orders, total: state.orders.length, page: 1, page_size: 100 } });
+      const page = Number(q.get("page") || 1);
+      const page_size = Number(q.get("page_size") || 100);
+      if (!Number.isInteger(page) || page < 1 || !Number.isInteger(page_size) || page_size < 1 || page_size > 100) {
+        return fail(res, 400, "validation_error", "Invalid order page.");
+      }
+      const offset = (page - 1) * page_size;
+      return send(res, 200, { message: { orders: state.orders.slice(offset, offset + page_size), total: state.orders.length, page, page_size } });
     }
     case "portal_staff_access":
     case "set_portal_access": {

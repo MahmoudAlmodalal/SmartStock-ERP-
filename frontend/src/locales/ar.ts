@@ -148,6 +148,7 @@ const ar: typeof en = {
   ordersEmpty: "لا توجد طلبات بعد. استورد ملف البائع أعلاه.",
   ordersRefreshFailed: "ما قدرنا نحدّث الطلبات. حدّث القائمة قبل أي إجراء جديد.",
   ordersRefreshRetry: "حدّث الطلبات",
+  ordersPage: "الصفحة {page} من {pages}",
   importTitle: "استيراد الطلبات",
   importSeller: "حساب البائع",
   importMarketplace: "السوق",

@@ -211,6 +211,30 @@ describe("order pick list selection", () => {
     ] });
   });
 
+  it("can reach orders after the first 100 and retry the requested page read", async () => {
+    const fetch = vi.spyOn(api, "orders")
+      .mockResolvedValueOnce({ orders: [order("FIRST")], total: 101 })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ orders: [order("LAST")], total: 101 })
+      .mockResolvedValueOnce({ orders: [order("FIRST")], total: 101 });
+    await mount();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-next"]')!.click();
+    await flush();
+    expect(row("FIRST")).toBeDefined();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-refresh"]')!.click();
+    await flush();
+    expect(row("LAST")).toBeDefined();
+    expect(row("FIRST")).toBeUndefined();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="orders-next"]')!.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-test="orders-prev"]')!.click();
+    await flush();
+    expect(row("FIRST")).toBeDefined();
+    expect(fetch.mock.calls).toEqual([
+      ["fixture-company", 1], ["fixture-company", 2], ["fixture-company", 2], ["fixture-company", 1],
+    ]);
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

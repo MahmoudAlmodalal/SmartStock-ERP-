@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
 const orders = ref<Order[]>([]);
+const orderHeading = ref<HTMLElement>();
+const orderPage = ref(1);
+const ordersTotal = ref(0);
+const orderPageSize = ref(100);
+const lastOrderPage = computed(() => Math.max(1, Math.ceil(ordersTotal.value / orderPageSize.value)));
+let requestedOrderPage = 1;
 const error = ref<ApiError | null>(null);
 const refreshError = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -54,26 +60,37 @@ const STATUS: Record<string, string> = { imported: "statusImported", assembling:
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
 
-async function load() {
+async function load(page = orderPage.value) {
+  requestedOrderPage = page;
   try {
-    const [list, review] = await Promise.all([api.orders(props.companyId), api.importReviews(props.companyId)]);
+    const [list, review] = await Promise.all([api.orders(props.companyId, page), api.importReviews(props.companyId)]);
     if (list.orders.some((order) => order.status === "return_inspection" || order.shipments?.some((shipment) => shipment.status === "return_inspection")) && returnShelves.value === null) {
       returnShelves.value = (await api.returnLocations(props.companyId)).locations;
     }
+    const nextPage = list.page ?? page;
+    const pageChanged = nextPage !== orderPage.value;
+    if (pageChanged) closeOrderPanels();
+    orderPage.value = nextPage;
+    orderPageSize.value = list.page_size ?? 100;
+    ordersTotal.value = list.total;
     orders.value = list.orders;
     reviews.value = review.reviews;
     refreshError.value = null;
     loaded.value = true;
+    if (pageChanged) {
+      await nextTick();
+      orderHeading.value?.focus();
+    }
   } catch (e) {
     refreshError.value = e as ApiError;
   }
 }
 
-async function retryLoad() {
+async function retryLoad(page = requestedOrderPage) {
   if (busy.value) return;
   busy.value = true;
   try {
-    await load();
+    await load(page);
   } finally {
     busy.value = false;
   }
@@ -418,7 +435,17 @@ const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
   await postShipment(attempt, false);
 });
 const giveBack = (o: Order) => run(() => api.confirmReturn({ company_id: props.companyId, order_id: o.order_id }));
-onMounted(load);
+function closeOrderPanels() {
+  closePickList();
+  dispatchSelection.value = null;
+  returnSelection.value = null;
+  returnHistory.value = null;
+  invoicePanel.value = null;
+  billingReview.value = null;
+  portalReturns.value = null;
+  carrierTarget.value = "";
+}
+onMounted(() => load());
 </script>
 
 <template>
@@ -429,7 +456,7 @@ onMounted(load);
       <p role="alert" data-test="orders-refresh-error">{{ t(
         ['permission_denied', 'authentication_required'].includes(refreshError.code) ? "errors." + refreshError.code : "ordersRefreshFailed"
       ) }}</p>
-      <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad">{{ t("ordersRefreshRetry") }}</button>
+      <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad()">{{ t("ordersRefreshRetry") }}</button>
     </div>
     <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
       <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
@@ -467,7 +494,7 @@ onMounted(load);
       </div>
 
       <div :class="card">
-        <h2 class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
+        <h2 ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
         <p v-if="!orders.length" data-test="orders-empty">{{ t("ordersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
@@ -652,6 +679,11 @@ onMounted(load);
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
           </li>
         </ul>
+        <nav v-if="lastOrderPage > 1" :aria-label="t('ordersTitle')" class="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || orderPage <= 1" data-test="orders-prev" @click="retryLoad(orderPage - 1)">{{ t("reportPrevious") }}</button>
+          <span aria-live="polite" data-test="orders-page">{{ t("ordersPage", { page: orderPage, pages: lastOrderPage }) }}</span>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || orderPage >= lastOrderPage" data-test="orders-next" @click="retryLoad(orderPage + 1)">{{ t("reportNext") }}</button>
+        </nav>
       </div>
     </template>
     <p v-else-if="loaded" data-test="orders-denied">{{ t("noOrdersAccess") }}</p>
