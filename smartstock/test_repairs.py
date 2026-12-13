@@ -12,7 +12,7 @@ from smartstock.operations_report import summary
 from smartstock.orders import _as_erpnext
 from smartstock.quotes import create_customer
 from smartstock.test_invitations import acting_as
-from smartstock.test_orders import balance, code
+from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_picking import reserved_orders
 from smartstock.test_receiving import signed_in_as
 
@@ -81,3 +81,26 @@ class TestRepairs(IntegrationTestCase):
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repairs.list_repairs(COMPANY_A)), "permission_denied")
                 self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"])), "portal_not_found")
+
+    def test_repair_part_replay_reuses_stock_entry_but_a_new_request_deducts_one_more_unit(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            start = float(balance()[0])
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture replay repair",
+                                        "shipping_address": "Werkstr. 2, Berlin", "destination_country": "DE"})
+            ticket = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                     "device": "Fixture replay device", "serial_number": "FIXTURE-REPLAY-REPAIR",
+                                     "intake_condition": "Fixture replacement", "operation_reference": str(uuid4())})
+            base = {"company_id": COMPANY_A, "repair_id": ticket["repair_id"]}
+            repairs.status_update({**base, "status": "in_repair"})
+            request = {**base, "product_id": PRODUCT_A, "location_id": LOCATION_A1_A01,
+                       "quantity": 1, "operation_reference": str(uuid4())}
+            first = repairs.issue_part(request)
+            self.assertEqual(repairs.issue_part(request), first)
+            self.assertEqual(float(balance()[0]), start - 1)
+            second = repairs.issue_part({**request, "operation_reference": str(uuid4())})
+            self.assertNotEqual(first["stock_entry"], second["stock_entry"])
+            self.assertEqual(float(balance()[0]), start - 2)
+            activities = repairs.repair_detail(**base)["activities"]
+            self.assertEqual({row["stock_entry"] for row in activities}, {first["stock_entry"], second["stock_entry"]})
+            self.assertEqual(len(activities), 2)

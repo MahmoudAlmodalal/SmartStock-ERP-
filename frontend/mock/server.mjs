@@ -369,11 +369,20 @@ createServer(async (req, res) => {
         if (body.diagnosis) repair.diagnosis = body.diagnosis;
       }
       if (["record_repair_labor", "issue_repair_part"].includes(m[1])) {
+        if (m[1] === "issue_repair_part") {
+          const earlier = repair.activities.find(row => row.operation_reference === body.operation_reference);
+          if (earlier) {
+            if (earlier.kind !== "parts" || ["product_id", "location_id", "quantity"].some(field => earlier[field] !== body[field])) {
+              return fail(res, 409, "idempotency_conflict", "Repair activity reference already used.");
+            }
+            return send(res, 200, { message: earlier });
+          }
+        }
         const activity = { ...body, activity_id: randomUUID(), kind: m[1] === "record_repair_labor" ? "labor" : "parts" };
         if (activity.kind === "labor") {
           repair.labor_cost = (Number(repair.labor_cost) + body.minutes * Number(body.hourly_cost) / 60).toFixed(2);
         } else {
-          activity.stock_entry = "REPAIR-ISSUE-MOCK";
+          activity.stock_entry = `REPAIR-ISSUE-MOCK-${repair.activities.length + 1}`;
           activity.sku = PRODUCTS[body.product_id]?.sku ?? state.catalog.find(p => p.product_id === body.product_id)?.sku ?? null;
           repair.parts_cost = (Number(repair.parts_cost) + body.quantity * 10).toFixed(2);
         }

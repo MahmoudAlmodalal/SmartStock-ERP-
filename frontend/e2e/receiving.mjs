@@ -1651,15 +1651,47 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await picker.selectOption(part);
     await repair.locator('[data-test="repair-part-shelf"]').selectOption({ index: 1 });
     const selectedShelf = await repair.locator('[data-test="repair-part-shelf"]').inputValue();
-    const posted = await fixturePostReply(admin, "issue_repair_part", () => repair.getByRole("button", { name: "Use part", exact: true }).click());
+    const posted = await fixturePostReply(admin, "issue_repair_part",
+      () => repair.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
     check("the searched part is posted to the selected repair and shelf",
       posted.body.product_id === part && posted.body.location_id === selectedShelf && posted.body.quantity === 1
         && !!posted.data.stock_entry);
+    const pending = repairsPanel.locator('[data-test="repair-part-pending"]');
+    await pending.waitFor();
     await admin.reload();
-    await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ }).click();
-    const history = repair.getByText(/RAM-001 × 1 · REPAIR-ISSUE-MOCK/);
-    await history.waitFor();
-    check("repair history shows the saved SKU after reload without searching for it again", await history.count() === 1);
+    await pending.waitFor();
+    check("a lost repair part reply retains its pending SKU and quantity after reload",
+      (await pending.innerText()).includes("RAM-001 × 1"));
+    let issuePosts = 0;
+    const observeParts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".issue_repair_part")) issuePosts++;
+    };
+    admin.on("request", observeParts);
+    try {
+      const retried = await fixturePostReply(admin, "issue_repair_part",
+        () => repairsPanel.locator('[data-test="repair-part-retry"]').click(), { failNextRead: "repair_detail" });
+      const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+      await stale.waitFor();
+      await pending.waitFor({ state: "detached" });
+      check("retry returns the original repair stock entry and keeps confirmation on a failed history read",
+        JSON.stringify(retried.body) === JSON.stringify(posted.body) && retried.data.stock_entry === posted.data.stock_entry
+          && (await repairsPanel.locator('[data-test="repair-part-confirmed"]').innerText()).includes(posted.data.stock_entry));
+      await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+      await stale.waitFor({ state: "detached" });
+      const history = repair.getByText(/RAM-001 × 1 · REPAIR-ISSUE-MOCK/);
+      await history.waitFor();
+      check("repair history refreshed read-only and still shows one issue with its SKU",
+        issuePosts === 1 && (await history.count()) === 1 && (await picker.inputValue()) === "");
+      await repair.locator('[data-test="repair-part-sku-search"]').fill("RAM-001");
+      await picker.selectOption(part);
+      await repair.locator('[data-test="repair-part-shelf"]').selectOption(selectedShelf);
+      const another = await fixturePostReply(admin, "issue_repair_part",
+        () => repair.getByRole("button", { name: "Use part", exact: true }).click());
+      await history.nth(1).waitFor();
+      check("a deliberate second repair issue of the same part gets its own stock entry",
+        another.body.operation_reference !== posted.body.operation_reference
+          && another.data.stock_entry !== posted.data.stock_entry && (await history.count()) === 2);
+    } finally { admin.off("request", observeParts); }
   } finally { await admin.unroute(repairProducts); }
   await repair.getByLabel("Cost per hour", { exact: true }).fill("60");
   await repair.getByRole("button", { name: "Record labor", exact: true }).click();

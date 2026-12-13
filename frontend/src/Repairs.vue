@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
-import { api, type ApiError, type BillingDetails, type Product, type Repair, type RepairDetail, type SalesCustomer } from "./api";
+import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairDetail, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin?: string; billingRequired?: boolean }>();
 const input = "block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
 const button = "min-h-11 rounded border border-slate-500 px-3 disabled:opacity-50";
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
@@ -24,6 +24,39 @@ const diagnosis = ref("");
 const fee = ref("");
 const billing = ref<BillingDetails>({ name: "", country: "", buyer_type: "b2c" });
 const references = new Map<string, string>();
+type PartRequest = Parameters<typeof api.issueRepairPart>[0];
+type PartAttempt = { request: PartRequest; sku: string };
+const pendingKey = `smartstock:pending-repair-part:${props.companyId}:${props.userLogin ?? ""}`;
+const pendingPart = ref<PartAttempt | null>(null);
+const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number } | null>(null);
+const partSettled = ref(false);
+const partStorageIssue = ref<"blocked" | "cleanup" | null>(null);
+const historyNeedsRefresh = ref("");
+
+function readPendingPart(): PartAttempt | null {
+  const value = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null") as PartAttempt | null;
+  if (value && (value.request?.company_id !== props.companyId || typeof value.request.operation_reference !== "string"
+    || typeof value.request.repair_id !== "string" || typeof value.request.product_id !== "string"
+    || typeof value.request.location_id !== "string" || !Number.isInteger(value.request.quantity)
+    || typeof value.sku !== "string")) throw new Error("Invalid pending repair part.");
+  return value;
+}
+function clearPendingPart(attempt: PartAttempt) {
+  try {
+    const saved = readPendingPart();
+    if (saved && saved.request.operation_reference !== attempt.request.operation_reference) {
+      pendingPart.value = saved;
+    } else {
+      if (saved) {
+        try { sessionStorage.removeItem(pendingKey); }
+        catch { sessionStorage.setItem(pendingKey, "null"); }
+      }
+      pendingPart.value = null;
+    }
+    partSettled.value = false;
+    partStorageIssue.value = null;
+  } catch { partStorageIssue.value = "cleanup"; }
+}
 
 const nameOf = (id: string) => customers.value.find((customer) => customer.customer_id === id)?.display_name ?? "";
 const skuOf = (id: string) => products.value.find((product) => product.product_id === id)?.sku ?? id;
@@ -55,6 +88,8 @@ async function refresh(repairId?: string) {
 }
 
 onMounted(() => run(async () => {
+  try { pendingPart.value = readPendingPart(); }
+  catch { partStorageIssue.value = "blocked"; }
   const [sales, catalog, locations] = await Promise.all([api.sales(props.companyId), api.products(props.companyId), api.returnLocations(props.companyId)]);
   customers.value = sales.customers;
   products.value = catalog.products;
@@ -79,17 +114,77 @@ const openRepair = (repair: Repair) => run(async () => {
   billing.value = { name: customer?.display_name ?? "", country: customer?.destination_country ?? "", buyer_type: "b2c" };
 });
 const advance = (status: Repair["status"]) => run(async () => {
-  if (!detail.value) return;
+  if (!detail.value || pendingPart.value?.request.repair_id === detail.value.repair_id) return;
   const repair_id = detail.value.repair_id;
   await api.updateRepair({ ...company, repair_id, status, diagnosis: status === "ready" ? diagnosis.value.trim() : undefined });
   await refresh(repair_id);
 });
-const addPart = () => run(async () => {
-  if (!detail.value || !selectedPart.value) return;
-  const body = { ...company, repair_id: detail.value.repair_id, ...part.value, product_id: selectedPart.value.product_id };
-  await withReference("part", body, (operation_reference) => api.issueRepairPart({ ...body, operation_reference }));
-  await refresh(body.repair_id);
+async function refreshPartHistory(repairId: string) {
+  historyNeedsRefresh.value = repairId;
+  try {
+    await refresh(repairId);
+    historyNeedsRefresh.value = "";
+  } catch {
+    // The stock issue and its confirmation are independent of these reads.
+  }
+}
+
+const sendPart = (attempt: PartAttempt) => run(async () => {
+  let posted: Awaited<ReturnType<typeof api.issueRepairPart>>;
+  try {
+    posted = await api.issueRepairPart(attempt.request);
+    if (!posted?.stock_entry || !posted.activity_id) throw new ApiError("server", 502, "Missing part issue confirmation.");
+  } catch (failure) {
+    if (failure instanceof ApiError && !failure.uncertain
+      && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
+      partSettled.value = true;
+      clearPendingPart(attempt);
+    }
+    throw failure;
+  }
+  confirmedPart.value = { repairId: attempt.request.repair_id, stockEntry: posted.stock_entry,
+    sku: attempt.sku, quantity: attempt.request.quantity };
+  partSettled.value = true;
+  selectedPart.value = null;
+  part.value = { location_id: "", quantity: 1 };
+  clearPendingPart(attempt);
+  await refreshPartHistory(attempt.request.repair_id);
 });
+
+function addPart() {
+  if (busy.value || pendingPart.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+    || !selectedPart.value || !part.value.location_id || !Number.isInteger(part.value.quantity)
+    || part.value.quantity < 1 || part.value.quantity > 10000) return;
+  partStorageIssue.value = null;
+  const attempt: PartAttempt = {
+    sku: selectedPart.value.sku,
+    request: { ...company, repair_id: detail.value.repair_id, ...part.value,
+      product_id: selectedPart.value.product_id, operation_reference: crypto.randomUUID() },
+  };
+  try {
+    const saved = readPendingPart();
+    if (saved) { pendingPart.value = saved; return; }
+    sessionStorage.setItem(pendingKey, JSON.stringify(attempt));
+  } catch {
+    partStorageIssue.value = "blocked";
+    return;
+  }
+  confirmedPart.value = null;
+  pendingPart.value = attempt;
+  return sendPart(attempt);
+}
+
+function retryPart() {
+  if (busy.value || !pendingPart.value) return;
+  if (partSettled.value) { clearPendingPart(pendingPart.value); return; }
+  partStorageIssue.value = null;
+  return sendPart(pendingPart.value);
+}
+function retryPartHistory() {
+  if (busy.value || !historyNeedsRefresh.value) return;
+  const repairId = historyNeedsRefresh.value;
+  return run(() => refreshPartHistory(repairId));
+}
 const addLabor = () => run(async () => {
   if (!detail.value) return;
   const body = { ...company, repair_id: detail.value.repair_id, minutes: labor.value.minutes, hourly_cost: String(labor.value.hourly_cost) };
@@ -117,6 +212,22 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
   <section class="space-y-4" data-test="repairs">
     <h2 class="text-xl font-semibold">{{ t("navRepairs") }}</h2>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
+    <p v-if="partStorageIssue" role="alert" data-test="repair-part-storage-error">
+      {{ t(partStorageIssue === "cleanup" ? "repairPartCleanupError" : "repairPartStorageError") }}
+    </p>
+    <div v-if="pendingPart" :class="[card, 'space-y-2']" data-test="repair-part-pending">
+      <p v-if="!partSettled" role="status">{{ t("repairPartPending") }} {{ pendingPart.sku }} × {{ pendingPart.request.quantity }}</p>
+      <button type="button" :class="button" :disabled="busy" data-test="repair-part-retry" @click="retryPart">
+        {{ t(partSettled ? "quoteRetryCleanup" : "repairPartRetry") }}
+      </button>
+    </div>
+    <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
+      {{ t("repairPartConfirmed") }} {{ confirmedPart.sku }} × {{ confirmedPart.quantity }} · <bdi>{{ confirmedPart.stockEntry }}</bdi>
+    </p>
+    <div v-if="historyNeedsRefresh && !busy" data-test="repair-history-stale" class="space-y-2">
+      <p role="alert">{{ t("repairPartHistoryStale") }}</p>
+      <button type="button" :class="button" data-test="repair-history-retry" @click="retryPartHistory">{{ t("repairPartHistoryRetry") }}</button>
+    </div>
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
       <h3 class="font-medium sm:col-span-2">{{ t("repairIntake") }}</h3>
       <label>{{ t("quoteCustomer") }}
@@ -165,7 +276,7 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
               </select>
             </label>
             <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1" max="10000" :class="input" required></label>
-            <button :class="button" :disabled="busy || !selectedPart">{{ t("repairUsePart") }}</button>
+            <button :class="button" :disabled="busy || !selectedPart || !!pendingPart || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
           </div>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
@@ -175,7 +286,7 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
-          <button :class="button" :disabled="busy">{{ t("repairFinish") }}</button>
+          <button :class="button" :disabled="busy || pendingPart?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
       <button v-if="detail.status === 'ready'" type="button" :class="button" :disabled="busy" @click="advance('returned')">{{ t("repairHandOver") }}</button>
