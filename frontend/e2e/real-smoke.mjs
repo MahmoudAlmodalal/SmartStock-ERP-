@@ -548,6 +548,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="supplier-order-clear-filters"]');
     await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
       draftCountBeforeSuggestion + 1, { timeout: 30000 });
+
+    // Model the first Catalog page omitting one product while keeping the order API real.
+    const productList = url => url.pathname.endsWith(".list_products");
+    await admin.route(productList, async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      const products = payload.message.products.filter(product => product.sku !== "SMOKE-2");
+      await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+    });
+    try {
+      await admin.reload();
+      await admin.locator('[data-test="supplier-order-search"]').waitFor();
+      await admin.fill('[data-test="supplier-order-search"]', "smoke-2");
+      await admin.selectOption('[data-test="supplier-order-status"]', "returned");
+      const matched = admin.locator('[data-test="supplier-order"]');
+      await matched.waitFor();
+      check("real: supplier orders show and find a SKU outside the initial Catalog response",
+        (await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-2 × 3") &&
+        (await admin.locator('[data-test="order-product"] option').allTextContents()).every(label => !label.includes("SMOKE-2")));
+    } finally {
+      await admin.unroute(productList);
+    }
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));

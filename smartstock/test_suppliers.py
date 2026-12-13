@@ -52,10 +52,15 @@ class TestSupplierOrders(IntegrationTestCase):
     def test_creating_and_listing_a_draft_with_an_audit_entry(self):
         order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": PRODUCT_A, "quantity": 40})
         self.assertEqual((order["status"], order["quantity"], order["supplier"]), ("draft", 40, "Acme Parts"))
-        self.assertEqual(len(list_supplier_orders(COMPANY_A)["orders"]), 1)
-        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_created"}), 1)
+        item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+        labels = ("RAM-001", frappe.db.get_value("Item", item, "item_name"))
+        self.assertEqual((order["lines"][0]["sku"], order["lines"][0]["product_name"]), labels)
+        frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", 0)
         with acting_as(VIEWER):
-            self.assertEqual(len(list_supplier_orders(COMPANY_A)["orders"]), 1)
+            listed = list_supplier_orders(COMPANY_A)["orders"]
+            self.assertEqual(len(listed), 1)
+            self.assertEqual((listed[0]["lines"][0]["sku"], listed[0]["lines"][0]["product_name"]), labels)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_created"}), 1)
 
     def test_bad_supplier_product_and_quantity_are_rejected(self):
         import uuid

@@ -426,7 +426,12 @@ createServer(async (req, res) => {
     case "list_supplier_orders": {
       if (company(companyId) !== true) return;
       const orders = state.supplierOrders.filter(order => order.company_id === companyId).map(order => ({
-        ...order, receipt_stock_entries: state.supplierReceiptHistory.get(order.order_id)?.map(row => row.stock_entry) ??
+        ...order,
+        lines: order.lines.map(line => {
+          const product = state.catalog.find(item => item.product_id === line.product_id) ?? PRODUCTS[line.product_id];
+          return { ...line, sku: product?.sku ?? null, product_name: product?.name ?? null };
+        }),
+        receipt_stock_entries: state.supplierReceiptHistory.get(order.order_id)?.map(row => row.stock_entry) ??
           (order.stock_entry ? [order.stock_entry] : []),
       }));
       return send(res, 200, { message: { orders } });

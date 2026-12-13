@@ -193,6 +193,10 @@ function addLine() {
 }
 const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
 const skuOf = (id: string) => productsById.value.get(id)?.sku ?? "";
+type SupplierOrderLine = SupplierOrder["lines"][number];
+const supplierSku = (line: SupplierOrderLine) => line.sku || skuOf(line.product_id) || line.product_id;
+const supplierLines = (order: SupplierOrder): SupplierOrderLine[] =>
+  order.lines?.length ? order.lines : [{ product_id: order.product_id, quantity: order.quantity }];
 const supplierStatusLabels = {
   draft: "supplierOrderDraft", partial: "supplierOrderPartial", received: "supplierOrderReceived",
   cancelled: "supplierOrderCancelled", returned: "supplierOrderReturned",
@@ -207,9 +211,9 @@ const matchingSupplierOrders = computed(() => supplierOrders.value.filter(order 
   if (supplierOrderStatus.value && order.status !== supplierOrderStatus.value) return false;
   const needle = supplierOrderNeedle.value;
   if (!needle) return true;
-  const products = (order.lines ?? [{ product_id: order.product_id }]).map(line => productsById.value.get(line.product_id));
+  const items = supplierLines(order).flatMap(line => [supplierSku(line), line.product_name || productsById.value.get(line.product_id)?.name]);
   return [order.supplier, order.order_id, order.invoice_reference, order.purchase_invoice, order.purchase_credit, order.stock_entry, order.return_stock_entry,
-    ...(order.receipt_stock_entries ?? []), ...products.flatMap(product => [product?.sku, product?.name])].some(value => value?.toLowerCase().includes(needle));
+    ...(order.receipt_stock_entries ?? []), ...items].some(value => value?.toLowerCase().includes(needle));
 }));
 const SUPPLIER_ORDER_PAGE_SIZE = 25;
 const supplierOrderPage = ref(1);
@@ -825,10 +829,10 @@ onMounted(load);
         </div>
         <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
           <li v-for="o in visibleSupplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-            <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
+            <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
             <template v-if="o.status === 'draft' || o.status === 'partial'">
-              <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
-                <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
+              <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
+                <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
               <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>

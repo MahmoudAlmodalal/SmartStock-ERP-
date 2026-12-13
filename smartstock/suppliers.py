@@ -83,10 +83,26 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
             movements.setdefault(row.order, []).append(row.stock_entry)
     orders = []
     for name in names:
-        row = _order_row(name, with_payments="manage_invoices" in access.capabilities)
+        row = _order_row(name, with_payments="manage_invoices" in access.capabilities, with_products=False)
         row["receipt_stock_entries"] = movements.get(name, [row["stock_entry"]] if row["stock_entry"] else [])
         orders.append(row)
+    _add_line_labels(access.company_id, orders)
     return {"orders": orders}
+
+
+def _add_line_labels(company_id: str, orders: list[dict[str, Any]]) -> None:
+    """Resolve order-line product names in one company-scoped read, including archived products."""
+    ids = sorted({line["product_id"] for row in orders for line in row["lines"]})
+    if not ids:
+        return
+    product, item = frappe.qb.DocType(PRODUCT), frappe.qb.DocType("Item")
+    rows = (frappe.qb.from_(product).left_join(item).on(item.name == product.item)
+            .select(product.name, product.sku, item.item_name)
+            .where((product.company == company_id) & product.name.isin(ids)).run(as_dict=True))
+    labels = {row.name: (row.sku, row.item_name) for row in rows}
+    for row in orders:
+        for line in row["lines"]:
+            line["sku"], line["product_name"] = labels.get(line["product_id"], (None, None))
 
 
 MAX_ORDER_LINES = 20
@@ -225,7 +241,8 @@ def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
     return total
 
 
-def _order_row(name: str, *, with_payments: bool = False, for_update: bool = False) -> dict[str, Any]:
+def _order_row(name: str, *, with_payments: bool = False, for_update: bool = False,
+               with_products: bool = True) -> dict[str, Any]:
     r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "return_stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True, for_update=for_update)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name, for_update=for_update)
@@ -235,7 +252,7 @@ def _order_row(name: str, *, with_payments: bool = False, for_update: bool = Fal
         company = frappe.db.get_value("SmartStock Company", r.company, "company")
         invoice = frappe.db.get_value("Purchase Invoice", {"name": r.purchase_invoice, "company": company},
                                       ["company", "outstanding_amount"], as_dict=True)
-    return {
+    result = {
         "order_id": name,
         "supplier_id": r.supplier,
         "supplier": frappe.db.get_value(SUPPLIER, r.supplier, "supplier_name"),
@@ -258,6 +275,9 @@ def _order_row(name: str, *, with_payments: bool = False, for_update: bool = Fal
             for row in payables.invoice_payments(r.purchase_invoice, invoice.company)
         ] if invoice else [],
     }
+    if with_products:
+        _add_line_labels(r.company, [result])
+    return result
 
 
 def _locked_order(company_id: str, order_id: str):

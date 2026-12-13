@@ -157,6 +157,29 @@ describe("catalog warehouse switching", () => {
     expect(api.supplierOrders).toHaveBeenCalledTimes(1);
   });
 
+  it("shows and searches an order-line product that is not on the first catalog page", async () => {
+    const order: SupplierOrder = {
+      order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "outside-page", quantity: 4,
+      lines: [{ product_id: "outside-page", quantity: 4, sku: "SKU-101", product_name: "Industrial relay" }], status: "draft",
+      location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [order] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("SKU-101 × 4");
+    const search = root.querySelector<HTMLInputElement>('[data-test="supplier-order-search"]')!;
+    for (const term of ["  sku-101  ", "industrial relay"]) {
+      search.value = term;
+      search.dispatchEvent(new Event("input"));
+      await flush();
+      expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("SKU-101");
+    }
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+  });
+
   it("retains the same draft reference if the acknowledgement lacks an order ID", async () => {
     const key = 'smartstock:pending-supplier-draft:' + JSON.stringify(["company", "admin"]);
     const request = { company_id: "company", supplier_id: "fixture-supplier", operation_reference: "fixture-reference",
