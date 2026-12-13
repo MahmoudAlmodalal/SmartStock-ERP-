@@ -186,7 +186,16 @@ def list_repairs(company_id, page=None):
 def repair_detail(company_id, repair_id):
     access = _staff(company_id)
     row = _repair(access, repair_id)
-    return {**_view(row), **_costs(access, row)}
+    costs = _costs(access, row)
+    parts = [activity for activity in costs["activities"] if activity["kind"] == "parts"]
+    product_ids = sorted({activity["product_id"] for activity in parts})
+    # A previously used part remains identifiable after it has left the active catalog.
+    skus = {product.name: product.sku for product in frappe.get_all(
+        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku"],
+    )} if product_ids else {}
+    for activity in parts:
+        activity["sku"] = skus.get(activity["product_id"])
+    return {**_view(row), **costs}
 
 
 def financial_rows(company_id):

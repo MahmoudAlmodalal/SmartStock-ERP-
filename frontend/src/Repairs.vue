@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, type ApiError, type BillingDetails, type Product, type Repair, type RepairDetail, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
@@ -16,7 +17,8 @@ const shelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"]
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
-const part = ref({ product_id: "", location_id: "", quantity: 1 });
+const part = ref({ location_id: "", quantity: 1 });
+const selectedPart = ref<SkuSelection | null>(null);
 const labor = ref({ minutes: 30, hourly_cost: "" });
 const diagnosis = ref("");
 const fee = ref("");
@@ -69,7 +71,8 @@ const receive = () => run(async () => {
 const openRepair = (repair: Repair) => run(async () => {
   detail.value = await api.repairDetail(props.companyId, repair.repair_id);
   diagnosis.value = detail.value.diagnosis ?? "";
-  part.value = { product_id: "", location_id: "", quantity: 1 };
+  selectedPart.value = null;
+  part.value = { location_id: "", quantity: 1 };
   labor.value = { minutes: 30, hourly_cost: "" };
   fee.value = "";
   const customer = customers.value.find((record) => record.customer_id === repair.customer_id);
@@ -82,8 +85,8 @@ const advance = (status: Repair["status"]) => run(async () => {
   await refresh(repair_id);
 });
 const addPart = () => run(async () => {
-  if (!detail.value) return;
-  const body = { ...company, repair_id: detail.value.repair_id, ...part.value };
+  if (!detail.value || !selectedPart.value) return;
+  const body = { ...company, repair_id: detail.value.repair_id, ...part.value, product_id: selectedPart.value.product_id };
   await withReference("part", body, (operation_reference) => api.issueRepairPart({ ...body, operation_reference }));
   await refresh(body.repair_id);
 });
@@ -145,27 +148,25 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
       <p>{{ t("repairPartsCost") }} {{ detail.parts_cost }} {{ detail.currency }} · {{ t("repairLaborCost") }} {{ detail.labor_cost }} {{ detail.currency }}</p>
       <ul v-if="detail.activities.length" class="space-y-1 text-sm">
         <li v-for="entry in detail.activities" :key="entry.activity_id">
-          <template v-if="entry.kind === 'parts'">{{ skuOf(entry.product_id) }} × {{ entry.quantity }} · <span class="code">{{ entry.stock_entry }}</span></template>
+          <template v-if="entry.kind === 'parts'">{{ entry.sku ?? skuOf(entry.product_id) }} × {{ entry.quantity }} · <span class="code">{{ entry.stock_entry }}</span></template>
           <template v-else>{{ t("repairMinutes") }} {{ entry.minutes }} · {{ t("repairHourlyCost") }} {{ entry.hourly_cost }} {{ detail.currency }}</template>
         </li>
       </ul>
       <button v-if="detail.status === 'received'" type="button" :class="button" :disabled="busy" @click="advance('in_repair')">{{ t("repairStart") }}</button>
       <template v-if="detail.status === 'in_repair'">
-        <form class="flex flex-wrap items-end gap-2" @submit.prevent="addPart">
-          <label>{{ t("product") }}
-            <select v-model="part.product_id" :class="input" required>
-              <option value="">–</option>
-              <option v-for="product in products" :key="product.product_id" :value="product.product_id">{{ product.sku }}</option>
-            </select>
-          </label>
-          <label>{{ t("colShelf") }}
-            <select v-model="part.location_id" :class="input" required>
-              <option value="">–</option>
-              <option v-for="shelf in shelves" :key="shelf.location_id" :value="shelf.location_id">{{ shelf.warehouse_name }} · {{ shelf.location_code }}</option>
-            </select>
-          </label>
-          <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1" max="10000" :class="input" required></label>
-          <button :class="button" :disabled="busy">{{ t("repairUsePart") }}</button>
+        <form class="space-y-2" @submit.prevent="addPart">
+          <ActiveSkuPicker :key="detail.repair_id" v-model="selectedPart" :company-id="companyId" :products="products"
+            search-test="repair-part" select-test="repair-part-product" :input-class="input" :button-class="button" required />
+          <div class="flex flex-wrap items-end gap-2">
+            <label>{{ t("colShelf") }}
+              <select v-model="part.location_id" :class="input" required data-test="repair-part-shelf">
+                <option value="">–</option>
+                <option v-for="shelf in shelves" :key="shelf.location_id" :value="shelf.location_id">{{ shelf.warehouse_name }} · {{ shelf.location_code }}</option>
+              </select>
+            </label>
+            <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1" max="10000" :class="input" required></label>
+            <button :class="button" :disabled="busy || !selectedPart">{{ t("repairUsePart") }}</button>
+          </div>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
           <label>{{ t("repairMinutes") }}<input v-model.number="labor.minutes" type="number" min="1" max="10080" :class="input" required></label>

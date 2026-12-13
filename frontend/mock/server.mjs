@@ -374,6 +374,7 @@ createServer(async (req, res) => {
           repair.labor_cost = (Number(repair.labor_cost) + body.minutes * Number(body.hourly_cost) / 60).toFixed(2);
         } else {
           activity.stock_entry = "REPAIR-ISSUE-MOCK";
+          activity.sku = PRODUCTS[body.product_id]?.sku ?? state.catalog.find(p => p.product_id === body.product_id)?.sku ?? null;
           repair.parts_cost = (Number(repair.parts_cost) + body.quantity * 10).toFixed(2);
         }
         repair.activities.push(activity);

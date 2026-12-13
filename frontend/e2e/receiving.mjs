@@ -1620,6 +1620,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a granted customer sees their direct order in the portal", (await portalOrder.count()) === 1);
   await portalContext.close();
   await scenario({ user: "admin" });
+  const repairProducts = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
+  await admin.route(repairProducts, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const products = payload.message.products.filter(row => row.sku !== "RAM-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+  });
   await admin.click('[data-test="nav-repairs"]');
   const repairsPanel = admin.locator('[data-test="repairs"]');
   await repairsPanel.getByRole("combobox").first().selectOption({ label: "Quote buyer" });
@@ -1629,6 +1636,31 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await repairsPanel.getByRole("button", { name: "Receive device", exact: true }).click();
   const repair = repairsPanel.locator('[data-test="repair-detail"]');
   await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+  try {
+    const picker = repair.locator('[data-test="repair-part-product"]');
+    await picker.waitFor();
+    check("the repair part is absent from the initial catalog page",
+      !(await picker.locator("option").allTextContents()).some(label => label.includes("RAM-001")));
+    const search = admin.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_products") && url.searchParams.get("search") === "RAM-001" && url.searchParams.get("active") === "1";
+    });
+    await repair.locator('[data-test="repair-part-sku-search"]').fill("RAM-001");
+    await search;
+    const part = await picker.locator("option").filter({ hasText: /^RAM-001 ·/ }).getAttribute("value");
+    await picker.selectOption(part);
+    await repair.locator('[data-test="repair-part-shelf"]').selectOption({ index: 1 });
+    const selectedShelf = await repair.locator('[data-test="repair-part-shelf"]').inputValue();
+    const posted = await fixturePostReply(admin, "issue_repair_part", () => repair.getByRole("button", { name: "Use part", exact: true }).click());
+    check("the searched part is posted to the selected repair and shelf",
+      posted.body.product_id === part && posted.body.location_id === selectedShelf && posted.body.quantity === 1
+        && !!posted.data.stock_entry);
+    await admin.reload();
+    await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ }).click();
+    const history = repair.getByText(/RAM-001 × 1 · REPAIR-ISSUE-MOCK/);
+    await history.waitFor();
+    check("repair history shows the saved SKU after reload without searching for it again", await history.count() === 1);
+  } finally { await admin.unroute(repairProducts); }
   await repair.getByLabel("Cost per hour", { exact: true }).fill("60");
   await repair.getByRole("button", { name: "Record labor", exact: true }).click();
   await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();

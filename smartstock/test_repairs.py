@@ -5,6 +5,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock import customer_portal, repairs, test_invoice
+from smartstock.catalog import PRODUCT
 from smartstock.datev import create_batch
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, PRODUCT_A, VIEWER
 from smartstock.operations_report import summary
@@ -43,6 +44,14 @@ class TestRepairs(IntegrationTestCase):
             detail = repairs.repair_detail(**base)
             self.assertEqual((detail["parts_cost"], detail["labor_cost"]), ("10.00", "45.00"))
             self.assertEqual(len(detail["activities"]), 2)
+            part_history = next(row for row in detail["activities"] if row["kind"] == "parts")
+            self.assertEqual((part_history["sku"], part_history["quantity"], part_history["stock_entry"]),
+                             ("RAM-001", 1, issued["stock_entry"]))
+            frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 0)
+            try:
+                self.assertIn(part_history, repairs.repair_detail(**base)["activities"])
+            finally:
+                frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 1)
             repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced damaged memory."})
 
             with _as_erpnext():
