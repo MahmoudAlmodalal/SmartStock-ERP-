@@ -120,9 +120,6 @@ const hasReceiptDraft = (order: SupplierOrder) => order.lines.some((line) => {
   const draft = (partQty.value[partKey(order.order_id, line.product_id)] ?? "").trim();
   return draft !== "" && !/^0+$/.test(draft);
 });
-const partErrorLabel = (failure: ReceiptInputError) => failure.code === "empty" ? t("supplierPartEmpty")
-  : failure.code === "invalid" ? t("supplierPartInvalid", { sku: skuOf(failure.productId ?? "") })
-  : t("supplierPartTooMany", { sku: skuOf(failure.productId ?? ""), remaining: failure.remaining ?? 0 });
 type SupplierReceiptAttempt = {
   request: Required<Parameters<typeof api.receiveSupplierOrder>[0]>;
   supplier: string;
@@ -200,6 +197,16 @@ type SupplierOrderLine = SupplierOrder["lines"][number];
 const supplierSku = (line: SupplierOrderLine) => line.sku || skuOf(line.product_id) || line.product_id;
 const supplierLines = (order: SupplierOrder): SupplierOrderLine[] =>
   order.lines?.length ? order.lines : [{ product_id: order.product_id, quantity: order.quantity }];
+function orderLineSku(order: SupplierOrder, productId: string) {
+  const line = supplierLines(order).find(candidate => candidate.product_id === productId);
+  return line ? supplierSku(line) : skuOf(productId) || productId;
+}
+function partErrorLabel(order: SupplierOrder, failure: ReceiptInputError) {
+  if (failure.code === "empty") return t("supplierPartEmpty");
+  const sku = orderLineSku(order, failure.productId ?? "");
+  return failure.code === "invalid" ? t("supplierPartInvalid", { sku })
+    : t("supplierPartTooMany", { sku, remaining: failure.remaining ?? 0 });
+}
 const supplierStatusLabels = {
   draft: "supplierOrderDraft", partial: "supplierOrderPartial", received: "supplierOrderReceived",
   cancelled: "supplierOrderCancelled", returned: "supplierOrderReturned",
@@ -399,7 +406,7 @@ function stageSupplierReceipt(o: SupplierOrder, shelf: ShelfRow, lines: Supplier
     request: { company_id: props.companyId, order_id: o.order_id, location_id: shelf.location_id,
       reference: `${tag}-${crypto.randomUUID()}`, lines },
     supplier: o.supplier,
-    summary: [warehouse, shelf.location_code, ...lines.map((line) => `${skuOf(line.product_id) || line.product_id} × ${line.quantity}`)].filter(Boolean).join(" · "),
+    summary: [warehouse, shelf.location_code, ...lines.map((line) => `${orderLineSku(o, line.product_id)} × ${line.quantity}`)].filter(Boolean).join(" · "),
   };
   try {
     sessionStorage.setItem(supplierReceiptKey, JSON.stringify(attempt));
@@ -844,7 +851,7 @@ onMounted(load);
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
               <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
-              <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(partInputError[o.order_id]) }}</p>
+              <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(o, partInputError[o.order_id]) }}</p>
               <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
               <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>

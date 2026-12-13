@@ -593,6 +593,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         offPageDraft.body.lines.length === 1 && offPageDraft.body.lines[0].product_id === found.product_id &&
         offPageDraft.data.lines[0].sku === "SMOKE-2" && offPageDraft.data.lines[0].quantity === 2);
 
+      const receiptRow = admin.locator('[data-test="supplier-order"]')
+        .filter({ hasText: /Smoke Supplier · SMOKE-2 × 2 · Draft/i });
+      await receiptRow.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+      const partQuantity = receiptRow.locator('[data-test="part-qty"]');
+      await partQuantity.fill("3");
+      await receiptRow.locator('[data-test="order-receive-part"]').click();
+      const receiptWarning = await receiptRow.locator('[data-test="part-input-error"]').innerText();
+      check("real: an invalid partial receipt names its SKU even outside the first Catalog page",
+        receiptWarning.includes("SMOKE-2") && !receiptWarning.includes(found.product_id));
+      await partQuantity.fill("");
+
       const isRulesRead = response => new URL(response.url()).pathname.endsWith(".reorder_rules") &&
         response.request().method() === "GET";
       const initialRules = admin.waitForResponse(isRulesRead);
