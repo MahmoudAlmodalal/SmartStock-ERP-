@@ -511,7 +511,7 @@ createServer(async (req, res) => {
         so2.stock_entry = randomUUID();
         const shelf = [...LOCATIONS, ...state.newLocs].find((l) => l.id === body.location_id);
         const history = state.supplierReceiptHistory.get(so2.order_id) ?? [];
-        history.push({ stock_entry: so2.stock_entry, reference: body.reference ?? null, location_code: shelf?.code ?? null,
+        history.push({ stock_entry: so2.stock_entry, reference: body.reference ?? null, location_id: body.location_id, location_code: shelf?.code ?? null,
           warehouse_name: WAREHOUSES[shelf?.wh]?.name ?? null, lines: want.map((l) => ({ ...l, sku: (PRODUCTS[l.product_id] ?? state.catalog.find((p) => p.product_id === l.product_id))?.sku ?? null })) });
         state.supplierReceiptHistory.set(so2.order_id, history);
 

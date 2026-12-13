@@ -298,6 +298,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(replay.body, firstPart.body);
     check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
+    await two.locator('[data-test="order-shelf"]').selectOption({ label: "B-03" });
     await two.locator('[data-test="part-qty"]').first().fill("2");
     // Send the exact same delivery twice while both HTTPS requests are in flight.
     // Each request gets a real backend response; the app handles only the first.
@@ -321,6 +322,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("4/5"), null, { timeout: 45000 });
     check("real: a separate delivery of the same quantity creates a different stock entry", !!secondPart.data.stock_entry &&
       secondPart.data.stock_entry !== firstPart.data.stock_entry && secondPart.body.reference !== firstPart.body.reference);
+    await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
     const fullRemainder = await fixturePostReply(admin, "receive_supplier_order",
       () => two.locator('[data-test="order-receive"]').click(), { loseReply: true });
     assert.ok(fullRemainder.data.stock_entry);
@@ -348,6 +350,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="order-invoice"]').waitFor({ timeout: 45000 });
     check("real: the supplier invoice (5 x 10 + 3 x 5 = 65) is recorded", (await two.innerText()).includes("SMOKE-INV-1"));
     let returnPosts = 0;
+    const readReturnBalances = () => admin.evaluate(async scopes => Promise.all(scopes.map(async scope => {
+      const params = new URLSearchParams(scope);
+      const response = await fetch("/api/method/smartstock.api.v1.list_balances?" + params);
+      if (!response.ok) throw new Error("Fixture return balance failed: HTTP " + response.status);
+      return Number((await response.json()).message.balances[0]?.total_quantity ?? 0);
+    })), [firstPart, secondPart].map(({ body }) => ({
+      company_id: body.company_id, product_id: body.lines[0].product_id, location_id: body.location_id,
+    })));
+    const beforeReturn = await readReturnBalances();
     const countReturnPosts = request => {
       if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".reverse_supplier_order")) returnPosts++;
     };
@@ -355,18 +366,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="order-return"]').click();
     const review = two.locator('[data-test="supplier-return-review"]');
     await review.waitFor();
-    const reviewed = await review.locator("li").allInnerTexts();
+    const shelfLines = review.locator('[data-test="supplier-return-shelf-line"]');
+    await shelfLines.first().waitFor();
+    const reviewed = await shelfLines.allInnerTexts();
     const invoiceEffect = await review.locator('[data-test="supplier-return-invoice-effect"]').innerText();
     await review.locator('[data-test="supplier-return-dismiss"]').click();
     await review.waitFor({ state: "hidden" });
     check("real: reviewing and keeping a supplier order does not post a return",
-      returnPosts === 0 && reviewed.length === 2 && reviewed.some(line => line.includes("SMOKE-2 × 3")) &&
+      returnPosts === 0 && reviewed.length === 3 &&
+      reviewed.some(line => line.includes("A-01") && line.includes("RAM-001 × 3")) &&
+      reviewed.some(line => line.includes("B-03") && line.includes("RAM-001 × 2")) &&
+      reviewed.some(line => line.includes("A-01") && line.includes("SMOKE-2 × 3")) &&
       invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
     await two.locator('[data-test="order-return"]').click();
     await review.locator('[data-test="supplier-return-confirm"]').click();
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
     admin.off("request", countReturnPosts);
     assert.equal(returnPosts, 1);
+    const afterReturn = await readReturnBalances();
+    check("real: confirming one supplier return removes the previewed quantity from each receipt shelf",
+      beforeReturn[0] - afterReturn[0] === 3 && beforeReturn[1] - afterReturn[1] === 2);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
 

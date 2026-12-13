@@ -184,7 +184,7 @@ def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
             if product_id not in products:
                 products[product_id] = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, "sku")
             lines.append({"product_id": product_id, "sku": products[product_id], "quantity": quantity})
-        rows.append({"stock_entry": receipt["stock_entry"], "reference": receipt["reference"],
+        rows.append({"stock_entry": receipt["stock_entry"], "reference": receipt["reference"], "location_id": location_id,
                      **locations[location_id], "lines": lines})
     return {"receipts": rows}
 

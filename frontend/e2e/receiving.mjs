@@ -704,9 +704,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await invoicedOrder.locator('[data-test="order-return"]').click();
   const review = invoicedOrder.locator('[data-test="supplier-return-review"]');
   await review.waitFor();
-  check("return review names the invoice and lists the received stock before posting",
+  const previewShelf = review.locator('[data-test="supplier-return-shelf-line"]');
+  await previewShelf.waitFor();
+  check("return review names the invoice and the original shelf without posting",
     supplierReturns === 0 && (await review.locator('[data-test="supplier-return-invoice-effect"]').innerText()).includes("INV-100") &&
-    await review.locator("li").count() === 1);
+    (await previewShelf.innerText()).includes("A-01"));
   await review.locator('[data-test="supplier-return-dismiss"]').click();
   await review.waitFor({ state: "hidden" });
   check("keeping a reviewed supplier order sends no return", supplierReturns === 0 &&
