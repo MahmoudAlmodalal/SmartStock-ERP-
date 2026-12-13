@@ -697,8 +697,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
   await shot(admin, "erp-catalog-supplier-invoiced");
   check("an invoiced order has a return button but no cancel", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"]').count()) === 0);
-  await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').click();
+  const invoicedOrder = admin.locator('[data-test="supplier-order"]').first();
+  let supplierReturns = 0;
+  const countReturns = request => { if (isFixturePost(request, "reverse_supplier_order")) supplierReturns++; };
+  admin.on("request", countReturns);
+  await invoicedOrder.locator('[data-test="order-return"]').click();
+  const review = invoicedOrder.locator('[data-test="supplier-return-review"]');
+  await review.waitFor();
+  check("return review names the invoice and lists the received stock before posting",
+    supplierReturns === 0 && (await review.locator('[data-test="supplier-return-invoice-effect"]').innerText()).includes("INV-100") &&
+    await review.locator("li").count() === 1);
+  await review.locator('[data-test="supplier-return-dismiss"]').click();
+  await review.waitFor({ state: "hidden" });
+  check("keeping a reviewed supplier order sends no return", supplierReturns === 0 &&
+    await invoicedOrder.locator('[data-test="order-invoice"]').isVisible());
+  await invoicedOrder.locator('[data-test="order-return"]').click();
+  await review.locator('[data-test="supplier-return-confirm"]').click();
   await admin.waitForSelector('[data-test="order-invoice-voided"]');
+  check("confirming a supplier return posts exactly once", supplierReturns === 1);
+  admin.off("request", countReturns);
   const returnedInvoice = admin.locator('[data-test="supplier-order"]').first();
   check("returning an invoiced order voids the invoice but keeps the receipt history", (await returnedInvoice.innerText()).includes("INV-100") &&
     await returnedInvoice.locator('[data-test="supplier-receipt-history"]').isVisible() &&
@@ -737,6 +754,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await third.locator('[data-test="order-receive"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("received"));
   await third.locator('[data-test="order-return"]').click();
+  await third.locator('[data-test="supplier-return-confirm"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[3]?.textContent?.includes("returned"));
   check("a received supplier order is returned and loses its write controls", (await third.locator('button:not([data-test="supplier-receipt-history"])').count()) === 0);
   await shot(admin, "erp-catalog-supplier-returned");

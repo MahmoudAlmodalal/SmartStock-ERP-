@@ -252,6 +252,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: refreshing supplier orders never resends an acknowledged full receipt", receiptPosts === 1);
     admin.off("request", countSupplierPosts);
     await order.locator('[data-test="order-return"]').click();
+    await order.locator('[data-test="supplier-return-confirm"]').click();
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("returned"), null, { timeout: 45000 });
     check("real: the received order is returned", true);
     await stage("real-catalog-supplier-returned");
@@ -346,8 +347,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="invoice-save"]').click();
     await two.locator('[data-test="order-invoice"]').waitFor({ timeout: 45000 });
     check("real: the supplier invoice (5 x 10 + 3 x 5 = 65) is recorded", (await two.innerText()).includes("SMOKE-INV-1"));
+    let returnPosts = 0;
+    const countReturnPosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".reverse_supplier_order")) returnPosts++;
+    };
+    admin.on("request", countReturnPosts);
     await two.locator('[data-test="order-return"]').click();
+    const review = two.locator('[data-test="supplier-return-review"]');
+    await review.waitFor();
+    const reviewed = await review.locator("li").allInnerTexts();
+    const invoiceEffect = await review.locator('[data-test="supplier-return-invoice-effect"]').innerText();
+    await review.locator('[data-test="supplier-return-dismiss"]').click();
+    await review.waitFor({ state: "hidden" });
+    check("real: reviewing and keeping a supplier order does not post a return",
+      returnPosts === 0 && reviewed.length === 2 && reviewed.some(line => line.includes("SMOKE-2 × 3")) &&
+      invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
+    await two.locator('[data-test="order-return"]').click();
+    await review.locator('[data-test="supplier-return-confirm"]').click();
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
+    admin.off("request", countReturnPosts);
+    assert.equal(returnPosts, 1);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
 
