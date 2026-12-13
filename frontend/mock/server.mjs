@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, quoteAttempts: new Map(), pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -269,10 +269,18 @@ createServer(async (req, res) => {
         return send(res, 200, { message: prices });
       }
       if (m[1] === "create_sales_quote") {
+        const operation = body.operation_ref ? `${companyId}:${body.operation_ref}` : null;
+        const fingerprint = JSON.stringify([body.customer_id, body.price_list_id ?? null, body.valid_until, body.lines]);
+        const earlier = operation && state.quoteAttempts.get(operation);
+        if (earlier) {
+          if (earlier.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Quote reference already used.");
+          return send(res, 200, { message: earlier.quote });
+        }
         const prices = sales.price_lists.find(row => row.price_list_id === body.price_list_id)?.prices ?? {};
         const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: prices[line.product_id] ?? "10.00" }));
         const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
         sales.quotes.unshift(quote);
+        if (operation) state.quoteAttempts.set(operation, { fingerprint, quote });
         return send(res, 200, { message: quote });
       }
       const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === body.quote_id);

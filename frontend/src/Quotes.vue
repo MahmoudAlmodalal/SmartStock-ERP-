@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
-import { api, ApiError, type PortalContact, type Product, type SalesPriceList, type SalesQuote } from "./api";
+import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
 import { t } from "./i18n";
 import { formatRoute } from "./route";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; userLogin?: string }>();
 const card = "space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const input = "mt-1 block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
 const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
@@ -40,7 +40,20 @@ const visibleQuotes = computed(() => searchedQuote.value === undefined ? data.va
 const portalCustomer = ref("");
 const portalUser = ref("");
 const portalContacts = ref<PortalContact[]>([]);
-const lines = ref<{ product_id: string; sku: string; quantity: number }[]>([]);
+type DraftLine = { product_id: string; sku: string; quantity: number };
+type PendingQuote = { request: QuoteSubmission & { operation_ref: string }; draft: DraftLine[] };
+const lines = ref<DraftLine[]>([]);
+const pendingQuote = ref<PendingQuote | null>(null);
+const quoteStorageError = ref(false);
+const quoteKey = `smartstock:pending-quote:${props.companyId}:${props.userLogin ?? ""}`;
+
+function readPendingQuote(): PendingQuote | null {
+  const value = JSON.parse(sessionStorage.getItem(quoteKey) ?? "null") as PendingQuote | null;
+  if (value && (value.request?.company_id !== props.companyId
+    || typeof value.request.operation_ref !== "string" || !Array.isArray(value.request.lines)
+    || !Array.isArray(value.draft))) throw new Error("Invalid pending quote.");
+  return value;
+}
 const stagedIds = computed(() => lines.value.map(line => line.product_id));
 const canAddLine = computed(() => !!quoteProduct.value && lines.value.length < 20
   && !stagedIds.value.includes(quoteProduct.value.product_id)
@@ -77,6 +90,8 @@ function applyBusinessDate(date: string) {
 onMounted(() => run(async () => {
   const [sales, catalog] = await Promise.all([api.sales(props.companyId), api.catalog(props.companyId)]);
   applyBusinessDate(sales.business_date);
+  try { pendingQuote.value = readPendingQuote(); }
+  catch { quoteStorageError.value = true; }
   data.value = sales;
   products.value = catalog.products.filter(product => product.active);
 }));
@@ -125,26 +140,75 @@ function addLine() {
   quoteQuantity.value = 1;
 }
 
-const canSaveQuote = computed(() => !busy.value && !!quoteCustomer.value && !!lines.value.length
+const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && !!quoteCustomer.value && !!lines.value.length
   && !!today.value && !!validUntil.value && validUntil.value >= today.value);
-const saveQuote = () => {
-  if (!canSaveQuote.value) return;
-  return run(async () => {
-    try {
-      const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value.map(({ product_id, quantity }) => ({ product_id, quantity })) });
-      data.value!.quotes.unshift(quote);
-      clearQuoteLookup();
-      lines.value = [];
-    } catch (failure) {
-      // A tab can stay open past midnight. Refresh the date, but never resubmit the draft automatically.
-      if (failure instanceof ApiError && failure.code === "validation_error" && failure.fields?.valid_until) {
+
+function clearPendingQuote(attempt: PendingQuote) {
+  try {
+    if (readPendingQuote()?.request.operation_ref === attempt.request.operation_ref) sessionStorage.removeItem(quoteKey);
+    pendingQuote.value = null;
+  } catch {
+    // Keep the acknowledged or rejected reference retryable if cleanup is blocked.
+    quoteStorageError.value = true;
+  }
+}
+
+const submitQuote = (attempt: PendingQuote) => run(async () => {
+  let quote: SalesQuote;
+  try {
+    quote = await api.createSalesQuote(attempt.request);
+    if (!quote?.quote_id) throw new ApiError("server", 502, "Missing quote confirmation.");
+  } catch (failure) {
+    if (failure instanceof ApiError && !failure.uncertain
+      && !["idempotency_conflict", "permission_denied", "authentication_required"].includes(failure.code)) {
+      quoteCustomer.value = attempt.request.customer_id;
+      quoteList.value = attempt.request.price_list_id ?? "";
+      validUntil.value = attempt.request.valid_until;
+      lines.value = attempt.draft;
+      clearPendingQuote(attempt);
+      if (failure.code === "validation_error" && failure.fields?.valid_until) {
         const sales = await api.sales(props.companyId).catch(() => undefined);
         if (sales) applyBusinessDate(sales.business_date);
       }
-      throw failure;
     }
-  });
-};
+    throw failure;
+  }
+  data.value!.quotes = [quote, ...data.value!.quotes.filter(row => row.quote_id !== quote.quote_id)];
+  clearQuoteLookup();
+  lines.value = [];
+  clearPendingQuote(attempt);
+});
+
+function saveQuote() {
+  if (!canSaveQuote.value) return;
+  quoteStorageError.value = false;
+  const draft = lines.value.map(line => ({ ...line }));
+  const attempt: PendingQuote = {
+    draft,
+    request: {
+      company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined,
+      valid_until: validUntil.value, operation_ref: crypto.randomUUID(),
+      lines: draft.map(({ product_id, quantity }) => ({ product_id, quantity })),
+    },
+  };
+  try {
+    // Never replace an unresolved operation, including one restored from the browser.
+    const saved = readPendingQuote();
+    if (saved) { pendingQuote.value = saved; return; }
+    sessionStorage.setItem(quoteKey, JSON.stringify(attempt));
+  } catch {
+    quoteStorageError.value = true;
+    return;
+  }
+  pendingQuote.value = attempt;
+  return submitQuote(attempt);
+}
+
+function retryQuote() {
+  if (busy.value || !pendingQuote.value) return;
+  quoteStorageError.value = false;
+  return submitQuote(pendingQuote.value);
+}
 
 function clearQuoteLookup() {
   lookupReference.value = "";
@@ -249,6 +313,13 @@ const download = (quote: SalesQuote) => run(async () => {
 
       <div :class="card">
         <h3 class="font-semibold">{{ t("quoteNew") }}</h3>
+        <p v-if="quoteStorageError" role="alert" data-test="quote-storage-error">{{ t("quoteStorageError") }}</p>
+        <div v-if="pendingQuote" class="space-y-2" data-test="quote-pending">
+          <p role="status">{{ t("quotePending") }}</p>
+          <ul><li v-for="line in pendingQuote.draft" :key="line.product_id">{{ line.sku }} × {{ line.quantity }}</li></ul>
+          <button type="button" :class="button" :disabled="busy" data-test="quote-retry" @click="retryQuote">{{ t("quoteRetry") }}</button>
+        </div>
+        <template v-else>
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
           <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
@@ -263,6 +334,7 @@ const download = (quote: SalesQuote) => run(async () => {
         </div>
         <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
+        </template>
       </div>
 
       <form :class="card" @submit.prevent="lookupQuote">

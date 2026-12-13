@@ -1456,13 +1456,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.locator('[data-test="quote-search-empty"]').waitFor();
     check("an off-page quote line keeps its SKU after another search",
       (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2"));
-    const submitQuote = admin.waitForRequest(request => new URL(request.url()).pathname.endsWith(".create_sales_quote"));
-    await admin.click('[data-test="quote-create"]');
-    const submitted = (await submitQuote).postDataJSON();
-    check("the off-page quote submits only product identity and quantity",
+    const lostQuote = await fixturePostReply(admin, "create_sales_quote",
+      () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+    const submitted = lostQuote.body;
+    check("the off-page quote submits only product identity and quantity for each line",
       submitted.lines.length === 1 && submitted.lines[0].product_id === quotedProduct
         && submitted.lines[0].quantity === 2 && Object.keys(submitted.lines[0]).length === 2);
+    const pending = admin.locator('[data-test="quote-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.waitFor();
+    check("a lost quote reply survives reload and blocks a new submission",
+      (await pending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
+    const retry = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
+    await pending.waitFor({ state: "detached" });
     await quotation.waitFor();
+    check("retrying a quote reuses the exact request and shows one original quote",
+      JSON.stringify(retry.body) === JSON.stringify(submitted) && retry.data.quote_id === lostQuote.data.quote_id
+        && (await quotation.count()) === 1);
+    await admin.getByRole("button", { name: "Trade prices", exact: true }).click();
     check("a two-unit quote uses the searched SKU's negotiated price",
       (await quotation.innerText()).includes("RAM-001 × 2 · 15.50 EUR") && (await quotation.innerText()).includes("31.00 EUR"));
     await findQuoteSku("quote-price-sku-search");

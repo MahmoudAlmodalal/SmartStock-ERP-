@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError, type Product } from "./api";
 import Quotes from "./Quotes.vue";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
 
 it("stages a searched active SKU once and makes it selectable again when removed", async () => {
   const first: Product = { product_id: "first", sku: "SKU-001", name: "First", active: true, unit_code: "pcs" };
@@ -100,11 +100,12 @@ it("uses the site's expiry date and recovers a midnight rejection without resubm
     await flush();
     expect(load).toHaveBeenCalledTimes(2);
     expect(submit).toHaveBeenCalledTimes(1);
-    expect([expiry.min, expiry.value]).toEqual(["2026-12-15", "2026-12-15"]);
+    const refreshedExpiry = el<HTMLInputElement>("quote-valid-until");
+    expect([refreshedExpiry.min, refreshedExpiry.value]).toEqual(["2026-12-15", "2026-12-15"]);
     expect(el("quote-draft-lines").textContent).toContain("SKU-001 × 1");
-    set(expiry, "2026-12-20");
+    set(refreshedExpiry, "2026-12-20");
     await nextTick();
-    save.click();
+    el<HTMLButtonElement>("quote-create").click();
     await flush();
     expect(submit.mock.calls.map(([body]) => body.valid_until)).toEqual(["2026-12-14", "2026-12-20"]);
     expect(el("quote-result").textContent).toContain("2026-12-20");

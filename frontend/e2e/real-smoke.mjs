@@ -1433,8 +1433,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="quote-product"]', ram);
     await admin.fill('[data-test="quote-quantity"]', "2");
     await admin.click('[data-test="quote-line-add"]');
-    const { data: savedQuote } = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'));
+    const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+    const quotePending = admin.locator('[data-test="quote-pending"]');
+    await quotePending.waitFor();
+    await admin.reload();
+    await quotePending.waitFor();
+    check("real: a lost quote acknowledgement remains pending after reload",
+      (await quotePending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
+    const retriedQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
+    assert.deepEqual(retriedQuote.body, sentQuote.body);
+    assert.deepEqual(retriedQuote.data, sentQuote.data);
+    await quotePending.waitFor({ state: "detached" });
+    const savedQuote = retriedQuote.data;
     const quote = admin.locator('[data-test="quote-result"]').filter({ hasText: savedQuote.quote_id });
+    await quote.waitFor();
+    check("real: retry returns the original quote without a duplicate",
+      (await admin.locator('[data-test="quote-result"]').filter({ hasText: buyer }).count()) === 1 && savedQuote.total === "31.00");
     const { data: converted } = await fixturePostReply(admin, "convert_sales_quote", () => quote.locator('[data-test="quote-convert"]').click());
     assert.ok(converted.order_id);
     assert.equal(converted.quote_id, savedQuote.quote_id);

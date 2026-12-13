@@ -210,6 +210,14 @@ export type RepairDetail = Repair & { parts_cost: string; labor_cost: string; cu
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
+export type QuoteSubmission = {
+  company_id: string;
+  customer_id: string;
+  valid_until: string;
+  price_list_id?: string;
+  operation_ref?: string;
+  lines: { product_id: string; quantity: number }[];
+};
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
 export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
@@ -400,7 +408,7 @@ export const api = {
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
   saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; prices: Record<string, string> }) =>
     call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
-  createSalesQuote: (body: { company_id: string; customer_id: string; valid_until: string; price_list_id?: string; lines: { product_id: string; quantity: number }[] }) =>
+  createSalesQuote: (body: QuoteSubmission) =>
     call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),
   convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
     call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),

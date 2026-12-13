@@ -1,6 +1,8 @@
 """Quote pricing, fulfillment, and authorization on the fixture ERPNext site."""
 
 from datetime import timedelta
+from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -87,6 +89,29 @@ class TestQuotes(IntegrationTestCase):
                 self.assertEqual(get_quote(COMPANY_A, quote["quote_id"]), quote)
             finally:
                 frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 1)
+
+    def test_quote_submission_replays_the_original_price_after_expiry(self):
+        with signed_in_as(ADMINISTRATOR):
+            customer = self.customer()
+            today = frappe.utils.getdate()
+            update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "15.50"})
+            ref = str(uuid4())
+            request = {
+                "company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": today.isoformat(),
+                "operation_ref": ref, "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
+            }
+            original = create_quote(request)
+            self.assertEqual(original["total"], "31.00")
+            update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32.00"})
+            self.assertEqual(code(self, lambda: create_quote({
+                **request, "lines": [{"product_id": PRODUCT_A, "quantity": 3}],
+            })), "idempotency_conflict")
+            with patch("smartstock.quotes.frappe.utils.getdate", return_value=today + timedelta(days=1)):
+                self.assertEqual(create_quote(request), original)
+            self.assertEqual(frappe.db.count(QUOTE, {"company": COMPANY_A, "operation_ref": ref}), 1)
+            new_quote = create_quote({**request, "operation_ref": str(uuid4())})
+            self.assertNotEqual(new_quote["quote_id"], original["quote_id"])
+            self.assertEqual(new_quote["total"], "64.00")
 
     def test_quote_refuses_cross_company_products_expiry_and_viewer(self):
         with signed_in_as(ADMINISTRATOR):

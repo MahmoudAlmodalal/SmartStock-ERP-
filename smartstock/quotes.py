@@ -1,5 +1,7 @@
 """Company-scoped customers, selling prices, and quotes convertible to warehouse orders."""
 
+import hashlib
+import json
 import re
 import uuid
 from datetime import date
@@ -140,40 +142,66 @@ def get_quote(company_id, quote_id):
 
 
 def create_quote(payload):
-    access = _access(payload, ("customer_id", "valid_until", "lines"), ("price_list_id",))
-    customer = _scoped(CUSTOMER, access.company_id, payload.get("customer_id"), "customer_id")
+    access = _access(payload, ("customer_id", "valid_until", "lines"), ("price_list_id", "operation_ref"))
+    customer_id = public_uuid(payload.get("customer_id"), "customer_id")
+    price_list_id = public_uuid(payload["price_list_id"], "price_list_id") if payload.get("price_list_id") else None
+    ref = public_uuid(payload["operation_ref"], "operation_ref") if "operation_ref" in payload else None
     raw = _text(payload, "valid_until", 10)
     try:
         expires = date.fromisoformat(raw)
     except ValueError:
         raise _invalid("valid_until", "Use a date in YYYY-MM-DD format.") from None
-    if expires.isoformat() != raw or expires < frappe.utils.getdate():
-        raise _invalid("valid_until", "Use today or a future date in YYYY-MM-DD format.")
-    price_list = _scoped(PRICE_LIST, access.company_id, payload["price_list_id"], "price_list_id") if payload.get("price_list_id") else None
-    prices = frappe.parse_json(price_list.prices_json) if price_list else {}
+    if expires.isoformat() != raw:
+        raise _invalid("valid_until", "Use a date in YYYY-MM-DD format.")
     source = payload.get("lines")
     if not isinstance(source, list) or not 1 <= len(source) <= 20:
         raise _invalid("lines", "Send between 1 and 20 distinct products.")
-    products = _products(access.company_id)
-    seen, lines = set(), []
+    requested, seen = [], set()
     for row in source:
         if not isinstance(row, dict) or set(row) != {"product_id", "quantity"}:
             raise _invalid("lines", "Each line needs a product and quantity.")
         product_id = public_uuid(row["product_id"], "product_id")
-        quantity, product = row["quantity"], products.get(product_id)
-        if not product or product_id in seen or type(quantity) is not int or not 1 <= quantity <= 999999:
+        quantity = row["quantity"]
+        if product_id in seen or type(quantity) is not int or not 1 <= quantity <= 999999:
+            raise _invalid("lines", "Use distinct active company products and positive whole quantities.")
+        seen.add(product_id)
+        requested.append((product_id, quantity))
+
+    digest = None
+    if ref:
+        canonical = json.dumps([customer_id, price_list_id, raw, requested], separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        # The company lock in _access serializes these writes. Read the committed row
+        # with a locking read so a previous snapshot cannot miss a concurrent save.
+        previous = frappe.db.get_value(QUOTE, {"company": access.company_id, "operation_ref": ref},
+            ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "request_hash"],
+            as_dict=True, for_update=True)
+        if previous:
+            if previous.request_hash != digest:
+                raise AccessError("idempotency_conflict", 409, "This reference was already used for another quote submission.")
+            return _quote_view(previous)
+
+    if expires < frappe.utils.getdate():
+        raise _invalid("valid_until", "Use today or a future date in YYYY-MM-DD format.")
+    customer = _scoped(CUSTOMER, access.company_id, customer_id, "customer_id")
+    price_list = _scoped(PRICE_LIST, access.company_id, price_list_id, "price_list_id") if price_list_id else None
+    prices = frappe.parse_json(price_list.prices_json) if price_list else {}
+    products = _products(access.company_id)
+    lines = []
+    for product_id, quantity in requested:
+        product = products.get(product_id)
+        if not product:
             raise _invalid("lines", "Use distinct active company products and positive whole quantities.")
         rate = prices.get(product_id, product.sales_rate)
         if not rate:
             raise AccessError("invoice_rate_missing", 409, "Set a net selling price for every quoted product.", {"sku": product.sku})
-        seen.add(product_id)
         lines.append({"product_id": product_id, "sku": product.sku, "quantity": quantity, "unit_price": f"{_rate(rate, 'unit_price'):.2f}"})
-    quote = _create(QUOTE, access, sales_customer=customer.name, price_list=price_list.name if price_list else None,
+    quote = _create(QUOTE, access, sales_customer=customer.name, price_list=price_list_id,
                     valid_until=expires, currency=frappe.db.get_value("Company", access.erpnext_company, "default_currency"),
-                    lines_json=frappe.as_json(lines), shipping_address=f"{customer.display_name}\n{customer.shipping_address}\n{customer.destination_country}")
+                    lines_json=frappe.as_json(lines), operation_ref=ref, request_hash=digest,
+                    shipping_address=f"{customer.display_name}\n{customer.shipping_address}\n{customer.destination_country}")
     _audit(access, quote, "sales_quote_created", {"quote": quote.name})
     return _quote_view(quote)
-
 
 def convert_quote(payload):
     access = _access(payload, ("quote_id",))
