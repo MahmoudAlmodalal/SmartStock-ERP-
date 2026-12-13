@@ -805,6 +805,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     receiptRows[0].includes(firstPart.data.stock_entry) && receiptRows[0].includes("North Receiving / A-01"));
 
 
+  // A single-SKU draft can be received in installments without losing the full action.
+  await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
+  await admin.selectOption('[data-test="order-product"]', { index: 1 });
+  await admin.fill('[data-test="order-qty"]', "5");
+  const singleDraft = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
+  const single = admin.locator('[data-test="supplier-order"]').last();
+  await single.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+  check("a one-product draft offers both full and partial receipts",
+    (await single.locator('[data-test="part-qty"]').count()) === 1 &&
+    await single.locator('[data-test="order-receive"]').isEnabled());
+  await single.locator('[data-test="part-qty"]').fill("2");
+  const singlePart = await fixturePostReply(admin, "receive_supplier_order", () => single.locator('[data-test="order-receive-part"]').click());
+  await admin.reload();
+  await single.locator('[data-test="part-qty"]').waitFor();
+  check("a one-product order keeps the two received and three open after reload",
+    singlePart.body.order_id === singleDraft.data.order_id && singlePart.body.lines.length === 1 &&
+    singlePart.body.lines[0].quantity === 2 && (await single.innerText()).includes("2/5"));
+  await single.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+  const singleRest = await fixturePostReply(admin, "receive_supplier_order", () => single.locator('[data-test="order-receive"]').click());
+  await single.locator('[data-test="supplier-receipt-history"]').click();
+  const singleHistory = single.locator('[data-test="supplier-receipt-row"]');
+  await singleHistory.first().waitFor();
+  const singleEntries = await singleHistory.allInnerTexts();
+  check("the remaining three complete the one-product order in a separate stock entry",
+    singleRest.body.order_id === singleDraft.data.order_id && singleRest.body.lines.length === 1 &&
+    singleRest.body.lines[0].quantity === 3 && singleRest.data.status === "received" &&
+    singlePart.body.reference !== singleRest.body.reference && singleEntries.length === 2 &&
+    [singlePart, singleRest].every(receipt => singleEntries.some(entry => entry.includes(receipt.data.stock_entry))));
+
   await admin.getByRole("button", { name: "Stock replenishment", exact: true }).click();
   const replenishment = admin.locator("section").filter({ has: admin.getByRole("button", { name: "Stock replenishment", exact: true }) }).last();
   await replenishment.getByRole("combobox").nth(0).selectOption({ index: 1 });
@@ -815,7 +844,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await replenishment.getByRole("button", { name: "Save", exact: true }).click();
   const reorderDraft = replenishment.getByRole("button", { name: /^Draft order for / });
   await reorderDraft.click();
-  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 5);
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 6);
   await reorderDraft.waitFor({ state: "hidden" });
   check("replenishment creates a draft and updates the suggestion", true);
 

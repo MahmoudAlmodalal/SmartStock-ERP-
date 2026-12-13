@@ -111,6 +111,8 @@ const partQty = ref<Record<string, string>>({});
 const partInputError = ref<Record<string, ReceiptInputError>>({});
 const partKey = (orderId: string, productId: string) => orderId + ":" + productId;
 const remainingFor = (line: SupplierOrder["lines"][number]) => line.remaining_quantity ?? line.quantity - (line.received_quantity ?? 0);
+const showsPartialReceipt = (order: SupplierOrder) => order.status === "partial" || order.lines.length > 1 ||
+  order.lines.some(line => remainingFor(line) > 1);
 const hasReceiptDraft = (order: SupplierOrder) => order.lines.some((line) => {
   const draft = (partQty.value[partKey(order.order_id, line.product_id)] ?? "").trim();
   return draft !== "" && !/^0+$/.test(draft);
@@ -609,11 +611,11 @@ onMounted(load);
           <li v-for="o in supplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
             <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ o.status === "partial" ? t("supplierOrderPartial") : o.status === "received" ? t("supplierOrderReceived") : o.status === "cancelled" ? t("supplierOrderCancelled") : o.status === "returned" ? t("supplierOrderReturned") : t("supplierOrderDraft") }}</span>
             <template v-if="o.status === 'draft' || o.status === 'partial'">
-              <label v-for="l in o.lines.filter((x) => o.status === 'partial' || o.lines.length > 1)" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
+              <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+              <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
               <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(partInputError[o.order_id]) }}</p>
               <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>

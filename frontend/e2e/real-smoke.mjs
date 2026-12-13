@@ -355,10 +355,6 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
     await admin.fill('[data-test="order-qty"]', "3");
-    // Drafts expose partial receipt controls when the order has multiple lines.
-    await admin.click('[data-test="order-add-line"]');
-    await admin.selectOption('[data-test="order-product"]', { index: 1 });
-    await admin.fill('[data-test="order-qty"]', "1");
     await admin.click('[data-test="order-add"]');
     const raceOrder = admin.locator('[data-test="supplier-order"]').filter({
       has: admin.locator('[data-test="order-cancel"]'),
@@ -389,18 +385,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const rejected = raceResults?.filter(result => result.status === 409 && result.body.error?.code === "receipt_exceeds_order") ?? [];
     // Read the persisted history for the acknowledged order. The draft-only locator
     // no longer matches after the winning receipt moves the order to Partial.
-    const raceHistory = await admin.evaluate(async scope => {
+    const readRaceHistory = () => admin.evaluate(async scope => {
       const params = new URLSearchParams(scope);
       const response = await fetch("/api/method/smartstock.api.v1.list_supplier_receipts?" + params);
       if (!response.ok) throw new Error("Fixture supplier history failed: HTTP " + response.status);
       return (await response.json()).message.receipts;
     }, { company_id: winner.body.company_id, order_id: winner.body.order_id });
-    const contested = winner.data.lines.find(line => line.product_id === winner.body.lines[0].product_id);
+    const raceHistory = await readRaceHistory();
+    const contested = winner.data.lines[0];
     check("real: competing supplier deliveries cannot exceed the open quantity",
-      rejected.length === 1 && winner.data.status === "partial" &&
+      rejected.length === 1 && winner.data.status === "partial" && winner.data.lines.length === 1 &&
       contested?.received_quantity === 2 && contested.remaining_quantity === 1 &&
-      winner.data.lines.every(line => line === contested || line.received_quantity === 0) &&
       raceHistory.length === 1 && raceHistory[0].stock_entry === winner.data.stock_entry);
+    await admin.reload();
+    const oneProduct = admin.locator('[data-test="supplier-order"]').filter({ hasText: "SMOKE-2 × 2/3" });
+    await oneProduct.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    const finalSingle = await fixturePostReply(admin, "receive_supplier_order",
+      () => oneProduct.locator('[data-test="order-receive"]').click());
+    const finishedHistory = await readRaceHistory();
+    check("real: a single-product supplier order receives its final unit after a reload",
+      finalSingle.data.status === "received" && finalSingle.body.lines[0].quantity === 1 &&
+      finalSingle.data.lines[0].received_quantity === 3 && finalSingle.data.lines[0].remaining_quantity === 0 &&
+      finalSingle.data.stock_entry !== winner.data.stock_entry && finishedHistory.length === 2 &&
+      [winner, finalSingle].every(receipt => finishedHistory.some(row => row.stock_entry === receipt.data.stock_entry)));
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));
