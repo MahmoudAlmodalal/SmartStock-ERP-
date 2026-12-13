@@ -343,6 +343,7 @@ createServer(async (req, res) => {
     }
     case "list_repairs":
     case "repair_detail":
+    case "repair_intake_result":
     case "receive_repair":
     case "update_repair":
     case "record_repair_labor":
@@ -359,10 +360,15 @@ createServer(async (req, res) => {
         const found = page(matching, q);
         return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length } });
       }
+      if (m[1] === "repair_intake_result") {
+        const record = repairs.find(item => item.company_id === companyId && item.owner === u.login
+          && item.operation_reference === q.get("operation_reference"));
+        return send(res, 200, { message: { repair_id: record?.repair_id ?? null } });
+      }
       if (m[1] === "receive_repair") {
-        let record = repairs.find((item) => item.operation_reference === body.operation_reference);
+        let record = repairs.find(item => item.company_id === companyId && item.operation_reference === body.operation_reference);
         if (!record) {
-          record = { ...body, repair_id: randomUUID(), status: "received", currency: "EUR", invoice: null,
+          record = { ...body, owner: u.login, repair_id: randomUUID(), status: "received", currency: "EUR", invoice: null,
                      parts_cost: "0.00", labor_cost: "0.00", activities: [] };
           repairs.unshift(record);
         }

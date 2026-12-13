@@ -248,6 +248,11 @@ def repair_detail(company_id: str, repair_id: str):
     return _guard(lambda: repairs.repair_detail(company_id, repair_id))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def repair_intake_result(company_id: str, operation_reference: str):
+    return _guard(lambda: repairs.repair_intake_result(company_id, operation_reference))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def receive_repair():
     return _guard(lambda: repairs.intake(_body()))

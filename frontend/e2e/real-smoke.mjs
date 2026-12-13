@@ -1694,8 +1694,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await panel.getByLabel("Device and model", { exact: true }).fill("Fixture part-replay device");
     await panel.getByLabel("Serial number", { exact: true }).fill(serial);
     await panel.getByLabel("Condition on arrival", { exact: true }).fill("Fixture fault");
-    const { data: ticket } = await fixturePostReply(admin, "receive_repair",
+    const { body: intake, data: ticket } = await fixturePostReply(admin, "receive_repair",
       () => panel.getByRole("button", { name: "Receive device", exact: true }).click());
+    const byReference = (reference) => admin.evaluate(async ({ company_id, operation_reference }) => {
+      const query = new URLSearchParams({ company_id, operation_reference });
+      const response = await fetch("/api/method/smartstock.api.v1.repair_intake_result?" + query, { cache: "no-store" });
+      if (!response.ok) throw new Error("Repair intake lookup failed: " + response.status);
+      return (await response.json()).message;
+    }, { company_id: intake.company_id, operation_reference: reference });
+    assert.deepEqual(await byReference(intake.operation_reference), { repair_id: ticket.repair_id });
+    assert.deepEqual(await byReference(randomUUID()), { repair_id: null });
+    check("real: the exact intake reference resolves only its repair ID, and an unused reference resolves nothing", true);
     const detail = panel.locator('[data-test="repair-detail"]');
     await detail.getByRole("button", { name: "Start repair", exact: true }).click();
     await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);

@@ -185,6 +185,16 @@ def list_repairs(company_id, page=None, serial_number=None):
     return {"repairs": [_view(row) for row in rows], "page": page, "has_more": offset + size < frappe.db.count(REPAIR, filters)}
 
 
+def repair_intake_result(company_id, operation_reference):
+    """Resolve one intake from the caller's original submission reference."""
+    access = _staff(company_id)
+    reference = public_uuid(operation_reference, "operation_reference")
+    repair_id = frappe.db.get_value(REPAIR, {
+        "company": access.company_id, "owner": access.actor, "operation_reference": reference,
+    }, "name")
+    return {"repair_id": repair_id or None}
+
+
 def repair_detail(company_id, repair_id):
     access = _staff(company_id)
     row = _repair(access, repair_id)
