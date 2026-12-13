@@ -733,6 +733,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("confirming a supplier return posts exactly once", supplierReturns === 1);
   admin.off("request", countReturns);
   const returnedInvoice = admin.locator('[data-test="supplier-order"]').first();
+  const returnEntry = await returnedInvoice.locator('[data-test="supplier-return-stock-entry"] bdi').textContent();
+  await returnedInvoice.locator('[data-test="supplier-receipt-history"]').click();
+  const originalReceipt = await returnedInvoice.locator('[data-test="supplier-receipt-row"]').first().innerText();
+  check("a supplier return shows a new inventory reference separate from the original receipt",
+    !!returnEntry && !originalReceipt.includes(returnEntry));
   check("returning an invoiced order voids the invoice but keeps the receipt history", (await returnedInvoice.innerText()).includes("INV-100") &&
     await returnedInvoice.locator('[data-test="supplier-receipt-history"]').isVisible() &&
     (await returnedInvoice.locator('button:not([data-test="supplier-receipt-history"])').count()) === 0);

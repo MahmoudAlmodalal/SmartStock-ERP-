@@ -382,8 +382,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       reviewed.some(line => line.includes("A-01") && line.includes("SMOKE-2 × 3")) &&
       invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
     await two.locator('[data-test="order-return"]').click();
-    await review.locator('[data-test="supplier-return-confirm"]').click();
+    const [returnResponse] = await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".reverse_supplier_order") && response.request().method() === "POST"),
+      review.locator('[data-test="supplier-return-confirm"]').click(),
+    ]);
+    assert.equal(returnResponse.status(), 200);
+    const postedReturn = (await returnResponse.json()).message;
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
+    const visibleReturn = await two.locator('[data-test="supplier-return-stock-entry"] bdi').innerText();
+    check("real: supplier return displays its posted inventory reference, not a receipt reference",
+      visibleReturn === postedReturn.return_stock_entry &&
+      postedReturn.stock_entry === fullRemainder.data.stock_entry &&
+      ![firstPart, secondPart, fullRemainder].some(receipt => receipt.data.stock_entry === visibleReturn));
     admin.off("request", countReturnPosts);
     assert.equal(returnPosts, 1);
     const removedFromPreviewShelves = async () => {

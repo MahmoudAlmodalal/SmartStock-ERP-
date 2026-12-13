@@ -122,7 +122,7 @@ describe("catalog warehouse switching", () => {
       lines: [{ product_id: "A", quantity: 4 }], status: "returned", location_id: "A-01",
       stock_entry: "receipt", invoice_amount: "40", invoice_reference: "REF-1", invoice_voided: true,
     };
-    const credited = { ...returned, order_id: "posted-bill", purchase_invoice: "PO-1", purchase_credit: "CREDIT-10" };
+    const credited = { ...returned, order_id: "posted-bill", purchase_invoice: "PO-1", purchase_credit: "CREDIT-10", return_stock_entry: "RETURN-10" };
     vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [credited, returned] });
     root = document.createElement("div");
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
@@ -133,6 +133,8 @@ describe("catalog warehouse switching", () => {
     expect(posted.querySelector('[data-test="order-invoice-voided"]')).toBeNull();
     expect(referenceOnly.querySelector('[data-test="order-invoice-voided"]')?.textContent).toContain("REF-1");
     expect(referenceOnly.querySelector('[data-test="supplier-credit-posted"]')).toBeNull();
+    expect(posted.querySelector('[data-test="supplier-return-stock-entry"]')?.textContent).toContain("RETURN-10");
+    expect(referenceOnly.querySelector('[data-test="supplier-return-stock-entry"]')).toBeNull();
   });
 
   it("shows a full receipt as saved even if refreshing supplier orders fails", async () => {

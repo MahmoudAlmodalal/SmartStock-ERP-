@@ -375,6 +375,7 @@ export default {
   supplierOrderReceivePart: "Receive the quantities entered",
   supplierOrderPartQty: "Quantity received now for {sku}",
   supplierOrderInvoiceVoided: "Recorded invoice voided (was {amount} · {reference})",
+  supplierReturnStockEntry: "Return stock entry:",
   supplierCreditPosted: "Supplier credit posted:",
   supplierReturnReviewTitle: "Review return to",
   supplierReturnReviewStock: "These quantities will be removed from their original receipt shelves. Current availability is checked on confirmation.",

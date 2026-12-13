@@ -536,6 +536,7 @@ createServer(async (req, res) => {
       }
       if (so4.invoice_amount) so4.invoice_voided = true;
       so4.status = so4.status === "draft" ? "cancelled" : "returned";
+      if (so4.status === "returned") so4.return_stock_entry = randomUUID();
       return send(res, 200, { message: so4 });
     }
     case "record_supplier_invoice": {

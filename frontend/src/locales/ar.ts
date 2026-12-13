@@ -377,6 +377,7 @@ const ar: typeof en = {
   supplierOrderReceivePart: "استلام الكميات المدخلة",
   supplierOrderPartQty: "الكمية المستلمة الآن لـ {sku}",
   supplierOrderInvoiceVoided: "أُلغيت الفاتورة المسجّلة ({amount} · {reference})",
+  supplierReturnStockEntry: "مرجع حركة إرجاع المخزون:",
   supplierCreditPosted: "سُجّل إشعار دائن للمورد:",
   supplierReturnReviewTitle: "راجع الإرجاع إلى",
   supplierReturnReviewStock: "ستُخصم هذه الكميات من أرفف الاستلام الأصلية. يُفحص التوفر عند التأكيد.",

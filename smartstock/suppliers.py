@@ -198,7 +198,7 @@ def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
 
 
 def _order_row(name: str, *, with_payments: bool = False, for_update: bool = False) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True, for_update=for_update)
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "return_stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True, for_update=for_update)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name, for_update=for_update)
     received = _received(name, for_update=for_update) if r.status in ("partial", "received") else {}
@@ -217,6 +217,7 @@ def _order_row(name: str, *, with_payments: bool = False, for_update: bool = Fal
         "status": r.status,
         "location_id": r.location,
         "stock_entry": r.stock_entry,
+        "return_stock_entry": r.return_stock_entry or None,
         "invoice_amount": str(r.invoice_amount) if amount else None,
         "invoice_reference": r.invoice_reference,
         "invoice_voided": bool(r.invoice_voided),
@@ -484,7 +485,12 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.insert()
         entry.submit()
         purchase_credit = payables.reverse_bill(order.purchase_invoice) if order.purchase_invoice else None
-    frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "returned", "invoice_voided": 1 if invoiced else 0, "purchase_credit": purchase_credit})
+    frappe.db.set_value(SUPPLIER_ORDER, order.name, {
+        "status": "returned",
+        "return_stock_entry": entry.name,
+        "invoice_voided": 1 if invoiced else 0,
+        "purchase_credit": purchase_credit,
+    })
     if invoiced:
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_voided", {"amount": str(order.invoice_amount), "reference": order.invoice_reference}, {"reason": "order returned", "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_returned", {"status": order.status}, {"status": "returned", "quantity": sum(needed.values()), "location": ", ".join(sorted(sh.location_code for sh in shelves.values())), "stock_entry": entry.name})

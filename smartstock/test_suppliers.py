@@ -238,8 +238,19 @@ class TestSupplierRollback(IntegrationTestCase):
                 "lines": [{"product_id": PRODUCT_A, "quantity": quantity}], "reference": loc,
             })
         self.assertEqual(stocks(), {loc: before[loc] + amount for loc, amount in zip(locations, (3, 1))})
-        returned = reverse_supplier_order(reversal(self.order, "return", "received"))
+        history = list_supplier_receipts(COMPANY_A, self.order)
+        request = reversal(self.order, "return", "received")
+        returned = reverse_supplier_order(request)
         self.assertEqual(returned["status"], "returned")
+        movement = returned["return_stock_entry"]
+        self.assertTrue(movement)
+        self.assertNotEqual(movement, returned["stock_entry"])
+        self.assertEqual(returned["stock_entry"], request["stock_entry"])
+        self.assertEqual(frappe.db.get_value("Stock Entry", movement, ["stock_entry_type", "docstatus"]), ("Material Issue", 1))
+        self.assertEqual(reverse_supplier_order(request)["return_stock_entry"], movement)
+        row = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
+        self.assertEqual(row["return_stock_entry"], movement)
+        self.assertEqual(list_supplier_receipts(COMPANY_A, self.order), history)
         self.assertEqual(stocks(), before)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
 

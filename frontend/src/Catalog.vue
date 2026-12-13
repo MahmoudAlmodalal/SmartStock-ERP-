@@ -734,6 +734,9 @@ onMounted(load);
                 <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
               </div>
             </div>
+            <span v-if="o.status === 'returned' && o.return_stock_entry" data-test="supplier-return-stock-entry">
+              {{ t("supplierReturnStockEntry") }} <bdi class="code">{{ o.return_stock_entry }}</bdi>
+            </span>
             <button v-if="o.stock_entry" type="button" :class="[button, 'border border-slate-500']"
               :aria-expanded="supplierHistory?.orderId === o.order_id" data-test="supplier-receipt-history" @click="toggleSupplierHistory(o.order_id)">{{ t("supplierReceiptHistory") }}</button>
             <div v-if="supplierHistory?.orderId === o.order_id" class="basis-full rounded border border-slate-300 p-2" data-test="supplier-receipt-list">

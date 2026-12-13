@@ -377,6 +377,7 @@ const de: typeof en = {
   supplierOrderReceivePart: "Eingegebene Mengen annehmen",
   supplierOrderPartQty: "Jetzt eingegangene Menge für {sku}",
   supplierOrderInvoiceVoided: "Erfasste Rechnung storniert (war {amount} · {reference})",
+  supplierReturnStockEntry: "Lagerbuchung der Rückgabe:",
   supplierCreditPosted: "Lieferantengutschrift gebucht:",
   supplierReturnReviewTitle: "Rückgabe prüfen:",
   supplierReturnReviewStock: "Diese Mengen werden von den ursprünglichen Eingangsregalen ausgebucht. Der verfügbare Bestand wird beim Bestätigen geprüft.",
