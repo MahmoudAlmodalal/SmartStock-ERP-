@@ -492,6 +492,7 @@ async function postCount(attempt: CountAttempt, retry: boolean) {
   clearCountAttempt(attempt);
   countQty.value = "";
   countSaved.value = true;
+  ++replenishmentRevision.value;
   await refreshCountHistory();
 }
 function saveCount() {

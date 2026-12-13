@@ -1004,7 +1004,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const before = await admin.locator('[data-test="count-row"]').count();
     await admin.selectOption('[data-test="count-product"]', { index: 1 });
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
-    await admin.fill('[data-test="count-qty"]', "500");
+    await admin.fill('[data-test="count-qty"]', "499");
     const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
     await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
@@ -1017,7 +1017,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a lost reply reuses the same count and ERPNext stock entry", replay.count.replayed &&
       replay.count.count_id === first.count.count_id && replay.count.stock_entry === first.count.stock_entry);
     await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
-    check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("500") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("500"));
+    check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("499") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("499"));
+    const panel = admin.locator('[data-test="replenishment"]');
+    await panel.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+    await admin.selectOption('[data-test="count-product"]', first.body.product_id);
+    await admin.selectOption('[data-test="count-shelf"]', first.body.location_id);
+    const sku = (await admin.locator('[data-test="count-product"] option:checked').textContent()).split(" · ")[0];
+    await panel.getByRole("combobox").nth(0).selectOption(first.body.product_id);
+    await panel.getByRole("combobox").nth(1).selectOption({ label: "Smoke Supplier" });
+    await panel.getByLabel("Minimum stock").fill("500");
+    await panel.getByLabel("Target stock").fill("600");
+    await panel.getByRole("button", { name: "Save", exact: true }).click();
+    const coverage = panel.getByRole("button", { name: sku, exact: true }).locator("..").locator('[data-test="replenishment-coverage"]');
+    const availableBefore = Number((await coverage.innerText()).match(/Available: (-?[\d.]+)/)?.[1]);
+    assert.ok(Number.isFinite(availableBefore));
+    await admin.fill('[data-test="count-qty"]', "500");
+    const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
+    await admin.locator('[data-test="count-history-error"]').waitFor();
+    const availableAfter = availableBefore + finalCount.count.difference;
+    await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
+    check("real: a saved count refreshes open replenishment independently of count history",
+      finalCount.count.difference === 1 && await admin.locator('[data-test="count-saved"]').isVisible());
+    await admin.click('[data-test="count-history-refresh"]');
+    await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
     await stage("real-stock-count");
   } catch (error) {
     console.log("count flow failed:", String(error).slice(0, 400));

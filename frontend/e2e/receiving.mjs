@@ -902,8 +902,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await replenishment.getByRole("button", { name: "Save", exact: true }).click();
   const reorderDraft = replenishment.getByRole("button", { name: /^Draft order for / });
   const readSuggestion = async () => Number((await reorderDraft.innerText()).match(/\d+$/)?.[0]);
-  const startSuggestion = await readSuggestion();
   const coveredProduct = await replenishment.getByRole("combobox").nth(0).inputValue();
+  const priorSuggestion = await readSuggestion();
+  await admin.selectOption('[data-test="count-product"]', coveredProduct);
+  await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
+  await admin.fill('[data-test="count-qty"]', "9");
+  const coverageCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
+  await admin.locator('[data-test="count-history-error"]').waitFor();
+  const startSuggestion = priorSuggestion - coverageCount.count.difference;
+  await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion}`, exact: true }).waitFor();
+  check("a saved count updates the open replenishment suggestion even if count history fails",
+    coverageCount.count.difference !== 0 && await admin.locator('[data-test="count-saved"]').isVisible());
+  await admin.click('[data-test="count-history-refresh"]');
+  await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', coveredProduct);
   await admin.fill('[data-test="order-qty"]', "2");
