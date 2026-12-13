@@ -64,6 +64,12 @@ On the approved pilot site, the warehouse operator still needs to match an actua
 
 Before a real pilot, the operator must match each device, serial and repair ID to a physical custody record, reconcile any replacement part to its shelf voucher, and confirm handover. Finance must review the service item and test invoice separately. Neither sign-off is recorded here.
 
+### Repair consent release gate
+
+**Not accepted for replacements or service charges.** The owner's [scope decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/19#issuecomment-7673563247) separates documented authorization for non-destructive diagnosis from approval to replace parts or charge. An identical free warranty replacement still needs explicit advance approval. A higher charge needs renewed approval before work or billing exceeds the estimate. Do not collect device contents or sensitive customer evidence in the repository.
+
+On any diagnosis-only candidate, verify the server-side setting before operator access, then show that intake, diagnostic notes and handover work while new part issues and service invoices leave no corresponding ERPNext voucher. Existing stock and invoice history must remain readable. Before enabling replacements or service charges, verify on the exact candidate that an approved replacement and fee post at most once, an unapproved replacement or fee creates no voucher, and an estimate cannot be exceeded without a new approval. Record the approval scope and amount separately from the technical fixture result and operator and Finance sign-off.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |

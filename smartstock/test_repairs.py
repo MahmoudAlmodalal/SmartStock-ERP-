@@ -70,6 +70,9 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(repairs.issue_invoice({**base, "fee": "80.00"}), invoice)
                 self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "100"})), "idempotency_conflict")
                 self.assertIn("Reparatur", repairs.print_invoice(**base)["html"])
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
+                self.assertEqual(repairs.issue_invoice({**base, "fee": "80.00"})["invoice"], invoice["invoice"])
+                self.assertIn("Reparatur", repairs.print_invoice(**base)["html"])
             self.assertEqual(balance(), ("4", "4", "0"))
             profile, period = test_invoice.TestReturn("shipped").datev_fixture([invoice["invoice"]])
             self.assertEqual(float(summary(**period)["sales"][0]["total"]), 80)
@@ -88,6 +91,30 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: repairs.list_repairs(COMPANY_A)), "permission_denied")
                 self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"])), "portal_not_found")
 
+    def test_diagnosis_only_allows_custody_and_labor_without_new_stock_or_invoices(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(3)
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture diagnosis only",
+                                        "shipping_address": "Werkstr. 5, Berlin", "destination_country": "DE"})
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
+                ticket = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                         "device": "Fixture diagnosis device", "serial_number": "FIXTURE-DIAG-ONLY",
+                                         "intake_condition": "Intermittent power", "operation_reference": str(uuid4())})
+                base = {"company_id": COMPANY_A, "repair_id": ticket["repair_id"]}
+                before = balance()
+                repairs.status_update({**base, "status": "in_repair"})
+                labor = repairs.record_labor({**base, "operation_reference": str(uuid4()), "minutes": 30, "hourly_cost": "40"})
+                request = {**base, "product_id": PRODUCT_A, "location_id": LOCATION_A1_A01,
+                           "quantity": 1, "operation_reference": str(uuid4())}
+                self.assertEqual(code(self, lambda: repairs.issue_part(request)), "repair_diagnosis_only")
+                repairs.status_update({**base, "status": "ready", "diagnosis": "Checked power supply; no part replaced."})
+                self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "20"})), "repair_diagnosis_only")
+                self.assertEqual(repairs.status_update({**base, "status": "returned"})["status"], "returned")
+                detail = repairs.repair_detail(**base)
+                self.assertEqual([entry["activity_id"] for entry in detail["activities"]], [labor["activity_id"]])
+                self.assertIsNone(detail["invoice"])
+                self.assertEqual(balance(), before)
+
     def test_repair_part_replay_reuses_stock_entry_but_a_new_request_deducts_one_more_unit(self):
         with signed_in_as(ADMINISTRATOR):
             put_stock(5)
@@ -102,7 +129,8 @@ class TestRepairs(IntegrationTestCase):
             request = {**base, "product_id": PRODUCT_A, "location_id": LOCATION_A1_A01,
                        "quantity": 1, "operation_reference": str(uuid4())}
             first = repairs.issue_part(request)
-            self.assertEqual(repairs.issue_part(request), first)
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
+                self.assertEqual(repairs.issue_part(request), first)
             self.assertEqual(float(balance()[0]), start - 1)
             second = repairs.issue_part({**request, "operation_reference": str(uuid4())})
             self.assertNotEqual(first["stock_entry"], second["stock_entry"])

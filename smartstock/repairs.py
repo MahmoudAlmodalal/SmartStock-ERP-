@@ -36,6 +36,17 @@ def _staff(company, *, lock=False):
     return access
 
 
+def _repair_profile(company_id):
+    settings = frappe.conf.get("smartstock_repairs")
+    profile = settings.get(company_id) if isinstance(settings, dict) else None
+    return profile if isinstance(profile, dict) else {}
+
+
+def _require_repair_posting(profile):
+    if profile.get("diagnosis_only") is True:
+        raise AccessError("repair_diagnosis_only", 409, "Only diagnosis is enabled; new repair part issues and invoices are disabled.")
+
+
 def _repair(access, value, *, write=False):
     name = public_uuid(value, "repair_id")
     if not frappe.db.get_value(REPAIR, {"company": access.company_id, "name": name}, "name", for_update=write):
@@ -137,6 +148,7 @@ def issue_part(payload):
     request = {"product_id": product_id, "location_id": location_id, "quantity": qty}
     row, new = _activity(access, repair, payload, request, {}, "parts")
     if new:
+        _require_repair_posting(_repair_profile(access.company_id))
         item = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id, "active": 1}, "item")
         shelf = next((key for key, value in _shelves(access.company_id).items() if value["location_id"] == location_id), None)
         if not item or not shelf:
@@ -241,9 +253,9 @@ def issue_invoice(payload):
         return _financial_view(access, repair, frappe.get_doc("Sales Invoice", repair.sales_invoice))
     if repair.status not in ("ready", "returned"):
         raise AccessError("repair_state", 409, "Finish the repair before issuing its service invoice.")
-    settings = frappe.conf.get("smartstock_repairs") or {}
-    profile = settings.get(access.company_id) if isinstance(settings, dict) else None
-    item = profile.get("service_item") if isinstance(profile, dict) else None
+    profile = _repair_profile(access.company_id)
+    _require_repair_posting(profile)
+    item = profile.get("service_item")
     if not isinstance(item, str) or not frappe.db.exists(
         "Item", {"name": item, "is_stock_item": 0, "is_sales_item": 1, "disabled": 0},
     ):

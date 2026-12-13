@@ -562,6 +562,7 @@ export default {
     repair_not_found: "The repair was not found.",
     repair_state: "Check the repair status before continuing.",
     repair_parts_available: "There is not enough unreserved stock on this shelf.",
+    repair_diagnosis_only: "Only diagnosis is enabled for this company. You cannot issue a new repair part or invoice.",
     repair_invoice_setup: "Configure the non-stock sales item for repairs.",
     reorder_changed: "Stock or open orders changed. Review the updated suggestion.",
     reservation_disabled: "Stock reservation is switched off on this site. An administrator must enable it.",

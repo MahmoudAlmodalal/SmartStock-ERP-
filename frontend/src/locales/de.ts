@@ -564,6 +564,7 @@ const de: typeof en = {
     repair_not_found: "Die Reparatur wurde nicht gefunden.",
     repair_state: "Prüfen Sie den Reparaturstatus.",
     repair_parts_available: "An diesem Lagerplatz ist nicht genug unreservierter Bestand verfügbar.",
+    repair_diagnosis_only: "Für dieses Unternehmen ist nur die Diagnose freigeschaltet. Neue Materialentnahmen und Reparaturrechnungen sind gesperrt.",
     repair_invoice_setup: "Richten Sie den Dienstleistungsartikel für Reparaturrechnungen ein.",
     reorder_changed: "Bestand oder offene Bestellungen haben sich geändert. Prüfen Sie den neuen Vorschlag.",
     reservation_disabled: "Die Bestandsreservierung ist auf dieser Instanz ausgeschaltet. Ein Administrator muss sie aktivieren.",

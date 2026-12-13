@@ -36,6 +36,7 @@ export type ApiErrorCode =
   | "repair_state"
   | "repair_parts_available"
   | "repair_invoice_setup"
+  | "repair_diagnosis_only"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -89,6 +90,7 @@ const KNOWN: ApiErrorCode[] = [
   "repair_state",
   "repair_parts_available",
   "repair_invoice_setup",
+  "repair_diagnosis_only",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
