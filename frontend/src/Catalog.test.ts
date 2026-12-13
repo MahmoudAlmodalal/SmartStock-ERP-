@@ -147,6 +147,53 @@ describe("catalog warehouse switching", () => {
     expect(root.querySelector('[data-test="supplier-order-refresh-error"]')).toBeNull();
   });
 
+  it.each([false, true])("refreshes a conflicting supplier delivery without posting again (retry %s)", async (retry) => {
+    sessionStorage.clear();
+    const draft: SupplierOrder = {
+      order_id: "conflict-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 3,
+      lines: [{ product_id: "A", quantity: 3 }], status: "draft", location_id: null,
+      stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    const current: SupplierOrder = { ...draft, status: "partial", stock_entry: "other-entry",
+      lines: [{ product_id: "A", quantity: 3, received_quantity: 2, remaining_quantity: 1 }] };
+    const list = vi.spyOn(api, "supplierOrders")
+      .mockResolvedValueOnce({ orders: [draft] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ orders: [current] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const receive = vi.spyOn(api, "receiveSupplierOrder");
+    if (retry) receive.mockRejectedValueOnce(new ApiError("network", 0, "offline"));
+    receive.mockRejectedValueOnce(new ApiError("receipt_exceeds_order", 409, "More than the open quantity."));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await select("order-shelf", "A-01");
+    const qtySelector = '[data-test="part-qty"]';
+    const qty = root.querySelector<HTMLInputElement>(qtySelector)!;
+    qty.value = "2";
+    qty.dispatchEvent(new Event("input"));
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive-part"]')!.click();
+    await flush();
+    if (retry) {
+      root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
+      await flush();
+      expect(receive.mock.calls[1][0]).toEqual(receive.mock.calls[0][0]);
+    }
+    const sent = retry ? 2 : 1;
+    expect(receive).toHaveBeenCalledTimes(sent);
+    expect(root.querySelector('[data-test="catalog-error"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="order-receive-part"]')!.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-order-refresh"]')!.click();
+    await flush();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(receive).toHaveBeenCalledTimes(sent);
+    expect(root.querySelector<HTMLInputElement>(qtySelector)!.placeholder).toBe("1");
+    expect(root.querySelector<HTMLInputElement>(qtySelector)!.value).toBe("2");
+  });
+
   it("replays a full supplier receipt with unchanged quantities and reference after reloading", async () => {
     sessionStorage.clear();
     const draft: SupplierOrder = {

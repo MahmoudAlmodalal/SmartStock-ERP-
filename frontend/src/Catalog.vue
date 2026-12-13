@@ -228,13 +228,16 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
     for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
   } catch (failure) {
     const apiError = failure as ApiError;
-    if (!retry && !apiError.uncertain) clearSupplierReceipt(attempt);
+    // An excess-quantity response is definitive even on a retry: the server
+    // checks the saved reference before testing the remaining quantity.
+    const quantityChanged = apiError.code === "receipt_exceeds_order";
+    if (quantityChanged || (!retry && !apiError.uncertain)) clearSupplierReceipt(attempt);
     error.value = apiError;
-    return;
+    if (!quantityChanged) return;
   } finally {
     busy.value = false;
   }
-  // Refreshes are read-only and never replay an acknowledged receipt.
+  // Read the latest quantities without resending a rejected or acknowledged receipt.
   await refreshSupplierOrders();
 }
 function retrySupplierReceipt() {
