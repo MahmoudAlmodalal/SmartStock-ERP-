@@ -16,7 +16,7 @@ function setup() {
   const revision = ref(0);
   const root = document.createElement("div");
   const app = createApp({ setup: () => () => h(Replenishment, {
-    companyId: "company", coverageRevision: revision.value, products: [], suppliers: [], input: "", button: "",
+    companyId: "company", userLogin: "admin", coverageRevision: revision.value, products: [], suppliers: [], input: "", button: "",
   }) });
   app.mount(root);
   const toggle = () => root.querySelector<HTMLButtonElement>("button")!.click();

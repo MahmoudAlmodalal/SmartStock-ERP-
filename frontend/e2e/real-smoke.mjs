@@ -505,6 +505,23 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       finalSingle.data.lines[0].received_quantity === 3 && finalSingle.data.lines[0].remaining_quantity === 0 &&
       finalSingle.data.stock_entry !== winner.data.stock_entry && finishedHistory.length === 2 &&
       [winner, finalSingle].every(receipt => finishedHistory.some(row => row.stock_entry === receipt.data.stock_entry)));
+
+    const draftCountBeforeSuggestion = await admin.locator('[data-test="supplier-order"]').count();
+    await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+    const suggest = replenishment.getByRole("button", { name: /^Draft order for / });
+    const proposed = await fixturePostReply(admin, "create_reorder_draft", () => suggest.click(), { loseReply: true });
+    await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
+    await admin.reload();
+    await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
+    const replayed = await fixturePostReply(admin, "create_reorder_draft",
+      () => replenishment.locator('[data-test="reorder-draft-retry"]').click());
+    await replenishment.locator('[data-test="reorder-draft-saved"]').waitFor();
+    await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
+      draftCountBeforeSuggestion + 1, { timeout: 45000 });
+    await coverage.filter({ hasText: new RegExp(`Incoming: ${proposed.body.quantity}$`) }).waitFor({ timeout: 45000 });
+    assert.deepEqual(replayed.body, proposed.body);
+    check("real: a lost reorder acknowledgement survives reload and counts one incoming draft",
+      replayed.data.order_id === proposed.data.order_id && (await suggest.count()) === 0);
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));

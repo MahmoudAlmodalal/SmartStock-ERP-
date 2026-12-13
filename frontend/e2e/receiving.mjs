@@ -913,10 +913,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion}`, exact: true }).waitFor();
   check("an open replenishment panel adjusts the suggestion after creating and cancelling a manual draft", true);
 
-  await reorderDraft.click();
+  let reorderPosts = 0;
+  const countReorderPosts = request => { if (isFixturePost(request, "create_reorder_draft")) reorderPosts++; };
+  admin.on("request", countReorderPosts);
+  const quotaDraft = await fixturePostReply(admin, "create_reorder_draft", () => reorderDraft.click(), { loseReply: true });
+  await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
+  await admin.reload();
+  await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
+  check("a pending reorder draft remains recoverable even when its suggestion is gone",
+    (await reorderDraft.count()) === 0 && reorderPosts === 1);
+  const replayedReorder = await fixturePostReply(admin, "create_reorder_draft",
+    () => replenishment.locator('[data-test="reorder-draft-retry"]').click(), { failNextRead: "reorder_rules" });
+  await replenishment.locator('[data-test="reorder-draft-saved"]').waitFor();
+  await replenishment.locator('[data-test="replenishment-refresh-error"]').waitFor();
+  await replenishment.locator('[data-test="replenishment-retry"]').click();
+  await replenishment.locator('[data-test="replenishment-coverage"]').waitFor();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 7);
   await reorderDraft.waitFor({ state: "hidden" });
-  check("replenishment creates a draft and updates the suggestion", true);
+  check("replenishment recovers one draft and retrying a failed coverage read never recreates it",
+    quotaDraft.body.operation_reference === replayedReorder.body.operation_reference &&
+    quotaDraft.data.order_id === replayedReorder.data.order_id && reorderPosts === 2);
+  admin.off("request", countReorderPosts);
 
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);

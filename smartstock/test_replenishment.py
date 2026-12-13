@@ -37,9 +37,12 @@ class TestReplenishment(IntegrationTestCase):
             self.assertEqual(code(self, lambda: create_draft({**body, "quantity": 9})), "reorder_changed")
             draft = create_draft({**body, "quantity": 6})
             self.assertEqual((draft["quantity"], draft["status"]), (6, "draft"))
+            coverage = list_rules(COMPANY_A)["rules"][0]
+            self.assertEqual((coverage["incoming"], coverage["suggested"]), (8, 0))
             self.assertEqual(create_draft({**body, "quantity": 6})["order_id"], draft["order_id"])
             self.assertEqual(code(self, lambda: create_draft({**body, "quantity": 5})), "idempotency_conflict")
-            self.assertEqual(list_rules(COMPANY_A)["rules"][0]["suggested"], 0)
+            self.assertEqual(list_rules(COMPANY_A)["rules"][0], coverage)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_created"}), 2)
 
     def test_manual_draft_replay_counts_once_and_does_not_hide_the_reorder_suggestion(self):
         with signed_in_as(ADMINISTRATOR):
