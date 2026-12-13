@@ -1,0 +1,101 @@
+"""Exercise the two pilot orders with real ERPNext postings and a synthetic accounting destination."""
+
+from base64 import b64decode
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from smartstock import accounting, assembly, invoice, orders, picking
+from smartstock.catalog import create_product
+from smartstock.fixture_data import (
+    ADMINISTRATOR,
+    COMPANY_A,
+    LOCATION_A1_A01,
+    LOCATION_A1_B03,
+)
+from smartstock.test_orders import run
+from smartstock.test_receiving import signed_in_as
+
+
+class TestPilotOrders(IntegrationTestCase):
+    def setUp(self):
+        session = signed_in_as(ADMINISTRATOR)
+        session.__enter__()
+        self.addCleanup(session.__exit__, None, None, None)
+        frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+        self.shelves = [frappe.db.get_value("SmartStock Location", loc, "erpnext_warehouse")
+                        for loc in (LOCATION_A1_A01, LOCATION_A1_B03)]
+        self.company = frappe.db.get_value("Warehouse", self.shelves[0], "company")
+
+    def product(self, sku):
+        product = create_product({"company_id": COMPANY_A, "sku": sku, "name": f"قطعة {sku}",
+                                  "unit_code": "pcs", "approved_rate": "10.00"})
+        return frappe.db.get_value("SmartStock Company Product", product["product_id"], "item")
+
+    def receive(self, quantities):
+        rows = [{"item_code": self.product(sku), "qty": qty, "t_warehouse": self.shelves[i % 2],
+                 "basic_rate": 10, "set_basic_rate_manually": 1}
+                for i, (sku, qty) in enumerate(quantities.items())]
+        receipt = frappe.get_doc({"doctype": "Stock Entry", "company": self.company,
+                                  "stock_entry_type": "Material Receipt", "items": rows})
+        receipt.flags.ignore_permissions = True
+        receipt.insert()
+        receipt.submit()
+        return rows
+
+    def order(self, quantities):
+        run(*(f"PILOT-1\ti{i}\t2026-12-01\t{sku}\t{qty}" for i, (sku, qty) in enumerate(quantities.items())))
+        return {"company_id": COMPANY_A, "order_id": orders.list_orders(COMPANY_A)["orders"][0]["order_id"]}
+
+    def check_prints(self, render, ref, skus):
+        moves = frappe.db.count("Stock Ledger Entry")
+        for language, direction in (("ar", "rtl"), ("en", "ltr"), ("de", "ltr")):
+            page = render(COMPANY_A, ref, locale=language)["html"]
+            self.assertIn(f'lang="{language}" dir="{direction}"', page)
+            for sku in skus:
+                self.assertIn(sku, page)
+            pdf = render(COMPANY_A, ref, format="pdf", locale=language)
+            self.assertTrue(b64decode(pdf["pdf_base64"]).startswith(b"%PDF-"))
+        self.assertEqual(moves, frappe.db.count("Stock Ledger Entry"))
+
+    def deliver(self, order, quantities):
+        picking.dispatch_order(order)
+        self.check_prints(picking.print_delivery_note, order["order_id"], quantities)
+        bill = invoice.issue_invoice({**order, "operation_reference": "pilot-invoice"})
+        self.assertEqual(sum(line["quantity"] for line in bill["lines"]), sum(quantities.values()))
+        self.check_prints(invoice.print_invoice, order["order_id"], quantities)
+        key = f"{COMPANY_A}:{bill['invoice']}:default"
+        with patch.object(accounting, "commit"), patch.object(accounting, "_destination") as destination:
+            destination.return_value.return_value = "PILOT-ACK"
+            self.assertEqual(accounting.deliver(key), "confirmed")
+            self.assertEqual(accounting.deliver(key), "skipped")
+            destination.return_value.assert_called_once()
+            self.assertEqual(destination.return_value.call_args.args[1]["total"], bill["total"])
+
+    def test_five_stocked_lines_across_two_shelves(self):
+        items = {"MOUSE-LOGI": 2, "KEYBOARD-MECH": 1, "SSD-1TB": 2, "HDMI-1": 3, "MONITOR-27": 1}
+        self.receive(items)
+        order = self.order(items)
+        orders.confirm_order(order)
+        self.check_prints(picking.print_pick_list, order["order_id"], items)
+        picking.confirm_pick(order)
+        self.deliver(order, items)
+
+    def test_nine_components_become_one_pc(self):
+        parts = {"CPU-1": 1, "BOARD-1": 1, "RAM-16": 2, "GPU-1": 1,
+                 "SSD-1TB": 1, "PSU-1": 1, "CASE-1": 1, "COOLER-1": 1}
+        rows = self.receive(parts)
+        bom = frappe.get_doc({"doctype": "BOM", "item": self.product("PC-1"), "quantity": 1,
+                              "company": self.company,
+                              "items": [{"item_code": row["item_code"], "qty": row["qty"], "rate": 10} for row in rows]})
+        bom.flags.ignore_permissions = True
+        bom.insert()
+        bom.submit()
+        order = self.order({"PC-1": 1})
+        wo = assembly.assemble_order({**order, "bom": bom.name})["work_order"]
+        self.check_prints(assembly.print_build_pick_list, wo, parts)
+        build = {"company_id": COMPANY_A, "work_order": wo}
+        assembly.pick_build({**build, "operation_reference": "pilot-pick"})
+        assembly.complete_build({**build, "operation_reference": "pilot-complete"})
+        self.deliver(order, {"PC-1": 1})
