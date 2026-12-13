@@ -1,6 +1,28 @@
 # Warehouse pilot runbook (draft)
 
-This is a working draft for the pilot. Every box below stays empty until the people named fill it in. Nothing here is accepted, and no pilot has run. [Plan 14](../plans/14-release-and-warehouse-pilot.md) · [Migration strategy](../migration/strategy.md) · [Deployment guide](../deployment/guide.md)
+The buying criteria are agreed. Live results and sign-off are pending. Use the [offline assessment](assessment.md) to rehearse and record measurements. [Plan 14](../plans/14-release-and-warehouse-pilot.md) · [Migration strategy](../migration/strategy.md) · [Deployment guide](../deployment/guide.md)
+
+## Buying criteria
+
+The [first warehouse decision](../product/requirements.md#first-paid-offer) sets the hypotheses to test in [#23](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/23). Measure two weeks of existing operations and four weeks using SmartStock. Match staff, workloads, order types and line counts. Evaluate at least 100 stocked orders and 10 builds with SmartStock. Extend observation if evidence is insufficient, especially for rare errors or comparable counts. The two examples below verify workflows only.
+
+| Measure | Comparison | Required for purchase | Target |
+|---|---|---|---|
+| Physical picking | Median time from starting collection to staging the last item or part. Report stocked and build picks separately. Exclude list preparation and assembly. | At least 30% faster | 30% |
+| Picking errors | Confirmed lines requiring correction per 100 confirmed lines, counting each affected line once | No increase | 50% reduction |
+| Inventory variance | Sum absolute recorded versus counted differences per SKU and location multiplied by fixed approved rates. Match count scope and frequency. | No increase | 40% reduction |
+
+Relative reduction = (baseline − pilot) / baseline. For zero baseline errors or variance require zero and report actual values. Resolve missing or invalid timing evidence before deciding.
+
+- Require no unresolved stock corruption, duplicate deductions or unexplained movements. Finance must verify transfer without duplicates or manual re-entry.
+- With clean data, configure products, locations, opening quantities and employee accounts within one business day. Verify balances before go-live. After at most two hours of training a new employee must complete three consecutive representative picks independently without errors.
+- Use [Starter terms](../product/subscription-packaging.md#starter-price-test) including extra seats. Document labor savings and avoided error costs without double counting. Require monthly savings ≥3× monthly subscription. Recover onboarding and required hardware within six months from savings after subscription costs. Include actual waivers, credits, hardware and all subscription payments in first-year ROI.
+- Record the owner's purchase or rejection and reasons. Only a speed improvement of at least 25% but below 30% with all other gates passed permits one two-week corrective extension. Record actions and reassess against the original criteria. Below 25%, reject and reassess the approach.
+- Commercial success requires a completed pilot, a paid subscription and 30 days of continued use after conversion. The pilot fee alone is insufficient. Record refusal even after operational success as commercial failure and document why.
+
+| Owner decision and date | Evidence or rejection reason | Corrective actions and retest | Subscription payment and credit | Day 30 usage |
+|---|---|---|---|---|
+| | | | | |
 
 ## Inputs the pilot needs from people
 
@@ -19,8 +41,11 @@ This is a working draft for the pilot. Every box below stays empty until the peo
 
 | Measure | Baseline | Pilot | Who records |
 |---|---|---|---|
-| Minutes from order import to printed pick list | | | operator |
-| Picking errors per 100 order lines | | | operator |
+| Order import to printed pick or parts list, minutes | | | operator |
+| Median physical picking minutes and sample size by workflow | | | operator |
+| Absolute variance value at fixed rates | | | Finance |
+| Monthly savings, fees, setup payback and first-year ROI | | | business owner |
+| Corrected lines per 100 confirmed pick lines | | | operator |
 | Inventory variance at count (lines and units) | | | operator |
 | Orders that needed manual correction | | | operator |
 
@@ -28,8 +53,8 @@ This is a working draft for the pilot. Every box below stays empty until the peo
 
 Run each order end to end with the operator and the accountant present. Use the order screen and keep the order reference.
 
-1. Ready-made or bundle order: import, confirm (reserve stock), print pick list, confirm pick, print delivery note, dispatch, issue invoice, check the accounting transfer.
-2. Assembled-device order: import, start build (reserve parts), print parts list, pick parts, complete build, confirm pick, dispatch, issue invoice, check the accounting transfer.
+1. **Stocked order, five lines and nine units.** Pick two Logitech mice, one mechanical keyboard, two 1 TB SSDs, three HDMI cables and one 27-inch monitor from multiple locations. Import, reserve, print the pick list, confirm picking, print the delivery note, dispatch, invoice and verify accounting transfer.
+2. **Custom gaming PC, eight component lines and nine units.** Use one each of CPU, motherboard, graphics card, SSD, power supply, case and CPU cooler plus two RAM modules. Import, reserve all parts, start the build, print the parts list and pick. Verify component consumption and one finished PC with its own serial linked to installed serialized parts. Confirm picking, issue the delivery note, dispatch one PC, invoice and verify accounting transfer.
 
 For each order record:
 
