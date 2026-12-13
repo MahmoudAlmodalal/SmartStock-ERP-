@@ -4,7 +4,7 @@
 
 ## Latest verified development build
 
-[`67f1c3f` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49143094547) passed 232 server tests, 133 of 133 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
+[`009ef00` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49159148818) passed 235 server tests, 140 of 140 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
 
 ### Order import and operator recovery
 
@@ -52,6 +52,17 @@ The sales operator still needs to walk through a representative accepted quote a
 | Review a deliberate supplier return | [The review identified stock quantities and the recorded invoice](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519). Keeping the order sent no write; confirmation posted one return and voided the fixture invoice. |
 
 On the approved pilot site, the warehouse operator still needs to match an actual delivery and return to the physical shelf count, and Finance needs to confirm the invoice or credit treatment. The synthetic checks do not authorize stock movements or payments.
+
+### Device custody and repair recovery
+
+| What to exercise | Verified using synthetic data |
+|---|---|
+| Find the right device visit | [Full-serial lookup](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49153720530) found both visits outside the first page; a partial value matched neither. [Exact submission lookup](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49156988146) picked the original visit rather than the newest visit, and an unused reference returned no ID. |
+| Recover an interrupted device intake | [The mock browser suite](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49157899983) kept only the reference in the tab. [The ERPNext browser fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49159148818) recovered that exact ID without reposting, even with the first details read interrupted. In the mock, a deliberate retry after no result reused the reference. |
+| Recover a part issue without deducting it again | [The ERPNext browser fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49154634282) restored a pending issue and preserved its voucher even when reading history failed. A history-only retry sent no second write, and the shelf quantity fell by exactly one. |
+| Keep labor and the service invoice independent of stock | [The labor replay test](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49151735515) retained the original labor entry after the repair was marked ready. [Invoice recovery](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49152619807) kept an acknowledged invoice printable when history failed in the mock browser. The ERPNext server test issued one service invoice without a stock movement. |
+
+Before a real pilot, the operator must match each device, serial and repair ID to a physical custody record, reconcile any replacement part to its shelf voucher, and confirm handover. Finance must review the service item and test invoice separately. Neither sign-off is recorded here.
 
 ## Earlier fixture evidence on the development branch
 

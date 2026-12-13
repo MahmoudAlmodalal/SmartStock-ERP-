@@ -57,3 +57,18 @@ In **Quotes**, register a customer and their shipping address. Then:
 4. **Convert once.** Convert a valid, accepted quote to a warehouse order. If the first response was missed, reopen the same quote rather than creating another one. Use the converted quote's link to find its order by reference, including after reload. Conversion creates the order; stock is not reserved or moved until the warehouse proceeds through its normal confirmation and fulfillment steps. The agreed net prices carry through to the invoice, where the company tax rules still apply.
 
 See the [synthetic acceptance record](../pilot/acceptance-evidence.md#direct-sales-quotes-and-order-handoff) for what was tested. It is not approval to use live customer data or issue invoices on a pilot site.
+
+## Device repairs
+
+In **Repairs**, select the right company and customer, then enter the device model, full serial number, and condition on arrival. **Receive device** records custody. It does not receive the device into saleable stock. Keep the repair ID with the custody record. **Find repairs by complete device serial** matches the full serial and can show multiple visits; use the repair ID to distinguish them.
+
+| What you see | What to do |
+|---|---|
+| Intake is not confirmed after an interruption | Keep the original browser tab, company and sign-in. After reconnecting or reloading, choose **Check intake result**. This is a read, not another intake. |
+| No record is visible yet | Check again first. If a retry is needed, enter the original details and use **Retry the same intake**, which reuses the reference. Do not start a new intake from another tab to bypass the check. If the original details cannot be confirmed, pause and reconcile against the custody record. |
+| The intake ID, stock voucher, labor confirmation or invoice is shown, but history did not load | Use **Reload repair history**. Do not receive the device, use the part, record the labor or issue the invoice again. If the intake was confirmed but the tab could not clear its reference, retry clearing the reference only. |
+| A part issue or labor entry is awaiting confirmation | Keep the same tab and retry the pending entry. It reuses the original details and reference. After a confirmed part issue, check the stock voucher and the shelf quantity moved before starting a separate issue. |
+
+For a service invoice, configure `smartstock_repairs` by SmartStock company ID. Each profile's `service_item` must be an active ERPNext sales item that does not track stock. Finance must verify the item, price, currency, and approved billing treatment separately. A service invoice does not move parts; the part issue is recorded independently during the repair. Record handover only when the device physically leaves your custody.
+
+See the [synthetic repair acceptance record](../pilot/acceptance-evidence.md#device-custody-and-repair-recovery) before rehearsing with operators. These instructions do not approve live repairs, stock postings, or invoicing.
