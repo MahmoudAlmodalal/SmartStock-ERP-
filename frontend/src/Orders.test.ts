@@ -348,6 +348,27 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="review-row"]')?.textContent).toContain("BAD");
   });
 
+  it("does not overwrite pasted text with a file read that finishes late or send any import", async () => {
+    const send = vi.spyOn(api, "importOrders");
+    await mount();
+    const picker = root.querySelector<HTMLInputElement>('[data-test="import-picker"]');
+    expect(picker).not.toBeNull();
+    let read!: (bytes: ArrayBuffer) => void;
+    const pending = new Promise<ArrayBuffer>(done => { read = done; });
+    Object.defineProperty(picker, "files", { value: [{ size: 10, arrayBuffer: () => pending }], configurable: true });
+    picker!.dispatchEvent(new Event("change"));
+    await flush();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="import-run"]')?.disabled).toBe(true);
+    const text = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    text.value = "manual draft";
+    text.dispatchEvent(new Event("input"));
+    read(new TextEncoder().encode("older file").buffer as ArrayBuffer);
+    await flush();
+    expect(text.value).toBe("manual draft");
+    expect(root.querySelector<HTMLButtonElement>('[data-test="import-run"]')?.disabled).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

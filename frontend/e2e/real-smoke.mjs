@@ -339,7 +339,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     await admin.fill('[data-test="import-seller"]', "Smoke Seller");
     await admin.fill('[data-test="import-marketplace"]', "DE");
-    await admin.fill('[data-test="import-file"]', [H, "SMOKE-100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+    let importPosts = 0;
+    const recordImport = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".import_orders")) importPosts++;
+    };
+    admin.on("request", recordImport);
+    const csv = [H, "SMOKE-100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n").replaceAll("\t", ",");
+    await admin.locator('[data-test="import-picker"]').setInputFiles({ name: "synthetic-order.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
+    check("real: selecting a local order file fills the draft without importing", importPosts === 0);
+    admin.off("request", recordImport);
     await admin.click('[data-test="import-run"]');
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
     // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.

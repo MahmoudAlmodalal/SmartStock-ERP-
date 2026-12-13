@@ -36,6 +36,11 @@ const loaded = ref(false);
 const seller = ref("");
 const marketplace = ref("");
 const fileText = ref("");
+const fileReading = ref(false);
+const fileReadError = ref<"importFileTooLarge" | "importFileUnreadable" | null>(null);
+const importBlocked = computed(() => actionsBlocked.value || fileReading.value || !!fileReadError.value || !fileText.value.trim());
+const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
+let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], () => { result.value = null; }, { flush: "sync" });
@@ -46,7 +51,7 @@ let reviewRevision = 0;
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const loadingPickOrder = ref("");
 let pickListRevision = 0;
-onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; });
 const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
@@ -179,8 +184,39 @@ async function loadReviews() {
   }
 }
 
+function resetFileRead() {
+  ++fileReadRevision;
+  fileReading.value = false;
+  fileReadError.value = null;
+}
+
+async function openImportFile(event: Event) {
+  const picker = event.target as HTMLInputElement;
+  const file = picker.files?.[0];
+  picker.value = "";
+  if (!file || actionsBlocked.value) return;
+  resetFileRead();
+  const revision = fileReadRevision;
+  result.value = null;
+  if (file.size > MAX_IMPORT_BYTES) {
+    fileReadError.value = "importFileTooLarge";
+    return;
+  }
+  fileReading.value = true;
+  try {
+    const bytes = await file.arrayBuffer();
+    if (revision !== fileReadRevision) return;
+    fileText.value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    if (revision !== fileReadRevision) return;
+    fileReadError.value = "importFileUnreadable";
+  } finally {
+    if (revision === fileReadRevision) fileReading.value = false;
+  }
+}
+
 function send(dry: boolean) {
-  if (actionsBlocked.value || !fileText.value.trim()) return;
+  if (importBlocked.value) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
   let createdOrders = false;
@@ -555,10 +591,15 @@ onMounted(() => {
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
         <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-seller" /></label>
         <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
-        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" :readonly="actionsBlocked" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file"></textarea></label>
+        <label class="block"><span class="font-medium">{{ t("importChooseFile") }}</span>
+          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="actionsBlocked" :class="input" data-test="import-picker" @change="openImportFile" />
+        </label>
+        <p v-if="fileReading" role="status">{{ t("importFileReading") }}</p>
+        <p v-if="fileReadError" role="alert" class="text-sm text-red-900 dark:text-red-300" data-test="import-read-error">{{ t(fileReadError) }}</p>
+        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" :readonly="actionsBlocked" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea></label>
         <div class="flex gap-2">
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || !fileText.trim()" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !fileText.trim()" data-test="import-run">{{ t("importRun") }}</button>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked" data-test="import-run">{{ t("importRun") }}</button>
         </div>
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>

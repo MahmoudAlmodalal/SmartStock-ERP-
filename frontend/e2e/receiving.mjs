@@ -840,7 +840,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
   await admin.fill('[data-test="import-seller"]', "Seller A");
   await admin.fill('[data-test="import-marketplace"]', "DE");
-  await admin.fill('[data-test="import-file"]', [H, "100-1\ti1\t2026-12-01\tRAM-001\t1", "100-2\ti1\t2026-12-01\tRAM-001\t5", "100-3\ti1\t2026-12-01\tNOPE\t1"].join("\n"));
+  const picker = admin.locator('[data-test="import-picker"]');
+  const readError = admin.locator('[data-test="import-read-error"]');
+  let importPosts = 0;
+  const importRequest = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".import_orders")) importPosts++;
+  };
+  admin.on("request", importRequest);
+  await picker.setInputFiles({ name: "oversized.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.alloc(1_000_001) });
+  await readError.waitFor();
+  check("an oversized order file is refused before a request", /1 MB/.test(await readError.innerText()) &&
+    await admin.locator('[data-test="import-run"]').isDisabled() && importPosts === 0);
+  await picker.setInputFiles({ name: "bad.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.from([0xff, 0xfe, 0xfd]) });
+  await readError.filter({ hasText: "UTF-8" }).waitFor();
+  check("an unreadable order file is refused before a request", await admin.locator('[data-test="import-run"]').isDisabled() && importPosts === 0);
+  const orderTsv = [H, "100-1\ti1\t2026-12-01\tRAM-001\t1", "100-2\ti1\t2026-12-01\tRAM-001\t5", "100-3\ti1\t2026-12-01\tNOPE\t1"].join("\n");
+  await picker.setInputFiles({ name: "fixture.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.from("\uFEFF" + orderTsv, "utf8") });
+  await admin.waitForFunction(text => document.querySelector('[data-test="import-file"]')?.value === text, orderTsv);
+  check("selecting a UTF-8 TSV prepares the text without sending it", importPosts === 0 &&
+    await readError.count() === 0 && await admin.locator('[data-test="import-preview"]').isEnabled());
+  admin.off("request", importRequest);
   await admin.click('[data-test="import-preview"]');
   await admin.waitForSelector('[data-test="import-result"]');
   check("a preview says nothing was saved and lists no orders", (await admin.locator('[data-test="import-result"]').innerText()).includes("Nothing was saved") && (await admin.locator('[data-test="order"]').count()) === 0);
