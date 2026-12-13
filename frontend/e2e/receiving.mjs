@@ -589,19 +589,43 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const build = admin.locator('[data-test="order"]').filter({ hasText: "300-2" });
   await build.locator('[data-test="order-assemble"]').click();
   await admin.waitForSelector('[data-status="assembling"]');
-  check("an order being assembled offers pick and complete, not confirm", (await build.locator('[data-test="build-pick"]').count()) === 1 && (await build.locator('[data-test="order-confirm"]').count()) === 0);
-  await build.locator('[data-test="build-complete"]').click();
-  await admin.waitForSelector('[data-test="orders-error"]');
-  check("completing before the parts are picked is refused with a message", (await admin.locator('[data-test="orders-error"]').innerText()).includes("cannot take that step"));
+  check("an unpicked build offers picking only", (await build.locator('[data-test="build-pick"]').count()) === 1 && (await build.locator('[data-test="order-confirm"], [data-test="build-complete"]').count()) === 0);
+  check("the shortage identifies the missing part and count", (await short.locator('[data-test="build-short"]').innerText()).includes("RAM-001 × 1"));
   const [parts] = await Promise.all([admin.context().waitForEvent("page"), build.locator('[data-test="build-print"]').click()]);
   await parts.waitForLoadState();
   check("the parts list print opens the Kommissionierliste Montage", (await parts.content()).includes("Kommissionierliste Montage"));
   await parts.close();
   await shot(admin, "erp-orders-assembling");
-  await build.locator('[data-test="build-pick"]').click();
+  async function pauseBuild(row) {
+    await row.locator('[data-test="build-pick"]').click();
+    await row.locator('[data-test="build-fault"]').click();
+    await row.locator('[data-test="build-part"]').selectOption("GPU-001");
+    await row.locator('[data-test="build-serial"]').selectOption("GPU-S1");
+    await row.locator('[data-test="build-reason"]').fill("Failed inspection");
+    await row.locator('[data-test="build-quarantine"]').click();
+    await row.locator('[data-test="build-paused"]').waitFor();
+    check("quarantine pauses completion and retains the failed serial", (await row.innerText()).includes("GPU-S1") && !(await row.locator('[data-test="build-complete"]').count()));
+  }
+  await pauseBuild(build);
+  await build.locator('[data-test="build-replacement"]').fill("GPU-S2");
+  await build.locator('[data-test="build-resume"]').click();
   await build.locator('[data-test="build-complete"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
+  check("the replacement serial follows the completed build", (await build.innerText()).includes("GPU-S2"));
+  await admin.fill('[data-test="import-file"]', [H, "300-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  await admin.click('[data-test="import-run"]');
+  const stopped = admin.locator('[data-test="order"]').filter({ hasText: "300-3" });
+  await stopped.locator('[data-test="order-assemble"]').click();
+  await pauseBuild(stopped);
+  await stopped.locator('[data-test="build-cancel"]').click();
+  await stopped.locator('[data-test="build-cancel-confirm"]').click();
+  const returnParts = stopped.locator('[data-test="build-return"]');
+  await returnParts.waitFor();
+  check("supervisor must inspect parts before returning them", await returnParts.isDisabled());
+  await stopped.locator('[data-test="build-inspect"]').check();
+  await returnParts.click();
+  await stopped.locator('[data-status="cancelled"]').waitFor();
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
   for (const ref of ["400-1", "400-2", "400-3"]) {

@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
+import BuildExceptions from "./BuildExceptions.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
@@ -184,11 +185,11 @@ async function printInvoice(o: Order, shipmentId?: string) {
     error.value = e as ApiError;
   }
 }
-const buildShort = ref<{ order_id: string; count: number } | null>(null);
+const buildShort = ref<Record<string, { item_code: string; missing: number }[]>>({});
 const assemble = (o: Order) =>
   run(async () => {
     const r = await api.assembleOrder({ company_id: props.companyId, order_id: o.order_id });
-    buildShort.value = r.shortages.length ? { order_id: o.order_id, count: r.shortages.reduce((n, s) => n + s.missing, 0) } : null;
+    buildShort.value[o.order_id] = r.shortages;
   });
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
@@ -313,8 +314,8 @@ onMounted(load);
                 <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="o.status === 'assembling' && o.build?.status === 'released'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
+                <button v-if="o.status === 'assembling' && o.build?.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
@@ -477,7 +478,12 @@ onMounted(load);
               </div>
             </div>
             <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>
-            <p v-if="buildShort?.order_id === o.order_id && o.status !== 'assembling'" role="status" class="mt-2 text-sm" data-test="build-short">! {{ t("buildShort") }}: {{ buildShort.count }}</p>
+            <BuildExceptions v-if="o.build && (o.status === 'assembling' || o.build.failures.length || o.build.finished_serials?.length)"
+              :key="o.build.work_order + o.build.status" :company-id="companyId" :build="o.build" :busy="busy" :run="run" />
+            <div v-if="buildShort[o.order_id]?.length && ['imported', 'shortage'].includes(o.status)" role="status" class="mt-2 text-sm" data-test="build-short">
+              {{ t("buildShort") }}
+              <p v-for="s in buildShort[o.order_id]" :key="s.item_code"><bdi dir="ltr">{{ s.item_code }} × {{ s.missing }}</bdi></p>
+            </div>
             <p v-for="l in o.status === 'picking' ? picklist?.picked ?? [] : []" :key="'p' + l.location_id + l.sku" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
           </li>

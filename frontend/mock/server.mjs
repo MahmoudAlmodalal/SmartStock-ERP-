@@ -507,6 +507,10 @@ createServer(async (req, res) => {
       else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
       return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
     }
+    case "fail_build_component":
+    case "replace_build_component":
+    case "cancel_build":
+    case "confirm_build_return":
     case "assemble_order":
     case "pick_build":
     case "complete_build": {
@@ -519,11 +523,52 @@ createServer(async (req, res) => {
         const need = o.lines.reduce((n, l) => n + l.quantity, 0) * 2;
         if (need > 5) return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: null, shortages: [{ item_code: "RAM-001", missing: need - 5 }] } });
         o.status = "assembling"; o.work_order = "MFG-WO-MOCK-" + (state.orders.indexOf(o) + 1);
+        o.build = { work_order: o.work_order, status: "released", can_cancel: true, components: [], failures: [], shortages: [] };
         return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: o.work_order, shortages: [] } });
       }
       if (o.status !== "assembling") return fail(res, 409, "work_order_state", "Not allowed in this state.");
-      if (m[1] === "pick_build") { o.parts = true; return send(res, 200, { message: { work_order: o.work_order, status: "picked" } }); }
-      if (!o.parts) return fail(res, 409, "work_order_state", "Not allowed in this state.");
+      const build = o.build;
+      const badState = () => fail(res, 409, "work_order_state", "Invalid build action.");
+      const result = () => send(res, 200, { message: build });
+      if (m[1] === "pick_build") {
+        if (build.status !== "released") return badState();
+        build.status = "picked";
+        build.components = [
+          { item_code: "RAM-001", quantity: 2, serials: [] },
+          { item_code: "GPU-001", quantity: 1, serials: ["GPU-S1"] },
+        ];
+        return result();
+      }
+      if (m[1] === "fail_build_component") {
+        const part = build.components.find((part) => part.item_code === body.item_code);
+        if (build.status !== "picked" || !part || !body.reason || (part.serials.length && !part.serials.includes(body.serial))) return badState();
+        part.serials = part.serials.filter((s) => s !== body.serial);
+        part.quantity--;
+        build.failures.push({ item_code: body.item_code, serial: body.serial, reason: body.reason, replacement_serial: null });
+        build.shortages = [{ item_code: body.item_code, missing: 1 }];
+        build.status = "paused";
+        return result();
+      }
+      if (m[1] === "replace_build_component") {
+        const failure = build.failures.at(-1);
+        if (build.status !== "paused" || body.item_code !== failure.item_code ||
+            (failure.serial && (!body.serial || body.serial === failure.serial))) return badState();
+        const part = build.components.find((part) => part.item_code === body.item_code);
+        if (body.serial) part.serials.push(body.serial);
+        part.quantity++;
+        failure.replacement_serial = body.serial;
+        build.shortages = [];
+        build.status = "picked";
+        return result();
+      }
+      if (m[1] === "cancel_build" || m[1] === "confirm_build_return") {
+        if (m[1] === "confirm_build_return" && (!body.inspected || build.status !== "return_pending")) return badState();
+        if (m[1] === "cancel_build" && build.status !== "released") build.status = "return_pending";
+        else o.status = build.status = "cancelled";
+        return result();
+      }
+      if (build.status !== "picked") return badState();
+      build.status = "completed";
       o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
       return send(res, 200, { message: { work_order: o.work_order, status: "completed" } });
     }

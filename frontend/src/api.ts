@@ -203,7 +203,19 @@ type PortalScope = { account_id: string; order_id: string; shipment_id?: string 
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
-export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface Build {
+  work_order: string;
+  status: "released" | "picked" | "paused" | "return_pending" | "completed" | "cancelled";
+  can_cancel: boolean;
+  finished_serials?: string[];
+  components: { item_code: string; quantity: number; serials: string[] }[];
+  shortages: { item_code: string; missing: number }[];
+  failures: { item_code: string; serial: string; reason: string; replacement_serial: string | null }[];
+}
+type BuildRequest = { company_id: string; work_order: string };
+type ComponentAction = BuildRequest & { item_code: string; serial: string; operation_reference: string };
+
+export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
@@ -465,6 +477,14 @@ export const api = {
     call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
   stockAgeing: (company_id: string, as_of: string) =>
     call<{ filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }).then((r) => r.data),
+  failBuildComponent: (body: ComponentAction & { reason: string }) =>
+    call<Build>("POST", "fail_build_component", body).then((r) => r.data),
+  replaceBuildComponent: (body: ComponentAction) =>
+    call<Build>("POST", "replace_build_component", body).then((r) => r.data),
+  cancelBuild: (body: BuildRequest) =>
+    call("POST", "cancel_build", body),
+  confirmBuildReturn: (body: BuildRequest & { inspected: true }) =>
+    call("POST", "confirm_build_return", body),
   assembleOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string; work_order: string | null; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
   pickBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
