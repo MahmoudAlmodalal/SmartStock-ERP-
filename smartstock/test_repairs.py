@@ -40,7 +40,9 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(repairs.issue_part({**part, "quantity": 1}), issued)
             self.assertEqual(balance(), ("4", "4", "0"))
             labor = {**base, "minutes": 45, "hourly_cost": "60.00", "operation_reference": str(uuid4())}
-            self.assertEqual(repairs.record_labor(labor), repairs.record_labor(labor))
+            labor_entry = repairs.record_labor(labor)
+            self.assertEqual(repairs.record_labor(labor), labor_entry)
+            self.assertEqual(code(self, lambda: repairs.record_labor({**labor, "minutes": 90})), "idempotency_conflict")
             detail = repairs.repair_detail(**base)
             self.assertEqual((detail["parts_cost"], detail["labor_cost"]), ("10.00", "45.00"))
             self.assertEqual(len(detail["activities"]), 2)
@@ -53,6 +55,8 @@ class TestRepairs(IntegrationTestCase):
             finally:
                 frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 1)
             repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced damaged memory."})
+            self.assertEqual(repairs.record_labor(labor), labor_entry)
+            self.assertEqual(repairs.repair_detail(**base)["labor_cost"], "45.00")
 
             with _as_erpnext():
                 service = frappe.get_doc({"doctype": "Item", "item_code": "SS-REPAIR-SERVICE", "item_name": "Service labor",

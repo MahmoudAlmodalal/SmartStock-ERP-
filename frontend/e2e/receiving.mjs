@@ -1701,17 +1701,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   admin.on("request", observeLabor);
   try {
     const laborReply = await fixturePostReply(admin, "record_repair_labor",
-      () => repair.getByRole("button", { name: "Record labor", exact: true }).click(), { failNextRead: "repair_detail" });
+      () => repair.getByRole("button", { name: "Record labor", exact: true }).click(), { loseReply: true });
+    const pending = repairsPanel.locator('[data-test="repair-labor-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.waitFor();
+    check("an unconfirmed labor entry retains its minutes after reload", (await pending.innerText()).includes("30"));
+    const replay = await fixturePostReply(admin, "record_repair_labor",
+      () => repairsPanel.locator('[data-test="repair-labor-retry"]').click(), { failNextRead: "repair_detail" });
     const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
     await stale.waitFor();
+    await pending.waitFor({ state: "detached" });
     const confirmation = repairsPanel.locator('[data-test="repair-labor-confirmed"]');
-    check("confirmed repair labor stays visible and cannot be resent while history is stale",
-      (await confirmation.innerText()).includes(laborReply.data.activity_id)
-        && await repair.getByRole("button", { name: "Record labor", exact: true }).isDisabled()
-        && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
+    check("labor retry reuses the same request and preserves confirmation when history cannot refresh",
+      JSON.stringify(replay.body) === JSON.stringify(laborReply.body) && replay.data.activity_id === laborReply.data.activity_id
+        && (await confirmation.innerText()).includes(laborReply.data.activity_id));
     await repairsPanel.locator('[data-test="repair-history-retry"]').click();
     await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
-    check("refreshing labor history does not record or charge labor twice", laborWrites === 1);
+    check("refreshing labor history does not record or charge labor twice",
+      laborWrites === 2 && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
   } finally { admin.off("request", observeLabor); }
   await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Replaced failed power supply.");
   await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();

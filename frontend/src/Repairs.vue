@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairDetail, type SalesCustomer } from "./api";
 import { t } from "./i18n";
@@ -26,37 +26,53 @@ const billing = ref<BillingDetails>({ name: "", country: "", buyer_type: "b2c" }
 const references = new Map<string, string>();
 type PartRequest = Parameters<typeof api.issueRepairPart>[0];
 type PartAttempt = { request: PartRequest; sku: string };
+type LaborRequest = Parameters<typeof api.recordRepairLabor>[0];
+type LaborAttempt = { kind: "labor"; request: LaborRequest };
+type ActivityAttempt = PartAttempt | LaborAttempt;
+function isLabor(attempt: ActivityAttempt): attempt is LaborAttempt {
+  return "kind" in attempt && attempt.kind === "labor";
+}
+// Keep the existing per-tab slot so a pending part from an earlier build can still be recovered.
 const pendingKey = `smartstock:pending-repair-part:${props.companyId}:${props.userLogin ?? ""}`;
-const pendingPart = ref<PartAttempt | null>(null);
+const pendingActivity = ref<ActivityAttempt | null>(null);
+const pendingPart = computed(() => pendingActivity.value && !isLabor(pendingActivity.value) ? pendingActivity.value : null);
+const pendingLabor = computed(() => pendingActivity.value && isLabor(pendingActivity.value) ? pendingActivity.value : null);
 const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number } | null>(null);
 const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null);
-const partSettled = ref(false);
-const partStorageIssue = ref<"blocked" | "cleanup" | null>(null);
+const activitySettled = ref(false);
+const activityStorageIssue = ref<"blocked" | "cleanup" | null>(null);
 const historyNeedsRefresh = ref("");
 
-function readPendingPart(): PartAttempt | null {
-  const value = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null") as PartAttempt | null;
-  if (value && (value.request?.company_id !== props.companyId || typeof value.request.operation_reference !== "string"
-    || typeof value.request.repair_id !== "string" || typeof value.request.product_id !== "string"
-    || typeof value.request.location_id !== "string" || !Number.isInteger(value.request.quantity)
-    || typeof value.sku !== "string")) throw new Error("Invalid pending repair part.");
+function readPendingActivity(): ActivityAttempt | null {
+  const value = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null") as ActivityAttempt | null;
+  if (!value) return null;
+  if (value.request?.company_id !== props.companyId || typeof value.request.operation_reference !== "string"
+    || typeof value.request.repair_id !== "string") throw new Error("Invalid pending repair activity.");
+  if (isLabor(value)) {
+    if (!Number.isInteger(value.request.minutes) || typeof value.request.hourly_cost !== "string") {
+      throw new Error("Invalid pending repair labor.");
+    }
+  } else if (typeof value.request.product_id !== "string" || typeof value.request.location_id !== "string"
+    || !Number.isInteger(value.request.quantity) || typeof value.sku !== "string") {
+    throw new Error("Invalid pending repair part.");
+  }
   return value;
 }
-function clearPendingPart(attempt: PartAttempt) {
+function clearPendingActivity(attempt: ActivityAttempt) {
   try {
-    const saved = readPendingPart();
+    const saved = readPendingActivity();
     if (saved && saved.request.operation_reference !== attempt.request.operation_reference) {
-      pendingPart.value = saved;
+      pendingActivity.value = saved;
     } else {
       if (saved) {
         try { sessionStorage.removeItem(pendingKey); }
         catch { sessionStorage.setItem(pendingKey, "null"); }
       }
-      pendingPart.value = null;
+      pendingActivity.value = null;
     }
-    partSettled.value = false;
-    partStorageIssue.value = null;
-  } catch { partStorageIssue.value = "cleanup"; }
+    activitySettled.value = false;
+    activityStorageIssue.value = null;
+  } catch { activityStorageIssue.value = "cleanup"; }
 }
 
 const nameOf = (id: string) => customers.value.find((customer) => customer.customer_id === id)?.display_name ?? "";
@@ -89,8 +105,8 @@ async function refresh(repairId?: string) {
 }
 
 onMounted(() => run(async () => {
-  try { pendingPart.value = readPendingPart(); }
-  catch { partStorageIssue.value = "blocked"; }
+  try { pendingActivity.value = readPendingActivity(); }
+  catch { activityStorageIssue.value = "blocked"; }
   const [sales, catalog, locations] = await Promise.all([api.sales(props.companyId), api.products(props.companyId), api.returnLocations(props.companyId)]);
   customers.value = sales.customers;
   products.value = catalog.products;
@@ -115,7 +131,7 @@ const openRepair = (repair: Repair) => run(async () => {
   billing.value = { name: customer?.display_name ?? "", country: customer?.destination_country ?? "", buyer_type: "b2c" };
 });
 const advance = (status: Repair["status"]) => run(async () => {
-  if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id || pendingPart.value?.request.repair_id === detail.value.repair_id) return;
+  if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id || pendingActivity.value?.request.repair_id === detail.value.repair_id) return;
   const repair_id = detail.value.repair_id;
   await api.updateRepair({ ...company, repair_id, status, diagnosis: status === "ready" ? diagnosis.value.trim() : undefined });
   await refresh(repair_id);
@@ -130,76 +146,79 @@ async function refreshActivityHistory(repairId: string) {
   }
 }
 
-const sendPart = (attempt: PartAttempt) => run(async () => {
-  let posted: Awaited<ReturnType<typeof api.issueRepairPart>>;
+const sendActivity = (attempt: ActivityAttempt) => run(async () => {
   try {
-    posted = await api.issueRepairPart(attempt.request);
-    if (!posted?.stock_entry || !posted.activity_id) throw new ApiError("server", 502, "Missing part issue confirmation.");
+    if (isLabor(attempt)) {
+      const posted = await api.recordRepairLabor(attempt.request);
+      if (!posted?.activity_id) throw new ApiError("server", 502, "Missing labor confirmation.");
+      confirmedLabor.value = { minutes: attempt.request.minutes, activityId: posted.activity_id };
+      labor.value = { minutes: 30, hourly_cost: "" };
+    } else {
+      const posted = await api.issueRepairPart(attempt.request);
+      if (!posted?.stock_entry || !posted.activity_id) throw new ApiError("server", 502, "Missing part issue confirmation.");
+      confirmedPart.value = { repairId: attempt.request.repair_id, stockEntry: posted.stock_entry,
+        sku: attempt.sku, quantity: attempt.request.quantity };
+      selectedPart.value = null;
+      part.value = { location_id: "", quantity: 1 };
+    }
   } catch (failure) {
     if (failure instanceof ApiError && !failure.uncertain
       && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
-      partSettled.value = true;
-      clearPendingPart(attempt);
+      if (isLabor(attempt)) labor.value = { minutes: attempt.request.minutes, hourly_cost: attempt.request.hourly_cost };
+      activitySettled.value = true;
+      clearPendingActivity(attempt);
     }
     throw failure;
   }
-  confirmedPart.value = { repairId: attempt.request.repair_id, stockEntry: posted.stock_entry,
-    sku: attempt.sku, quantity: attempt.request.quantity };
-  partSettled.value = true;
-  selectedPart.value = null;
-  part.value = { location_id: "", quantity: 1 };
-  clearPendingPart(attempt);
+  activitySettled.value = true;
+  clearPendingActivity(attempt);
   await refreshActivityHistory(attempt.request.repair_id);
 });
 
+function startActivity(attempt: ActivityAttempt) {
+  activityStorageIssue.value = null;
+  try {
+    const saved = readPendingActivity();
+    if (saved) { pendingActivity.value = saved; return; }
+    sessionStorage.setItem(pendingKey, JSON.stringify(attempt));
+  } catch {
+    activityStorageIssue.value = "blocked";
+    return;
+  }
+  if (isLabor(attempt)) confirmedLabor.value = null;
+  else confirmedPart.value = null;
+  pendingActivity.value = attempt;
+  return sendActivity(attempt);
+}
+
 function addPart() {
-  if (busy.value || pendingPart.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+  if (busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
     || !selectedPart.value || !part.value.location_id || !Number.isInteger(part.value.quantity)
     || part.value.quantity < 1 || part.value.quantity > 10000) return;
-  partStorageIssue.value = null;
-  const attempt: PartAttempt = {
+  return startActivity({
     sku: selectedPart.value.sku,
     request: { ...company, repair_id: detail.value.repair_id, ...part.value,
       product_id: selectedPart.value.product_id, operation_reference: crypto.randomUUID() },
-  };
-  try {
-    const saved = readPendingPart();
-    if (saved) { pendingPart.value = saved; return; }
-    sessionStorage.setItem(pendingKey, JSON.stringify(attempt));
-  } catch {
-    partStorageIssue.value = "blocked";
-    return;
-  }
-  confirmedPart.value = null;
-  pendingPart.value = attempt;
-  return sendPart(attempt);
+  });
 }
 
-function retryPart() {
-  if (busy.value || !pendingPart.value) return;
-  if (partSettled.value) { clearPendingPart(pendingPart.value); return; }
-  partStorageIssue.value = null;
-  return sendPart(pendingPart.value);
+function addLabor() {
+  if (busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+    || !Number.isInteger(labor.value.minutes) || labor.value.minutes < 1 || labor.value.minutes > 10080
+    || !(Number(labor.value.hourly_cost) > 0)) return;
+  return startActivity({ kind: "labor", request: { ...company, repair_id: detail.value.repair_id,
+    minutes: labor.value.minutes, hourly_cost: String(labor.value.hourly_cost), operation_reference: crypto.randomUUID() } });
+}
+function retryActivity() {
+  if (busy.value || !pendingActivity.value) return;
+  if (activitySettled.value) { clearPendingActivity(pendingActivity.value); return; }
+  activityStorageIssue.value = null;
+  return sendActivity(pendingActivity.value);
 }
 function retryActivityHistory() {
   if (busy.value || !historyNeedsRefresh.value) return;
   const repairId = historyNeedsRefresh.value;
   return run(() => refreshActivityHistory(repairId));
-}
-function addLabor() {
-  if (busy.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair") return;
-  const body = { ...company, repair_id: detail.value.repair_id, minutes: labor.value.minutes, hourly_cost: String(labor.value.hourly_cost) };
-  confirmedLabor.value = null;
-  return run(async () => {
-    const posted = await withReference("labor", body, async operation_reference => {
-      const reply = await api.recordRepairLabor({ ...body, operation_reference });
-      if (!reply?.activity_id) throw new ApiError("server", 502, "Missing labor confirmation.");
-      return reply;
-    });
-    confirmedLabor.value = { minutes: body.minutes, activityId: posted.activity_id };
-    labor.value = { minutes: 30, hourly_cost: "" };
-    await refreshActivityHistory(body.repair_id);
-  });
 }
 const invoice = () => run(async () => {
   if (!detail.value) return;
@@ -222,13 +241,19 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
   <section class="space-y-4" data-test="repairs">
     <h2 class="text-xl font-semibold">{{ t("navRepairs") }}</h2>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
-    <p v-if="partStorageIssue" role="alert" data-test="repair-part-storage-error">
-      {{ t(partStorageIssue === "cleanup" ? "repairPartCleanupError" : "repairPartStorageError") }}
+    <p v-if="activityStorageIssue" role="alert" data-test="repair-part-storage-error">
+      {{ t(activityStorageIssue === "cleanup" ? "repairActivityCleanupError" : "repairActivityStorageError") }}
     </p>
     <div v-if="pendingPart" :class="[card, 'space-y-2']" data-test="repair-part-pending">
-      <p v-if="!partSettled" role="status">{{ t("repairPartPending") }} {{ pendingPart.sku }} × {{ pendingPart.request.quantity }}</p>
-      <button type="button" :class="button" :disabled="busy" data-test="repair-part-retry" @click="retryPart">
-        {{ t(partSettled ? "quoteRetryCleanup" : "repairPartRetry") }}
+      <p v-if="!activitySettled" role="status">{{ t("repairPartPending") }} {{ pendingPart.sku }} × {{ pendingPart.request.quantity }}</p>
+      <button type="button" :class="button" :disabled="busy" data-test="repair-part-retry" @click="retryActivity">
+        {{ t(activitySettled ? "quoteRetryCleanup" : "repairPartRetry") }}
+      </button>
+    </div>
+    <div v-if="pendingLabor" :class="[card, 'space-y-2']" data-test="repair-labor-pending">
+      <p v-if="!activitySettled" role="status">{{ t("repairLaborPending") }} {{ t("repairMinutes") }} {{ pendingLabor.request.minutes }}</p>
+      <button type="button" :class="button" :disabled="busy" data-test="repair-labor-retry" @click="retryActivity">
+        {{ t(activitySettled ? "quoteRetryCleanup" : "repairLaborRetry") }}
       </button>
     </div>
     <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
@@ -289,17 +314,17 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
               </select>
             </label>
             <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1" max="10000" :class="input" required></label>
-            <button :class="button" :disabled="busy || !selectedPart || !!pendingPart || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
+            <button :class="button" :disabled="busy || !selectedPart || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
           </div>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
           <label>{{ t("repairMinutes") }}<input v-model.number="labor.minutes" type="number" min="1" max="10080" :class="input" required></label>
           <label>{{ t("repairHourlyCost") }}<input v-model="labor.hourly_cost" type="number" min="0.01" step="0.01" :class="input" required></label>
-          <button :class="button" :disabled="busy || !!historyNeedsRefresh">{{ t("repairRecordLabor") }}</button>
+          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairRecordLabor") }}</button>
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
-          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingPart?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
+          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
       <button v-if="detail.status === 'ready'" type="button" :class="button" :disabled="busy" @click="advance('returned')">{{ t("repairHandOver") }}</button>
