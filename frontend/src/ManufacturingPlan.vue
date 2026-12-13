@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { api, type ApiError, type ManufacturingOverview } from "./api";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; input: string; button: string }>();
-const today = new Date().toISOString().slice(0, 10);
-const start = ref(today.slice(0, 8) + "01");
-const end = ref(today);
+const props = defineProps<{ companyId: string; businessDate?: string; input: string; button: string }>();
+const start = ref("");
+const end = ref("");
+watch(() => props.businessDate, (day) => {
+  if (!day) return;
+  // Initial defaults use the ERPNext site day, not UTC in the browser.
+  if (!start.value) start.value = day.slice(0, 8) + "01";
+  if (!end.value) end.value = day;
+}, { immediate: true });
 const report = ref<ManufacturingOverview | null>(null);
 const busy = ref(false);
 const error = ref<ApiError | null>(null);
@@ -33,6 +38,7 @@ async function run(action: () => Promise<void>) {
   }
 }
 const load = () => run(async () => {
+  if (!start.value || !end.value) return;
   report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
   selected.value = "";
 });
@@ -53,7 +59,7 @@ const schedule = () => run(async () => {
   refs.delete(key);
   if (scheduled.value.work_order) {
     arranging.value = false;
-    const day = planned.value.slice(0, 10);
+    const day = body.planned_start.slice(0, 10);
     if (day < start.value || day > end.value) start.value = end.value = day;
     report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
     selected.value = scheduled.value.work_order;
@@ -65,9 +71,9 @@ const schedule = () => run(async () => {
   <section class="space-y-3" data-test="manufacturing-plan">
     <h3 class="font-semibold">{{ t("manufacturingTitle") }}</h3>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="load">
-      <label>{{ t("datevStart") }}<input v-model="start" :class="input" type="date" required></label>
-      <label>{{ t("datevEnd") }}<input v-model="end" :class="input" type="date" :min="start" required></label>
-      <button :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
+      <label>{{ t("datevStart") }}<input v-model="start" :class="input" type="date" required data-test="planning-period-start"></label>
+      <label>{{ t("datevEnd") }}<input v-model="end" :class="input" type="date" :min="start" required data-test="planning-period-end"></label>
+      <button :class="button" :disabled="busy || !start || !end">{{ t("reportApplyPeriod") }}</button>
       <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
     </form>
     <template v-if="arranging">

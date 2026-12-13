@@ -90,7 +90,8 @@ onMounted(() => run(async () => {
         </dl>
       </div>
     </template>
-    <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId" :input="input" :button="button" />
+    <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId"
+      :business-date="summary?.business_date" :input="input" :button="button" />
     <div v-if="audit" :class="card">
       <h3 class="font-semibold">{{ t("reportAudit") }}</h3>
       <p v-if="!audit.rows.length">{{ t("reportNoAudit") }}</p>

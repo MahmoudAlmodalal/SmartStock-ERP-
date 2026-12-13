@@ -248,7 +248,7 @@ const de: typeof en = {
   manufacturingFindBom: "Stückliste nach Produktname suchen",
   manufacturingSearch: "Suchen",
   manufacturingBom: "Stückliste",
-  manufacturingStart: "Geplanter Beginn (Ortszeit)",
+  manufacturingStart: "Geplanter Beginn (ERPNext-Standortzeit)",
   manufacturingRelease: "Fertigungsauftrag freigeben",
   manufacturingReleased: "Fertigungsauftrag freigegeben",
   portalTitle: "SmartStock Kundenportal",

@@ -248,7 +248,7 @@ const ar: typeof en = {
   manufacturingFindBom: "ابحث عن قائمة المواد باسم المنتج",
   manufacturingSearch: "بحث",
   manufacturingBom: "قائمة المواد",
-  manufacturingStart: "وقت البدء المحلي المخطط",
+  manufacturingStart: "موعد البدء المخطط (بتوقيت موقع ERPNext)",
   manufacturingRelease: "إصدار أمر التصنيع",
   manufacturingReleased: "تم إصدار أمر التصنيع",
   portalTitle: "بوابة عملاء SmartStock",

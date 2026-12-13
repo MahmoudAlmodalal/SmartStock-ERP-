@@ -246,7 +246,7 @@ export default {
   manufacturingFindBom: "Find a bill of materials by product name",
   manufacturingSearch: "Search",
   manufacturingBom: "Bill of materials",
-  manufacturingStart: "Planned local start",
+  manufacturingStart: "Planned start (ERPNext site time)",
   manufacturingRelease: "Release work order",
   manufacturingReleased: "Work order released",
   portalTitle: "SmartStock Customer Portal",

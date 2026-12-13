@@ -1773,11 +1773,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.unroute(traceProductList);
   }
 
+  await admin.route(url => url.pathname.endsWith(".operations_summary"), async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: {
+      ...payload.message, business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+    } } });
+  }, { times: 1 });
   await admin.click('[data-test="nav-reports"]');
   const planning = admin.locator('[data-test="manufacturing-plan"]');
+  await admin.waitForFunction(() => document.querySelector('[data-test="planning-period-start"]')?.value === "2027-01-01");
+  check("manufacturing defaults to the ERPNext site's day and month",
+    (await planning.locator('[data-test="planning-period-end"]').inputValue()) === "2027-01-01");
   await planning.getByRole("button", { name: "Schedule a build" }).click();
   await planning.locator('[data-test="planning-bom"]').selectOption("BOM-MOCK-001");
-  await planning.locator('[data-test="planning-time"]').fill("2026-12-16T09:00");
+  await planning.locator('[data-test="planning-time"]').fill("2027-01-02T09:00");
   await planning.getByRole("button", { name: "Release work order" }).click();
   await planning.getByText(/30 of 480 minutes scheduled/).waitFor();
   await planning.getByText("JOB-MOCK-1", { exact: true }).waitFor();
