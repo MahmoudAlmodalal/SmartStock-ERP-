@@ -70,6 +70,8 @@ Before a real pilot, the operator must match each device, serial and repair ID t
 
 On any diagnosis-only candidate, verify the server-side setting before operator access, then show that intake, diagnostic notes and handover work while new part issues and service invoices leave no corresponding ERPNext voucher. Existing stock and invoice history must remain readable. Before enabling replacements or service charges, verify on the exact candidate that an approved replacement and fee post at most once, an unapproved replacement or fee creates no voucher, and an estimate cannot be exceeded without a new approval. Record the approval scope and amount separately from the technical fixture result and operator and Finance sign-off.
 
+The isolated approval rules check the exact company, customer and visit; the approved product and cumulative quantity; and the gross invoice amount in the approved currency. A zero-price approval can cover a replacement, not a charge. Passing these rule tests alone does not confirm an approval was recorded or that ERPNext posting calls enforce it. Keep diagnosis-only mode in place until those end-to-end checks pass.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |
