@@ -346,7 +346,7 @@ export default {
   supplierPartDraftHelp: "Use partial receipt for these quantities, or clear them to receive everything still open.",
   supplierReceiptHistory: "Receipt history",
   supplierReceiptHistoryEmpty: "No receipts for this order.",
-  supplierReceiptPending: "This partial receipt is not confirmed. Retry the original receipt.",
+  supplierReceiptPending: "This supplier receipt is not confirmed. Retry the original receipt.",
   receiptStorageError: "The receipt was not sent because the browser could not store its reference.",
   supplierOrderRefreshError: "Could not refresh supplier orders. Retry the list refresh without sending stock again.",
   supplierOrdersTitle: "Supplier orders",

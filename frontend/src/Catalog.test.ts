@@ -147,6 +147,43 @@ describe("catalog warehouse switching", () => {
     expect(root.querySelector('[data-test="supplier-order-refresh-error"]')).toBeNull();
   });
 
+  it("replays a full supplier receipt with unchanged quantities and reference after reloading", async () => {
+    sessionStorage.clear();
+    const draft: SupplierOrder = {
+      order_id: "full-fixture", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
+      lines: [{ product_id: "A", quantity: 4, received_quantity: 1 }], status: "partial", location_id: "A-01",
+      stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    const received = { ...draft, status: "received", stock_entry: "same-receipt" };
+    vi.spyOn(api, "supplierOrders").mockResolvedValueOnce({ orders: [draft] }).mockResolvedValue({ orders: [received] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce(received);
+    const mount = async () => {
+      root = document.createElement("div");
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    };
+    await mount();
+    await select("order-shelf", "A-01");
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    const first = receive.mock.calls[0][0];
+    expect(first.lines).toEqual([{ product_id: "A", quantity: 3 }]);
+    expect(first.reference).toBeTruthy();
+    app.unmount();
+    await mount();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    expect(receive).toHaveBeenCalledTimes(1);
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
+    await flush();
+    expect(receive.mock.calls.map(([payload]) => payload)).toEqual([first, first]);
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
+    sessionStorage.clear();
+  });
+
   it("clears the previous shelf choice immediately and rejects out-of-order warehouse results", async () => {
     let finishB!: (rows: ReturnType<typeof locations>) => void;
     const slowB = new Promise<ReturnType<typeof locations>>((resolve) => { finishB = resolve; });

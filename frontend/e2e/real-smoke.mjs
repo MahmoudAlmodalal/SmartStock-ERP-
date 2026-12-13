@@ -302,9 +302,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("4/5"), null, { timeout: 45000 });
     check("real: a separate delivery of the same quantity creates a different stock entry", !!secondPart.data.stock_entry &&
       secondPart.data.stock_entry !== firstPart.data.stock_entry && secondPart.body.reference !== firstPart.body.reference);
-    await two.locator('[data-test="order-receive"]').click();
+    const fullRemainder = await fixturePostReply(admin, "receive_supplier_order",
+      () => two.locator('[data-test="order-receive"]').click(), { loseReply: true });
+    assert.ok(fullRemainder.data.stock_entry);
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
+    await admin.reload();
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 45000 });
+    const recoveredRemainder = await fixturePostReply(admin, "receive_supplier_order",
+      () => admin.locator('[data-test="supplier-receipt-retry"]').click());
+    assert.deepEqual(recoveredRemainder.body, fullRemainder.body);
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden" });
     await two.locator('[data-test="invoice-amount"]').waitFor({ timeout: 45000 });
-    check("real: receiving the rest completes the order", !(await two.innerText()).includes("partial"));
+    check("real: retrying all remaining stock after a lost reply reuses the original entry",
+      recoveredRemainder.data.status === "received" && recoveredRemainder.data.stock_entry === fullRemainder.data.stock_entry);
     await two.locator('[data-test="supplier-receipt-history"]').click();
     const history = two.locator('[data-test="supplier-receipt-row"]');
     await history.first().waitFor({ timeout: 30000 });

@@ -118,20 +118,20 @@ const hasReceiptDraft = (order: SupplierOrder) => order.lines.some((line) => {
 const partErrorLabel = (failure: ReceiptInputError) => failure.code === "empty" ? t("supplierPartEmpty")
   : failure.code === "invalid" ? t("supplierPartInvalid", { sku: skuOf(failure.productId ?? "") })
   : t("supplierPartTooMany", { sku: skuOf(failure.productId ?? ""), remaining: failure.remaining ?? 0 });
-type PartialReceipt = {
+type SupplierReceiptAttempt = {
   request: Required<Parameters<typeof api.receiveSupplierOrder>[0]>;
   supplier: string;
   summary: string;
 };
-const partialKey = "smartstock:pending-supplier-receipt:" + JSON.stringify([props.companyId, props.userLogin]);
-const pendingPartial = ref<PartialReceipt | null>(readPendingPartial());
-const partialStorageError = ref(false);
+const supplierReceiptKey = "smartstock:pending-supplier-receipt:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingReceipt = ref<SupplierReceiptAttempt | null>(readPendingSupplierReceipt());
+const receiptStorageError = ref(false);
 const supplierOrderRefreshError = ref(false);
 const supplierOrdersRefreshing = ref(false);
 
-function readPendingPartial(): PartialReceipt | null {
+function readPendingSupplierReceipt(): SupplierReceiptAttempt | null {
   try {
-    const saved: PartialReceipt | null = JSON.parse(sessionStorage.getItem(partialKey) ?? "null");
+    const saved: SupplierReceiptAttempt | null = JSON.parse(sessionStorage.getItem(supplierReceiptKey) ?? "null");
     const request = saved?.request;
     if (request?.company_id === props.companyId && typeof request.order_id === "string" &&
         typeof request.location_id === "string" && typeof request.reference === "string" &&
@@ -141,11 +141,11 @@ function readPendingPartial(): PartialReceipt | null {
   } catch { /* A new receipt requires usable storage before it can be sent. */ }
   return null;
 }
-const pendingOrder = (id: string) => pendingPartial.value?.request.order_id === id;
-function clearPartial(attempt: PartialReceipt) {
-  pendingPartial.value = null;
+const pendingOrder = (id: string) => pendingReceipt.value?.request.order_id === id;
+function clearSupplierReceipt(attempt: SupplierReceiptAttempt) {
+  pendingReceipt.value = null;
   try {
-    if (readPendingPartial()?.request.reference === attempt.request.reference) sessionStorage.removeItem(partialKey);
+    if (readPendingSupplierReceipt()?.request.reference === attempt.request.reference) sessionStorage.removeItem(supplierReceiptKey);
   } catch { /* Replaying an acknowledged receipt with the same reference is safe. */ }
 }
 async function refreshSupplierOrders() {
@@ -205,37 +205,28 @@ async function saveSupplierOrder() {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
-async function receiveOrder(o: SupplierOrder) {
-  const shelf = receiveShelf.value[o.order_id];
+function receiveOrder(o: SupplierOrder) {
+  const shelf = activeShelves.value.find(row => row.location_id === receiveShelf.value[o.order_id]);
   if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value ||
-      pendingOrder(o.order_id) || hasReceiptDraft(o) || !shelf || !hasShelf(shelf)) return;
-  busy.value = true;
-  error.value = null;
-  try {
-    const updated = await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
-    closeSupplierHistory(o.order_id);
-    supplierOrders.value = supplierOrders.value.map(order => order.order_id === updated.order_id ? updated : order);
-    // A failed read does not change the receipt the server has already acknowledged.
-    await refreshSupplierOrders();
-  } catch (failure) {
-    error.value = failure as ApiError;
-  } finally {
-    busy.value = false;
-  }
+      pendingReceipt.value || hasReceiptDraft(o) || !shelf) return;
+  const lines = o.lines.map(line => ({ product_id: line.product_id, quantity: remainingFor(line) }))
+    .filter(line => line.quantity > 0);
+  if (!lines.length) return;
+  return stageSupplierReceipt(o, shelf, lines, "FULL");
 }
-async function postPartial(attempt: PartialReceipt, retry: boolean) {
+async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boolean) {
   if (busy.value || supplierOrdersRefreshing.value) return;
   busy.value = true;
   error.value = null;
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
-    clearPartial(attempt);
+    clearSupplierReceipt(attempt);
     closeSupplierHistory(attempt.request.order_id);
     supplierOrders.value = supplierOrders.value.map((order) => order.order_id === updated.order_id ? updated : order);
     for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
   } catch (failure) {
     const apiError = failure as ApiError;
-    if (!retry && !apiError.uncertain) clearPartial(attempt);
+    if (!retry && !apiError.uncertain) clearSupplierReceipt(attempt);
     error.value = apiError;
     return;
   } finally {
@@ -244,12 +235,12 @@ async function postPartial(attempt: PartialReceipt, retry: boolean) {
   // Refreshes are read-only and never replay an acknowledged receipt.
   await refreshSupplierOrders();
 }
-function retryPartial() {
-  if (pendingPartial.value) return postPartial(pendingPartial.value, true);
+function retrySupplierReceipt() {
+  if (pendingReceipt.value) return postSupplierReceipt(pendingReceipt.value, true);
 }
 function receivePart(o: SupplierOrder) {
-  if (busy.value || pendingPartial.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value) return;
-  partialStorageError.value = false;
+  if (busy.value || pendingReceipt.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value) return;
+  receiptStorageError.value = false;
   const shelf = activeShelves.value.find((row) => row.location_id === receiveShelf.value[o.order_id]);
   if (!shelf) return;
   error.value = null;
@@ -263,22 +254,25 @@ function receivePart(o: SupplierOrder) {
     partInputError.value[o.order_id] = parsed.error;
     return;
   }
-  const { lines } = parsed;
+  return stageSupplierReceipt(o, shelf, parsed.lines, "PART");
+}
+function stageSupplierReceipt(o: SupplierOrder, shelf: ShelfRow, lines: SupplierReceiptAttempt["request"]["lines"], tag: "FULL" | "PART") {
+  receiptStorageError.value = false;
   const warehouse = warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name;
-  const attempt: PartialReceipt = {
+  const attempt: SupplierReceiptAttempt = {
     request: { company_id: props.companyId, order_id: o.order_id, location_id: shelf.location_id,
-      reference: `PART-${crypto.randomUUID()}`, lines },
+      reference: `${tag}-${crypto.randomUUID()}`, lines },
     supplier: o.supplier,
     summary: [warehouse, shelf.location_code, ...lines.map((line) => `${skuOf(line.product_id) || line.product_id} × ${line.quantity}`)].filter(Boolean).join(" · "),
   };
   try {
-    sessionStorage.setItem(partialKey, JSON.stringify(attempt));
+    sessionStorage.setItem(supplierReceiptKey, JSON.stringify(attempt));
   } catch {
-    partialStorageError.value = true;
+    receiptStorageError.value = true;
     return;
   }
-  pendingPartial.value = attempt;
-  return postPartial(attempt, false);
+  pendingReceipt.value = attempt;
+  return postSupplierReceipt(attempt, false);
 }
 async function reverseOrder(o: SupplierOrder) {
   if (pendingOrder(o.order_id)) return;
@@ -602,10 +596,10 @@ onMounted(load);
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
-        <p v-if="partialStorageError" role="alert">{{ t("receiptStorageError") }}</p>
-        <div v-if="pendingPartial && !busy" class="space-y-2" data-test="supplier-receipt-pending">
-          <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingPartial.supplier }} · {{ pendingPartial.summary }}</bdi></p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retryPartial">{{ t("pendingRetry") }}</button>
+        <p v-if="receiptStorageError" role="alert">{{ t("receiptStorageError") }}</p>
+        <div v-if="pendingReceipt && !busy" class="space-y-2" data-test="supplier-receipt-pending">
+          <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingReceipt.supplier }} · {{ pendingReceipt.summary }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retrySupplierReceipt">{{ t("pendingRetry") }}</button>
         </div>
         <div v-if="supplierOrderRefreshError" data-test="supplier-order-refresh-error">
           <p role="alert">{{ t("supplierOrderRefreshError") }}</p>
@@ -618,8 +612,8 @@ onMounted(load);
               <label v-for="l in o.lines.filter((x) => o.status === 'partial' || o.lines.length > 1)" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingPartial || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
               <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(partInputError[o.order_id]) }}</p>
               <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
