@@ -72,6 +72,10 @@ On any diagnosis-only candidate, verify the server-side setting before operator 
 
 The isolated approval rules check the exact company, customer and visit; the approved product and cumulative quantity; and the gross invoice amount in the approved currency. A zero-price approval can cover a replacement, not a charge. The development API can append an approval with its time, channel and opaque evidence reference. Re-entering the identical approval for the same visit recovers its original ID; a changed approval needs a later customer approval time. A valid renewal leaves the original record intact. Recording it does not post to stock or accounting. The experimental `require_approval` profile checks cumulative part issues and the ERPNext gross invoice amount against the latest unambiguous approval. It is not the release setting. Keep diagnosis-only mode in place until the approved billing limit, posting and operator checks pass end to end.
 
+- [Replacement quantity checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49168551265) rejected an unapproved issue and a second issue over the allowance. Renewing the approval allowed one more part. Replaying the first issue returned its original voucher.
+- [Gross billing checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49169619679) rejected a synthetic charge of 96 against an 85 limit and left no invoice, ledger, inventory or transfer entry. A renewed limit of 96 allowed one invoice; replay returned it.
+- [The approval browser fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49173915220) returned the original warranty approval ID after a lost reply and showed unchanged shelf stock and no invoice. These two checks passed individually; the full run was 143/144 because the separate part-history locator matched both the approval and the stock movement. This is not an all-green run or an operator sign-off.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |

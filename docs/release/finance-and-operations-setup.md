@@ -74,3 +74,14 @@ For diagnosis-only scope, set the company's `smartstock_repairs` profile to `{"d
 For a service invoice, configure `smartstock_repairs` by SmartStock company ID. Each profile's `service_item` must be an active ERPNext sales item that does not track stock. Finance must verify the item, price, currency, and approved billing treatment separately. A service invoice does not move parts; the part issue is recorded independently during the repair. Record handover only when the device physically leaves your custody.
 
 See the [synthetic repair acceptance record](../pilot/acceptance-evidence.md#device-custody-and-repair-recovery) before rehearsing with operators. These instructions do not approve live repairs, stock postings, or invoicing.
+
+### Rehearse recording a customer's approval
+
+Use the approval form only on the isolated candidate configured with `require_approval`. Begin in the correct company's repair record. Use it to record a decision the customer has **already made**, not to request consent or contact the customer.
+
+1. Enter the time the customer approved, with its UTC offset, the channel, and the internal reference for the evidence. Keep the message, phone number, recording, and device contents out of the form.
+2. Enter the approved total including tax, in the displayed currency. For an explicitly approved free warranty replacement, enter zero and add the exact approved SKU and quantity. Add each approved SKU once. For a renewal, enter the full revised scope and the later approval time, not just the difference.
+3. Verify the details against the evidence before checking the attestation and saving. Saving the approval itself moves no stock and creates no invoice. Keep the confirmation reference. If the reply was interrupted, use **Retry the same approval**. If the confirmation appears but details do not refresh, use **Reload repair history** rather than saving again.
+4. In the rehearsal, compare each separately posted replacement against its stock voucher and charge the customer only within the recorded total. If the scope changes, pause until the customer's renewed approval is actually received and recorded.
+
+This technical rehearsal is not authorization to open paid repairs. Diagnosis-only remains the pilot fallback until the exact candidate, consent procedure, and operator and Finance checks are approved.

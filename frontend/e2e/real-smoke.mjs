@@ -1810,11 +1810,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       ]);
       const { message: history } = await historyResponse.json();
       const activities = history.activities.filter(row => row.kind === "parts");
-      await detail.getByText(/RAM-001 × 1/).waitFor();
+      const issuedLine = detail.getByRole("listitem").filter({
+        has: admin.getByText(sentPart.data.stock_entry, { exact: true }),
+      });
+      await issuedLine.waitFor();
       const afterRepair = await readShelf();
       check("real: repair history refresh sends no part issue and stock falls by one unit only",
         extraPosts === 0 && activities.length === 1 && activities[0].stock_entry === sentPart.data.stock_entry
-          && afterRepair.quantity === beforeRepair.quantity - 1);
+          && (await issuedLine.innerText()).includes("RAM-001 × 1") && afterRepair.quantity === beforeRepair.quantity - 1);
     } finally {
       admin.off("request", observePosts);
     }
