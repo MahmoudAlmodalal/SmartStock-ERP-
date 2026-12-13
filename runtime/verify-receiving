@@ -188,6 +188,9 @@ def verify(site, port, cookies, password):
 
 
 def verify_orders(site, port, cookies, password):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
     from smartstock import fixture_data as d
 
     admin_jar, owner_jar, viewer_jar = (cookies / n for n in ("o-admin", "o-owner", "o-viewer"))
@@ -228,6 +231,35 @@ def verify_orders(site, port, cookies, password):
     err(api(site, port, "confirm_order", admin_jar, csrf=csrf_admin, post={**company, "order_id": str(uuid.uuid4())}), 404, "order_not_found")
     err(api(site, port, "list_orders", admin_jar, {"company_id": d.COMPANY_B}), 403, "permission_denied")
     print("PASS order import, preview, repeat, role refusals, shortage, cancel and company scope over HTTPS", flush=True)
+
+    # Independent HTTPS sessions and cookie files, released together against the fixture.
+    race_jar = cookies / "o-admin-race"
+    race_csrf = sign_in(site, port, race_jar, d.ADMINISTRATOR, password)
+    order_ref = "HTTPS-RACE-" + uuid.uuid4().hex[:8]
+    review_ref = order_ref + "-BAD"
+    race_body = {
+        **company, "seller_account": "Seller Race", "marketplace": "DE",
+        "file_text": "\n".join((header, f"{order_ref}\ti1\t2026-12-01\tRAM-001\t1",
+                                f"{review_ref}\ti1\t2026-12-01\tNOPE\t1")),
+    }
+    gate = Barrier(2)
+
+    def send_import(credentials):
+        jar, csrf = credentials
+        gate.wait(timeout=10)
+        return ok(api(site, port, "import_orders", jar, csrf=csrf, post=race_body))
+
+    with ThreadPoolExecutor(2) as pool:
+        replies = list(pool.map(send_import, ((admin_jar, csrf_admin), (race_jar, race_csrf))))
+    results = sorted((reply["orders_new"], reply["orders_duplicate"], reply["orders_review"]) for reply in replies)
+    require(results == [(0, 1, 1), (1, 0, 1)], f"Unexpected concurrent import counts: {results}")
+    scope = {"company": d.COMPANY_A}
+    require(bench_count(site, "SmartStock Order", {**scope, "external_order_id": order_ref}) == 1,
+            "A concurrent import must leave exactly one order")
+    require(bench_count(site, "SmartStock Import Review", {**scope, "external_order_id": review_ref, "status": "open"}) == 1,
+            "A concurrent import must leave exactly one open review")
+    print("PASS simultaneous seller imports over HTTPS leave one order and one open review", flush=True)
+
 
 
 def verify_fulfilment(site, port, cookies, password):
