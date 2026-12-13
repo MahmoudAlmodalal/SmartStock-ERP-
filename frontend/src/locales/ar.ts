@@ -184,6 +184,7 @@ const ar: typeof en = {
   importNew: "طلبات جديدة",
   importDuplicate: "مستوردة سابقًا",
   importReview: "تحتاج مراجعة",
+  importProblemLimit: "معروض {shown} من أصل {total} مشكلة. صحّح الصفوف المعروضة وعاين الملف مرة ثانية لتشوف الباقي.",
   importRow: "الصف",
   statusImported: "مستورد",
   statusConfirmed: "تم حجز المخزون",

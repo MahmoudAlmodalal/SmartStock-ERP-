@@ -375,7 +375,7 @@ createServer(async (req, res) => {
         fresh++;
         if (!dry) state.orders.push({ order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
       }
-      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems } });
+      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems: problems.slice(0, 100), problems_total: problems.length } });
     }
     case "list_import_reviews": {
       if (company(companyId) !== true) return;

@@ -868,6 +868,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("selecting a UTF-8 TSV prepares the text without sending it", importPosts === 0 &&
     await readError.count() === 0 && await admin.locator('[data-test="import-preview"]').isEnabled());
   admin.off("request", importRequest);
+  const invalidBatch = Array.from({ length: 102 }, (_, n) => `BAD-BATCH-${n}\ti1\t2026-12-01\tNOPE\t1`);
+  await admin.fill('[data-test="import-file"]', [H, ...invalidBatch].join("\n"));
+  await admin.click('[data-test="import-preview"]');
+  const limit = admin.locator('[data-test="import-problem-limit"]');
+  await limit.waitFor();
+  check("the import preview states that only 100 of 102 problems are visible",
+    /100.*102/.test(await limit.innerText()) && await admin.locator('[data-test="import-problem"]').count() === 100 &&
+    await admin.locator('[data-test="review-row"]').count() === 0);
+  await admin.fill('[data-test="import-file"]', orderTsv);
   await admin.click('[data-test="import-preview"]');
   await admin.waitForSelector('[data-test="import-result"]');
   check("a preview says nothing was saved and lists no orders", (await admin.locator('[data-test="import-result"]').innerText()).includes("Nothing was saved") && (await admin.locator('[data-test="order"]').count()) === 0);

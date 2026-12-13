@@ -369,6 +369,29 @@ describe("order pick list selection", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("states when the server returns only part of the import problem list", async () => {
+    const result = {
+      dry_run: true, rows: 102, orders_new: 0, orders_duplicate: 0, orders_review: 102,
+      problems: Array.from({ length: 100 }, (_, i) => ({ row: i + 1, reason: "unmapped_sku" })),
+      problems_total: 102,
+    };
+    vi.spyOn(api, "importOrders").mockResolvedValueOnce(result)
+      .mockResolvedValueOnce({ ...result, problems_total: 100 });
+    await mount();
+    const text = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    text.value = "synthetic file";
+    text.dispatchEvent(new Event("input"));
+    await nextTick();
+    const preview = root.querySelector<HTMLButtonElement>('[data-test="import-preview"]')!;
+    preview.click();
+    await flush();
+    expect(root.querySelector('[data-test="import-problem-limit"]')?.textContent).toMatch(/100.*102/);
+    expect(root.querySelectorAll('[data-test="import-problem"]')).toHaveLength(100);
+    preview.click();
+    await flush();
+    expect(root.querySelector('[data-test="import-problem-limit"]')).toBeNull();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

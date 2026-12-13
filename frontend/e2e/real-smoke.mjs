@@ -362,6 +362,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const found = await ord.count();
     console.log("imported orders matching:", found, "of", await admin.locator('[data-test="order"]').count());
     check("real: an order is imported", found === 1);
+    const previewFile = [H, ...Array.from({ length: 102 }, (_, i) =>
+      `SMOKE-BAD-PREVIEW-${i}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`)].join("\n");
+    await admin.fill('[data-test="import-file"]', previewFile);
+    const problemPreview = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
+    const limit = admin.locator('[data-test="import-problem-limit"]');
+    await limit.waitFor();
+    check("real: preview reports the full problem count even when only 100 details are shown",
+      problemPreview.data.dry_run === true && problemPreview.data.source_ref === null && problemPreview.data.problems_total === 102 &&
+      /100.*102/.test(await limit.innerText()) && await admin.locator('[data-test="import-problem"]').count() === 100);
+    await admin.fill('[data-test="import-file"]', "");
     // Fail only the first read after the confirmed write on the isolated site.
     const isOrdersList = (url) => url.pathname.endsWith(".list_orders");
     const confirmButton = ord.locator('[data-test="order-confirm"]');

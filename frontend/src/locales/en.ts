@@ -182,6 +182,7 @@ export default {
   importNew: "New orders",
   importDuplicate: "Already imported",
   importReview: "Need review",
+  importProblemLimit: "Showing {shown} of {total} problems. Fix the listed rows, then preview the file again to see more.",
   importRow: "Row",
   statusImported: "Imported",
   statusConfirmed: "Stock reserved",

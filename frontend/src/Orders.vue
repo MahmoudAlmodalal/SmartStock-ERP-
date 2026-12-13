@@ -617,6 +617,9 @@ onMounted(() => {
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>
           <p><span data-test="import-new">{{ t("importNew") }}: {{ result.orders_new }}</span> · <span data-test="import-dup">{{ t("importDuplicate") }}: {{ result.orders_duplicate }}</span> · <span data-test="import-review">{{ t("importReview") }}: {{ result.orders_review }}</span></p>
+          <p v-if="(result.problems_total ?? 0) > result.problems.length" class="mt-2 font-medium" data-test="import-problem-limit">
+            {{ t("importProblemLimit", { shown: numberFormat.format(result.problems.length), total: numberFormat.format(result.problems_total ?? result.problems.length) }) }}
+          </p>
           <ul v-if="result.problems.length" class="mt-2 list-disc ps-5">
             <li v-for="(p, i) in result.problems" :key="i" data-test="import-problem">{{ t("importRow") }} {{ p.row }}: <span class="code">{{ p.reason }}</span> {{ p.detail }}</li>
           </ul>

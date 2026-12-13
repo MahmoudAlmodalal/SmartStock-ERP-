@@ -184,6 +184,7 @@ const de: typeof en = {
   importNew: "Neue Bestellungen",
   importDuplicate: "Schon importiert",
   importReview: "Zu prüfen",
+  importProblemLimit: "{shown} von {total} Problemen werden angezeigt. Korrigiere diese Zeilen und prüfe die Datei erneut, um weitere Probleme zu sehen.",
   importRow: "Zeile",
   statusImported: "Importiert",
   statusConfirmed: "Bestand reserviert",
