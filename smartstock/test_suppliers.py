@@ -7,6 +7,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
 from smartstock.members import AUDIT
+from smartstock.access import AccessError
 from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A
 from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_supplier_receipts, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
 from smartstock.orders import _as_erpnext
@@ -277,7 +278,17 @@ class TestSupplierRollback(IntegrationTestCase):
         shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
         item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
         frappe.db.set_value("Bin", {"warehouse": shelf, "item_code": item}, "reserved_stock", self.shelf_stock() - 1)
-        self.assertEqual(code(self, lambda: reverse_supplier_order(reversal(self.order, "return", "received"))), "stock_in_use")
+        before = self.shelf_stock()
+        with self.assertRaises(AccessError) as failure:
+            reverse_supplier_order(reversal(self.order, "return", "received"))
+        self.assertEqual((failure.exception.code, failure.exception.status), ("stock_in_use", 409))
+        self.assertEqual(failure.exception.fields["shelf"], "A-01")
+        self.assertEqual(failure.exception.fields["sku"], "RAM-001")
+        self.assertEqual(failure.exception.fields["required"], "4")
+        self.assertEqual(failure.exception.fields["available"], "1")
+        self.assertTrue(failure.exception.fields["warehouse"])
+        self.assertEqual(self.shelf_stock(), before)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 0)
 
 
 class TestMultiLineSupplierOrders(IntegrationTestCase):

@@ -555,7 +555,12 @@ onMounted(load);
 
 <template>
   <section class="space-y-6" data-test="catalog">
-    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">✕ {{ t("errors." + error.code) }}</div>
+    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">
+      ✕ {{ t("errors." + error.code) }}
+      <p v-if="error.code === 'stock_in_use' && error.fields?.shelf" data-test="supplier-return-shortage">
+        {{ t("supplierReturnShortage", error.fields) }}
+      </p>
+    </div>
 
     <template v-if="loaded && error?.code !== 'permission_denied'">
       <div :class="card">

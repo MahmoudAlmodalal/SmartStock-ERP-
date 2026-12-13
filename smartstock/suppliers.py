@@ -447,11 +447,14 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     receipts = _receipts(order.name, for_update=True)
     needed: dict[tuple[str, str], int] = {}
     shelves: dict[str, Any] = {}
+    position: dict[tuple[str, str], tuple[str, str]] = {}
     for receipt in receipts:
         shelf = shelves.setdefault(receipt["location"], frappe.db.get_value(LOCATION, receipt["location"], ["erpnext_warehouse", "location_code"], as_dict=True))
         for product_id, quantity in receipt["lines"].items():
-            key = (shelf.erpnext_warehouse, frappe.db.get_value(PRODUCT, product_id, "item"))
+            product = frappe.db.get_value(PRODUCT, product_id, ["item", "sku"], as_dict=True)
+            key = (shelf.erpnext_warehouse, product.item)
             needed[key] = needed.get(key, 0) + quantity
+            position[key] = (shelf.location_code, product.sku)
     issue = []
     bins = frappe.qb.DocType("Bin")
     for (warehouse, item), quantity in needed.items():
@@ -461,7 +464,10 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         )
         free = int(rows[0].actual_qty - (rows[0].reserved_stock or 0)) if rows else 0
         if free < quantity:
-            raise AccessError("stock_in_use", 409, "The received goods are no longer free on the shelf, so the order cannot be returned.")
+            shelf, sku = position[(warehouse, item)]
+            raise AccessError("stock_in_use", 409, "The received goods are no longer free on the shelf, so the order cannot be returned.",
+                              {"warehouse": frappe.db.get_value("Warehouse", warehouse, "warehouse_name") or warehouse,
+                               "shelf": shelf, "sku": sku, "required": str(quantity), "available": str(max(0, free))})
         issue.append({"item_code": item, "qty": quantity, "s_warehouse": warehouse})
     company_warehouse = next(iter(needed))[0]
     with _as_erpnext():

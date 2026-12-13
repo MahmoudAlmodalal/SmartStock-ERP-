@@ -713,6 +713,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await review.waitFor({ state: "hidden" });
   check("keeping a reviewed supplier order sends no return", supplierReturns === 0 &&
     await invoicedOrder.locator('[data-test="order-invoice"]').isVisible());
+  await admin.route(url => url.pathname.endsWith(".reverse_supplier_order"), route => route.fulfill({
+    status: 409, json: { error: { code: "stock_in_use", fields: {
+      warehouse: "North Receiving", shelf: "A-01", sku: "RAM-001", required: "4", available: "1",
+    } } },
+  }), { times: 1 });
+  await invoicedOrder.locator('[data-test="order-return"]').click();
+  await review.locator('[data-test="supplier-return-confirm"]').click();
+  const shortage = admin.locator('[data-test="supplier-return-shortage"]');
+  await shortage.waitFor();
+  const blocked = await shortage.innerText();
+  check("a blocked supplier return shows its shelf, SKU and free quantity without voiding the invoice",
+    blocked.includes("A-01") && blocked.includes("RAM-001") && blocked.includes("4 required, 1 free") &&
+    await invoicedOrder.locator('[data-test="order-invoice"]').isVisible());
+  supplierReturns = 0;
   await invoicedOrder.locator('[data-test="order-return"]').click();
   await review.locator('[data-test="supplier-return-confirm"]').click();
   await admin.waitForSelector('[data-test="order-invoice-voided"]');
