@@ -191,7 +191,30 @@ function addLine() {
   orderProduct.value = "";
   orderQty.value = "";
 }
-const skuOf = (id: string) => products.value.find((p) => p.product_id === id)?.sku ?? "";
+const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
+const skuOf = (id: string) => productsById.value.get(id)?.sku ?? "";
+const supplierStatusLabels = {
+  draft: "supplierOrderDraft", partial: "supplierOrderPartial", received: "supplierOrderReceived",
+  cancelled: "supplierOrderCancelled", returned: "supplierOrderReturned",
+} as const;
+type SupplierStatus = keyof typeof supplierStatusLabels;
+const supplierStatusLabel = (status: string) => t(supplierStatusLabels[status as SupplierStatus] ?? "supplierOrderDraft");
+const supplierOrderStatus = ref<SupplierStatus | "">("");
+const supplierOrderSearch = ref("");
+const supplierOrderNeedle = computed(() => supplierOrderSearch.value.trim().toLowerCase());
+const supplierOrderFiltersActive = computed(() => !!(supplierOrderStatus.value || supplierOrderNeedle.value));
+const visibleSupplierOrders = computed(() => supplierOrders.value.filter(order => {
+  if (supplierOrderStatus.value && order.status !== supplierOrderStatus.value) return false;
+  const needle = supplierOrderNeedle.value;
+  if (!needle) return true;
+  const products = (order.lines ?? [{ product_id: order.product_id }]).map(line => productsById.value.get(line.product_id));
+  return [order.supplier, order.order_id, order.invoice_reference, order.purchase_invoice, order.purchase_credit, order.stock_entry, order.return_stock_entry,
+    ...products.flatMap(product => [product?.sku, product?.name])].some(value => value?.toLowerCase().includes(needle));
+}));
+function clearSupplierOrderFilters() {
+  supplierOrderSearch.value = "";
+  supplierOrderStatus.value = "";
+}
 type DraftRequest = {
   company_id: string;
   supplier_id: string;
@@ -756,9 +779,24 @@ onMounted(load);
           <p role="alert">{{ t("supplierOrderRefreshError") }}</p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing" data-test="supplier-order-refresh" @click="refreshSupplierOrders">{{ t("retry") }}</button>
         </div>
-        <ul v-if="supplierOrders.length" class="space-y-1 text-sm">
-          <li v-for="o in supplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-            <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ o.status === "partial" ? t("supplierOrderPartial") : o.status === "received" ? t("supplierOrderReceived") : o.status === "cancelled" ? t("supplierOrderCancelled") : o.status === "returned" ? t("supplierOrderReturned") : t("supplierOrderDraft") }}</span>
+        <div v-if="supplierOrders.length" class="flex flex-wrap items-end gap-3">
+          <label class="grow"><span>{{ t("supplierOrderSearch") }}</span>
+            <input v-model="supplierOrderSearch" maxlength="140" type="search" autocomplete="off" :class="input" data-test="supplier-order-search" @keydown.enter.prevent />
+          </label>
+          <label><span>{{ t("supplierOrderStatusFilter") }}</span>
+            <select v-model="supplierOrderStatus" :class="input" data-test="supplier-order-status">
+              <option value="">{{ t("supplierOrderAllStatuses") }}</option>
+              <option v-for="(label, status) in supplierStatusLabels" :key="status" :value="status">{{ t(label) }}</option>
+            </select>
+          </label>
+          <button v-if="supplierOrderFiltersActive" type="button" :class="[button, 'border border-slate-500']" data-test="supplier-order-clear-filters" @click="clearSupplierOrderFilters">{{ t("supplierOrderClearFilters") }}</button>
+        </div>
+        <p v-if="supplierOrderFiltersActive" class="text-sm" role="status" data-test="supplier-order-filter-count">
+          {{ t("supplierOrderFilterCount", { shown: visibleSupplierOrders.length, total: supplierOrders.length }) }}
+        </p>
+        <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
+          <li v-for="o in visibleSupplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
+            <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
             <template v-if="o.status === 'draft' || o.status === 'partial'">
               <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
@@ -835,6 +873,7 @@ onMounted(load);
             </div>
           </li>
         </ul>
+        <p v-else-if="supplierOrderFiltersActive" class="text-sm" data-test="supplier-orders-no-match">{{ t("supplierOrderNoMatches") }}</p>
         <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
         <fieldset class="space-y-3" :disabled="supplierDraftLocked">
           <label class="block"><span class="font-medium">{{ t("supplier") }}</span>

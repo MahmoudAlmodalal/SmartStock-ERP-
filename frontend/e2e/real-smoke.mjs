@@ -522,6 +522,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(replayed.body, proposed.body);
     check("real: a lost reorder acknowledgement survives reload and counts one incoming draft",
       replayed.data.order_id === proposed.data.order_id && (await suggest.count()) === 0);
+    await admin.fill('[data-test="supplier-order-search"]', "  smoke-inv-1  ");
+    await admin.selectOption('[data-test="supplier-order-status"]', "draft");
+    await admin.locator('[data-test="supplier-orders-no-match"]').waitFor();
+    await admin.selectOption('[data-test="supplier-order-status"]', "returned");
+    await admin.locator('[data-test="supplier-return-stock-entry"]').waitFor();
+    check("real: supplier order filters combine status and invoice reference",
+      (await admin.locator('[data-test="supplier-order"]').count()) === 1 &&
+      (await admin.locator('[data-test="supplier-order"]').innerText()).includes("SMOKE-INV-1"));
+    await admin.click('[data-test="supplier-order-clear-filters"]');
+    await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
+      draftCountBeforeSuggestion + 1, { timeout: 30000 });
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));

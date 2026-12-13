@@ -946,6 +946,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     quotaDraft.data.order_id === replayedReorder.data.order_id && reorderPosts === 2);
   admin.off("request", countReorderPosts);
 
+  const supplierOrderSearch = admin.locator('[data-test="supplier-order-search"]');
+  const supplierOrderStatus = admin.locator('[data-test="supplier-order-status"]');
+  await supplierOrderSearch.fill("  acme parts  ");
+  await supplierOrderStatus.selectOption("draft");
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 1);
+  check("supplier name search and draft status apply together", (await admin.locator('[data-test="supplier-order"]').innerText()).includes("Acme Parts"));
+  await supplierOrderSearch.fill("inv-100");
+  await admin.locator('[data-test="supplier-orders-no-match"]').waitFor();
+  await supplierOrderStatus.selectOption("returned");
+  await admin.locator('[data-test="order-invoice-voided"]').waitFor();
+  check("search finds the returned supplier order by invoice reference, regardless of case",
+    (await admin.locator('[data-test="supplier-order"]').count()) === 1);
+  await admin.locator('[data-test="supplier-order-clear-filters"]').click();
+  check("clearing supplier filters restores the full list without leaving Catalog",
+    (await admin.locator('[data-test="supplier-order"]').count()) === 7);
+
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);
   check("viewer has no members navigation", (await viewer.locator('[data-test="nav-members"]').count()) === 0);
