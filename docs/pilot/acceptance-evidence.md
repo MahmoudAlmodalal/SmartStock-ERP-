@@ -4,7 +4,19 @@
 
 ## Latest verified development build
 
-[`52e9ab1` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49015463965) passed 74 of 74 real-browser checks and a restore onto a second disposable site. Valid import previews left orders, reviews and audit unchanged; an unknown mode was rejected, and an explicit save wrote one order and one review from the synthetic file. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site.
+[`a5241e7` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49059281361) passed 107 of 107 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. The accounting failure check used a synthetic destination and waited for its reply; no live Finance system was contacted.
+
+### Order import and operator recovery
+
+| What to exercise | Verified on disposable ERPNext fixtures |
+|---|---|
+| Prepare the seller file | Download the blank CSV template or choose an existing CSV or TSV. [Choosing a file did not submit it](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49046944594); [an empty template was refused without an import audit entry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49050555945). |
+| Preview before saving | A preview did not save an order, open a review or add an audit entry. [The preview reported 102 problems while listing the first 100](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49048776587). The [affected order reference](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49057591590) appeared with the row when recognized. |
+| Recover a lost acknowledgement | Keep the seller account, marketplace and file unchanged. Preview the same file before sending it again. [After the save response was hidden, preview counted the order as already imported and left one order](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49056596810). |
+| Import from two sessions | [Submitting the same synthetic file simultaneously](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49054963644) returned one new order and one duplicate result; the database held one order and one open review. |
+| Find and follow up | [Paging reached 101 synthetic orders](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49039581135); [the full reference and status filter worked together](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49043243755). [All 102 saved reviews were reachable](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49049635381), and the [current build](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49059281361) refreshed the review page without reloading the orders. |
+
+These checks do not approve the real seller export. Use a redacted sample to confirm its headers, SKU mappings and quantities, then have the operator review the exceptions before the pilot.
 
 | Rehearsal safeguard | Fixture evidence | Still needed for the pilot |
 |---|---|---|
@@ -27,6 +39,7 @@ Use the [offline checks below](#check-the-seller-sample-locally) to validate the
 | `36d8fb3` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48992810671) | Restore ran and verified stock, memberships, audit, attachments and pending work even though the browser job failed. | A passing browser suite. The assembly fixture and ownership browser checks failed in this run. |
 | `5a55e34` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48994087429) | 71 of 71 real-browser checks passed. An imported build-to-order device reserved its default BOM; the printout showed two parts on shelf A-01. Picking and assembly produced one device, and dispatch produced a matching delivery printout. Ownership hand-back and second-site restore also passed. | Real stock reconciliation, an invoice for this build-to-order case, or operator/Finance approval. |
 | `87e6ae8` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48996843130) | 74 of 74 real-browser checks passed. The assembled device invoice matched its delivery note, quantity, selling price and printout; reopening showed the original invoice. The server test confirmed retries created no duplicate invoice or stock movement, and restore passed. | Finance approval of live prices, taxes, accounting transfer or access to open customer writes. |
+| `52e9ab1` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49015463965) | 74 of 74 real-browser checks and restore passed. The preview was read-only, an unknown mode was rejected, and an explicit save wrote one order and one review. | A production seller export, configured account, or approval to migrate. |
 
 Fixture results apply only to the listed commits and synthetic data. If the candidate changes, record the new commit and evidence below. Keep screenshots and test data private if they contain real people or business records.
 
