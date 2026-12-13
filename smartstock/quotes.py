@@ -205,7 +205,13 @@ def create_quote(payload):
 
 def convert_quote(payload):
     access = _access(payload, ("quote_id",))
-    quote = _scoped(QUOTE, access.company_id, payload.get("quote_id"), "quote_id")
+    quote_id = public_uuid(payload.get("quote_id"), "quote_id")
+    # Decide whether to create or reuse an order from the current row under the company lock.
+    quote = frappe.db.get_value(QUOTE, {"company": access.company_id, "name": quote_id},
+        ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "shipping_address"],
+        as_dict=True, for_update=True)
+    if not quote:
+        raise AccessError("quote_not_found", 404, "This sales record was not found in this company.")
     if quote.order:
         return _quote_view(quote)
     if frappe.utils.getdate(quote.valid_until) < frappe.utils.getdate():

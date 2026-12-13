@@ -1449,11 +1449,47 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await quote.waitFor();
     check("real: retry returns the original quote without a duplicate",
       (await admin.locator('[data-test="quote-result"]').filter({ hasText: buyer }).count()) === 1 && savedQuote.total === "31.00");
-    const { data: converted } = await fixturePostReply(admin, "convert_sales_quote", () => quote.locator('[data-test="quote-convert"]').click());
+    const company = new URL(admin.url()).hash.split("/")[1];
+    const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
+      const query = new URLSearchParams({ company_id: company, page_size: "10" });
+      const read = async method => {
+        const response = await fetch(`/api/method/smartstock.api.v1.${method}?${query}`, { credentials: "same-origin" });
+        if (!response.ok) throw new Error(`Fixture ${method} read failed: ${response.status}`);
+        return (await response.json()).message;
+      };
+      const [audit, movements] = await Promise.all([read("operations_audit"), read("list_movements")]);
+      return {
+        auditTotal: audit.total, movements: movements.total,
+        quoteAudits: audit.rows.filter(row => row.action === "sales_quote_converted" && row.target_user === quoteId).length,
+      };
+    }, { company, quoteId: savedQuote.quote_id });
+    const beforeConversion = await conversionState();
+    const secondQuotes = await ctx.newPage();
+    let converted;
+    try {
+      await secondQuotes.goto(admin.url());
+      const sameQuote = secondQuotes.locator('[data-test="quote-result"]').filter({ hasText: savedQuote.quote_id });
+      await sameQuote.waitFor();
+      const [firstReply, secondReply] = await Promise.all([
+        fixturePostReply(admin, "convert_sales_quote", () => quote.locator('[data-test="quote-convert"]').click()),
+        fixturePostReply(secondQuotes, "convert_sales_quote", () => sameQuote.locator('[data-test="quote-convert"]').click()),
+      ]);
+      converted = firstReply.data;
+      await sameQuote.locator('[data-test="quote-converted"]').waitFor();
+      check("real: submitting the same quote from two tabs returns one order and the saved price",
+        !!converted.order_id && secondReply.data.order_id === converted.order_id
+          && converted.total === "31.00" && secondReply.data.total === converted.total);
+    } finally {
+      await secondQuotes.close();
+    }
     assert.ok(converted.order_id);
     assert.equal(converted.quote_id, savedQuote.quote_id);
-    assert.equal(converted.total, "31.00");
     await quote.locator('[data-test="quote-converted"]').waitFor();
+    const afterConversion = await conversionState();
+    check("real: converting from two tabs records one audit entry and does not post stock",
+      afterConversion.auditTotal === beforeConversion.auditTotal + 1
+        && beforeConversion.quoteAudits === 0 && afterConversion.quoteAudits === 1
+        && afterConversion.movements === beforeConversion.movements);
     await admin.click('[data-test="nav-orders"]');
     const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
     const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
