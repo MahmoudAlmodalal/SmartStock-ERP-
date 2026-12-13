@@ -1896,12 +1896,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       (await repair.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
   } finally { await admin.unroute(repairList); }
 
-  let approval = null;
   const repairDetailRoute = url => url.pathname.endsWith(".repair_detail");
   await admin.route(repairDetailRoute, async route => {
     const response = await route.fetch();
     const payload = await response.json();
-    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, requires_approval: true, current_approval: approval } } });
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, requires_approval: true } } });
   });
   try {
     await admin.reload();
@@ -1918,14 +1917,44 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await partPicker.selectOption(ramId);
     check("an unapproved repair keeps diagnosis available but cannot issue the selected part",
       await usePart.isDisabled() && await repair.getByLabel("Diagnosis and work performed", { exact: true }).isVisible());
-    approval = { approval_id: "fixture-approval-42", max_gross: "96.00", currency: "EUR",
-      parts: [{ product_id: ramId, sku: "RAM-001", quantity: 1 }] };
-    await savedDevice.click();
-    await summary.getByText("fixture-approval-42", { exact: true }).waitFor();
-    await partPicker.selectOption(ramId);
-    check("the repair shows the approved SKU, quantity and gross limit for the selected record",
-      (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
-        && await usePart.isEnabled());
+    const form = repair.locator('[data-test="repair-approval-form"]');
+    const save = form.locator('[data-test="repair-approval-submit"]');
+    const pending = repairsPanel.locator('[data-test="repair-approval-pending"]');
+    const writes = [];
+    const watchApproval = request => {
+      for (const method of ["record_repair_approval", "issue_repair_part", "issue_repair_invoice"]) {
+        if (isFixturePost(request, method)) writes.push({ method, body: request.postDataJSON() });
+      }
+    };
+    admin.on("request", watchApproval);
+    try {
+      await form.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
+      await form.locator('[data-test="repair-approval-channel"]').selectOption("written");
+      await form.locator('[data-test="repair-approval-evidence"]').fill("FIXTURE-CONSENT-42");
+      await form.locator('[data-test="repair-approval-amount"]').fill("96.00");
+      await form.locator('[data-test="repair-approval-product"]').selectOption(ramId);
+      await form.locator('[data-test="repair-approval-add-part"]').click();
+      check("recording approval requires the operator to attest the customer already approved", await save.isDisabled());
+      await form.locator('[data-test="repair-approval-attest"]').check();
+      const lost = await fixturePostReply(admin, "record_repair_approval", () => save.click(), { loseReply: true });
+      await pending.waitFor();
+      check("a lost approval reply blocks editing until the same approval is retried",
+        await save.isDisabled() && await usePart.isDisabled());
+      const retried = await fixturePostReply(admin, "record_repair_approval",
+        () => repairsPanel.locator('[data-test="repair-approval-retry"]').click(), { failNextRead: "repair_detail" });
+      const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+      await stale.waitFor();
+      const confirmed = repairsPanel.locator('[data-test="repair-approval-saved"]');
+      check("approval confirmation survives a failed history read and exact replay returns its original ID",
+        retried.data.approval_id === lost.data.approval_id && JSON.stringify(retried.body) === JSON.stringify(lost.body)
+          && (await confirmed.innerText()).includes(lost.data.approval_id));
+      await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+      await summary.getByText(lost.data.approval_id, { exact: true }).waitFor();
+      await partPicker.selectOption(ramId);
+      check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
+        (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
+          && await usePart.isEnabled() && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
+    } finally { admin.off("request", watchApproval); }
   } finally { await admin.unroute(repairDetailRoute); }
 
   const viewer = await open("viewer");

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
-import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairDetail, type SalesCustomer } from "./api";
+import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin?: string; billingRequired?: boolean }>();
@@ -25,9 +25,11 @@ const part = ref({ location_id: "", quantity: 1 });
 const selectedPart = ref<SkuSelection | null>(null);
 const currentApproval = computed(() => detail.value?.current_approval ?? null);
 const partInApproval = computed(() => currentApproval.value?.parts.some(line => line.product_id === selectedPart.value?.product_id) ?? false);
-const canIssuePart = computed(() => canPostRepair.value && (!detail.value?.requires_approval || partInApproval.value));
-const canIssueInvoice = computed(() => canPostRepair.value &&
-  (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
+const approvalUnconfirmed = computed(() => !!pendingApproval.value && pendingApproval.value.repair_id === detail.value?.repair_id);
+const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.value
+  && (!detail.value?.requires_approval || partInApproval.value));
+const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
+  && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
 const labor = ref({ minutes: 30, hourly_cost: "" });
 const diagnosis = ref("");
 const fee = ref("");
@@ -52,6 +54,25 @@ const pendingKey = `smartstock:pending-repair-part:${props.companyId}:${props.us
 const pendingActivity = ref<ActivityAttempt | null>(null);
 const pendingPart = computed(() => pendingActivity.value && !isLabor(pendingActivity.value) ? pendingActivity.value : null);
 const pendingLabor = computed(() => pendingActivity.value && isLabor(pendingActivity.value) ? pendingActivity.value : null);
+const emptyApproval = () => ({ approved_at: "", channel: "" as RepairApprovalRequest["channel"] | "",
+  evidence_reference: "", max_gross: "", confirmed: false });
+const approvalDraft = ref(emptyApproval());
+const approvalSku = ref<SkuSelection | null>(null);
+const approvalQty = ref(1);
+const approvalParts = ref<{ product_id: string; sku: string; quantity: number }[]>([]);
+const pendingApproval = ref<RepairApprovalRequest | null>(null);
+const savedApproval = ref("");
+const validApprovalPart = computed(() => approvalSku.value && Number.isInteger(approvalQty.value)
+  && approvalQty.value >= 1 && approvalQty.value <= 10000 && approvalParts.value.length < 50
+  && !approvalParts.value.some(part => part.product_id === approvalSku.value?.product_id));
+const validApproval = computed(() => {
+  const draft = approvalDraft.value;
+  return !!draft.channel && draft.confirmed && !approvalSku.value
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(draft.approved_at)
+    && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(draft.evidence_reference)
+    && /^[0-9]{1,9}(?:\.[0-9]{1,6})?$/.test(draft.max_gross)
+    && (Number(draft.max_gross) > 0 || approvalParts.value.length > 0);
+});
 const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number } | null>(null);
 const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null);
 const activitySettled = ref(false);
@@ -214,7 +235,57 @@ function receive() {
   });
 }
 
+function resetApprovalDraft() {
+  approvalDraft.value = emptyApproval();
+  approvalParts.value = [];
+  approvalSku.value = null;
+  approvalQty.value = 1;
+}
+
+function stageApprovalPart() {
+  if (busy.value || pendingApproval.value || !approvalSku.value || !validApprovalPart.value) return;
+  approvalParts.value.push({ ...approvalSku.value, quantity: approvalQty.value });
+  approvalSku.value = null;
+  approvalQty.value = 1;
+}
+
+function sendApproval(attempt: RepairApprovalRequest) {
+  return run(async () => {
+    try {
+      const result = await api.recordRepairApproval(attempt);
+      if (!result?.approval_id) throw new ApiError("server", 502, "Missing repair approval confirmation.");
+      savedApproval.value = result.approval_id;
+    } catch (failure) {
+      if (failure instanceof ApiError && !failure.uncertain
+        && !["authentication_required", "permission_denied"].includes(failure.code)) pendingApproval.value = null;
+      throw failure;
+    }
+    pendingApproval.value = null;
+    resetApprovalDraft();
+    await refreshActivityHistory(attempt.repair_id);
+  });
+}
+
+function retryApproval() {
+  if (!busy.value && pendingApproval.value) return sendApproval(pendingApproval.value);
+}
+
+function recordApproval() {
+  const repair = detail.value;
+  const { approved_at, channel, evidence_reference, max_gross } = approvalDraft.value;
+  if (!repair?.requires_approval || repair.status === "returned" || repair.invoice || !channel || busy.value
+    || historyNeedsRefresh.value || pendingApproval.value || !validApproval.value) return;
+  const attempt = { ...company, repair_id: repair.repair_id, currency: repair.currency,
+    operation_reference: crypto.randomUUID(), channel, approved_at, evidence_reference, max_gross,
+    parts: approvalParts.value.map(({ product_id, quantity }) => ({ product_id, quantity })),
+  };
+  savedApproval.value = "";
+  pendingApproval.value = attempt;
+  return sendApproval(attempt);
+}
+
 function selectRepair(repair: RepairDetail) {
+  if (detail.value?.repair_id !== repair.repair_id) resetApprovalDraft();
   detail.value = repair;
   diagnosis.value = repair.diagnosis ?? "";
   selectedPart.value = null;
@@ -395,6 +466,11 @@ function searchRepairs(clear = false) {
     <p v-if="confirmedLabor" role="status" data-test="repair-labor-confirmed">
       {{ t("repairLaborConfirmed") }} {{ t("repairMinutes") }} {{ confirmedLabor.minutes }} · <bdi>{{ confirmedLabor.activityId }}</bdi>
     </p>
+    <div v-if="pendingApproval && !busy" :class="[card, 'space-y-2']" data-test="repair-approval-pending">
+      <p role="status">{{ t("repairApprovalPending") }} <bdi>{{ pendingApproval.repair_id }}</bdi></p>
+      <button type="button" :class="button" @click="retryApproval" data-test="repair-approval-retry">{{ t("repairApprovalRetry") }}</button>
+    </div>
+    <p v-if="savedApproval" role="status" data-test="repair-approval-saved">{{ t("repairApprovalSaved") }} <bdi>{{ savedApproval }}</bdi></p>
     <p v-if="lastInvoice" role="status" data-test="repair-invoice-confirmed">
       {{ t("repairInvoiceConfirmed") }} <bdi>{{ lastInvoice }}</bdi>
     </p>
@@ -452,6 +528,49 @@ function searchRepairs(clear = false) {
           <p>{{ t("repairApprovalReference") }} <bdi class="break-all">{{ currentApproval.approval_id }}</bdi></p>
         </template>
         <p v-else role="status">{{ t("repairApprovalMissing") }}</p>
+        <form v-if="detail.status !== 'returned' && !invoiceNumber" @submit.prevent="recordApproval" data-test="repair-approval-form" autocomplete="off">
+          <fieldset :disabled="busy || !!pendingApproval || !!historyNeedsRefresh" class="space-y-2">
+            <legend class="font-medium">{{ t("repairApprovalRecord") }}</legend>
+            <p>{{ t("repairApprovalPrivacy") }}</p>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <label>{{ t("repairApprovalTime") }}
+                <input v-model.trim="approvalDraft.approved_at" :class="input" required maxlength="25" dir="ltr"
+                  placeholder="2026-12-13T14:00:00+02:00" data-test="repair-approval-time">
+              </label>
+              <label>{{ t("repairApprovalChannel") }}
+                <select v-model="approvalDraft.channel" :class="input" required data-test="repair-approval-channel">
+                  <option value="">–</option>
+                  <option v-for="channel in ['in_person', 'phone', 'email', 'written']" :key="channel" :value="channel">
+                    {{ t("repairApprovalChannel." + channel) }}
+                  </option>
+                </select>
+              </label>
+              <label>{{ t("repairApprovalEvidence") }}
+                <input v-model.trim="approvalDraft.evidence_reference" :class="input" required maxlength="80"
+                  data-test="repair-approval-evidence">
+              </label>
+              <label>{{ t("repairApprovalAmount") }} ({{ detail.currency }})
+                <input v-model.trim="approvalDraft.max_gross" :class="input" inputmode="decimal" required maxlength="16"
+                  data-test="repair-approval-amount">
+              </label>
+            </div>
+            <ActiveSkuPicker :key="detail.repair_id + '-approval'" v-model="approvalSku" :company-id="companyId" :products="products"
+              search-test="repair-approval-part" select-test="repair-approval-product" :input-class="input" :button-class="button" />
+            <label>{{ t("quantity") }}<input v-model.number="approvalQty" :class="input" type="number" min="1" max="10000"
+              data-test="repair-approval-quantity"></label>
+            <button type="button" :disabled="!validApprovalPart" :class="button" data-test="repair-approval-add-part"
+              @click="stageApprovalPart">{{ t("repairApprovalAddPart") }}</button>
+            <ul v-if="approvalParts.length">
+              <li v-for="(line, index) in approvalParts" :key="line.product_id">
+                <bdi>{{ line.sku }}</bdi> × {{ line.quantity }}
+                <button type="button" :class="button" @click="approvalParts.splice(index, 1)">{{ t("repairApprovalRemovePart") }}</button>
+              </li>
+            </ul>
+            <label class="block"><input v-model="approvalDraft.confirmed" type="checkbox" required data-test="repair-approval-attest">
+              {{ t("repairApprovalAttest") }}</label>
+            <button :disabled="!validApproval" :class="button" data-test="repair-approval-submit">{{ t("repairApprovalSave") }}</button>
+          </fieldset>
+        </form>
       </section>
       <p>{{ t("repairPartsCost") }} {{ detail.parts_cost }} {{ detail.currency }} · {{ t("repairLaborCost") }} {{ detail.labor_cost }} {{ detail.currency }}</p>
       <ul v-if="detail.activities.length" class="space-y-1 text-sm">

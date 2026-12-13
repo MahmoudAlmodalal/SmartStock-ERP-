@@ -214,6 +214,17 @@ export interface PortalOrder { order_id: string; reference: string; status: stri
 export interface PortalContact { grant_id: string; user: string; active: boolean }
 export interface PortalReturn { name: string; delivery_note: string; reason: string; status: string }
 export interface Repair { repair_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; diagnosis: string | null; status: "received" | "in_repair" | "ready" | "returned"; invoice: string | null }
+export type RepairApprovalRequest = {
+  company_id: string;
+  repair_id: string;
+  operation_reference: string;
+  approved_at: string;
+  channel: "in_person" | "phone" | "email" | "written";
+  evidence_reference: string;
+  currency: string;
+  max_gross: string;
+  parts: { product_id: string; quantity: number }[];
+};
 export interface RepairApprovalSummary {
   approval_id: string;
   max_gross: string;
@@ -353,6 +364,8 @@ export const api = {
     call<{ repair_id: string | null }>("GET", "repair_intake_result", { company_id, operation_reference }).then((r) => r.data),
   receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>
     call<Repair>("POST", "receive_repair", body).then((r) => r.data),
+  recordRepairApproval: (body: RepairApprovalRequest) =>
+    call<{ approval_id: string }>("POST", "record_repair_approval", body).then((r) => r.data),
   updateRepair: (body: { company_id: string; repair_id: string; status: Repair["status"]; diagnosis?: string }) =>
     call<Repair>("POST", "update_repair", body).then((r) => r.data),
   issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string }) =>

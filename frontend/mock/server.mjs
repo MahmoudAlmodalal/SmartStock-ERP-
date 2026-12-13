@@ -346,6 +346,7 @@ createServer(async (req, res) => {
     case "repair_intake_result":
     case "receive_repair":
     case "update_repair":
+    case "record_repair_approval":
     case "record_repair_labor":
     case "issue_repair_part":
     case "issue_repair_invoice":
@@ -374,8 +375,22 @@ createServer(async (req, res) => {
         }
         return send(res, 200, { message: record });
       }
-      const repair = repairs.find((item) => item.repair_id === (q.get("repair_id") ?? body.repair_id));
+      const repair = repairs.find((item) => item.company_id === companyId && item.repair_id === (q.get("repair_id") ?? body.repair_id));
       if (!repair) return fail(res, 404, "repair_not_found", "Repair not found.");
+      if (m[1] === "record_repair_approval") {
+        const history = repair.approvals ??= [];
+        const { operation_reference, company_id, repair_id, ...terms } = body;
+        const snapshot = JSON.stringify(terms);
+        const reused = history.find(row => row.operation_reference === operation_reference);
+        if (reused && reused.snapshot !== snapshot) return fail(res, 409, "idempotency_conflict", "Conflicting approval.");
+        const previous = reused ?? history.find(row => row.snapshot === snapshot);
+        if (previous) return send(res, 200, { message: { approval_id: previous.approval_id } });
+        const approval = { approval_id: randomUUID(), max_gross: body.max_gross, currency: body.currency,
+          parts: body.parts.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku ?? null })) };
+        history.push({ operation_reference, snapshot, approval_id: approval.approval_id });
+        repair.current_approval = approval;
+        return send(res, 200, { message: { approval_id: approval.approval_id } });
+      }
       if (m[1] === "update_repair") {
         repair.status = body.status;
         if (body.diagnosis) repair.diagnosis = body.diagnosis;
@@ -407,7 +422,8 @@ createServer(async (req, res) => {
       }
       if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
       if (m[1] === "repair_detail") {
-        return send(res, 200, { message: { ...repair, requires_approval: false, current_approval: null } });
+        const { approvals, current_approval, ...view } = repair;
+        return send(res, 200, { message: { ...view, requires_approval: false, current_approval: current_approval ?? null } });
       }
       return send(res, 200, { message: repair });
     }
