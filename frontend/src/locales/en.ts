@@ -185,6 +185,7 @@ export default {
   importDuplicate: "Already imported",
   importReview: "Need review",
   importUnconfirmed: "We couldn't confirm whether the import was saved. Keep the same seller, marketplace and file, and preview it before trying to save again.",
+  importProblemOrder: "Order",
   importProblemLimit: "Showing {shown} of {total} problems. Fix the listed rows, then preview the file again to see more.",
   importRow: "Row",
   statusImported: "Imported",

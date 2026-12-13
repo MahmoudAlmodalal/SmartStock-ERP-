@@ -377,7 +377,7 @@ createServer(async (req, res) => {
       const byOrder = new Map();
       const problems = [];
       rows.forEach((r, i) => {
-        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3] }); byOrder.set(r[0], null); if (!dry && !state.reviews.some((v) => v.external_order_id === r[0] && v.row === i + 2)) state.reviews.push({ review_id: randomUUID(), external_order_id: r[0], row: i + 2, reason: "unmapped_sku", detail: r[3], source_ref: "mock" }); return; }
+        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3], order_id: /^[0-9A-Za-z][0-9A-Za-z_.-]{0,59}$/.test(r[0]) ? r[0] : "" }); byOrder.set(r[0], null); if (!dry && !state.reviews.some((v) => v.external_order_id === r[0] && v.row === i + 2)) state.reviews.push({ review_id: randomUUID(), external_order_id: r[0], row: i + 2, reason: "unmapped_sku", detail: r[3], source_ref: "mock" }); return; }
         if (byOrder.get(r[0]) !== null) byOrder.set(r[0], [...(byOrder.get(r[0]) ?? []), { seller_sku: "RAM-001", quantity: Number(r[4]) }]);
       });
       let fresh = 0, dup = 0, review = 0;

@@ -187,6 +187,7 @@ const ar: typeof en = {
   importDuplicate: "مستوردة سابقًا",
   importReview: "تحتاج مراجعة",
   importUnconfirmed: "ما وصل تأكيد إذا انحفظ الاستيراد. خلّي البائع والسوق والملف مثل ما هم، وعاين الملف قبل ما تحاول تحفظه مرة ثانية.",
+  importProblemOrder: "الطلب",
   importProblemLimit: "معروض {shown} من أصل {total} مشكلة. صحّح الصفوف المعروضة وعاين الملف مرة ثانية لتشوف الباقي.",
   importRow: "الصف",
   statusImported: "مستورد",

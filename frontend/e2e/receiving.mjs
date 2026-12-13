@@ -899,6 +899,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the import preview states that only 100 of 102 problems are visible",
     /100.*102/.test(await limit.innerText()) && await admin.locator('[data-test="import-problem"]').count() === 100 &&
     await admin.locator('[data-test="review-row"]').count() === 0);
+  check("import preview displays the affected order alongside its row number",
+    (await admin.locator('[data-test="import-problem-ref"]').first().innerText()) === "BAD-BATCH-0");
   await admin.fill('[data-test="import-file"]', orderTsv);
   await admin.click('[data-test="import-preview"]');
   await admin.waitForSelector('[data-test="import-result"]');

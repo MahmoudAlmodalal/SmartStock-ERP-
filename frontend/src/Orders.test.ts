@@ -457,6 +457,26 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="import-unconfirmed"]')).toBeNull();
   });
 
+  it("shows the affected order reference only when the import preview identified it", async () => {
+    vi.spyOn(api, "importOrders").mockResolvedValueOnce({
+      dry_run: true, rows: 2, orders_new: 0, orders_duplicate: 0, orders_review: 2, problems_total: 2,
+      problems: [
+        { row: 5, order_id: "AFFECTED-9", reason: "unmapped_sku" },
+        { row: 6, order_id: "", reason: "malformed" },
+      ],
+    });
+    await mount();
+    const file = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    file.value = "synthetic file";
+    file.dispatchEvent(new Event("input"));
+    await nextTick();
+    root.querySelector<HTMLButtonElement>('[data-test="import-preview"]')!.click();
+    await flush();
+    const visible = [...root.querySelectorAll('[data-test="import-problem"]')];
+    expect(visible[0].querySelector('[data-test="import-problem-ref"]')?.textContent).toContain("AFFECTED-9");
+    expect(visible[1].querySelector('[data-test="import-problem-ref"]')).toBeNull();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

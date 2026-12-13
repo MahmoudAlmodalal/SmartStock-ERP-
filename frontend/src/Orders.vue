@@ -672,7 +672,11 @@ onMounted(() => {
             {{ t("importProblemLimit", { shown: numberFormat.format(result.problems.length), total: numberFormat.format(result.problems_total ?? result.problems.length) }) }}
           </p>
           <ul v-if="result.problems.length" class="mt-2 list-disc ps-5">
-            <li v-for="(p, i) in result.problems" :key="i" data-test="import-problem">{{ t("importRow") }} {{ p.row }}: <span class="code">{{ p.reason }}</span> {{ p.detail }}</li>
+            <li v-for="(p, i) in result.problems" :key="i" data-test="import-problem">
+              {{ t("importRow") }} {{ p.row }}:
+              <span v-if="p.order_id">{{ t("importProblemOrder") }} <bdi class="code" data-test="import-problem-ref">{{ p.order_id }}</bdi> · </span>
+              <span class="code">{{ p.reason }}</span> {{ p.detail }}
+            </li>
           </ul>
         </div>
       </form>

@@ -399,6 +399,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: preview reports the full problem count even when only 100 details are shown",
       problemPreview.data.dry_run === true && problemPreview.data.source_ref === null && problemPreview.data.problems_total === 102 &&
       /100.*102/.test(await limit.innerText()) && await admin.locator('[data-test="import-problem"]').count() === 100);
+    const affectedRefs = await admin.locator('[data-test="import-problem-ref"]').allTextContents();
+    check("real: preview identifies each affected order alongside the faulty row",
+      affectedRefs.length === 100 &&
+      JSON.stringify(affectedRefs) === JSON.stringify(problemPreview.data.problems.map(problem => problem.order_id)));
     await admin.fill('[data-test="import-file"]', "");
     // Fail only the first read after the confirmed write on the isolated site.
     const isOrdersList = (url) => url.pathname.endsWith(".list_orders");
