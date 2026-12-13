@@ -459,7 +459,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"
           :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" :initial-order-reference="linkedOrderReference" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
-        <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
+        <Reports v-if="view === 'reports'" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
+          :user-login="ctx.user.login" :can-schedule="canManageOrders" />
         <Quotes v-if="view === 'quotes'" :key="companyId + ':' + ctx.user.login" :company-id="companyId" :user-login="ctx.user.login" />
         <Repairs v-if="view === 'repairs' && canManageOrders" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" />

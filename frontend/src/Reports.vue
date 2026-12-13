@@ -4,7 +4,7 @@ import { api, ApiError, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
-const props = defineProps<{ companyId: string; canSchedule?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean }>();
 const start = ref("");
 const end = ref("");
 const summary = ref<OperationsSummary>();
@@ -91,7 +91,7 @@ onMounted(() => run(async () => {
       </div>
     </template>
     <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId"
-      :business-date="summary?.business_date" :input="input" :button="button" />
+      :business-date="summary?.business_date" :user-login="userLogin" :input="input" :button="button" />
     <div v-if="audit" :class="card">
       <h3 class="font-semibold">{{ t("reportAudit") }}</h3>
       <p v-if="!audit.rows.length">{{ t("reportNoAudit") }}</p>

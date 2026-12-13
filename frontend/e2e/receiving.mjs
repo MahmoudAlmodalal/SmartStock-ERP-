@@ -1788,7 +1788,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await planning.getByRole("button", { name: "Schedule a build" }).click();
   await planning.locator('[data-test="planning-bom"]').selectOption("BOM-MOCK-001");
   await planning.locator('[data-test="planning-time"]').fill("2027-01-02T09:00");
-  await planning.getByRole("button", { name: "Release work order" }).click();
+  const lostBuild = await fixturePostReply(admin, "schedule_build",
+    () => planning.getByRole("button", { name: "Release work order" }).click(), { loseReply: true });
+  const pendingBuild = planning.locator('[data-test="planning-pending"]');
+  await pendingBuild.waitFor();
+  await admin.reload();
+  await pendingBuild.waitFor();
+  check("a lost build confirmation survives reload and blocks another release",
+    (await pendingBuild.innerText()).includes("2027-01-02T09:00")
+      && await planning.getByRole("button", { name: "Schedule a build" }).isDisabled());
+  const retriedBuild = await fixturePostReply(admin, "schedule_build",
+    () => planning.locator('[data-test="planning-retry"]').click());
+  await pendingBuild.waitFor({ state: "detached" });
+  check("retrying a build uses the original reference and returns the same work order",
+    JSON.stringify(retriedBuild.body) === JSON.stringify(lostBuild.body)
+      && retriedBuild.data.work_order === lostBuild.data.work_order);
   await planning.getByText(/30 of 480 minutes scheduled/).waitFor();
   await planning.getByText("JOB-MOCK-1", { exact: true }).waitFor();
   check("a scheduled build shows its work order, operating costs and workstation load", (await planning.getByRole("table").count()) === 1);
