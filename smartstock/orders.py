@@ -62,7 +62,9 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         message = "Add at least one order row below the column headers."
         raise AccessError("import_empty_rows", 400, message, {"file_text": message})
     access = _manager(company_id)
-    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    # Only a save needs to serialize duplicate checks and writes with other imports.
+    if not dry_run:
+        frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     limit = int(frappe.db.get_value(COMPANY, access.company_id, "max_line_quantity") or 0)
 
     products: dict[str, tuple[str, bool]] = {

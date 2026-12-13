@@ -1,7 +1,8 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import conftest  # noqa: F401
@@ -40,6 +41,39 @@ class TestImportModeValidation(unittest.TestCase):
                         orders.import_orders({**payload, "dry_run": mode})
                     self.assertEqual(caught.exception.code, "validation_error")
                     self.assertIn("dry_run", caught.exception.fields)
+
+
+class TestImportCompanyLock(unittest.TestCase):
+    def test_order_preview_does_not_take_the_company_write_lock(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        file = ",".join(rules.REQUIRED) + "\nFIXTURE-9,i1,2026-12-01,RAM-001,1"
+        payload = {"company_id": company, "seller_account": "Fixture Seller", "marketplace": "DE", "file_text": file}
+        for mode in ("1", "0"):
+            with self.subTest(dry_run=mode):
+                database = Mock()
+                database.get_value.return_value = 5
+                database.exists.return_value = False
+                available = SimpleNamespace(name="p1", sku="RAM-001", active=True)
+                with (
+                    patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+                    patch.object(orders.frappe, "db", database, create=True),
+                    patch.object(orders.frappe, "get_all", side_effect=[[available], []], create=True),
+                    patch.object(orders.frappe, "get_doc", create=True) as new_document,
+                    patch.object(orders, "_record_audit") as audit,
+                ):
+                    result = orders.import_orders({**payload, "dry_run": mode})
+                self.assertEqual(result["orders_new"], 1)
+                reads = database.get_value.call_args_list
+                locking_reads = [call for call in reads if call.kwargs.get("for_update")]
+                if mode == "1":
+                    self.assertEqual(locking_reads, [])
+                    new_document.assert_not_called()
+                    audit.assert_not_called()
+                else:
+                    self.assertEqual(len(locking_reads), 1)
+                    self.assertEqual(locking_reads[0].args, (orders.COMPANY, company, "name"))
+                    new_document.return_value.insert.assert_called_once()
+                    audit.assert_called_once()
 
 
 class TestParse(unittest.TestCase):
