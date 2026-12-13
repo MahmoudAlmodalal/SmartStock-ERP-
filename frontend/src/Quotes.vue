@@ -21,7 +21,8 @@ const buyerType = ref<"b2b" | "b2c">("b2b");
 const priceListId = ref("");
 const priceListName = ref("");
 const prices = ref<Record<string, string>>({});
-const priceProduct = ref("");
+const priceProduct = ref<SkuSelection | null>(null);
+const priceSkus = ref<Record<string, string>>({});
 const price = ref("");
 const quoteCustomer = ref("");
 const quoteList = ref("");
@@ -36,7 +37,7 @@ const stagedIds = computed(() => lines.value.map(line => line.product_id));
 const canAddLine = computed(() => !!quoteProduct.value && lines.value.length < 20
   && !stagedIds.value.includes(quoteProduct.value.product_id)
   && Number.isInteger(quoteQuantity.value) && quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
-const skuOf = (id: string) => products.value.find(p => p.product_id === id)?.sku ?? id;
+const skuOf = (id: string) => priceSkus.value[id] ?? products.value.find(p => p.product_id === id)?.sku ?? id;
 const customerOf = (id: string) => data.value?.customers.find(row => row.customer_id === id)?.display_name ?? "";
 async function loadPortalContacts() {
   portalContacts.value = [];
@@ -77,13 +78,18 @@ function selectPriceList(existing?: SalesPriceList) {
   priceListId.value = existing?.price_list_id ?? "";
   priceListName.value = existing?.title ?? "";
   prices.value = { ...existing?.prices };
-  priceProduct.value = price.value = "";
+  priceSkus.value = { ...existing?.product_skus };
+  priceProduct.value = null;
+  price.value = "";
 }
 
 function addPrice() {
-  if (!priceProduct.value || !/^\d+(\.\d{1,2})?$/.test(price.value.trim()) || Number(price.value) <= 0) return;
-  prices.value[priceProduct.value] = price.value.trim();
-  priceProduct.value = price.value = "";
+  const product = priceProduct.value;
+  if (busy.value || !product || !/^\d+(\.\d{1,2})?$/.test(price.value.trim()) || Number(price.value) <= 0) return;
+  prices.value[product.product_id] = price.value.trim();
+  priceSkus.value[product.product_id] = product.sku;
+  priceProduct.value = null;
+  price.value = "";
 }
 
 const savePrices = () => run(async () => {
@@ -166,12 +172,14 @@ const download = (quote: SalesQuote) => run(async () => {
           <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
         </div>
         <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
+        <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
+          search-test="quote-price" select-test="quote-price-product"
+          :input-class="input" :button-class="button" />
         <div class="flex flex-wrap items-end gap-2">
-          <label class="grow">{{ t("product") }}<select v-model="priceProduct" :class="input" data-test="quote-price-product"><option value="">–</option><option v-for="p in products" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select></label>
           <label>{{ t("productSalesRate") }}<input v-model="price" inputmode="decimal" :class="input" data-test="quote-price-value"></label>
           <button type="button" :class="button" :disabled="busy || !priceProduct || !(Number(price) > 0)" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
         </div>
-        <ul v-if="Object.keys(prices).length" class="space-y-1"><li v-for="(amount, id) in prices" :key="id">{{ skuOf(id) }} · {{ amount }} <button type="button" class="underline" @click="delete prices[id]">{{ t("quoteRemove") }}</button></li></ul>
+        <ul v-if="Object.keys(prices).length" class="space-y-1" data-test="quote-price-lines"><li v-for="(amount, id) in prices" :key="id">{{ skuOf(id) }} · {{ amount }} <button type="button" class="underline" @click="delete prices[id]">{{ t("quoteRemove") }}</button></li></ul>
         <button type="button" :class="button" :disabled="busy || !priceListName.trim() || !Object.keys(prices).length" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
       </div>
 

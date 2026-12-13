@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock.catalog import update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.invoice import issue_invoice
-from smartstock.orders import confirm_order
+from smartstock.orders import PRODUCT, confirm_order
 from smartstock.picking import confirm_pick, dispatch_order
 from smartstock.quotes import CUSTOMER, QUOTE, convert_quote, create_customer, create_quote, list_sales, print_quote, save_price_list
 from smartstock.test_orders import code, put_stock
@@ -44,6 +44,19 @@ class TestQuotes(IntegrationTestCase):
             invoice = issue_invoice({**body, "operation_reference": "quote-invoice"})
             self.assertEqual(float(invoice["total"]), 31)
             self.assertEqual(frappe.db.get_value("Sales Invoice", invoice["invoice"], "customer"), customer_doc)
+
+    def test_price_list_can_identify_a_saved_product_after_it_is_archived(self):
+        with signed_in_as(ADMINISTRATOR):
+            sku = frappe.db.get_value(PRODUCT, PRODUCT_A, "sku")
+            price_list = save_price_list({"company_id": COMPANY_A, "title": "Fixture archived SKU", "prices": {PRODUCT_A: "15.50"}})
+            self.assertEqual(price_list["product_skus"], {PRODUCT_A: sku})
+            frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 0)
+            try:
+                reopened = next(row for row in list_sales(COMPANY_A)["price_lists"] if row["price_list_id"] == price_list["price_list_id"])
+                self.assertEqual(reopened["product_skus"], {PRODUCT_A: sku})
+                self.assertEqual(reopened["prices"], {PRODUCT_A: "15.50"})
+            finally:
+                frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 1)
 
     def test_quote_refuses_cross_company_products_expiry_and_viewer(self):
         with signed_in_as(ADMINISTRATOR):

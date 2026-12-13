@@ -98,7 +98,8 @@ def save_price_list(payload):
     else:
         doc = _create(PRICE_LIST, access, title=title, prices_json=frappe.as_json(prices))
     _audit(access, doc, "sales_price_list_saved", {"price_list": doc.name, "product_count": len(prices)})
-    return {"price_list_id": doc.name, "title": title, "prices": prices}
+    return {"price_list_id": doc.name, "title": title, "prices": prices,
+            "product_skus": {ident: products[ident].sku for ident in prices}}
 
 
 def _quote_view(quote):
@@ -114,10 +115,18 @@ def list_sales(company_id):
     access = _manager(public_uuid(company_id, "company_id"))
     customers = frappe.get_all(CUSTOMER, {"company": access.company_id}, ["name", "display_name", "destination_country"], order_by="display_name asc, name asc")
     lists = frappe.get_all(PRICE_LIST, {"company": access.company_id}, ["name", "title", "prices_json"], order_by="title asc, name asc")
+    price_lists = [{"price_list_id": row.name, "title": row.title, "prices": frappe.parse_json(row.prices_json)} for row in lists]
+    product_ids = sorted({ident for row in price_lists for ident in row["prices"]})
+    # Include archived products here so the editor can identify and remove old entries.
+    product_skus = {row.name: row.sku for row in frappe.get_all(
+        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku"],
+    )} if product_ids else {}
+    for row in price_lists:
+        row["product_skus"] = {ident: product_skus[ident] for ident in row["prices"] if ident in product_skus}
     quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json"], order_by="creation desc, name asc", limit=100)
     return {
         "customers": [{"customer_id": row.name, "display_name": row.display_name, "destination_country": row.destination_country} for row in customers],
-        "price_lists": [{"price_list_id": row.name, "title": row.title, "prices": frappe.parse_json(row.prices_json)} for row in lists],
+        "price_lists": price_lists,
         "quotes": [_quote_view(row) for row in quotes],
     }
 
