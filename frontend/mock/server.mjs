@@ -3,6 +3,13 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 
+function printPage(query, titles, text) {
+  const locale = query.get("locale") || "de";
+  const direction = locale === "ar" ? "rtl" : "ltr";
+  if (!["ar", "de", "en"].includes(locale)) throw new Error("Unexpected print locale");
+  return `<html lang="${locale}" dir="${direction}"><meta charset="utf-8"><h1>${titles[locale]}</h1><p>${text}</p></html>`;
+}
+
 const A = "a0000000-0000-4000-8000-000000000001";
 const B = "a0000000-0000-4000-8000-000000000002";
 const W1 = "a0000000-0000-4000-8001-000000000001";
@@ -576,7 +583,7 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
-      return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
+      return send(res, 200, { message: { document: "build_pick_list", html: printPage(q, { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" }, "A-01 RAM-001 2") } });
     }
     case "stock_report_csv": {
       if (company(companyId) !== true) return;
@@ -758,7 +765,7 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
-      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: "<h1>Rechnung</h1><p>" + o.sales_invoice + "</p>" } });
+      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, o.sales_invoice) } });
       return send(res, 200, { message: inv() });
     }
     case "get_pick_list": {
@@ -778,7 +785,7 @@ createServer(async (req, res) => {
     case "print_delivery_note": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? "<h1>Kommissionierliste</h1><p>A-01 RAM-001</p>" : "<h1>Lieferschein</h1><p>RAM-001</p>" } });
+      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001") : printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001") } });
     }
     case "shipment_options": {
       if (company(companyId) !== true) return;

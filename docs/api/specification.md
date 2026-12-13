@@ -63,7 +63,8 @@ Require an authenticated session and CSRF validation on writes. On a transport e
 - For finance, expose the invoice and its synchronization status. Use the invoice identity and destination as the stable accounting transfer key. A manual retry is authorized and reuses that key. Ambiguous delivery requires reconciliation before retrying on a destination without idempotent delivery support.
 
 - Short picks: `confirm_pick` takes an optional `picked` list of `{location_id, sku, quantity}`. If fewer pieces are collected than reserved, the order becomes `picking`, the rest stays reserved on the shelf, and `dispatch_order` is refused until the order is `picked`. `get_pick_list` then returns `lines` (still to collect) and `picked` (in staging). Cancelling from `picking` returns only the collected pieces.
-- `print_pick_list` and `print_delivery_note` take `format=html|pdf`. PDF comes back base64 in `pdf_base64`; if rendering fails the call returns 503 `pdf_unavailable`. The delivery note shows the recipient name and shipping address of the order.
+- `print_pick_list`, `print_build_pick_list`, `print_delivery_note`, `print_invoice` and `portal_document` accept `format=html|pdf` and optional `locale=de|en|ar`. Omitting the locale keeps German. Other values return HTTP 400 with a `locale` validation error. The UI sends the active language on each request. Arabic uses right-to-left layout and isolates codes. Product names, amounts and serials come from the original records.
+- HTML comes back in `html`. PDF uses the same template and returns base64 in `pdf_base64`. Rendering failure returns 503 `pdf_unavailable`. Delivery notes show recipient and shipping address without shelf codes. See [document verification](../pilot/localization.md).
 
 ## Assembly to order (phase 10)
 

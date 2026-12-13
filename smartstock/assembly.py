@@ -413,10 +413,13 @@ def _allocate_finished(access, wo) -> None:
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_assembled", {"status": "assembling"}, {"status": "picked", "sales_order": so.name, "work_order": wo.name})
 
 
-def print_build_pick_list(company_id: str, work_order: str, format: str = "html") -> dict[str, Any]:
+def print_build_pick_list(company_id: str, work_order: str, format: str = "html", locale: str = "de") -> dict[str, Any]:
     """The internal parts list of a build, from its reservations or, once picked, from the transfer. Reads only."""
     access, wo = _order_lock({"company_id": company_id, "work_order": work_order}, set())
-    from smartstock.picking import _document, _page
+    from smartstock.picking import _document
+    from smartstock.printouts import identifier, labels, page
+
+    t = labels(locale)
 
     shelf_of = _shelves(access.company_id)
     state = _state(wo)
@@ -431,6 +434,9 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
     rows = []
     for item, shelf, qty in source:
         sku = frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": item}, "sku") or item
-        rows.append([shelf_of.get(shelf, {}).get("code", shelf), sku, frappe.db.get_value("Item", item, "item_name"), qty])
-    html = _page("Kommissionierliste Montage", f"Fertigungsauftrag {wo.name}, {frappe.db.get_value('Item', wo.production_item, 'item_name')} x {int(wo.qty)}", ["Lagerplatz", "Artikelnummer", "Bezeichnung", "Menge"], rows)
+        code = shelf_of.get(shelf, {}).get("code", shelf)
+        rows.append([identifier(code, locale), identifier(sku, locale), frappe.db.get_value("Item", item, "item_name"), qty])
+    product = frappe.db.get_value("Item", wo.production_item, "item_name")
+    reference = f"{t['work_order']} {identifier(wo.name, locale)}, {product} × {int(wo.qty)}"
+    html = page(t["parts"], reference, [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
     return _document(wo.name, "build_pick_list", html, format)

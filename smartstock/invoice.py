@@ -419,30 +419,34 @@ def _returned(order, installment=None, shipment=None) -> dict[str, Any]:
     }
 
 
-def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None) -> dict[str, Any]:
+def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de") -> dict[str, Any]:
     """The invoice of an order as a printout. Reads only."""
     data = get_invoice(company_id, order_id, shipment_id)
-    return render_invoice(data, shipment_id, format)
+    return render_invoice(data, shipment_id, format, locale=locale)
 
 
-def render_invoice(data, shipment_id, format, reference_label="Lieferschein"):
-    from smartstock.picking import _document, _page
+def render_invoice(data, shipment_id, format, reference_label=None, *, locale="de"):
+    from smartstock.picking import _document
+    from smartstock.printouts import identifier, labels, page
+
+    t = labels(locale)
 
     rows = []
     for line in data["lines"]:
         name = frappe.db.get_value("Item", line["item_code"], "item_name")
         if line.get("serial_numbers"):
-            name += " · Seriennummern " + ", ".join(line["serial_numbers"])
+            name += f" · {t['serials']} " + ", ".join(identifier(n, locale) for n in line["serial_numbers"])
         if line.get("batch_numbers"):
-            name += " · Chargen " + ", ".join(line["batch_numbers"])
+            name += f" · {t['batches']} " + ", ".join(identifier(n, locale) for n in line["batch_numbers"])
         rows.append([name, line["quantity"], line["rate"], line["amount"]])
     if data["billing"]:
-        rows.extend([["Netto", "", data["currency"], data["net_total"]], ["Umsatzsteuer", "", data["currency"], data["tax_total"]]])
-    rows.append(["", "", data["currency"], data["total"]])
+        rows.extend([[t["net"], "", data["currency"], data["net_total"]], [t["tax"], "", data["currency"], data["tax_total"]]])
+    rows.append([t["total"], "", data["currency"], data["total"]])
     billing = data["billing"]
     details = ""
     if billing:
         facts = " · ".join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
         details = f"<p>{frappe.utils.escape_html(facts)}</p>"
-    html = _page("Rechnung", f"{data['invoice']}, {reference_label} {data['delivery_note']}", ["Bezeichnung", "Menge", "Preis", "Betrag"], rows, details)
+    reference = f"{identifier(data['invoice'], locale)}, {reference_label or t['delivery']} {identifier(data['delivery_note'], locale)}"
+    html = page(t["invoice"], reference, [t["description"], t["quantity"], t["price"], t["amount"]], rows, details, locale=locale)
     return _document(shipment_id or data["order_id"], "invoice", html, format)
