@@ -400,8 +400,10 @@ export const api = {
     call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf" }).then((r) => r.data),
   importOrders: (body: { company_id: string; seller_account: string; marketplace: string; file_text: string; dry_run: string }) =>
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
-  importReviews: (company_id: string): Promise<{ reviews: ImportReview[] }> =>
-    call<{ reviews: ImportReview[] }>("GET", "list_import_reviews", { company_id }).then((r) => r.data),
+  importReviews: (company_id: string, page = 1) =>
+    call<{ reviews: ImportReview[]; page?: number; page_size?: number; total?: number }>(
+      "GET", "list_import_reviews", { company_id, page, page_size: 100 },
+    ).then((r) => r.data),
   resolveReview: (body: { company_id: string; review_id: string }): Promise<{ status: string }> =>
     call<{ status: string }>("POST", "resolve_import_review", body).then((r) => r.data),
   suppliers: (company_id: string): Promise<{ suppliers: Supplier[] }> =>

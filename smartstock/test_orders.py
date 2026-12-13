@@ -237,6 +237,18 @@ class TestOrders(IntegrationTestCase):
             run("333-3\ti1\t2026-12-01\tRAM-001\t1", "333-3\ti2\t2026-12-01\tNOPE-9\t1")
             self.assertEqual(frappe.db.count(REVIEW, {"company": COMPANY_A, "status": "open", "reason": "unmapped_sku"}), 1)
 
+    def test_open_review_pages_keep_exact_scope_and_totals_after_resolution(self):
+        with signed_in_as(ADMINISTRATOR):
+            run(*(f"REVIEW-PAGE-{i}\ti1\t2026-12-01\tNOPE-9\t1" for i in range(3)))
+            pages = [list_import_reviews(COMPANY_A, page=p, page_size=1) for p in (1, 2, 3)]
+            self.assertEqual([(r["page"], r["page_size"], r["total"]) for r in pages], [(1, 1, 3), (2, 1, 3), (3, 1, 3)])
+            self.assertEqual({r["reviews"][0]["external_order_id"] for r in pages}, {"REVIEW-PAGE-0", "REVIEW-PAGE-1", "REVIEW-PAGE-2"})
+            self.assertEqual(code(self, lambda: list_import_reviews(COMPANY_B, page=1)), "permission_denied")
+            self.assertEqual(code(self, lambda: list_import_reviews(COMPANY_A, page_size=101)), "validation_error")
+            resolve_import_review({"company_id": COMPANY_A, "review_id": pages[-1]["reviews"][0]["review_id"]})
+            self.assertEqual(list_import_reviews(COMPANY_A, page=3, page_size=1), {"reviews": [], "page": 3, "page_size": 1, "total": 2})
+            self.assertEqual(list_import_reviews(COMPANY_A, "resolved")["total"], 1)
+
     def test_fixing_the_catalog_lets_the_order_in_and_closes_its_review(self):
         with signed_in_as(ADMINISTRATOR):
             row = "777-7\ti1\t2026-12-01\tNEW-77\t4"

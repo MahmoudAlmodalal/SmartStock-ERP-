@@ -319,8 +319,8 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_import_reviews(company_id: str, status: str = "open"):
-    return _guard(lambda: orders.list_import_reviews(company_id, status))
+def list_import_reviews(company_id: str, status: str = "open", page=None, page_size=None):
+    return _guard(lambda: orders.list_import_reviews(company_id, status, page, page_size))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

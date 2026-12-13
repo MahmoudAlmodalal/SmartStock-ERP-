@@ -1057,6 +1057,27 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="orders-search-clear"]');
     await admin.getByText(newRef, { exact: true }).waitFor();
     check("real: clearing an order search restores the first page", await rows.count() === 100 && await prev.isDisabled());
+
+    const reviewRefs = Array.from({ length: 102 }, (_, i) => `SMOKE-REVIEW-${randomPrefix}-${i}`);
+    const reviewPrefix = `SMOKE-REVIEW-${randomPrefix}-`;
+    const reviewRows = reviewRefs.map(ref => `${ref}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`);
+    await admin.fill('[data-test="import-file"]', [header, ...reviewRows].join("\n"));
+    const reviewImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(reviewImport.data.orders_review, 102);
+    assert.equal(reviewImport.data.orders_new, 0);
+    const shownReviews = admin.locator('[data-test="review-ref"]');
+    const waitForReviewCount = n => admin.waitForFunction(({ n, prefix }) =>
+      [...document.querySelectorAll('[data-test="review-ref"]')].filter(el => el.textContent.startsWith(prefix)).length === n,
+      { n, prefix: reviewPrefix });
+    await waitForReviewCount(100);
+    const firstReviews = await shownReviews.allTextContents();
+    await admin.click('[data-test="review-next"]');
+    await waitForReviewCount(2);
+    const lastReviews = (await shownReviews.allTextContents()).filter(ref => ref.startsWith(reviewPrefix));
+    const allReviews = [...firstReviews, ...lastReviews];
+    check("real: 102 stored import reviews are reachable across pages without duplicates",
+      allReviews.length === reviewRefs.length && new Set(allReviews).size === reviewRefs.length &&
+      allReviews.every(ref => reviewRefs.includes(ref)) && await rows.count() === 100);
   } catch (error) {
     console.log("real order pagination failed:", String(error).slice(0, 350));
     check("real: order pagination across 101 synthetic drafts", false);

@@ -1282,6 +1282,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a scheduled build shows its work order, operating costs and workstation load", (await planning.getByRole("table").count()) === 1);
 }
 
+// A large set of stored review rows is independently pageable.
+{
+  const admin = await open("admin");
+  await admin.click('[data-test="nav-orders"]');
+  await admin.fill('[data-test="import-seller"]', "Review fixture");
+  await admin.fill('[data-test="import-marketplace"]', "DE");
+  const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+  const rows = Array.from({ length: 102 }, (_, i) => `MOCK-REVIEW-${i}\ti1\t2026-12-01\tNOPE\t1`);
+  await admin.fill('[data-test="import-file"]', [header, ...rows].join("\n"));
+  await admin.click('[data-test="import-run"]');
+  const next = admin.locator('[data-test="review-next"]');
+  await next.waitFor();
+  const before = await admin.locator('[data-test="review-ref"]').allTextContents();
+  await next.click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="review-ref"]').length === 2);
+  const after = await admin.locator('[data-test="review-ref"]').allTextContents();
+  check("stored import reviews can be reached beyond the first 100 without changing the orders",
+    before.length === 100 && new Set([...before, ...after]).size === 102 && await next.isDisabled() &&
+    await admin.locator('[data-test="order"]').count() === 0);
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

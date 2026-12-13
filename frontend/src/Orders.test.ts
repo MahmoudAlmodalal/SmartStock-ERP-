@@ -392,6 +392,27 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="import-problem-limit"]')).toBeNull();
   });
 
+  it("can retry a failed second review page without reloading the orders list", async () => {
+    const review = (id: string) => ({ review_id: id, external_order_id: id, row: 2, reason: "unmapped_sku", detail: "", source_ref: "fixture" });
+    const list = vi.spyOn(api, "orders");
+    const getReviews = vi.spyOn(api, "importReviews")
+      .mockResolvedValueOnce({ reviews: [review("FIRST-REVIEW")], page: 1, page_size: 100, total: 101 })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ reviews: [review("LAST-REVIEW")], page: 2, page_size: 100, total: 101 });
+    await mount();
+    const next = root.querySelector<HTMLButtonElement>('[data-test="review-next"]');
+    expect(next).not.toBeNull();
+    next!.click();
+    await flush();
+    expect(root.querySelector('[data-test="review-row"]')).toBeNull();
+    expect(button("A").disabled).toBe(false);
+    root.querySelector<HTMLButtonElement>('[data-test="review-refresh"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="review-row"]')?.textContent).toContain("LAST-REVIEW");
+    expect(getReviews.mock.calls.map(([, page]) => page)).toEqual([1, 2, 2]);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

@@ -380,7 +380,14 @@ createServer(async (req, res) => {
     case "list_import_reviews": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { reviews: state.reviews } });
+      const page = Number(q.get("page") || 1);
+      const page_size = Number(q.get("page_size") || 100);
+      if (!Number.isInteger(page) || page < 1 || !Number.isInteger(page_size) || page_size < 1 || page_size > 100) {
+        return fail(res, 400, "validation_error", "Invalid review page.");
+      }
+      const offset = (page - 1) * page_size;
+      const rows = state.reviews.slice().reverse();
+      return send(res, 200, { message: { reviews: rows.slice(offset, offset + page_size), total: rows.length, page, page_size } });
     }
     case "resolve_import_review": {
       if (company(body.company_id) !== true) return;

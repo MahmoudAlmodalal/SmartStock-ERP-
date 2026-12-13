@@ -46,6 +46,9 @@ const result = ref<ImportResult | null>(null);
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], () => { result.value = null; }, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
+const reviewPage = ref(1);
+const reviewLastPage = ref(1);
+let requestedReviewPage = 1;
 const reviewsLoading = ref(false);
 const reviewsFailed = ref(false);
 let reviewRevision = 0;
@@ -167,12 +170,20 @@ async function run(action: () => Promise<unknown>, refreshAfterImport?: () => bo
   }
 }
 
-async function loadReviews() {
+async function loadReviews(page = requestedReviewPage) {
+  requestedReviewPage = page;
   const revision = ++reviewRevision;
   reviewsLoading.value = true;
   try {
-    const reply = await api.importReviews(props.companyId);
+    const reply = await api.importReviews(props.companyId, page);
     if (revision !== reviewRevision) return;
+    const lastPage = Math.max(1, Math.ceil((reply.total ?? reply.reviews.length) / (reply.page_size ?? 100)));
+    if (page > lastPage && !reply.reviews.length) {
+      await loadReviews(lastPage);
+      return;
+    }
+    reviewPage.value = reply.page ?? page;
+    reviewLastPage.value = lastPage;
     reviews.value = reply.reviews;
     reviewsFailed.value = false;
   } catch {
@@ -240,7 +251,7 @@ function send(dry: boolean) {
       }
       result.value = response;
     } finally {
-      if (!dry) void loadReviews();
+      if (!dry) void loadReviews(1);
     }
   }, () => createdOrders);
 }
@@ -634,10 +645,15 @@ onMounted(() => {
         <h2 class="mb-3 text-lg font-semibold">{{ t("reviewTitle") }}</h2>
         <ul class="space-y-2 text-sm">
           <li v-for="r in reviews" :key="r.review_id" class="rounded border border-amber-600 bg-amber-50 p-2 dark:bg-amber-950" data-test="review-row">
-            <span class="code">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
+            <span class="code" data-test="review-ref">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
             <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="actionsBlocked || reviewsLoading" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
           </li>
         </ul>
+        <nav v-if="reviewLastPage > 1" :aria-label="t('reviewTitle')" class="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading || reviewPage <= 1" data-test="review-prev" @click="loadReviews(reviewPage - 1)">{{ t("reportPrevious") }}</button>
+          <span aria-live="polite" data-test="review-page">{{ t("ordersPage", { page: reviewPage, pages: reviewLastPage }) }}</span>
+          <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading || reviewPage >= reviewLastPage" data-test="review-next" @click="loadReviews(reviewPage + 1)">{{ t("reportNext") }}</button>
+        </nav>
       </div>
 
       <div :class="card">

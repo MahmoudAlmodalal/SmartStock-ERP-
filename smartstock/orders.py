@@ -214,16 +214,21 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
     return {"orders": out, "page": page, "page_size": size, "total": total}
 
 
-def list_import_reviews(company_id: str, status: str = "open") -> dict[str, Any]:
+def list_import_reviews(company_id: str, status: str = "open", page=None, page_size=None) -> dict[str, Any]:
     access = _manager(public_uuid(company_id, "company_id"))
     if status not in ("open", "resolved"):
         raise _invalid("status", "Use open or resolved.")
+    page, size, offset = page_window(page, REVIEW_LIMIT if page_size in (None, "") else page_size)
+    filters = {"company": access.company_id, "status": status}
+    total = frappe.db.count(REVIEW, filters)
     rows = frappe.get_all(
-        REVIEW, {"company": access.company_id, "status": status},
-        ["name", "external_order_id", "row_number", "reason", "detail", "source_ref"],
-        order_by="creation desc, name asc", limit_page_length=REVIEW_LIMIT,
+        REVIEW, filters, ["name", "external_order_id", "row_number", "reason", "detail", "source_ref"],
+        order_by="creation desc, name asc", limit_start=offset, limit_page_length=size,
     )
-    return {"reviews": [{"review_id": r.name, "external_order_id": r.external_order_id or "", "row": r.row_number, "reason": r.reason, "detail": r.detail or "", "source_ref": r.source_ref} for r in rows]}
+    return {
+        "reviews": [{"review_id": r.name, "external_order_id": r.external_order_id or "", "row": r.row_number, "reason": r.reason, "detail": r.detail or "", "source_ref": r.source_ref} for r in rows],
+        "page": page, "page_size": size, "total": total,
+    }
 
 
 def resolve_import_review(payload: dict[str, Any]) -> dict[str, Any]:
