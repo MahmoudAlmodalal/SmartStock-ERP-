@@ -355,16 +355,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
     await admin.fill('[data-test="order-qty"]', "3");
+    // Drafts expose partial receipt controls when the order has multiple lines.
+    await admin.click('[data-test="order-add-line"]');
+    await admin.selectOption('[data-test="order-product"]', { index: 1 });
+    await admin.fill('[data-test="order-qty"]', "1");
     await admin.click('[data-test="order-add"]');
-    await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 3);
-    const raceOrder = admin.locator('[data-test="supplier-order"]').last();
+    const raceOrder = admin.locator('[data-test="supplier-order"]').filter({
+      has: admin.locator('[data-test="order-cancel"]'),
+    });
     await raceOrder.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
-    await raceOrder.locator('[data-test="part-qty"]').first().fill("2");
+    await raceOrder.locator('[data-test="part-line"]').filter({ hasText: "SMOKE-2" }).locator('[data-test="part-qty"]').fill("2");
     let raceResults;
     await admin.route(supplierReceiptURL, async route => {
       try {
         const original = route.request().postDataJSON();
         assert.equal(original.lines[0].quantity, 2);
+        assert.equal(original.lines.length, 1);
         const other = { ...original, reference: `SMOKE-RACE-${randomUUID()}` };
         const responses = await Promise.all([
           route.fetch({ timeout: 30000 }),
@@ -384,9 +390,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await raceOrder.locator('[data-test="supplier-receipt-history"]').click();
     const raceHistory = raceOrder.locator('[data-test="supplier-receipt-row"]');
     await raceHistory.first().waitFor();
+    const contested = winner.data.lines.find(line => line.product_id === winner.body.lines[0].product_id);
     check("real: competing supplier deliveries cannot exceed the open quantity",
       rejected.length === 1 && winner.data.status === "partial" &&
-      winner.data.lines[0].received_quantity === 2 && winner.data.lines[0].remaining_quantity === 1 &&
+      contested?.received_quantity === 2 && contested.remaining_quantity === 1 &&
+      winner.data.lines.every(line => line === contested || line.received_quantity === 0) &&
       await raceHistory.count() === 1 && (await raceHistory.first().innerText()).includes(winner.data.stock_entry));
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
