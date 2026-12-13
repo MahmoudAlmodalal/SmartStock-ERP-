@@ -4,7 +4,7 @@
 
 ## Latest verified development build
 
-[`31e13e9` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519) passed 226 server tests and 113 of 113 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. The accounting failure check used a synthetic destination and waited for its reply; no live Finance system was contacted.
+[`67f1c3f` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49143094547) passed 232 server tests, 133 of 133 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
 
 ### Order import and operator recovery
 
@@ -26,6 +26,19 @@ These checks do not approve the real seller export. Use a redacted sample to con
 | No accounting transfers from the rehearsal target | [`baf535e`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49013584606) stopped automatic delivery and manual retry without clearing pending transfers. | Finance chooses the destination and checks amounts, taxes and references in an approved test environment. No live destination was verified. |
 
 Use the [offline checks below](#check-the-seller-sample-locally) to validate the seller-file shape and opening-stock export before loading anything. Keep the migration rehearsal target isolated. Run Finance transfer acceptance separately, using only the approved test destination, rather than enabling delivery on the rehearsal target.
+
+### Direct sales quotes and order handoff
+
+| What to exercise | Verified using synthetic data |
+|---|---|
+| Configure a negotiated price for a SKU outside the first catalog page | [The browser fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49133542165) reopened the price list, found that SKU and quoted two units at €15.50. Editing the list did not change the saved €31.00 quote. [The ERPNext archive check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49136690911) required explicit removal of an archived entry and preserved the existing quote. |
+| Set the expiry at a change of business date | [The expiry checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49134363434) used the site date rather than browser UTC. The browser component test kept the draft after a definitive midnight-date rejection and required a new click rather than resubmitting it. |
+| Retrieve an older quote and follow its order | [A 101-quote ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49135337970) recovered the original by exact reference and used its saved price. [After 101 newer draft orders](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49138983584), the converted quote still linked to the original order and reloading kept the reference filter. |
+| Recover a lost save reply | [The browser on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49141085233) reloaded the tab after a committed save with a hidden reply. Retrying returned the original quote without duplication. The server also returned the original price after expiry and rejected changed quantities with the same submission reference. |
+| Recover when browser storage is blocked | [In the mock browser suite](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49143094547), no quote was sent if the retry reference could not be saved. When cleanup failed after confirmation, the UI kept the saved status and retried cleanup without another quote submission. |
+| Convert the same quote from two tabs | [Both authorized tabs](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49141893020) got the same order and saved price. The fixture recorded one conversion audit entry and no stock movement. |
+
+The sales operator still needs to walk through a representative accepted quote and handoff. Finance needs to verify the customer, tax treatment, currency and invoice in the approved test environment. These checks do not establish operator acceptance, commercial readiness or authority to open customer writes.
 
 ### Supplier deliveries and returns
 
