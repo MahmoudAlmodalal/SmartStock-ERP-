@@ -1659,6 +1659,98 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Use only synthetic stock and customer data. Run last so the extra receipt and
+// material issue cannot change balances that the earlier warehouse exercises expect.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Repair replay requires a disposable fixture site");
+    await page.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
+    await page.selectOption('[data-test="product"]', receiptScope.product_id);
+    await page.locator(`input[type="radio"][value="${receiptScope.location_id}"]`).check();
+    await page.fill('[data-test="quantity"]', "3");
+    await page.click('[data-test="review"]');
+    await fixturePostReply(page, "post_receipt", () => page.click('[data-test="confirm"]'));
+    await page.locator('[data-test="done"]').waitFor();
+    const beforeRepair = await readShelf();
+
+    await admin.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/quotes`);
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-quotes"]');
+    const token = randomUUID().slice(0, 8);
+    const buyer = `Fixture part-replay buyer ${token}`;
+    const serial = `PART-REPLAY-${token}`;
+    await admin.fill('[data-test="quote-customer-name"]', buyer);
+    await admin.fill('[data-test="quote-customer-address"]', "Fixture shipping address, Berlin");
+    await admin.fill('[data-test="quote-customer-country"]', "DE");
+    await fixturePostReply(admin, "create_sales_customer", () => admin.click('[data-test="quote-customer-save"]'));
+
+    await admin.click('[data-test="nav-repairs"]');
+    const panel = admin.locator('[data-test="repairs"]');
+    await panel.getByRole("combobox").first().selectOption({ label: buyer });
+    await panel.getByLabel("Device and model", { exact: true }).fill("Fixture part-replay device");
+    await panel.getByLabel("Serial number", { exact: true }).fill(serial);
+    await panel.getByLabel("Condition on arrival", { exact: true }).fill("Fixture fault");
+    const { data: ticket } = await fixturePostReply(admin, "receive_repair",
+      () => panel.getByRole("button", { name: "Receive device", exact: true }).click());
+    const detail = panel.locator('[data-test="repair-detail"]');
+    await detail.getByRole("button", { name: "Start repair", exact: true }).click();
+    await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
+    await detail.locator('[data-test="repair-part-shelf"]').selectOption(receiptScope.location_id);
+    const sentPart = await fixturePostReply(admin, "issue_repair_part",
+      () => detail.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
+    assert.equal(sentPart.body.repair_id, ticket.repair_id);
+    assert.equal(sentPart.body.quantity, 1);
+    const pending = panel.locator('[data-test="repair-part-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.waitFor();
+    check("real: pending repair part keeps the SKU and quantity after a lost reply and reload",
+      (await pending.innerText()).includes("RAM-001 × 1"));
+    const retriedPart = await fixturePostReply(admin, "issue_repair_part",
+      () => panel.locator('[data-test="repair-part-retry"]').click(), { failNextRead: "repair_detail" });
+    assert.deepEqual(retriedPart.body, sentPart.body);
+    assert.deepEqual(retriedPart.data, sentPart.data);
+    const stale = panel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    check("real: the original repair stock voucher remains visible when loading history fails",
+      (await panel.locator('[data-test="repair-part-confirmed"]').innerText()).includes(sentPart.data.stock_entry)
+        && (await pending.count()) === 0);
+
+    let extraPosts = 0;
+    const observePosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".issue_repair_part")) extraPosts++;
+    };
+    admin.on("request", observePosts);
+    try {
+      const [historyResponse] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === ticket.repair_id && response.ok();
+        }),
+        panel.locator('[data-test="repair-history-retry"]').click(),
+      ]);
+      const { message: history } = await historyResponse.json();
+      const activities = history.activities.filter(row => row.kind === "parts");
+      await detail.getByText(/RAM-001 × 1/).waitFor();
+      const afterRepair = await readShelf();
+      check("real: repair history refresh sends no part issue and stock falls by one unit only",
+        extraPosts === 0 && activities.length === 1 && activities[0].stock_entry === sentPart.data.stock_entry
+          && afterRepair.quantity === beforeRepair.quantity - 1);
+    } finally {
+      admin.off("request", observePosts);
+    }
+  } catch (error) {
+    console.log("real repair part replay failed:", String(error).slice(0, 350));
+    check("real: repair part replay after lost reply and failed history refresh", false);
+  } finally {
+    await ctx.close();
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
