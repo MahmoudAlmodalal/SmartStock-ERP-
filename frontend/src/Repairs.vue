@@ -23,6 +23,11 @@ const confirmedIntake = ref<{ repairId: string; serial: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
 const part = ref({ location_id: "", quantity: 1 });
 const selectedPart = ref<SkuSelection | null>(null);
+const currentApproval = computed(() => detail.value?.current_approval ?? null);
+const partInApproval = computed(() => currentApproval.value?.parts.some(line => line.product_id === selectedPart.value?.product_id) ?? false);
+const canIssuePart = computed(() => canPostRepair.value && (!detail.value?.requires_approval || partInApproval.value));
+const canIssueInvoice = computed(() => canPostRepair.value &&
+  (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
 const labor = ref({ minutes: 30, hourly_cost: "" });
 const diagnosis = ref("");
 const fee = ref("");
@@ -284,7 +289,7 @@ function startActivity(attempt: ActivityAttempt) {
 }
 
 function addPart() {
-  if (!canPostRepair.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+  if (!canIssuePart.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
     || !selectedPart.value || !part.value.location_id || !Number.isInteger(part.value.quantity)
     || part.value.quantity < 1 || part.value.quantity > 10000) return;
   return startActivity({
@@ -314,7 +319,7 @@ function retryActivityHistory() {
 }
 function invoice() {
   const repair = detail.value;
-  if (!repair || !canPostRepair.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
+  if (!repair || !canIssueInvoice.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
     || pendingActivity.value?.request.repair_id === repair.repair_id || !["ready", "returned"].includes(repair.status)) return;
   return run(async () => {
     const { name, buyer_type, country } = billing.value;
@@ -437,6 +442,17 @@ function searchRepairs(clear = false) {
       <h3 class="font-semibold">{{ detail.device }} · <span class="code">{{ detail.serial_number }}</span></h3>
       <p>{{ t("repairStatus." + detail.status) }} · {{ detail.intake_condition }}</p>
       <p v-if="detail.diagnosis">{{ t("repairDiagnosis") }} · {{ detail.diagnosis }}</p>
+      <section v-if="detail.requires_approval" class="space-y-1 rounded border p-3" data-test="repair-approval-summary">
+        <h4 class="font-medium">{{ t("repairCustomerApproval") }}</h4>
+        <template v-if="currentApproval">
+          <p>{{ t("repairApprovalLimit") }} <bdi>{{ currentApproval.max_gross }} {{ currentApproval.currency }}</bdi></p>
+          <ul v-if="currentApproval.parts.length">
+            <li v-for="line in currentApproval.parts" :key="line.product_id"><bdi>{{ line.sku ?? line.product_id }}</bdi> × {{ line.quantity }}</li>
+          </ul>
+          <p>{{ t("repairApprovalReference") }} <bdi class="break-all">{{ currentApproval.approval_id }}</bdi></p>
+        </template>
+        <p v-else role="status">{{ t("repairApprovalMissing") }}</p>
+      </section>
       <p>{{ t("repairPartsCost") }} {{ detail.parts_cost }} {{ detail.currency }} · {{ t("repairLaborCost") }} {{ detail.labor_cost }} {{ detail.currency }}</p>
       <ul v-if="detail.activities.length" class="space-y-1 text-sm">
         <li v-for="entry in detail.activities" :key="entry.activity_id">
@@ -457,7 +473,7 @@ function searchRepairs(clear = false) {
               </select>
             </label>
             <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1" max="10000" :class="input" required></label>
-            <button :class="button" :disabled="busy || !selectedPart || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
+            <button :class="button" :disabled="busy || !canIssuePart || !selectedPart || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
           </div>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
@@ -474,7 +490,7 @@ function searchRepairs(clear = false) {
         :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id"
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
       <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
-      <form v-else-if="canPostRepair && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
+      <form v-else-if="canIssueInvoice && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
         <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
         <template v-if="billingRequired">
           <label>{{ t("billingName") }}<input v-model="billing.name" :class="input" maxlength="140" required></label>

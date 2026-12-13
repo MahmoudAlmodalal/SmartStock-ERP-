@@ -406,6 +406,9 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { invoice: repair.invoice, total: body.fee, currency: "EUR" } });
       }
       if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
+      if (m[1] === "repair_detail") {
+        return send(res, 200, { message: { ...repair, requires_approval: false, current_approval: null } });
+      }
       return send(res, 200, { message: repair });
     }
     case "import_orders": {

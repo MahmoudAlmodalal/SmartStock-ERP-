@@ -167,10 +167,10 @@ def record_approval(payload):
     return {"approval_id": approval.name}
 
 
-def _latest_approval(access, repair):
+def _latest_approval(access, repair, *, for_update=True):
     scope = RepairScope(access.company_id, repair.name, repair.customer)
     rows = frappe.db.get_values(APPROVAL, {"company": scope.company_id, "repair": scope.repair_id, "customer": scope.customer_id},
-                                ["name", "request_json"], as_dict=True, for_update=True) or []
+                                ["name", "request_json"], as_dict=True, for_update=for_update) or []
     latest = None
     ambiguous = False
     for row in rows:
@@ -342,14 +342,23 @@ def repair_detail(company_id, repair_id):
     row = _repair(access, repair_id)
     costs = _costs(access, row)
     parts = [activity for activity in costs["activities"] if activity["kind"] == "parts"]
-    product_ids = sorted({activity["product_id"] for activity in parts})
-    # A previously used part remains identifiable after it has left the active catalog.
+    profile = _repair_profile(access.company_id)
+    requires_approval = profile.get("require_approval") is True and profile.get("diagnosis_only") is not True
+    approval_id, approval = _latest_approval(access, row, for_update=False) if requires_approval else (None, None)
+    approved_ids = {part.product_id for part in approval.parts} if approval else set()
+    product_ids = sorted(approved_ids | {activity["product_id"] for activity in parts})
+    # Previously used or approved parts stay identifiable after they leave the active catalog.
     skus = {product.name: product.sku for product in frappe.get_all(
         PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku"],
     )} if product_ids else {}
     for activity in parts:
         activity["sku"] = skus.get(activity["product_id"])
-    return {**_view(row), **costs}
+    summary = None
+    if approval:
+        summary = {"approval_id": approval_id, "max_gross": format(approval.max_gross, "f"), "currency": approval.currency,
+                   "parts": [{"product_id": part.product_id, "sku": skus.get(part.product_id), "quantity": part.quantity}
+                             for part in approval.parts]}
+    return {**_view(row), **costs, "requires_approval": requires_approval, "current_approval": summary}
 
 
 def financial_rows(company_id):

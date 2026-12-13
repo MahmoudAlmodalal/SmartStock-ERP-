@@ -150,9 +150,15 @@ class TestRepairs(IntegrationTestCase):
             initial = float(balance()[0])
             repairs.status_update({**base, "status": "in_repair"})
             with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"require_approval": True}}}):
+                self.assertTrue(repairs.repair_detail(**base)["requires_approval"])
+                self.assertIsNone(repairs.repair_detail(**base)["current_approval"])
                 self.assertEqual(code(self, lambda: repairs.issue_part(request)), "repair_approval_required")
                 self.assertEqual(float(balance()[0]), initial)
-                repairs.record_approval(approval)
+                recorded = repairs.record_approval(approval)
+                self.assertEqual(repairs.repair_detail(**base)["current_approval"], {
+                    "approval_id": recorded["approval_id"], "max_gross": "0", "currency": "EUR",
+                    "parts": [{"product_id": PRODUCT_A, "quantity": 1, "sku": "RAM-001"}],
+                })
                 first = repairs.issue_part(request)
                 self.assertEqual(repairs.issue_part(request), first)
                 second_request = {**request, "operation_reference": str(uuid4())}

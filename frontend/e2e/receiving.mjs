@@ -1896,6 +1896,38 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       (await repair.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
   } finally { await admin.unroute(repairList); }
 
+  let approval = null;
+  const repairDetailRoute = url => url.pathname.endsWith(".repair_detail");
+  await admin.route(repairDetailRoute, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, requires_approval: true, current_approval: approval } } });
+  });
+  try {
+    await admin.reload();
+    const savedDevice = repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /INTAKE-ACK-LOST/ });
+    await savedDevice.click();
+    const summary = repair.locator('[data-test="repair-approval-summary"]');
+    await summary.getByText(/No current approval/).waitFor();
+    await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+    const partPicker = repair.locator('[data-test="repair-part-product"]');
+    await partPicker.waitFor();
+    const ramId = await partPicker.locator("option").filter({ hasText: "RAM-001" }).first().getAttribute("value");
+    assert(ramId);
+    const usePart = repair.getByRole("button", { name: "Use part", exact: true });
+    await partPicker.selectOption(ramId);
+    check("an unapproved repair keeps diagnosis available but cannot issue the selected part",
+      await usePart.isDisabled() && await repair.getByLabel("Diagnosis and work performed", { exact: true }).isVisible());
+    approval = { approval_id: "fixture-approval-42", max_gross: "96.00", currency: "EUR",
+      parts: [{ product_id: ramId, sku: "RAM-001", quantity: 1 }] };
+    await savedDevice.click();
+    await summary.getByText("fixture-approval-42", { exact: true }).waitFor();
+    await partPicker.selectOption(ramId);
+    check("the repair shows the approved SKU, quantity and gross limit for the selected record",
+      (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
+        && await usePart.isEnabled());
+  } finally { await admin.unroute(repairDetailRoute); }
+
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
   check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);
