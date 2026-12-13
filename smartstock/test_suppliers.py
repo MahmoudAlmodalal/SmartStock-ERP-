@@ -421,9 +421,21 @@ class TestPartialReceipts(IntegrationTestCase):
         self.assertEqual(rows[0]["lines"], [{"product_id": PRODUCT_A, "sku": "RAM-001", "quantity": 2}])
         self.assertEqual((rows[0]["warehouse_name"], rows[0]["location_code"]), ("North Receiving", "A-01"))
         self.assertEqual(self.stock(PRODUCT_A), before)
+        def searchable_receipts():
+            return next(row["receipt_stock_entries"] for row in list_supplier_orders(COMPANY_A)["orders"]
+                        if row["order_id"] == self.order)
+        self.assertEqual(searchable_receipts(), [first["stock_entry"], second["stock_entry"]])
         reverse_supplier_order(reversal(self.order, "return", "partial"))
         self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"], rows)
+        self.assertEqual(searchable_receipts(), [first["stock_entry"], second["stock_entry"]])
         self.assertEqual(code(self, lambda: list_supplier_receipts(COMPANY_A, "00000000-0000-4000-8000-000000000001")), "order_not_found")
+
+    def test_an_old_order_without_receipt_rows_keeps_its_header_movement_searchable(self):
+        received = self.receive([{"product_id": PRODUCT_A, "quantity": 10},
+                                 {"product_id": self.second, "quantity": 6}], "LEGACY")
+        frappe.db.delete("SmartStock Supplier Receipt", {"order": self.order})
+        row = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
+        self.assertEqual(row["receipt_stock_entries"], [received["stock_entry"]])
 
     def test_a_repeated_reference_posts_nothing_and_a_changed_one_conflicts(self):
         before = self.stock(PRODUCT_A)

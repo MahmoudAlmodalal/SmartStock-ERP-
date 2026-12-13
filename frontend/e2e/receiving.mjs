@@ -861,7 +861,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const receiptRows = await two.locator('[data-test="supplier-receipt-row"]').allInnerTexts();
   check("supplier receipt history keeps the three separate stock entries, not a fourth after retry", receiptRows.length === 3 &&
     receiptRows[0].includes(firstPart.data.stock_entry) && receiptRows[0].includes("North Receiving / A-01"));
-
+  await admin.fill('[data-test="supplier-order-search"]', firstPart.data.stock_entry);
+  await admin.selectOption('[data-test="supplier-order-status"]', "received");
+  check("supplier order search finds the oldest receipt after later deliveries",
+    (await admin.locator('[data-test="supplier-order"]').count()) === 1 &&
+    (await admin.locator('[data-test="supplier-order"]').innerText()).includes(firstPart.data.stock_entry));
+  await admin.click('[data-test="supplier-order-clear-filters"]');
 
   // A single-SKU draft can be received in installments without losing the full action.
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });

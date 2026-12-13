@@ -61,6 +61,7 @@ def add_supplier(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 SUPPLIER_ORDER = "SmartStock Supplier Order"
+SUPPLIER_RECEIPT = "SmartStock Supplier Receipt"
 
 
 def list_supplier_orders(company_id: str) -> dict[str, Any]:
@@ -68,7 +69,24 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
     if "view_catalog" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Not allowed.")
     names = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, pluck="name", order_by="creation asc")
-    return {"orders": [_order_row(name, with_payments="manage_invoices" in access.capabilities) for name in names]}
+    if not names:
+        return {"orders": []}
+    # Fetch only the searchable movement identifiers, not each receipt's details.
+    movements: dict[str, list[str]] = {}
+    receipt = frappe.qb.DocType(SUPPLIER_RECEIPT)
+    order = frappe.qb.DocType(SUPPLIER_ORDER)
+    rows = (frappe.qb.from_(receipt).join(order).on(receipt.order == order.name)
+            .select(receipt.order, receipt.stock_entry).where(order.company == access.company_id)
+            .orderby(receipt.creation, receipt.name).run(as_dict=True))
+    for row in rows:
+        if row.stock_entry:
+            movements.setdefault(row.order, []).append(row.stock_entry)
+    orders = []
+    for name in names:
+        row = _order_row(name, with_payments="manage_invoices" in access.capabilities)
+        row["receipt_stock_entries"] = movements.get(name, [row["stock_entry"]] if row["stock_entry"] else [])
+        orders.append(row)
+    return {"orders": orders}
 
 
 MAX_ORDER_LINES = 20
@@ -151,9 +169,6 @@ def _lines(order_name: str, *, for_update: bool = False) -> list[tuple[str, int]
         return [(r.product, int(r.quantity)) for r in rows]
     header = frappe.db.get_value(SUPPLIER_ORDER, order_name, ["product", "quantity"], as_dict=True, for_update=for_update)
     return [(header.product, int(header.quantity))]
-
-
-SUPPLIER_RECEIPT = "SmartStock Supplier Receipt"
 
 
 def _receipts(order_name: str, *, for_update: bool = False) -> list[dict[str, Any]]:

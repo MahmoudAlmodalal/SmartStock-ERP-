@@ -425,7 +425,11 @@ createServer(async (req, res) => {
     }
     case "list_supplier_orders": {
       if (company(companyId) !== true) return;
-      return send(res, 200, { message: { orders: state.supplierOrders } });
+      const orders = state.supplierOrders.filter(order => order.company_id === companyId).map(order => ({
+        ...order, receipt_stock_entries: state.supplierReceiptHistory.get(order.order_id)?.map(row => row.stock_entry) ??
+          (order.stock_entry ? [order.stock_entry] : []),
+      }));
+      return send(res, 200, { message: { orders } });
     }
     case "reorder_rules": {
       if (company(companyId) !== true) return;

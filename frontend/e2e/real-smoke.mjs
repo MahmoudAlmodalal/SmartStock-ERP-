@@ -366,6 +366,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: supplier history distinguishes separate deliveries but does not duplicate a replay", stockEntries.length === 3 &&
       [firstPart, secondPart, fullRemainder].every(receipt =>
         stockEntries.filter(entry => entry.includes(receipt.data.stock_entry)).length === 1));
+    await admin.fill('[data-test="supplier-order-search"]', firstPart.data.stock_entry.toLowerCase());
+    await admin.selectOption('[data-test="supplier-order-status"]', "received");
+    check("real: the oldest receipt identifies its received supplier order after later receipts",
+      (await admin.locator('[data-test="supplier-order"]').count()) === 1 &&
+      (await admin.locator('[data-test="supplier-order"]').innerText()).includes("SMOKE-2 × 3"));
+    await admin.click('[data-test="supplier-order-clear-filters"]');
 
     await two.locator('[data-test="invoice-amount"]').fill("65");
     await two.locator('[data-test="invoice-ref"]').fill("SMOKE-INV-1");
@@ -417,6 +423,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       visibleReturn === postedReturn.return_stock_entry &&
       postedReturn.stock_entry === fullRemainder.data.stock_entry &&
       ![firstPart, secondPart, fullRemainder].some(receipt => receipt.data.stock_entry === visibleReturn));
+    await admin.selectOption('[data-test="supplier-order-status"]', "returned");
+    const returnsFound = [];
+    for (const reference of [firstPart.data.stock_entry, visibleReturn]) {
+      await admin.fill('[data-test="supplier-order-search"]', reference);
+      const matched = admin.locator('[data-test="supplier-order"]');
+      returnsFound.push((await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-INV-1"));
+    }
+    check("real: original receipt and return movement both identify the same returned order", returnsFound.every(Boolean));
+    await admin.click('[data-test="supplier-order-clear-filters"]');
     admin.off("request", countReturnPosts);
     assert.equal(returnPosts, 1);
     const removedFromPreviewShelves = async () => {

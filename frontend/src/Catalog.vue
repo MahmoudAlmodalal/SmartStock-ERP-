@@ -209,8 +209,16 @@ const visibleSupplierOrders = computed(() => supplierOrders.value.filter(order =
   if (!needle) return true;
   const products = (order.lines ?? [{ product_id: order.product_id }]).map(line => productsById.value.get(line.product_id));
   return [order.supplier, order.order_id, order.invoice_reference, order.purchase_invoice, order.purchase_credit, order.stock_entry, order.return_stock_entry,
-    ...products.flatMap(product => [product?.sku, product?.name])].some(value => value?.toLowerCase().includes(needle));
+    ...(order.receipt_stock_entries ?? []), ...products.flatMap(product => [product?.sku, product?.name])].some(value => value?.toLowerCase().includes(needle));
 }));
+function rememberSupplierOrder(updated: SupplierOrder & { receipt_stock_entry?: string | null }) {
+  const previous = supplierOrders.value.find(order => order.order_id === updated.order_id);
+  const entries = new Set([...(previous?.receipt_stock_entries ?? []), ...(updated.receipt_stock_entries ?? []),
+    previous?.stock_entry, updated.stock_entry, updated.receipt_stock_entry].filter((entry): entry is string => !!entry));
+  const row = { ...updated, receipt_stock_entries: [...entries] };
+  supplierOrders.value = previous ? supplierOrders.value.map(order => order.order_id === row.order_id ? row : order)
+    : [...supplierOrders.value, row];
+}
 function clearSupplierOrderFilters() {
   supplierOrderSearch.value = "";
   supplierOrderStatus.value = "";
@@ -260,9 +268,7 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
     clearSupplierDraft(attempt);
     savedSupplierDraft.value = true;
     ++replenishmentRevision.value;
-    const known = supplierOrders.value.some(order => order.order_id === saved.order_id);
-    supplierOrders.value = known ? supplierOrders.value.map(order => order.order_id === saved.order_id ? saved : order)
-      : [...supplierOrders.value, saved];
+    rememberSupplierOrder(saved);
     orderQty.value = "";
     pendingLines.value = [];
   } catch (failure) {
@@ -325,7 +331,7 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
     clearSupplierReceipt(attempt);
     ++replenishmentRevision.value;
     closeSupplierHistory(attempt.request.order_id);
-    supplierOrders.value = supplierOrders.value.map((order) => order.order_id === updated.order_id ? updated : order);
+    rememberSupplierOrder(updated);
     for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
   } catch (failure) {
     const apiError = failure as ApiError;
@@ -428,7 +434,7 @@ async function reverseOrder(o: SupplierOrder) {
         expected_status: expected, stock_entry: o.stock_entry, invoice_reference: o.invoice_reference,
         payment_entry: o.payment_entry,
       });
-      supplierOrders.value = supplierOrders.value.map(order => order.order_id === updated.order_id ? updated : order);
+      rememberSupplierOrder(updated);
       ++replenishmentRevision.value;
     } catch (failure) {
       if ((failure as ApiError).code === "supplier_order_changed") {
