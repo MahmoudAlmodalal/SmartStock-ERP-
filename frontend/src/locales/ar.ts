@@ -163,6 +163,8 @@ const ar: typeof en = {
   importMarketplace: "السوق",
   importFile: "ملف طلبات البائع (نص مفصول بعلامات جدولة)",
   importPreview: "معاينة",
+  reviewReadFailed: "تعذّر تحميل قائمة مراجعة الاستيراد.",
+  reviewReadRetry: "أعد تحميل قائمة المراجعة",
   reviewResolve: "وضع كمحلول",
   reviewTitle: "مراجعة الاستيراد",
   reasonMalformed: "تعذرت قراءة السطر",

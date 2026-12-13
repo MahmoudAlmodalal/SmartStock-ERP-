@@ -163,6 +163,8 @@ const de: typeof en = {
   importMarketplace: "Marktplatz",
   importFile: "Bestelldatei des Verkäufers (Text mit Tabulatoren)",
   importPreview: "Vorschau",
+  reviewReadFailed: "Die Import-Prüfliste konnte nicht geladen werden.",
+  reviewReadRetry: "Prüfliste neu laden",
   reviewResolve: "Als erledigt markieren",
   reviewTitle: "Import-Prüfung",
   reasonMalformed: "Die Zeile konnte nicht gelesen werden",

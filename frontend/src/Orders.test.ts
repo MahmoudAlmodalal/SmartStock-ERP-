@@ -327,6 +327,27 @@ describe("order pick list selection", () => {
     expect(range()?.textContent).toBe("Bestellung 3 von 3");
   });
 
+  it("keeps orders usable while import reviews are delayed and retries only the review read", async () => {
+    let rejectReview!: (error: ApiError) => void;
+    const pending = new Promise<{ reviews: [] }>((_resolve, reject) => { rejectReview = reject; });
+    const getReviews = vi.spyOn(api, "importReviews")
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ reviews: [{ review_id: "review-1", external_order_id: "BAD", row: 2, reason: "malformed", detail: "", source_ref: "fixture" }] });
+    const list = vi.spyOn(api, "orders");
+    await mount();
+    expect(row("A")).toBeDefined();
+    expect(button("A").disabled).toBe(false);
+    rejectReview(new ApiError("network", 0, "offline"));
+    await flush();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).toBeNull();
+    expect(button("A").disabled).toBe(false);
+    root.querySelector<HTMLButtonElement>('[data-test="review-refresh"]')!.click();
+    await flush();
+    expect(getReviews).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="review-row"]')?.textContent).toContain("BAD");
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

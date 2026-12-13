@@ -327,8 +327,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForSelector('[data-test="nav-orders"]', { timeout: 45000 });
+    await admin.route(url => url.pathname.endsWith(".list_import_reviews"), route => route.abort("failed"), { times: 1 });
     await admin.click('[data-test="nav-orders"]');
     await admin.waitForSelector('[data-test="import-file"]', { timeout: 30000 });
+    await admin.locator('[data-test="review-error"]').waitFor();
+    check("real: a failed import review read leaves the orders screen available",
+      (await admin.locator('[data-test="import-file"]').count()) === 1 &&
+      (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
+    await admin.click('[data-test="review-refresh"]');
+    await admin.locator('[data-test="review-error"]').waitFor({ state: "hidden" });
     const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     await admin.fill('[data-test="import-seller"]', "Smoke Seller");
     await admin.fill('[data-test="import-marketplace"]', "DE");

@@ -40,10 +40,13 @@ const result = ref<ImportResult | null>(null);
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], () => { result.value = null; }, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
+const reviewsLoading = ref(false);
+const reviewsFailed = ref(false);
+let reviewRevision = 0;
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const loadingPickOrder = ref("");
 let pickListRevision = 0;
-onBeforeUnmount(() => { ++pickListRevision; });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; });
 const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
@@ -83,7 +86,7 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
   try {
     const listing = status ? api.orders(props.companyId, page, query, status) :
       query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
-    const [list, review] = await Promise.all([listing, api.importReviews(props.companyId)]);
+    const list = await listing;
     const size = list.page_size ?? 100;
     const lastPage = Math.max(1, Math.ceil(list.total / size));
     if (page > lastPage && !list.orders.length) {
@@ -102,7 +105,6 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
     orderPageSize.value = size;
     ordersTotal.value = list.total;
     orders.value = list.orders;
-    reviews.value = review.reviews;
     refreshError.value = null;
     loaded.value = true;
     if (viewChanged) {
@@ -159,21 +161,52 @@ async function run(action: () => Promise<unknown>, refreshAfterImport?: () => bo
   }
 }
 
+async function loadReviews() {
+  const revision = ++reviewRevision;
+  reviewsLoading.value = true;
+  try {
+    const reply = await api.importReviews(props.companyId);
+    if (revision !== reviewRevision) return;
+    reviews.value = reply.reviews;
+    reviewsFailed.value = false;
+  } catch {
+    if (revision !== reviewRevision) return;
+    // Failed reads must not leave actionable review entries on screen.
+    reviews.value = [];
+    reviewsFailed.value = true;
+  } finally {
+    if (revision === reviewRevision) reviewsLoading.value = false;
+  }
+}
+
 function send(dry: boolean) {
   if (actionsBlocked.value || !fileText.value.trim()) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
   let createdOrders = false;
   return run(async () => {
-    const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
-    if (!dry) {
-      fileText.value = "";
-      createdOrders = response.orders_new > 0;
+    try {
+      const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
+      if (!dry) {
+        fileText.value = "";
+        createdOrders = response.orders_new > 0;
+      }
+      result.value = response;
+    } finally {
+      if (!dry) void loadReviews();
     }
-    result.value = response;
   }, () => createdOrders);
 }
-const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
+function resolveReview(r: ImportReview) {
+  if (reviewsLoading.value || reviewsFailed.value) return;
+  return run(async () => {
+    try {
+      await api.resolveReview({ company_id: props.companyId, review_id: r.review_id });
+    } finally {
+      void loadReviews();
+    }
+  });
+}
 async function loadPortalReturns(order: Order) {
   const { returns } = await api.portalStaffReturns(props.companyId, order.order_id);
   portalReturns.value = { orderId: order.order_id, rows: returns };
@@ -495,7 +528,10 @@ function closeOrderPanels() {
   portalReturns.value = null;
   carrierTarget.value = "";
 }
-onMounted(() => load());
+onMounted(() => {
+  void load();
+  void loadReviews();
+});
 </script>
 
 <template>
@@ -533,12 +569,16 @@ onMounted(() => load());
         </div>
       </form>
 
+      <div v-if="reviewsFailed" :class="card" data-test="review-error">
+        <p role="alert">{{ t("reviewReadFailed") }}</p>
+        <button type="button" :class="[button, 'mt-2 border border-slate-500 px-2']" :disabled="reviewsLoading" data-test="review-refresh" @click="loadReviews()">{{ t("reviewReadRetry") }}</button>
+      </div>
       <div v-if="reviews.length" :class="card" data-test="review-panel">
         <h2 class="mb-3 text-lg font-semibold">{{ t("reviewTitle") }}</h2>
         <ul class="space-y-2 text-sm">
           <li v-for="r in reviews" :key="r.review_id" class="rounded border border-amber-600 bg-amber-50 p-2 dark:bg-amber-950" data-test="review-row">
             <span class="code">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
-            <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="actionsBlocked" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
+            <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="actionsBlocked || reviewsLoading" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
           </li>
         </ul>
       </div>

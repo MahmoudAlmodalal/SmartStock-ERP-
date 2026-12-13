@@ -161,6 +161,8 @@ export default {
   importMarketplace: "Marketplace",
   importFile: "Seller order file (tab separated text)",
   importPreview: "Preview",
+  reviewReadFailed: "Could not load the import review list.",
+  reviewReadRetry: "Reload review list",
   reviewResolve: "Mark resolved",
   reviewTitle: "Import review",
   reasonMalformed: "The row could not be read",

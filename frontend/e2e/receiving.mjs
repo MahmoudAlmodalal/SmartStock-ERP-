@@ -875,6 +875,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("import adds two orders and sends the unknown SKU to review", (await admin.locator('[data-test="order"]').count()) === 2 && (await admin.locator('[data-test="import-review"]').innerText()).includes("1") && (await admin.locator('[data-test="import-problem"]').count()) === 1);
   check("successful import clears the file but keeps the saved result",
     (await importFields[2].inputValue()) === "" && (await admin.locator('[data-test="import-result"]').count()) === 1);
+  await admin.locator('[data-test="review-row"]').waitFor();
   check("the import review panel lists the bad line", (await admin.locator('[data-test="review-row"]').count()) === 1 && (await admin.locator('[data-test="review-row"]').innerText()).includes("100-3"));
   await shot(admin, "erp-orders-review");
   await admin.click('[data-test="review-resolve"]');
