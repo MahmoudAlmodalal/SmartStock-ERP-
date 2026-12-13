@@ -68,7 +68,7 @@ Require an authenticated session and CSRF validation on writes. On a transport e
 
 ## Assembly to order (phase 10)
 
-All calls are POST, need `manage_orders` (Administrators only), and use the same error envelope as the order calls.
+These calls require `manage_orders` (Administrators only) and use the same error envelope as the order calls. Use POST unless marked GET.
 
 - `release_build` `{company_id, bom, quantity}`: checks the BOM is active, submitted and of the company, plans every component over the shelves, then creates and submits one Work Order and reserves each component against it. If any component is short it reserves nothing, creates no Work Order and returns `awaiting_stock` with the missing quantity per component.
 - `pick_build` `{company_id, work_order, operation_reference}`: moves the reserved components to the "SmartStock Assembly" warehouse with a Material Transfer for Manufacture and keeps them reserved there. A repeat returns the same state.
@@ -79,7 +79,7 @@ All calls are POST, need `manage_orders` (Administrators only), and use the same
 - `cancel_build` takes `{company_id, work_order}`. Supervisors with `manage_stock_counts` can release reservations before picking. After picking, cancellation starts `return_pending`. Inspect the remaining components before calling `confirm_build_return` with `{company_id, work_order, inspected: true}`. Usable parts return to their shelves. Failed units stay quarantined. Completed builds cannot be cancelled.
 - `assemble_order` `{company_id, order_id, bom?}`: for an imported order with one line. Without `bom` it uses the single active, submitted default BOM of the ordered product (`bom_not_found` otherwise); a BOM for another product gives `bom_mismatch`. The order becomes `assembling` and stores the Work Order. A shortage leaves the order as it was. `cancel_order` on an `assembling` order is refused with `order_state`.
 - After completion the order follows the normal flow: `dispatch_order` ships the finished device. Cancelling the picked order and confirming the return releases the finished device for sale and does not turn it back into parts.
-- `print_build_pick_list` (GET) `{company_id, work_order, format=html|pdf}`: the internal Kommissionierliste Montage with shelf code, SKU, name and quantity. Before picking it lists the reservations, afterwards the transferred parts. It reads only and changes no stock.
+- `print_build_pick_list` (GET) takes `{company_id, work_order, format=html|pdf, locale=de|en|ar}`. It lists reservations before picking. After picking it reflects quarantine and replacements. A paused build lists the missing unit separately with a translated replacement notice in place of a shelf. Printing changes no stock.
 
 ## Invoice issuance (phase 11)
 

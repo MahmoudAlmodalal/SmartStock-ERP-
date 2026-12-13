@@ -426,16 +426,16 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
     if state == "released":
         source = [(e.item_code, e.warehouse, int(e.reserved_qty)) for e in _reservations(wo)]
     else:
-        source = [
-            (r.item_code, r.s_warehouse, int(r.qty))
-            for name in _entry(wo.name, "Material Transfer for Manufacture")
-            for r in frappe.get_all("Stock Entry Detail", {"parent": name}, ["item_code", "s_warehouse", "qty"])
-        ]
+        events = assembly_parts.history(access, wo)
+        parts, failures = assembly_parts.parts(wo, events)
+        source = [(part["item_code"], part["source"], part["quantity"]) for part in parts]
+        if state == "picked" and events and events[-1][0] == assembly_parts.FAILED:
+            source.append((failures[-1]["item_code"], None, 1))
     rows = []
     for item, shelf, qty in source:
         sku = frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": item}, "sku") or item
-        code = shelf_of.get(shelf, {}).get("code", shelf)
-        rows.append([identifier(code, locale), identifier(sku, locale), frappe.db.get_value("Item", item, "item_name"), qty])
+        location = identifier(shelf_of.get(shelf, {}).get("code", shelf), locale) if shelf else t["missing"]
+        rows.append([location, identifier(sku, locale), frappe.db.get_value("Item", item, "item_name"), qty])
     product = frappe.db.get_value("Item", wo.production_item, "item_name")
     separator = "\u200f × " if locale == "ar" else " × "
     reference = f"{t['work_order']} {identifier(wo.name, locale)}, {product}{separator}{int(wo.qty)}"

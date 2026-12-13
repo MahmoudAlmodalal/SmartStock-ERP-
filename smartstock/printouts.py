@@ -16,6 +16,7 @@ _LABELS = {
     "sku": ("Artikelnummer", "SKU", "رمز المنتج"),
     "description": ("Bezeichnung", "Description", "الوصف"),
     "quantity": ("Menge", "Quantity", "الكمية"),
+    "missing": ("Ersatz fehlt", "Replacement needed", "بانتظار البديل"),
     "price": ("Preis", "Unit price", "سعر الوحدة"),
     "amount": ("Betrag", "Amount", "المبلغ"),
     "address": ("Lieferadresse", "Shipping address", "عنوان الشحن"),
