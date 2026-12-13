@@ -1,6 +1,12 @@
+<script lang="ts">
+import type { Product } from "./api";
+
+export type SkuSelection = Pick<Product, "product_id" | "sku"> & Partial<Pick<Product, "name">>;
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { api, type Product } from "./api";
+import { api } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{
@@ -8,10 +14,11 @@ const props = defineProps<{
   products: Product[];
   searchTest: string;
   selectTest: string;
+  required?: boolean;
   inputClass: string;
   buttonClass: string;
 }>();
-const selected = defineModel<Product | null>({ required: true });
+const selected = defineModel<SkuSelection | null>({ required: true });
 const search = ref("");
 const query = computed(() => search.value.trim());
 const matches = ref<Product[]>([]);
@@ -74,9 +81,9 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
     :data-test="searchTest + '-search-empty'">{{ t("catalogSearchEmpty") }}</p>
   <p v-else-if="total > matches.length" class="text-sm">{{ t("catalogSearchRefine") }}</p>
   <label class="block"><span class="font-medium">{{ t("product") }}</span>
-    <select v-model="selectedId" :class="inputClass" :data-test="selectTest">
+    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required">
       <option value="">–</option>
-      <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
+      <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }}<template v-if="p.name"> · {{ p.name }}</template></option>
     </select>
   </label>
 </template>

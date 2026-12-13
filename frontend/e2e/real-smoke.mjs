@@ -592,6 +592,36 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       check("real: a manual supplier draft can select an active SKU outside the first Catalog page",
         offPageDraft.body.lines.length === 1 && offPageDraft.body.lines[0].product_id === found.product_id &&
         offPageDraft.data.lines[0].sku === "SMOKE-2" && offPageDraft.data.lines[0].quantity === 2);
+
+      const isRulesRead = response => new URL(response.url()).pathname.endsWith(".reorder_rules") &&
+        response.request().method() === "GET";
+      const initialRules = admin.waitForResponse(isRulesRead);
+      await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+      await (await initialRules).json();
+      const rulePicker = replenishment.locator('[data-test="reorder-product"]');
+      assert.ok((await rulePicker.locator("option").allTextContents()).every(label => !label.includes("SMOKE-2")));
+      const ruleSearch = replenishment.locator('[data-test="reorder-sku-search"]');
+      await ruleSearch.fill("smoke-2");
+      await rulePicker.selectOption(found.product_id);
+      const supplierSelect = replenishment.getByRole("combobox").nth(1);
+      await supplierSelect.selectOption({ label: "Smoke Supplier" });
+      await replenishment.getByLabel("Minimum stock").fill("11");
+      await replenishment.getByLabel("Target stock").fill("23");
+      await replenishment.getByLabel("Supplier lead time in days").fill("4");
+      await ruleSearch.fill("no-matching-reorder-sku");
+      await replenishment.locator('[data-test="reorder-search-empty"]').waitFor();
+      assert.equal(await rulePicker.inputValue(), found.product_id);
+      const rulesRead = admin.waitForResponse(isRulesRead);
+      const savedRule = await fixturePostReply(admin, "set_reorder_rule",
+        () => replenishment.getByRole("button", { name: "Save", exact: true }).click());
+      const rules = (await (await rulesRead).json()).message.rules;
+      const retrieved = rules.find(rule => rule.product_id === found.product_id);
+      check("real: replenishment saves and reloads thresholds for a SKU outside the first Catalog page",
+        savedRule.body.product_id === found.product_id && retrieved?.sku === "SMOKE-2" &&
+        retrieved.supplier_id === savedRule.body.supplier_id && retrieved.minimum === 11 &&
+        retrieved.target === 23 && retrieved.lead_days === 4);
+      await replenishment.getByRole("button", { name: "Remove replenishment rule", exact: true }).click();
+      await replenishment.getByRole("button", { name: "SMOKE-2", exact: true }).waitFor({ state: "hidden" });
     } finally {
       await admin.unroute(productList);
     }

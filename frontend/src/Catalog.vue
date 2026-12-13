@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
-import ActiveSkuPicker from "./ActiveSkuPicker.vue";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
@@ -69,7 +69,7 @@ const tracking = ref<TrackingMode>("none");
 const shelfCode = ref("");
 const shelfLabel = ref("");
 const fieldError = ref("");
-const countProduct = shallowRef<Product | null>(null);
+const countProduct = shallowRef<SkuSelection | null>(null);
 const countShelf = ref("");
 const countQty = ref("");
 const counts = ref<StockCount[]>([]);
@@ -104,7 +104,7 @@ async function toggleSupplierHistory(orderId: string) {
 }
 
 const orderSupplier = ref("");
-const orderProduct = shallowRef<Product | null>(null);
+const orderProduct = shallowRef<SkuSelection | null>(null);
 const orderQty = ref("");
 const orderInvalid = ref(false);
 type DraftLine = { product_id: string; quantity: number; sku: string };

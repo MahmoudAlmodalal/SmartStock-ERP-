@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./api";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin: string; coverageRevision: number; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
@@ -11,7 +12,7 @@ const refreshing = ref(false);
 const refreshError = ref(false);
 let readRevision = 0;
 const error = ref<ApiError | null>(null);
-const product = ref("");
+const product = shallowRef<SkuSelection | null>(null);
 const supplier = ref("");
 const minimum = ref(0);
 const target = ref(1);
@@ -79,8 +80,7 @@ function toggle() {
   else ++readRevision;
 }
 
-function choose(id: string) {
-  product.value = id;
+function loadRuleFields(id: string | undefined) {
   const rule = rules.value.find((r) => r.product_id === id);
   supplier.value = rule?.supplier ? rule.supplier_id : "";
   minimum.value = rule?.minimum ?? 0;
@@ -88,13 +88,27 @@ function choose(id: string) {
   lead.value = rule?.lead_days ?? 0;
 }
 
-const save = (remove = false) => run(async () => {
-  const body = { company_id: props.companyId, product_id: product.value };
-  await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
-    ...body, supplier_id: supplier.value, minimum: minimum.value, target: target.value, lead_days: lead.value,
+watch(() => product.value?.product_id, loadRuleFields, { flush: "sync" });
+function chooseRule(rule: ReorderRule) {
+  if (product.value?.product_id === rule.product_id) {
+    loadRuleFields(rule.product_id);
+  } else {
+    product.value = props.products.find(entry => entry.product_id === rule.product_id) ??
+      { product_id: rule.product_id, sku: rule.sku };
+  }
+}
+
+function save(remove = false) {
+  const productId = product.value?.product_id;
+  if (!productId || busy.value) return;
+  return run(async () => {
+    const body = { company_id: props.companyId, product_id: productId };
+    await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
+      ...body, supplier_id: supplier.value, minimum: minimum.value, target: target.value, lead_days: lead.value,
+    });
+    if (await refresh() && product.value?.product_id === productId) loadRuleFields(productId);
   });
-  if (await refresh()) choose(product.value);
-});
+}
 
 async function postDraft(attempt: ReorderAttempt, retry: boolean) {
   if (busy.value || refreshing.value) return;
@@ -152,26 +166,26 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
       </div>
       <p v-if="savedDraft" role="status" data-test="reorder-draft-saved">{{ t("supplierDraftSaved") }}</p>
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
-      <form class="grid gap-2 sm:grid-cols-2" @submit.prevent="save()">
-        <label>{{ t("colSku") }}
-          <select v-model="product" :class="input" required @change="choose(product)">
-            <option value="">–</option>
-            <option v-for="p in products.filter((entry) => entry.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }}</option>
-          </select>
-        </label>
-        <label>{{ t("supplierName") }}
-          <select v-model="supplier" :class="input" required>
-            <option value="">–</option>
-            <option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option>
-          </select>
-        </label>
-        <label>{{ t("reorderMinimum") }}<input v-model.number="minimum" :class="input" type="number" min="0" max="999999" step="1" required></label>
-        <label>{{ t("reorderTarget") }}<input v-model.number="target" :class="input" type="number" :min="minimum + 1" max="1000000" step="1" required></label>
-        <label>{{ t("reorderLead") }}<input v-model.number="lead" :class="input" type="number" min="0" max="365" step="1" required></label>
-        <div class="flex items-end gap-2">
-          <button :class="[button, 'border border-slate-500']" :disabled="busy">{{ t("save") }}</button>
-          <button v-if="rules.some((r) => r.product_id === product)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="save(true)">{{ t("reorderRemove") }}</button>
-        </div>
+      <form @submit.prevent="save()">
+        <fieldset class="grid gap-2 sm:grid-cols-2" :disabled="busy">
+          <div class="space-y-2 sm:col-span-2">
+            <ActiveSkuPicker v-model="product" :company-id="companyId" :products="products" required
+              :input-class="input" :button-class="button" search-test="reorder" select-test="reorder-product" />
+          </div>
+          <label>{{ t("supplierName") }}
+            <select v-model="supplier" :class="input" required>
+              <option value="">–</option>
+              <option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option>
+            </select>
+          </label>
+          <label>{{ t("reorderMinimum") }}<input v-model.number="minimum" :class="input" type="number" min="0" max="999999" step="1" required></label>
+          <label>{{ t("reorderTarget") }}<input v-model.number="target" :class="input" type="number" :min="minimum + 1" max="1000000" step="1" required></label>
+          <label>{{ t("reorderLead") }}<input v-model.number="lead" :class="input" type="number" min="0" max="365" step="1" required></label>
+          <div class="flex items-end gap-2">
+            <button :class="[button, 'border border-slate-500']" :disabled="busy">{{ t("save") }}</button>
+            <button v-if="rules.some((r) => r.product_id === product?.product_id)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="save(true)">{{ t("reorderRemove") }}</button>
+          </div>
+        </fieldset>
       </form>
       <p v-if="refreshing" role="status">{{ t("loading") }}</p>
       <div v-else-if="refreshError" class="space-y-2" data-test="replenishment-refresh-error">
@@ -180,7 +194,7 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
       </div>
       <ul v-else class="space-y-2">
         <li v-for="rule in rules" :key="rule.product_id" class="flex flex-wrap items-center gap-2 text-sm">
-          <button type="button" :class="[button, 'border border-slate-500 code']" @click="choose(rule.product_id)">{{ rule.sku }}</button>
+          <button type="button" :class="[button, 'border border-slate-500 code']" :disabled="busy" @click="chooseRule(rule)">{{ rule.sku }}</button>
           <span data-test="replenishment-coverage">{{ rule.supplier || t("reorderSupplierInactive") }} · {{ t("reorderCoverage", { available: rule.available, incoming: rule.incoming }) }}</span>
           <button v-if="rule.suggested && !pending" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="draft(rule)">{{ t("reorderCreate", { qty: rule.suggested }) }}</button>
         </li>
