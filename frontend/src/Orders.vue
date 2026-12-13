@@ -681,19 +681,22 @@ onMounted(() => {
         </div>
       </form>
 
-      <div v-if="reviewsFailed" :class="card" data-test="review-error">
-        <p role="alert">{{ t("reviewReadFailed") }}</p>
-        <button type="button" :class="[button, 'mt-2 border border-slate-500 px-2']" :disabled="reviewsLoading" data-test="review-refresh" @click="loadReviews()">{{ t("reviewReadRetry") }}</button>
-      </div>
-      <div v-if="reviews.length" :class="card" data-test="review-panel">
-        <h2 class="mb-3 text-lg font-semibold">{{ t("reviewTitle") }}</h2>
-        <ul class="space-y-2 text-sm">
+      <div :class="card" :aria-busy="reviewsLoading" data-test="review-panel">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold">{{ t("reviewTitle") }}</h2>
+          <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading" data-test="review-refresh" @click="loadReviews()">{{ t("reviewReadRetry") }}</button>
+        </div>
+        <p v-if="reviewsFailed" role="alert" data-test="review-error">{{ t("reviewReadFailed") }}</p>
+        <p v-else-if="!reviews.length" role="status" :data-test="reviewsLoading ? 'review-loading' : 'review-empty'">
+          {{ t(reviewsLoading ? "reviewReading" : "reviewEmpty") }}
+        </p>
+        <ul v-else class="space-y-2 text-sm">
           <li v-for="r in reviews" :key="r.review_id" class="rounded border border-amber-600 bg-amber-50 p-2 dark:bg-amber-950" data-test="review-row">
             <span class="code" data-test="review-ref">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
             <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="actionsBlocked || reviewsLoading" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
           </li>
         </ul>
-        <nav v-if="reviewLastPage > 1" :aria-label="t('reviewTitle')" class="mt-4 flex flex-wrap items-center gap-3">
+        <nav v-if="reviews.length && reviewLastPage > 1" :aria-label="t('reviewTitle')" class="mt-4 flex flex-wrap items-center gap-3">
           <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading || reviewPage <= 1" data-test="review-prev" @click="loadReviews(reviewPage - 1)">{{ t("reportPrevious") }}</button>
           <span aria-live="polite" data-test="review-page">{{ t("ordersPage", { page: reviewPage, pages: reviewLastPage }) }}</span>
           <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading || reviewPage >= reviewLastPage" data-test="review-next" @click="loadReviews(reviewPage + 1)">{{ t("reportNext") }}</button>

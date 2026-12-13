@@ -477,6 +477,22 @@ describe("order pick list selection", () => {
     expect(visible[1].querySelector('[data-test="import-problem-ref"]')).toBeNull();
   });
 
+  it("lets staff manually check for new reviews without reloading orders", async () => {
+    const entry = { review_id: "new-review", external_order_id: "NEW-PROBLEM", row: 5, reason: "unmapped_sku", detail: "", source_ref: "fixture" };
+    const getReviews = vi.spyOn(api, "importReviews").mockResolvedValueOnce({ reviews: [] })
+      .mockResolvedValueOnce({ reviews: [entry], page: 1, page_size: 100, total: 1 });
+    const list = vi.spyOn(api, "orders");
+    await mount();
+    expect(root.querySelector('[data-test="review-empty"]')).not.toBeNull();
+    const refresh = root.querySelector<HTMLButtonElement>('[data-test="review-refresh"]')!;
+    refresh.click();
+    await flush();
+    expect(root.querySelector('[data-test="review-empty"]')).toBeNull();
+    expect(root.querySelector('[data-test="review-ref"]')?.textContent).toBe("NEW-PROBLEM");
+    expect(getReviews.mock.calls.map(([, page]) => page)).toEqual([1, 1]);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

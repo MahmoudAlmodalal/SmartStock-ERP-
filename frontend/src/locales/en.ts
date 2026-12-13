@@ -170,6 +170,8 @@ export default {
   importFile: "File contents (CSV or TSV); you can also paste them here",
   importPreview: "Preview",
   reviewReadFailed: "Could not load the import review list.",
+  reviewReading: "Loading import reviews…",
+  reviewEmpty: "No open import reviews.",
   reviewReadRetry: "Reload review list",
   reviewResolve: "Mark resolved",
   reviewTitle: "Import review",

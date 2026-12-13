@@ -172,6 +172,8 @@ const de: typeof en = {
   importFile: "Dateiinhalt (CSV oder TSV), alternativ einfügen",
   importPreview: "Vorschau",
   reviewReadFailed: "Die Import-Prüfliste konnte nicht geladen werden.",
+  reviewReading: "Import-Prüfliste wird geladen …",
+  reviewEmpty: "Keine offenen Import-Prüfungen.",
   reviewReadRetry: "Prüfliste neu laden",
   reviewResolve: "Als erledigt markieren",
   reviewTitle: "Import-Prüfung",

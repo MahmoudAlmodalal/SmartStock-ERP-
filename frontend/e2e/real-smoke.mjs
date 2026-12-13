@@ -1110,6 +1110,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: 102 stored import reviews are reachable across pages without duplicates",
       allReviews.length === reviewRefs.length && new Set(allReviews).size === reviewRefs.length &&
       allReviews.every(ref => reviewRefs.includes(ref)) && await rows.count() === 100);
+
+    let orderReads = 0;
+    const observeOrders = request => {
+      if (new URL(request.url()).pathname.endsWith(".list_orders")) orderReads++;
+    };
+    admin.on("request", observeOrders);
+    const [reloadedReviews] = await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".list_import_reviews") && response.ok()),
+      admin.click('[data-test="review-refresh"]'),
+    ]);
+    const { message: reviewPage } = await reloadedReviews.json();
+    await admin.waitForFunction(() => document.querySelector('[data-test="review-panel"]')?.getAttribute("aria-busy") === "false");
+    check("real: manually reloading import reviews stays on review page two without rereading orders",
+      reviewPage.page === 2 && orderReads === 0);
+    admin.off("request", observeOrders);
   } catch (error) {
     console.log("real order pagination failed:", String(error).slice(0, 350));
     check("real: order pagination across 101 synthetic drafts", false);

@@ -172,6 +172,8 @@ const ar: typeof en = {
   importFile: "محتوى الملف (CSV أو TSV)، أو الصق النص هنا",
   importPreview: "معاينة",
   reviewReadFailed: "تعذّر تحميل قائمة مراجعة الاستيراد.",
+  reviewReading: "جارٍ تحميل مراجعات الاستيراد…",
+  reviewEmpty: "ما في مراجعات استيراد مفتوحة.",
   reviewReadRetry: "أعد تحميل قائمة المراجعة",
   reviewResolve: "وضع كمحلول",
   reviewTitle: "مراجعة الاستيراد",
