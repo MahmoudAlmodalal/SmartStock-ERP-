@@ -350,7 +350,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="order-invoice"]').waitFor({ timeout: 45000 });
     check("real: the supplier invoice (5 x 10 + 3 x 5 = 65) is recorded", (await two.innerText()).includes("SMOKE-INV-1"));
     let returnPosts = 0;
-    const readReturnBalances = () => admin.evaluate(async scopes => Promise.all(scopes.map(async scope => {
+    // The catalog administrator can manage receipts but has no warehouse assignments
+    // in this fixture. Read stock in the existing receiver session assigned both shelves.
+    const readReturnBalances = () => page.evaluate(async scopes => Promise.all(scopes.map(async scope => {
       const params = new URLSearchParams(scope);
       const response = await fetch("/api/method/smartstock.api.v1.list_balances?" + params, { cache: "no-store" });
       if (!response.ok) throw new Error("Fixture return balance failed: HTTP " + response.status);
@@ -359,6 +361,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       company_id: body.company_id, product_id: body.lines[0].product_id, location_id: body.location_id,
     })));
     const beforeReturn = await readReturnBalances();
+    assert.ok(beforeReturn[0] >= 3 && beforeReturn[1] >= 2, "The assigned receiver must see the quantities to be returned");
     const countReturnPosts = request => {
       if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".reverse_supplier_order")) returnPosts++;
     };
