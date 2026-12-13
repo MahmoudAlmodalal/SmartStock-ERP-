@@ -106,7 +106,53 @@ const orderSupplier = ref("");
 const orderProduct = ref("");
 const orderQty = ref("");
 const orderInvalid = ref(false);
-const pendingLines = ref<{ product_id: string; quantity: number }[]>([]);
+type DraftLine = { product_id: string; quantity: number; sku: string };
+const pendingLines = ref<DraftLine[]>([]);
+const orderSkuSearch = ref("");
+const orderSkuQuery = computed(() => orderSkuSearch.value.trim());
+const orderSkuMatches = ref<Product[]>([]);
+const orderSkuTotal = ref(0);
+const orderSkuLoading = ref(false);
+const orderSkuFailed = ref(false);
+const pickedOrderProduct = shallowRef<Product | null>(null);
+const orderProductChoices = computed(() => {
+  const rows = orderSkuQuery.value ? orderSkuMatches.value : products.value.filter(product => product.active);
+  const picked = pickedOrderProduct.value;
+  return picked && picked.product_id === orderProduct.value && !rows.some(row => row.product_id === picked.product_id)
+    ? [picked, ...rows] : rows;
+});
+function rememberOrderProduct(event: Event) {
+  const id = (event.target as HTMLSelectElement).value;
+  pickedOrderProduct.value = orderProductChoices.value.find(product => product.product_id === id) ?? null;
+}
+let orderSkuRevision = 0;
+let orderSkuTimer: ReturnType<typeof setTimeout> | undefined;
+function searchOrderSku(debounce: boolean) {
+  const query = orderSkuQuery.value;
+  const revision = ++orderSkuRevision;
+  clearTimeout(orderSkuTimer);
+  orderSkuMatches.value = [];
+  orderSkuTotal.value = 0;
+  orderSkuFailed.value = false;
+  orderSkuLoading.value = !!query;
+  if (!query) return;
+  const run = async () => {
+    try {
+      const result = await api.catalog(props.companyId, query, 1);
+      if (revision !== orderSkuRevision) return;
+      orderSkuMatches.value = result.products.filter(product => product.active);
+      orderSkuTotal.value = result.total;
+    } catch {
+      if (revision === orderSkuRevision) orderSkuFailed.value = true;
+    } finally {
+      if (revision === orderSkuRevision) orderSkuLoading.value = false;
+    }
+  };
+  if (debounce) orderSkuTimer = setTimeout(run, 250);
+  else void run();
+}
+watch(orderSkuQuery, () => searchOrderSku(true), { flush: "sync" });
+onBeforeUnmount(() => { ++orderSkuRevision; clearTimeout(orderSkuTimer); });
 const receiveShelf = ref<Record<string, string>>({});
 const partQty = ref<Record<string, string>>({});
 const partInputError = ref<Record<string, ReceiptInputError>>({});
@@ -177,11 +223,12 @@ async function saveSupplier() {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
-function currentLine(): { product_id: string; quantity: number } | null {
+function currentLine(): DraftLine | null {
   const q = orderQty.value.trim();
   if (!orderProduct.value || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
   if (pendingLines.value.some((l) => l.product_id === orderProduct.value)) return null;
-  return { product_id: orderProduct.value, quantity: Number(q) };
+  const product = orderProductChoices.value.find(choice => choice.product_id === orderProduct.value);
+  return product ? { product_id: product.product_id, quantity: Number(q), sku: product.sku } : null;
 }
 function addLine() {
   const line = currentLine();
@@ -189,6 +236,7 @@ function addLine() {
   if (!line) return;
   pendingLines.value.push(line);
   orderProduct.value = "";
+  pickedOrderProduct.value = null;
   orderQty.value = "";
 }
 const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
@@ -313,12 +361,13 @@ async function saveSupplierOrder() {
   const filled = !!orderProduct.value || !!orderQty.value.trim();
   orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
-  const lines = [...pendingLines.value, ...(last ? [last] : [])].map(line => ({ ...line }));
+  const staged = [...pendingLines.value, ...(last ? [last] : [])];
+  const lines = staged.map(({ product_id, quantity }) => ({ product_id, quantity }));
   draftStorageError.value = false;
   const attempt: DraftAttempt = {
     request: { company_id: props.companyId, supplier_id: orderSupplier.value, lines, operation_reference: crypto.randomUUID() },
     summary: [suppliers.value.find(s => s.supplier_id === orderSupplier.value)?.name,
-      ...lines.map(line => `${skuOf(line.product_id) || line.product_id} × ${line.quantity}`)].filter(Boolean).join(" · "),
+      ...staged.map(line => `${line.sku} × ${line.quantity}`)].filter(Boolean).join(" · "),
   };
   try {
     sessionStorage.setItem(draftKey, JSON.stringify(attempt));
@@ -912,9 +961,20 @@ onMounted(load);
           <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
             <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
           </label>
-          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ skuOf(l.product_id) }} × {{ l.quantity }}</li></ul>
+          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }}</li></ul>
+          <label class="block"><span class="font-medium">{{ t("supplierDraftSearchSku") }}</span>
+            <input v-model="orderSkuSearch" :class="input" type="search" maxlength="64" autocomplete="off"
+              data-test="supplier-draft-sku-search" @keydown.enter.prevent="searchOrderSku(false)" />
+          </label>
+          <p v-if="orderSkuLoading" class="text-sm" role="status">{{ t("loading") }}</p>
+          <div v-else-if="orderSkuFailed" class="text-sm">
+            <p role="alert">{{ t("supplierDraftSearchFailed") }}</p>
+            <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-draft-search-retry" @click="searchOrderSku(false)">{{ t("retry") }}</button>
+          </div>
+          <p v-else-if="orderSkuQuery && !orderSkuMatches.length" class="text-sm" role="status" data-test="supplier-draft-search-empty">{{ t("catalogSearchEmpty") }}</p>
+          <p v-else-if="orderSkuTotal > orderSkuMatches.length" class="text-sm">{{ t("catalogSearchRefine") }}</p>
           <label class="block"><span class="font-medium">{{ t("product") }}</span>
-            <select v-model="orderProduct" :class="input" data-test="order-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
+            <select v-model="orderProduct" :class="input" data-test="order-product" @change="rememberOrderProduct"><option value="">–</option><option v-for="p in orderProductChoices" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
           </label>
           <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
             <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />

@@ -552,6 +552,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     // Model the first Catalog page omitting one product while keeping the order API real.
     const productList = url => url.pathname.endsWith(".list_products");
     await admin.route(productList, async route => {
+      const request = new URL(route.request().url());
+      if (request.searchParams.has("search")) return route.continue();
       const response = await route.fetch();
       const payload = await response.json();
       const products = payload.message.products.filter(product => product.sku !== "SMOKE-2");
@@ -567,6 +569,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       check("real: supplier orders show and find a SKU outside the initial Catalog response",
         (await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-2 × 3") &&
         (await admin.locator('[data-test="order-product"] option').allTextContents()).every(label => !label.includes("SMOKE-2")));
+
+      await admin.click('[data-test="supplier-order-clear-filters"]');
+      await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+      const skuSearch = admin.locator('[data-test="supplier-draft-sku-search"]');
+      const searchResponse = admin.waitForResponse(response => {
+        const query = new URL(response.url());
+        return query.pathname.endsWith(".list_products") && query.searchParams.get("search") === "smoke-2" &&
+          query.searchParams.get("active") === "1";
+      });
+      await skuSearch.fill("smoke-2");
+      const found = (await (await searchResponse).json()).message.products[0];
+      assert.equal(found.sku, "SMOKE-2");
+      await admin.selectOption('[data-test="order-product"]', found.product_id);
+      await skuSearch.fill("no-matching-product");
+      await admin.locator('[data-test="supplier-draft-search-empty"]').waitFor();
+      assert.equal(await admin.locator('[data-test="order-product"]').inputValue(), found.product_id);
+      await admin.fill('[data-test="order-qty"]', "2");
+      await admin.click('[data-test="order-add-line"]');
+      await admin.locator('[data-test="order-line"]').filter({ hasText: /SMOKE-2 × 2/ }).waitFor();
+      const offPageDraft = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
+      check("real: a manual supplier draft can select an active SKU outside the first Catalog page",
+        offPageDraft.body.lines.length === 1 && offPageDraft.body.lines[0].product_id === found.product_id &&
+        offPageDraft.data.lines[0].sku === "SMOKE-2" && offPageDraft.data.lines[0].quantity === 2);
     } finally {
       await admin.unroute(productList);
     }

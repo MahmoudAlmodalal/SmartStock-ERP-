@@ -157,6 +157,44 @@ describe("catalog warehouse switching", () => {
     expect(api.supplierOrders).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a selected remote SKU and staged label when the draft search changes", async () => {
+    const offPage = { ...products[0], product_id: "outside-page", sku: "SKU-101" };
+    let finishOld!: (value: { products: Product[]; total: number }) => void;
+    const old = new Promise<{ products: Product[]; total: number }>(resolve => { finishOld = resolve; });
+    const catalog = vi.spyOn(api, "catalog").mockImplementation((_company, query) =>
+      query === "old" ? old : Promise.resolve({
+        products: query === "101" ? [offPage] : query === "empty" ? [] : products,
+        total: query === "101" ? 1 : query === "empty" ? 0 : products.length,
+      }));
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-test="supplier-draft-sku-search"]')!;
+    const search = async (query: string) => {
+      input.value = query;
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flush();
+    };
+    await search("old");
+    await search("101");
+    expect(catalog).toHaveBeenCalledWith("company", "101", 1);
+    await select("order-product", offPage.product_id);
+    await search("empty");
+    finishOld({ products: [products[1]], total: 1 });
+    await flush();
+    expect(root.querySelector<HTMLSelectElement>('[data-test="order-product"]')?.value).toBe(offPage.product_id);
+    expect(root.querySelector('[data-test="supplier-draft-search-empty"]')).not.toBeNull();
+    const qty = root.querySelector<HTMLInputElement>('[data-test="order-qty"]')!;
+    qty.value = "2";
+    qty.dispatchEvent(new Event("input"));
+    root.querySelector<HTMLButtonElement>('[data-test="order-add-line"]')!.click();
+    await search("");
+    expect(root.querySelector('[data-test="order-line"]')?.textContent).toContain("SKU-101 × 2");
+  });
+
   it("shows and searches an order-line product that is not on the first catalog page", async () => {
     const order: SupplierOrder = {
       order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "outside-page", quantity: 4,
