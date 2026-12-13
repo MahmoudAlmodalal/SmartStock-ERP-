@@ -445,7 +445,8 @@ def render_invoice(data, shipment_id, format, reference_label=None, *, locale="d
     billing = data["billing"]
     details = ""
     if billing:
-        facts = " · ".join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
+        separator = "\u200f · " if locale == "ar" else " · "
+        facts = separator.join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
         details = f"<p>{frappe.utils.escape_html(facts)}</p>"
     reference = f"{identifier(data['invoice'], locale)}, {reference_label or t['delivery']} {identifier(data['delivery_note'], locale)}"
     html = page(t["invoice"], reference, [t["description"], t["quantity"], t["price"], t["amount"]], rows, details, locale=locale)

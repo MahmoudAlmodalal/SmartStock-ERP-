@@ -142,8 +142,8 @@ class PrintoutTests(unittest.TestCase):
                 for value in (serials, vat, "09-GPU-1", "EUR", "20.00", "3.80", "23.80", "DN-1"):
                     self.assertIn(value, bill)
                 if locale == "ar":
-                    self.assertIn("\u206640-10-2\u2069", parts)
-                    self.assertIn("\u206609-GPU-1\u2069", bill)
+                    self.assertIn("\u202a40-10-2\u202c", parts)
+                    self.assertIn("\u202a09-GPU-1\u202c", bill)
                 if locale == "de":
                     self.assertEqual(picking.print_pick_list("company", "1")["html"], pick)
 

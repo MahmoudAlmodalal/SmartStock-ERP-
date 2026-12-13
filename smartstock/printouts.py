@@ -38,7 +38,8 @@ def labels(locale: str) -> dict[str, str]:
 
 def identifier(value, locale: str) -> str:
     """Keep digit-led codes and punctuation together inside Arabic paragraphs."""
-    return f"\u2066{value}\u2069" if locale == "ar" else str(value)
+    # wkhtmltopdf's older Qt renders isolate marks as boxes. Use a bounded LTR embedding.
+    return f"\u202a{value}\u202c" if locale == "ar" else str(value)
 
 
 def page(title: str, reference: str, head: list[str], rows: list[list], details: str = "", *, locale="de") -> str:

@@ -437,6 +437,7 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
         code = shelf_of.get(shelf, {}).get("code", shelf)
         rows.append([identifier(code, locale), identifier(sku, locale), frappe.db.get_value("Item", item, "item_name"), qty])
     product = frappe.db.get_value("Item", wo.production_item, "item_name")
-    reference = f"{t['work_order']} {identifier(wo.name, locale)}, {product} × {int(wo.qty)}"
+    separator = "\u200f × " if locale == "ar" else " × "
+    reference = f"{t['work_order']} {identifier(wo.name, locale)}, {product}{separator}{int(wo.qty)}"
     html = page(t["parts"], reference, [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
     return _document(wo.name, "build_pick_list", html, format)

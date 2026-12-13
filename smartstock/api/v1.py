@@ -1,9 +1,9 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
+from smartstock import assembly_parts, carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
 from smartstock import stock_reads as reads
-from smartstock import assembly_parts, datev, operations_report, quotes
+from smartstock import datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
 
 
