@@ -8,7 +8,7 @@ import frappe
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.assembly_quality_rules import ChecklistError, parse_pc_checklist
 from smartstock.members import _record_audit
-from smartstock.orders import _invalid, _locked_order, _manager
+from smartstock.orders import ORDER, _invalid, _locked_order, _manager
 from smartstock.receipt_rules import stock_identity
 
 INSPECTION = "SmartStock Assembly Inspection"
@@ -69,3 +69,27 @@ def record(payload):
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "assembly_inspected", {},
                   {"inspection": row.name, "work_order": build.name, "passed": checklist.passes})
     return _result(row)
+
+
+def latest(company_id, order_id):
+    """Read the latest recorded attempt, not a declaration of shipment clearance."""
+    access = _manager(public_uuid(company_id, "company_id"))
+    order_name = public_uuid(order_id, "order_id")
+    order = frappe.db.get_value(ORDER, {"name": order_name, "company": access.company_id}, ["work_order"], as_dict=True)
+    if not order:
+        raise AccessError("order_not_found", 404, "The order was not found in this company.")
+    if not order.work_order:
+        return {"work_order": None, "latest": None}
+    row = frappe.db.get_value(
+        INSPECTION, {"company": access.company_id, "order": order_name, "work_order": order.work_order},
+        ["name", "work_order", "device_serial", "passed", "checks_json", "creation"],
+        order_by="creation desc, name desc", as_dict=True,
+    )
+    if not row:
+        return {"work_order": order.work_order, "latest": None}
+    try:
+        checks = parse_pc_checklist(json.loads(row.checks_json))
+    except (ChecklistError, TypeError, ValueError):
+        raise AccessError("assembly_inspection_state", 409, "This inspection needs review.") from None
+    return {"work_order": order.work_order, "latest": {**_result(row), "passed": checks.passes,
+            "recorded_at": str(row.creation), "checks": [asdict(check) for check in checks.checks]}}

@@ -2,11 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
+import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string }>();
 const orders = ref<Order[]>([]);
+const inspectionTarget = ref("");
 const orderHeading = ref<HTMLElement>();
 const orderPage = ref(1);
 const ordersTotal = ref(0);
@@ -734,6 +736,9 @@ onMounted(() => {
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="o.work_order" type="button" :class="[button, 'me-1 border border-slate-500']"
+                  :aria-expanded="inspectionTarget === o.order_id" data-test="assembly-inspection-open"
+                  @click="inspectionTarget = inspectionTarget === o.order_id ? '' : o.order_id">{{ t("buildInspectionTitle") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
@@ -768,6 +773,8 @@ onMounted(() => {
                 </template>
               </div>
             </section>
+            <AssemblyInspectionStatus v-if="o.work_order && inspectionTarget === o.order_id"
+              :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">

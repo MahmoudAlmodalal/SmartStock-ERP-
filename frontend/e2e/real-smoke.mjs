@@ -1257,7 +1257,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Build-to-order: a dedicated mapped product, one default BOM, and five fresh shelf components.
 {
-  const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
   const admin = await ctx.newPage();
   const company = "a0000000-0000-4000-8000-000000000001";
   const ref = "SMOKE-BUILD-1";
@@ -1298,6 +1298,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: picking and completion produce one finished device ready to ship",
       picked.work_order === started.work_order && picked.status === "picked" && completed.work_order === started.work_order &&
       completed.status === "completed" && completed.produced === 1 && !!completed.stock_entry);
+    await order.locator('[data-test="assembly-inspection-open"]').click();
+    const inspectionPanel = order.locator('[data-test="assembly-inspection-status"]');
+    await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+    check("real: a finished order shows its work order and correctly reports that no inspection was recorded",
+      (await inspectionPanel.innerText()).includes(started.work_order));
     const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
     await order.locator('[data-status="dispatched"]').waitFor();
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);

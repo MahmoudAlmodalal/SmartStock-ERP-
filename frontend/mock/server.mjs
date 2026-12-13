@@ -673,6 +673,13 @@ createServer(async (req, res) => {
       else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
       return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
     }
+    case "latest_assembly_inspection": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Inspection history is not available.");
+      const order = state.orders.find(row => row.order_id === q.get("order_id"));
+      if (!order) return fail(res, 404, "order_not_found", "Order not found.");
+      return send(res, 200, { message: { work_order: order.work_order ?? null, latest: null } });
+    }
     case "assemble_order":
     case "pick_build":
     case "complete_build": {

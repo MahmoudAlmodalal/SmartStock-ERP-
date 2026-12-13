@@ -1213,6 +1213,28 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await build.locator('[data-test="build-complete"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
+  const inspectionButton = build.locator('[data-test="assembly-inspection-open"]');
+  const inspectionPanel = build.locator('[data-test="assembly-inspection-status"]');
+  await inspectionButton.click();
+  await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+  check("a completed build shows a missing inspection without claiming clearance",
+    await inspectionButton.getAttribute("aria-expanded") === "true"
+      && (await short.locator('[data-test="assembly-inspection-open"]').count()) === 0);
+  const inspectionRoute = url => url.pathname.endsWith(".latest_assembly_inspection");
+  await admin.route(inspectionRoute, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const latest = { inspection_id: "FIXTURE-INSPECTION", device_serial: "DEVICE-FIXTURE-9", passed: false,
+      recorded_at: "2026-12-13 21:10:00", checks: [{ check: "memory", result: "fail", evidence_reference: "MEM-FAIL-9" }] };
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, latest } } });
+  }, { times: 1 });
+  await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+  await inspectionPanel.getByText("The latest inspection failed.", { exact: true }).waitFor();
+  check("refreshing inspection shows the failed check and label on the selected device",
+    (await inspectionPanel.innerText()).includes("DEVICE-FIXTURE-9")
+      && /Memory\s*·\s*Fail/.test(await inspectionPanel.locator('[data-test="assembly-inspection-checks"]').innerText()));
+  await inspectionButton.click();
+  await inspectionPanel.waitFor({ state: "detached" });
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
   for (const ref of ["400-1", "400-2", "400-3"]) {
@@ -1929,7 +1951,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     admin.on("request", watchApproval);
     try {
       await form.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
-      await form.locator('[data-test="repair-approval-channel"]').selectOption("written");
+      await form.locator('[data-test="repair-approval-channel"]').selectOption({ label: "Written" });
       await form.locator('[data-test="repair-approval-evidence"]').fill("FIXTURE-CONSENT-42");
       await form.locator('[data-test="repair-approval-amount"]').fill("96.00");
       await form.locator('[data-test="repair-approval-product"]').selectOption(ramId);

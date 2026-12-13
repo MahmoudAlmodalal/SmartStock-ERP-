@@ -201,9 +201,15 @@ class TestAssemblyToOrder(IntegrationTestCase):
             before = {table: frappe.db.count(table) for table in ("Delivery Note", "Stock Entry", "Stock Ledger Entry")}
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: assembly_inspections.record(request)), "permission_denied")
+                self.assertEqual(code(self, lambda: assembly_inspections.latest(COMPANY_A, order)), "permission_denied")
+            self.assertEqual(assembly_inspections.latest(COMPANY_A, order), {"work_order": wo, "latest": None})
             self.assertEqual(code(self, lambda: assembly_inspections.record({**request, "checks": checks[:-1]})), "validation_error")
             failed = assembly_inspections.record(request)
             self.assertFalse(failed["passed"])
+            visible = assembly_inspections.latest(COMPANY_A, order)["latest"]
+            self.assertEqual(visible["inspection_id"], failed["inspection_id"])
+            self.assertFalse(visible["passed"])
+            self.assertEqual(visible["checks"][2]["result"], "fail")
             self.assertEqual(assembly_inspections.record({**request, "checks": list(reversed(checks))}), failed)
             corrected = [{**check, "result": "pass", "evidence_reference": f"RETEST-{check['check']}"} for check in checks]
             self.assertEqual(code(self, lambda: assembly_inspections.record({**request, "checks": corrected})), "idempotency_conflict")
@@ -214,6 +220,9 @@ class TestAssemblyToOrder(IntegrationTestCase):
             passed = assembly_inspections.record({**request, "checks": corrected, "operation_reference": str(uuid4())})
             self.assertTrue(passed["passed"])
             self.assertNotEqual(passed["inspection_id"], failed["inspection_id"])
+            visible = assembly_inspections.latest(COMPANY_A, order)["latest"]
+            self.assertEqual(visible["inspection_id"], passed["inspection_id"])
+            self.assertTrue(visible["passed"])
             original = frappe.get_doc(assembly_inspections.INSPECTION, failed["inspection_id"])
             self.assertEqual((original.technician, original.manufacturing_entry, original.work_order),
                              (ADMINISTRATOR, build["stock_entry"], wo))

@@ -552,7 +552,7 @@ function searchRepairs(clear = false) {
                 <select v-model="approvalDraft.channel" :class="input" required data-test="repair-approval-channel">
                   <option value="">–</option>
                   <option v-for="channel in ['in_person', 'phone', 'email', 'written']" :key="channel" :value="channel">
-                    {{ t("repairApprovalChannel." + channel) }}
+                    {{ t("repairApprovalChannels." + channel) }}
                   </option>
                 </select>
               </label>

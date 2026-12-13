@@ -433,6 +433,11 @@ def complete_build():
     return _guard(lambda: assembly.complete_build(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def latest_assembly_inspection(company_id: str, order_id: str):
+    return _guard(lambda: assembly_inspections.latest(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_assembly_inspection():
     return _guard(lambda: assembly_inspections.record(_body()))
