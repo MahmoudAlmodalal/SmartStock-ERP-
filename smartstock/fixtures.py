@@ -333,6 +333,25 @@ def reset_browser_memberships():
     frappe.db.commit()
 
 
+def set_browser_diagnosis_membership(enabled: bool):
+    """Temporarily grant the synthetic administrator access to diagnosis-only Company B."""
+    _require_browser_fixture()
+    if type(enabled) is not bool:
+        raise ValueError("Use a boolean for the browser fixture membership.")
+    table = "SmartStock Company Membership"
+    scope = {"company": data.COMPANY_B, "user": data.ADMINISTRATOR}
+    existing = frappe.db.get_value(table, scope, ["name", "role", "can_receive"], as_dict=True)
+    if enabled:
+        if existing:
+            raise ValueError("Unexpected diagnosis-only membership already exists.")
+        frappe.get_doc({"doctype": table, **scope, "role": "Administrator", "active": 1, "can_receive": 0}).insert(ignore_permissions=True)
+    elif existing:
+        if existing.role != "Administrator" or existing.can_receive:
+            raise ValueError("Refusing to remove a membership that does not match the diagnosis fixture.")
+        frappe.delete_doc(table, existing.name, ignore_permissions=True)
+    frappe.db.commit()
+
+
 def seed_browser_assembly() -> str:
     """Create a dedicated device using two pieces and a known component balance for the real browser smoke."""
     _require_browser_fixture()

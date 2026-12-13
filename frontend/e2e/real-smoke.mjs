@@ -1786,6 +1786,69 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Company B is configured for diagnosis only when the disposable site is seeded.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  let granted = false;
+  function setDiagnosisMembership(enabled) {
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.set_browser_diagnosis_membership --kwargs '${JSON.stringify({ enabled })}'`, {
+      stdio: "pipe", timeout: 60000,
+    });
+  }
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Diagnosis mode requires a disposable fixture site");
+    setDiagnosisMembership(true);
+    granted = true;
+    const companyB = "a0000000-0000-4000-8000-000000000002";
+    await admin.goto(`${BASE}/smartstock/#/${companyB}/quotes`);
+    await admin.fill('[data-test="usr"]', "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-quotes"]');
+    const token = randomUUID().slice(0, 8);
+    const buyer = `Fixture diagnosis buyer ${token}`;
+    await admin.fill('[data-test="quote-customer-name"]', buyer);
+    await admin.fill('[data-test="quote-customer-address"]', "Fixture address, Berlin");
+    await admin.fill('[data-test="quote-customer-country"]', "DE");
+    const customer = await fixturePostReply(admin, "create_sales_customer", () => admin.click('[data-test="quote-customer-save"]'));
+    assert.equal(customer.body.company_id, companyB);
+
+    await admin.click('[data-test="nav-repairs"]');
+    const panel = admin.locator('[data-test="repairs"]');
+    await panel.locator('[data-test="repair-diagnosis-only"]').waitFor();
+    await panel.getByRole("combobox").first().selectOption({ label: buyer });
+    await panel.getByLabel("Device and model", { exact: true }).fill("Fixture diagnostic device");
+    await panel.getByLabel("Serial number", { exact: true }).fill(`DIAG-ONLY-${token}`);
+    await panel.getByLabel("Condition on arrival", { exact: true }).fill("Fixture symptom");
+    const ticket = await fixturePostReply(admin, "receive_repair", () => panel.locator('[data-test="repair-intake-submit"]').click());
+    assert.equal(ticket.body.company_id, companyB);
+    const detail = panel.locator('[data-test="repair-detail"]');
+    await detail.getByRole("button", { name: "Start repair", exact: true }).click();
+    await detail.getByLabel("Diagnosis and work performed", { exact: true }).fill("Checked fixture device; no parts replaced.");
+    check("real: diagnosis-only company allows intake and diagnosis, hiding the repair part form",
+      (await detail.locator('[data-test="repair-part-product"]').count()) === 0);
+    await detail.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    const [returned] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === ticket.data.repair_id && response.ok();
+      }),
+      detail.getByRole("button", { name: "Hand device back", exact: true }).click(),
+    ]);
+    const { message: record } = await returned.json();
+    await detail.getByText(/Returned · Fixture symptom/).waitFor();
+    check("real: diagnosis-only handover keeps custody history without a new part or invoice",
+      record.status === "returned" && record.activities.length === 0 && record.invoice === null
+        && (await detail.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
+  } catch (error) {
+    console.log("real diagnosis-only repair failed:", String(error).slice(0, 350));
+    check("real: diagnosis-only repair custody", false);
+  } finally {
+    try { await ctx.close(); } finally { if (granted) setDiagnosisMembership(false); }
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
