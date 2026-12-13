@@ -302,6 +302,10 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
                 raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
             return _order_row(order.name, for_update=True)
     if order.status == "received":
+        # Only an exact replay found above is an acknowledgement of a referenced
+        # delivery. The legacy unreferenced "receive all" remains a no-op.
+        if reference:
+            raise AccessError("receipt_exceeds_order", 409, "More than the open quantity of the order.")
         return _order_row(order.name, for_update=True)
     if order.status not in ("draft", "partial"):
         raise AccessError("order_state", 409, "Only a draft or partly received supplier order can be received.")

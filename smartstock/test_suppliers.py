@@ -370,6 +370,16 @@ class TestPartialReceipts(IntegrationTestCase):
         self.receive([{"product_id": PRODUCT_A, "quantity": 10}], "GRN-1")
         self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 1}], "GRN-2")), "receipt_exceeds_order")
 
+    def test_completed_order_replays_its_reference_but_refuses_a_new_delivery(self):
+        lines = [{"product_id": PRODUCT_A, "quantity": 10}, {"product_id": self.second, "quantity": 6}]
+        completed = self.receive(lines, "FINAL-DELIVERY")
+        self.assertEqual(completed["status"], "received")
+        before = self.stock(PRODUCT_A), self.stock(self.second)
+        self.assertEqual(self.receive(lines, "FINAL-DELIVERY")["stock_entry"], completed["stock_entry"])
+        self.assertEqual(code(self, lambda: self.receive(lines, "OTHER-DELIVERY")), "receipt_exceeds_order")
+        self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second)), before)
+        self.assertEqual([r["reference"] for r in list_supplier_receipts(COMPANY_A, self.order)["receipts"]], ["FINAL-DELIVERY"])
+
     def test_receiving_without_lines_takes_everything_still_open(self):
         before = (self.stock(PRODUCT_A), self.stock(self.second))
         self.receive([{"product_id": self.second, "quantity": 2}], "GRN-1")

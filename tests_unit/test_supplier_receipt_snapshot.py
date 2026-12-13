@@ -39,3 +39,18 @@ class TestSupplierReceiptSnapshot(unittest.TestCase):
             self.assertEqual(suppliers._receipt_lines(self.order, {}), {PRODUCT_A: 3})
         lines.assert_called_once_with(self.order, for_update=True)
         received.assert_called_once_with(self.order, for_update=True)
+
+    def test_a_new_reference_cannot_claim_a_completed_orders_receipt(self):
+        body = {"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01,
+                "reference": "new-delivery", "lines": [{"product_id": PRODUCT_A, "quantity": 2}]}
+        with (
+            patch.object(suppliers, "_manager", return_value=SimpleNamespace(company_id=COMPANY_A)),
+            patch.object(suppliers.frappe, "db", Mock(), create=True),
+            patch.object(suppliers, "_locked_order", return_value=SimpleNamespace(name=self.order, status="received")),
+            patch.object(suppliers, "_receipts", return_value=[]),
+            patch.object(suppliers, "_order_row", return_value={"status": "received", "stock_entry": "other-entry"}),
+            patch.object(suppliers.frappe, "get_doc", side_effect=AssertionError("closed order wrote a document"), create=True),
+        ):
+            with self.assertRaises(suppliers.AccessError) as denied:
+                suppliers.receive_supplier_order(body)
+            self.assertEqual((denied.exception.code, denied.exception.status), ("receipt_exceeds_order", 409))
