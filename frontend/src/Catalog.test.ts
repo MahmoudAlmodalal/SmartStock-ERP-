@@ -116,6 +116,25 @@ describe("catalog warehouse switching", () => {
   const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
   const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
 
+  it("shows a posted supplier credit separately from a voided reference-only invoice", async () => {
+    const returned: SupplierOrder = {
+      order_id: "reference-only", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
+      lines: [{ product_id: "A", quantity: 4 }], status: "returned", location_id: "A-01",
+      stock_entry: "receipt", invoice_amount: "40", invoice_reference: "REF-1", invoice_voided: true,
+    };
+    const credited = { ...returned, order_id: "posted-bill", purchase_invoice: "PO-1", purchase_credit: "CREDIT-10" };
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [credited, returned] });
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const [posted, referenceOnly] = [...root.querySelectorAll('[data-test="supplier-order"]')];
+    expect(posted.querySelector('[data-test="supplier-credit-posted"]')?.textContent).toContain("CREDIT-10");
+    expect(posted.querySelector('[data-test="order-invoice-voided"]')).toBeNull();
+    expect(referenceOnly.querySelector('[data-test="order-invoice-voided"]')?.textContent).toContain("REF-1");
+    expect(referenceOnly.querySelector('[data-test="supplier-credit-posted"]')).toBeNull();
+  });
+
   it("shows a full receipt as saved even if refreshing supplier orders fails", async () => {
     const draft: SupplierOrder = {
       order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,

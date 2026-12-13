@@ -680,7 +680,10 @@ onMounted(load);
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
               <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
-            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }} <span v-if="o.purchase_credit" class="code">{{ o.purchase_credit }}</span></span>
+            <span v-else-if="o.purchase_credit" data-test="supplier-credit-posted">
+              {{ t("supplierCreditPosted") }} <bdi class="code">{{ o.purchase_credit }}</bdi>
+            </span>
+            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
             <template v-else-if="o.status === 'cancelled' || o.status === 'returned'" />
             <template v-else-if="o.invoice_amount">
               <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
@@ -696,7 +699,7 @@ onMounted(load);
                 <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
               </template>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturnInvoiced") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <template v-else>
               <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />

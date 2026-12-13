@@ -169,11 +169,18 @@ class TestSupplierInvoice(IntegrationTestCase):
             with acting_as(VIEWER):
                 visible = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
                 self.assertEqual((visible["outstanding_amount"], visible["payments"]), (None, []))
-            returned = reverse_supplier_order(reversal(order["order_id"], "return", "received"))
-            self.assertEqual(
-                frappe.db.get_value("Purchase Invoice", returned["purchase_credit"], "return_against"),
-                payable["purchase_invoice"],
-            )
+            reviewed = reversal(order["order_id"], "return", "received")
+            returned = reverse_supplier_order(reviewed)
+            credit = frappe.db.get_value("Purchase Invoice", returned["purchase_credit"],
+                                         ["return_against", "docstatus", "is_return", "update_stock"], as_dict=True)
+            self.assertEqual((credit.return_against, credit.docstatus, credit.is_return, credit.update_stock),
+                             (payable["purchase_invoice"], 1, 1, 0))
+            self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "docstatus"), 1)
+            for recorded in fully_paid["payments"]:
+                self.assertEqual(frappe.db.get_value("Payment Entry", recorded["payment_entry"], "docstatus"), 1)
+            self.assertEqual(reverse_supplier_order(reviewed)["purchase_credit"], returned["purchase_credit"])
+            self.assertEqual(frappe.db.count("Purchase Invoice", {"return_against": payable["purchase_invoice"]}), 1)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
 
 
 def reversal(order_id, action, expected_status):
