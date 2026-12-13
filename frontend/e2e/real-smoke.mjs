@@ -344,7 +344,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".import_orders")) importPosts++;
     };
     admin.on("request", recordImport);
-    const csv = [H, "SMOKE-100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n").replaceAll("\t", ",");
+    const [template] = await Promise.all([
+      admin.waitForEvent("download"), admin.click('[data-test="import-template"]'),
+    ]);
+    const header = readFileSync(await template.path(), "utf8").trim();
+    check("real: the order template has the required CSV headers and no data rows", header === H.replaceAll("\t", ",") && importPosts === 0);
+    const csv = header + "\nSMOKE-100-1,i1,2026-12-01,RAM-001,1";
     await admin.locator('[data-test="import-picker"]').setInputFiles({ name: "synthetic-order.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
     await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
     check("real: selecting a local order file fills the draft without importing", importPosts === 0);

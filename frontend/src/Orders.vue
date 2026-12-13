@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
+import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
@@ -182,6 +183,16 @@ async function loadReviews() {
   } finally {
     if (revision === reviewRevision) reviewsLoading.value = false;
   }
+}
+
+function downloadImportTemplate() {
+  const csv = "\uFEFF" + orderImportTemplate.replace(/\r?\n/g, "\r\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "smartstock-order-template.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function resetFileRead() {
@@ -589,6 +600,8 @@ onMounted(() => {
       </div>
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="send(false)">
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
+        <p class="text-sm">{{ t("importTemplateHint") }}</p>
+        <button type="button" :class="[button, 'border border-slate-500 px-3']" data-test="import-template" @click="downloadImportTemplate()">{{ t("importTemplate") }}</button>
         <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-seller" /></label>
         <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
         <label class="block"><span class="font-medium">{{ t("importChooseFile") }}</span>

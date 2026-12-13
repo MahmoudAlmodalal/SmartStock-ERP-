@@ -31,6 +31,15 @@ class TestImportModeValidation(unittest.TestCase):
 
 
 class TestParse(unittest.TestCase):
+    def test_download_template_contains_only_the_current_required_columns(self):
+        template = Path(__file__).resolve().parents[1] / "frontend/src/order-import-template.csv"
+        contents = template.read_text(encoding="utf-8-sig")
+        self.assertEqual(contents.splitlines(), [",".join(rules.REQUIRED)])
+        self.assertEqual(rules.parse(contents).rows, 0)
+        sample = rules.parse(contents + "FIXTURE-1,i1,2026-12-01,RAM-001,1\n")
+        self.assertEqual(sample.malformed, [])
+        self.assertEqual(sample.orders["FIXTURE-1"][0].quantity, 1)
+
     def test_groups_rows_by_order_and_ignores_extra_columns(self):
         header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tgift-message"
         text = f"{header}\n111-1\ti1\t2026-12-01T10:00:00Z\tram-001\t2\thello\n111-1\ti2\t2026-12-01T10:00:00Z\tCAB-9\t1\thello\n222-2\ti1\t2026-12-02\tram-001\t1\tx"

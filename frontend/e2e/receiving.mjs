@@ -2,6 +2,7 @@
 // Usage: npm run mock & npm run dev & node e2e/receiving.mjs   (CHROME=/path/to/chrome, SHOTS=dir)
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { countReply, fixturePostReply, isCountPost, isFixturePost } from "./count-recovery.mjs";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:5173/smartstock/";
@@ -847,6 +848,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".import_orders")) importPosts++;
   };
   admin.on("request", importRequest);
+  const [template] = await Promise.all([
+    admin.waitForEvent("download"), admin.click('[data-test="import-template"]'),
+  ]);
+  const blankCsv = readFileSync(await template.path(), "utf8");
+  check("the blank order template contains only the expected headers and sends no import request",
+    template.suggestedFilename() === "smartstock-order-template.csv" &&
+    blankCsv === "\uFEFF" + H.replaceAll("\t", ",") + "\r\n" && importPosts === 0);
   await picker.setInputFiles({ name: "oversized.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.alloc(1_000_001) });
   await readError.waitFor();
   check("an oversized order file is refused before a request", /1 MB/.test(await readError.innerText()) &&

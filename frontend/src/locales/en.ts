@@ -159,6 +159,8 @@ export default {
   importTitle: "Import orders",
   importSeller: "Seller account",
   importMarketplace: "Marketplace",
+  importTemplate: "Download blank CSV template",
+  importTemplateHint: "Keep the column headers unchanged. Use YYYY-MM-DD for the purchase date and a SKU from your catalog.",
   importChooseFile: "Choose an order file (CSV or TSV)",
   importFileReading: "Reading the file…",
   importFileTooLarge: "The file is larger than 1 MB. Choose a smaller file.",

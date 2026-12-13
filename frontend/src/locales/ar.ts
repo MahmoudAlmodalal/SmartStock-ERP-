@@ -161,6 +161,8 @@ const ar: typeof en = {
   importTitle: "استيراد الطلبات",
   importSeller: "حساب البائع",
   importMarketplace: "السوق",
+  importTemplate: "نزّل قالب CSV فارغ",
+  importTemplateHint: "خلّي عناوين الأعمدة مثل ما هي. اكتب تاريخ الشراء بصيغة YYYY-MM-DD واستخدم رمز صنف من الكتالوج.",
   importChooseFile: "اختر ملف الطلبات (CSV أو TSV)",
   importFileReading: "جارٍ قراءة الملف…",
   importFileTooLarge: "حجم الملف أكبر من 1 ميغابايت. اختر ملفًا أصغر.",

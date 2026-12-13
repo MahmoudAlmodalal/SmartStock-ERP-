@@ -161,6 +161,8 @@ const de: typeof en = {
   importTitle: "Bestellungen importieren",
   importSeller: "Verkäuferkonto",
   importMarketplace: "Marktplatz",
+  importTemplate: "Leere CSV-Vorlage herunterladen",
+  importTemplateHint: "Lass die Spaltenüberschriften unverändert. Verwende für das Kaufdatum JJJJ-MM-TT und die SKU aus deinem Produktkatalog.",
   importChooseFile: "Bestelldatei auswählen (CSV oder TSV)",
   importFileReading: "Datei wird gelesen …",
   importFileTooLarge: "Die Datei ist größer als 1 MB. Wähle eine kleinere Datei.",
