@@ -1476,8 +1476,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally {
     await admin.unroute(quoteCatalog);
   }
-  await quotation.locator('[data-test="quote-convert"]').click();
-  await quotation.locator('[data-test="quote-converted"]').click();
+  const quoteReference = await quotation.locator('[data-test="quote-reference"]').innerText();
+  const recentSales = url => url.pathname.endsWith(".list_sales");
+  await admin.route(recentSales, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const quotes = payload.message.quotes.filter(row => row.quote_id !== quoteReference);
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, quotes } } });
+  });
+  try {
+    await admin.reload();
+    const lookup = admin.locator('[data-test="quote-lookup-reference"]');
+    await lookup.waitFor();
+    check("a saved quote can be absent from the recent rows", (await quotation.count()) === 0);
+    await lookup.fill("00000000-0000-4000-8000-000000000000");
+    await admin.click('[data-test="quote-lookup-submit"]');
+    await admin.locator('[data-test="quote-lookup-empty"]').waitFor();
+    check("an unmatched quote reference is reported without displaying another record", (await quotation.count()) === 0);
+    await admin.click('[data-test="quote-lookup-clear"]');
+    await lookup.fill(" " + quoteReference.toUpperCase() + " ");
+    await lookup.press("Enter");
+    await quotation.waitFor();
+    check("exact reference lookup returns the original quote and its saved price",
+      (await quotation.locator('[data-test="quote-reference"]').innerText()) === quoteReference
+        && (await quotation.innerText()).includes("31.00 EUR"));
+    await quotation.locator('[data-test="quote-convert"]').click();
+    await quotation.locator('[data-test="quote-converted"]').click();
+  } finally {
+    await admin.unroute(recentSales);
+  }
   await admin.locator('[data-test="order"]').filter({ hasText: "DIRECT" }).waitFor();
   check("a converted quote appears with the warehouse orders", true);
   await admin.click('[data-test="nav-quotes"]');

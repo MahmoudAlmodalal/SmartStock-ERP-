@@ -29,6 +29,10 @@ const quoteList = ref("");
 const validUntil = ref("");
 const quoteProduct = ref<SkuSelection | null>(null);
 const quoteQuantity = ref(1);
+const lookupReference = ref("");
+const searchedQuote = ref<SalesQuote | null>();
+const visibleQuotes = computed(() => searchedQuote.value === undefined ? data.value?.quotes ?? []
+  : searchedQuote.value ? [searchedQuote.value] : []);
 const portalCustomer = ref("");
 const portalUser = ref("");
 const portalContacts = ref<PortalContact[]>([]);
@@ -121,6 +125,7 @@ const saveQuote = () => {
     try {
       const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value.map(({ product_id, quantity }) => ({ product_id, quantity })) });
       data.value!.quotes.unshift(quote);
+      clearQuoteLookup();
       lines.value = [];
     } catch (failure) {
       // A tab can stay open past midnight. Refresh the date, but never resubmit the draft automatically.
@@ -133,9 +138,29 @@ const saveQuote = () => {
   });
 };
 
+function clearQuoteLookup() {
+  lookupReference.value = "";
+  searchedQuote.value = undefined;
+}
+
+function lookupQuote() {
+  const reference = lookupReference.value.trim();
+  if (busy.value || !reference) return;
+  return run(async () => {
+    searchedQuote.value = undefined;
+    try {
+      searchedQuote.value = await api.getSalesQuote(props.companyId, reference);
+    } catch (failure) {
+      if (!(failure instanceof ApiError) || failure.code !== "quote_not_found") throw failure;
+      searchedQuote.value = null;
+    }
+  });
+}
+
 const convert = (quote: SalesQuote) => run(async () => {
   const updated = await api.convertSalesQuote({ company_id: props.companyId, quote_id: quote.quote_id });
   data.value!.quotes = data.value!.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
+  if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
 });
 const download = (quote: SalesQuote) => run(async () => {
   const { pdf_base64 } = await api.salesQuotePdf(props.companyId, quote.quote_id);
@@ -221,9 +246,22 @@ const download = (quote: SalesQuote) => run(async () => {
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
       </div>
 
+      <form :class="card" @submit.prevent="lookupQuote">
+        <label>{{ t("quoteReference") }}
+          <input v-model="lookupReference" :class="input" dir="ltr" autocomplete="off" maxlength="64"
+            :disabled="busy" data-test="quote-lookup-reference" @input="searchedQuote = undefined" />
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <button :class="button" :disabled="busy || !lookupReference.trim()" data-test="quote-lookup-submit">{{ t("quoteFind") }}</button>
+          <button v-if="lookupReference" type="button" :class="button" :disabled="busy"
+            data-test="quote-lookup-clear" @click="clearQuoteLookup">{{ t("quoteShowRecent") }}</button>
+        </div>
+        <p v-if="searchedQuote === null" role="status" data-test="quote-lookup-empty">{{ t("quoteLookupEmpty") }}</p>
+      </form>
       <ul class="space-y-3">
-        <li v-for="quote in data.quotes" :key="quote.quote_id" :class="card" data-test="quote-result">
+        <li v-for="quote in visibleQuotes" :key="quote.quote_id" :class="card" data-test="quote-result">
           <p class="font-medium">{{ customerOf(quote.customer_id) }} · {{ quote.total }} {{ quote.currency }}</p>
+          <p>{{ t("quoteReference") }}: <bdi dir="ltr" data-test="quote-reference">{{ quote.quote_id }}</bdi></p>
           <p>{{ t("quoteValidUntil") }} {{ quote.valid_until }}</p>
           <ul><li v-for="line in quote.lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} · {{ line.unit_price }} {{ quote.currency }}</li></ul>
           <button type="button" :class="[button, 'me-2']" :disabled="busy" @click="download(quote)">{{ t("quoteDownload") }}</button>

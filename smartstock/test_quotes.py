@@ -10,7 +10,7 @@ from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT
 from smartstock.invoice import issue_invoice
 from smartstock.orders import PRODUCT, confirm_order
 from smartstock.picking import confirm_pick, dispatch_order
-from smartstock.quotes import CUSTOMER, QUOTE, convert_quote, create_customer, create_quote, list_sales, print_quote, save_price_list
+from smartstock.quotes import CUSTOMER, QUOTE, convert_quote, create_customer, create_quote, get_quote, list_sales, print_quote, save_price_list
 from smartstock.test_orders import code, put_stock
 from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
@@ -33,9 +33,18 @@ class TestQuotes(IntegrationTestCase):
             save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "prices": {PRODUCT_A: "28"}})
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
+            original = frappe.get_doc(QUOTE, quote["quote_id"])
+            frappe.db.set_value(QUOTE, original.name, "creation", frappe.utils.now_datetime() - timedelta(minutes=2))
+            for _ in range(100):
+                frappe.copy_doc(original).insert(ignore_permissions=True)
+            recent = list_sales(COMPANY_A)["quotes"]
+            self.assertEqual(len(recent), 100)
+            self.assertNotIn(original.name, [row["quote_id"] for row in recent])
+            self.assertEqual(get_quote(COMPANY_A, original.name), quote)
+            self.assertIn(original.name, print_quote(COMPANY_A, original.name)["html"])
             order = convert_quote(request)
             self.assertEqual(convert_quote(request), order)
-            self.assertEqual(list_sales(COMPANY_A)["quotes"][0]["total"], "31.00")
+            self.assertEqual(get_quote(COMPANY_A, original.name)["order_id"], order["order_id"])
             body = {"company_id": COMPANY_A, "order_id": order["order_id"]}
             booked = confirm_order(body)
             customer_doc = frappe.db.get_value(CUSTOMER, customer["customer_id"], "erp_customer")
@@ -73,7 +82,14 @@ class TestQuotes(IntegrationTestCase):
             quote = create_quote({**body, "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
             with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: get_quote(COMPANY_A, quote["quote_id"])), "permission_denied")
                 self.assertEqual(code(self, lambda: convert_quote(request)), "permission_denied")
             self.assertEqual(code(self, lambda: list_sales(COMPANY_B)), "permission_denied")
+            frappe.get_doc({
+                "doctype": "SmartStock Company Membership", "company": COMPANY_B, "user": ADMINISTRATOR,
+                "role": "Administrator", "active": 1, "can_receive": 0,
+            }).insert(ignore_permissions=True)
+            self.assertEqual(list_sales(COMPANY_B)["quotes"], [])
+            self.assertEqual(code(self, lambda: get_quote(COMPANY_B, quote["quote_id"])), "quote_not_found")
             frappe.db.set_value(QUOTE, quote["quote_id"], "valid_until", frappe.utils.add_days(frappe.utils.nowdate(), -1))
             self.assertEqual(code(self, lambda: convert_quote(request)), "quote_expired")

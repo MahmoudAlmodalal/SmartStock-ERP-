@@ -132,6 +132,11 @@ def list_sales(company_id):
     }
 
 
+def get_quote(company_id, quote_id):
+    access = _manager(public_uuid(company_id, "company_id"))
+    return _quote_view(_scoped(QUOTE, access.company_id, quote_id, "quote_id"))
+
+
 def create_quote(payload):
     access = _access(payload, ("customer_id", "valid_until", "lines"), ("price_list_id",))
     customer = _scoped(CUSTOMER, access.company_id, payload.get("customer_id"), "customer_id")

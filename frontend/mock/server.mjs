@@ -229,6 +229,7 @@ createServer(async (req, res) => {
       return send(res, 200, { message: { company_id: A, role: inv.role } });
     }
     case "list_sales":
+    case "get_sales_quote":
     case "create_sales_customer":
     case "save_sales_price_list":
     case "create_sales_quote":
@@ -237,8 +238,14 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Sales access is required.");
       const sales = state.sales;
       if (m[1] === "list_sales") return send(res, 200, { message: {
-        ...sales, business_date: new Date().toISOString().slice(0, 10),
+        ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId).slice(0, 100),
+        business_date: new Date().toISOString().slice(0, 10),
       } });
+      if (m[1] === "get_sales_quote") {
+        const id = q.get("quote_id")?.toLowerCase();
+        const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === id);
+        return quote ? send(res, 200, { message: quote }) : fail(res, 404, "quote_not_found", "Quote not found.");
+      }
       if (m[1] === "create_sales_customer") {
         const customer = { customer_id: randomUUID(), display_name: body.display_name, destination_country: body.destination_country };
         sales.customers.push(customer);
@@ -255,11 +262,11 @@ createServer(async (req, res) => {
       if (m[1] === "create_sales_quote") {
         const prices = sales.price_lists.find(row => row.price_list_id === body.price_list_id)?.prices ?? {};
         const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: prices[line.product_id] ?? "10.00" }));
-        const quote = { quote_id: randomUUID(), customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
+        const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
         sales.quotes.unshift(quote);
         return send(res, 200, { message: quote });
       }
-      const quote = sales.quotes.find(row => row.quote_id === body.quote_id);
+      const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === body.quote_id);
       if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
       if (!quote.order_id) {
         quote.order_id = randomUUID();
