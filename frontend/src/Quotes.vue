@@ -44,7 +44,8 @@ type DraftLine = { product_id: string; sku: string; quantity: number };
 type PendingQuote = { request: QuoteSubmission & { operation_ref: string }; draft: DraftLine[] };
 const lines = ref<DraftLine[]>([]);
 const pendingQuote = ref<PendingQuote | null>(null);
-const quoteStorageError = ref(false);
+const quoteStorageError = ref<"blocked" | "cleanup" | null>(null);
+const resolvedQuote = ref<"saved" | "rejected" | null>(null);
 const quoteKey = `smartstock:pending-quote:${props.companyId}:${props.userLogin ?? ""}`;
 
 function readPendingQuote(): PendingQuote | null {
@@ -91,7 +92,7 @@ onMounted(() => run(async () => {
   const [sales, catalog] = await Promise.all([api.sales(props.companyId), api.catalog(props.companyId)]);
   applyBusinessDate(sales.business_date);
   try { pendingQuote.value = readPendingQuote(); }
-  catch { quoteStorageError.value = true; }
+  catch { quoteStorageError.value = "blocked"; }
   data.value = sales;
   products.value = catalog.products.filter(product => product.active);
 }));
@@ -145,12 +146,27 @@ const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && !!quot
 
 function clearPendingQuote(attempt: PendingQuote) {
   try {
-    if (readPendingQuote()?.request.operation_ref === attempt.request.operation_ref) sessionStorage.removeItem(quoteKey);
-    pendingQuote.value = null;
+    const saved = readPendingQuote();
+    if (saved && saved.request.operation_ref !== attempt.request.operation_ref) {
+      pendingQuote.value = saved;
+    } else {
+      if (saved) {
+        try { sessionStorage.removeItem(quoteKey); }
+        catch { sessionStorage.setItem(quoteKey, "null"); }
+      }
+      pendingQuote.value = null;
+    }
+    resolvedQuote.value = null;
+    quoteStorageError.value = null;
   } catch {
-    // Keep the acknowledged or rejected reference retryable if cleanup is blocked.
-    quoteStorageError.value = true;
+    // Do not show this as an unknown outcome, or offer to resend a resolved write.
+    quoteStorageError.value = "cleanup";
   }
+}
+
+function retryQuoteCleanup() {
+  if (busy.value || !pendingQuote.value || !resolvedQuote.value) return;
+  clearPendingQuote(pendingQuote.value);
 }
 
 const submitQuote = (attempt: PendingQuote) => run(async () => {
@@ -165,6 +181,7 @@ const submitQuote = (attempt: PendingQuote) => run(async () => {
       quoteList.value = attempt.request.price_list_id ?? "";
       validUntil.value = attempt.request.valid_until;
       lines.value = attempt.draft;
+      resolvedQuote.value = "rejected";
       clearPendingQuote(attempt);
       if (failure.code === "validation_error" && failure.fields?.valid_until) {
         const sales = await api.sales(props.companyId).catch(() => undefined);
@@ -176,12 +193,13 @@ const submitQuote = (attempt: PendingQuote) => run(async () => {
   data.value!.quotes = [quote, ...data.value!.quotes.filter(row => row.quote_id !== quote.quote_id)];
   clearQuoteLookup();
   lines.value = [];
+  resolvedQuote.value = "saved";
   clearPendingQuote(attempt);
 });
 
 function saveQuote() {
   if (!canSaveQuote.value) return;
-  quoteStorageError.value = false;
+  quoteStorageError.value = null;
   const draft = lines.value.map(line => ({ ...line }));
   const attempt: PendingQuote = {
     draft,
@@ -197,7 +215,7 @@ function saveQuote() {
     if (saved) { pendingQuote.value = saved; return; }
     sessionStorage.setItem(quoteKey, JSON.stringify(attempt));
   } catch {
-    quoteStorageError.value = true;
+    quoteStorageError.value = "blocked";
     return;
   }
   pendingQuote.value = attempt;
@@ -205,8 +223,8 @@ function saveQuote() {
 }
 
 function retryQuote() {
-  if (busy.value || !pendingQuote.value) return;
-  quoteStorageError.value = false;
+  if (busy.value || !pendingQuote.value || resolvedQuote.value) return;
+  quoteStorageError.value = null;
   return submitQuote(pendingQuote.value);
 }
 
@@ -313,8 +331,12 @@ const download = (quote: SalesQuote) => run(async () => {
 
       <div :class="card">
         <h3 class="font-semibold">{{ t("quoteNew") }}</h3>
-        <p v-if="quoteStorageError" role="alert" data-test="quote-storage-error">{{ t("quoteStorageError") }}</p>
-        <div v-if="pendingQuote" class="space-y-2" data-test="quote-pending">
+        <p v-if="quoteStorageError" role="alert" data-test="quote-storage-error">{{ t(quoteStorageError === "cleanup" ? "quoteCleanupError" : "quoteStorageError") }}</p>
+        <div v-if="pendingQuote && resolvedQuote" class="space-y-2" data-test="quote-resolved">
+          <p role="status">{{ t(resolvedQuote === "saved" ? "quoteSavedBeforeCleanup" : "quoteRejectedBeforeCleanup") }}</p>
+          <button type="button" :class="button" :disabled="busy" data-test="quote-retry-cleanup" @click="retryQuoteCleanup">{{ t("quoteRetryCleanup") }}</button>
+        </div>
+        <div v-else-if="pendingQuote" class="space-y-2" data-test="quote-pending">
           <p role="status">{{ t("quotePending") }}</p>
           <ul><li v-for="line in pendingQuote.draft" :key="line.product_id">{{ line.sku }} × {{ line.quantity }}</li></ul>
           <button type="button" :class="button" :disabled="busy" data-test="quote-retry" @click="retryQuote">{{ t("quoteRetry") }}</button>

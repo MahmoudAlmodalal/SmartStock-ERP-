@@ -1456,6 +1456,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.locator('[data-test="quote-search-empty"]').waitFor();
     check("an off-page quote line keeps its SKU after another search",
       (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2"));
+    let quotePosts = 0;
+    const countQuotePosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".create_sales_quote")) quotePosts++;
+    };
+    const blockQuoteStorage = options => admin.evaluate(({ clear }) => {
+      const set = Storage.prototype.setItem;
+      const remove = Storage.prototype.removeItem;
+      window.restoreQuoteStorage = () => { Storage.prototype.setItem = set; Storage.prototype.removeItem = remove; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-quote:")) throw new Error("Fixture: quote persistence blocked");
+        return set.call(this, key, value);
+      };
+      if (clear) Storage.prototype.removeItem = function (key) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-quote:")) throw new Error("Fixture: quote cleanup blocked");
+        return remove.call(this, key);
+      };
+    }, options);
+    const restoreQuoteStorage = () => admin.evaluate(() => window.restoreQuoteStorage());
+    admin.on("request", countQuotePosts);
+    await blockQuoteStorage({ clear: false });
+    try {
+      await admin.click('[data-test="quote-create"]');
+      await admin.locator('[data-test="quote-storage-error"]').waitFor();
+      check("quote save sends nothing when its retry reference cannot be persisted", quotePosts === 0);
+    } finally { await restoreQuoteStorage(); }
+
     const lostQuote = await fixturePostReply(admin, "create_sales_quote",
       () => admin.click('[data-test="quote-create"]'), { loseReply: true });
     const submitted = lostQuote.body;
@@ -1468,8 +1494,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await pending.waitFor();
     check("a lost quote reply survives reload and blocks a new submission",
       (await pending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
-    const retry = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
-    await pending.waitFor({ state: "detached" });
+    let retry;
+    const resolved = admin.locator('[data-test="quote-resolved"]');
+    await blockQuoteStorage({ clear: true });
+    try {
+      retry = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
+      await resolved.waitFor();
+      check("a saved quote still shows confirmation when the browser cannot clear its reference",
+        (await resolved.innerText()).includes("The quote was saved") && (await admin.locator('[data-test="quote-retry"]').count()) === 0);
+      await admin.click('[data-test="quote-retry-cleanup"]');
+      check("retrying blocked browser cleanup does not resend the quote", quotePosts === 2 && (await resolved.count()) === 1);
+    } finally { await restoreQuoteStorage(); }
+    await admin.click('[data-test="quote-retry-cleanup"]');
+    await resolved.waitFor({ state: "detached" });
+    check("successful browser cleanup restores the form without resending the quote", quotePosts === 2);
+    admin.off("request", countQuotePosts);
     await quotation.waitFor();
     check("retrying a quote reuses the exact request and shows one original quote",
       JSON.stringify(retry.body) === JSON.stringify(submitted) && retry.data.quote_id === lostQuote.data.quote_id
