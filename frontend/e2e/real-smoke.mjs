@@ -387,15 +387,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const winner = await fixturePostReply(admin, "receive_supplier_order",
       () => raceOrder.locator('[data-test="order-receive-part"]').click());
     const rejected = raceResults?.filter(result => result.status === 409 && result.body.error?.code === "receipt_exceeds_order") ?? [];
-    await raceOrder.locator('[data-test="supplier-receipt-history"]').click();
-    const raceHistory = raceOrder.locator('[data-test="supplier-receipt-row"]');
-    await raceHistory.first().waitFor();
+    // Read the persisted history for the acknowledged order. The draft-only locator
+    // no longer matches after the winning receipt moves the order to Partial.
+    const raceHistory = await admin.evaluate(async scope => {
+      const params = new URLSearchParams(scope);
+      const response = await fetch("/api/method/smartstock.api.v1.list_supplier_receipts?" + params);
+      if (!response.ok) throw new Error("Fixture supplier history failed: HTTP " + response.status);
+      return (await response.json()).message.receipts;
+    }, { company_id: winner.body.company_id, order_id: winner.body.order_id });
     const contested = winner.data.lines.find(line => line.product_id === winner.body.lines[0].product_id);
     check("real: competing supplier deliveries cannot exceed the open quantity",
       rejected.length === 1 && winner.data.status === "partial" &&
       contested?.received_quantity === 2 && contested.remaining_quantity === 1 &&
       winner.data.lines.every(line => line === contested || line.received_quantity === 0) &&
-      await raceHistory.count() === 1 && (await raceHistory.first().innerText()).includes(winner.data.stock_entry));
+      raceHistory.length === 1 && raceHistory[0].stock_entry === winner.data.stock_entry);
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));
