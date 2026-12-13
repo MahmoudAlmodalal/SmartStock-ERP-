@@ -1303,6 +1303,49 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
     check("real: a finished order shows its work order and correctly reports that no inspection was recorded",
       (await inspectionPanel.innerText()).includes(started.work_order));
+
+    const recordInspection = inspectionPanel.locator('[data-test="assembly-inspection-record"]');
+    const inspectionForm = inspectionPanel.locator('[data-test="assembly-inspection-form"]');
+    const saveInspection = inspectionForm.locator('[data-test="assembly-inspection-save"]');
+    const deviceLabel = "FIXTURE-ASSEMBLY-INSPECTION-001";
+    const labelInput = inspectionForm.locator('[data-test="assembly-inspection-serial"]');
+    const fillInspection = async (failedCheck) => {
+      const rows = await inspectionForm.locator("[data-check]").all();
+      assert.equal(rows.length, 7);
+      for (const row of rows) {
+        const name = await row.getAttribute("data-check");
+        await row.locator('[data-test="assembly-inspection-result"]').selectOption(name === failedCheck ? "fail" : "pass");
+        await row.locator('[data-test="assembly-inspection-evidence"]').fill(`FIXTURE-${failedCheck ?? "RETEST"}-${name}`);
+      }
+    };
+    await recordInspection.click();
+    await labelInput.fill(deviceLabel);
+    assert(await saveInspection.isDisabled(), "An incomplete inspection must not be submitted.");
+    await fillInspection("memory");
+    const firstInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
+    const retryInspection = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');
+    await retryInspection.waitFor();
+    const replayedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => retryInspection.click(), {
+      failNextRead: "latest_assembly_inspection",
+    });
+    await inspectionPanel.getByText("Could not load the inspection. Try again.", { exact: true }).waitFor();
+    check("real: retrying an interrupted device inspection returns its original failing result",
+      firstInspection.data.passed === false && firstInspection.data.work_order === started.work_order
+        && replayedInspection.data.inspection_id === firstInspection.data.inspection_id
+        && JSON.stringify(replayedInspection.body) === JSON.stringify(firstInspection.body)
+        && (await inspectionPanel.locator('[data-test="assembly-inspection-confirmed"]').innerText()).includes(firstInspection.data.inspection_id));
+    await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+    await inspectionPanel.getByText("The latest inspection failed.", { exact: true }).waitFor();
+    await recordInspection.click();
+    assert.equal(await labelInput.inputValue(), deviceLabel);
+    assert(await labelInput.getAttribute("readonly") !== null);
+    await fillInspection(null);
+    const retest = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click());
+    await inspectionPanel.getByText("Latest checks passed. This is not shipment clearance.", { exact: true }).waitFor();
+    check("real: the same device receives a separate passing retest without dispatching the order",
+      retest.data.passed && retest.data.inspection_id !== firstInspection.data.inspection_id
+        && retest.body.device_serial === deviceLabel && retest.data.work_order === started.work_order
+        && (await order.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
     const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
     await order.locator('[data-status="dispatched"]').waitFor();
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
