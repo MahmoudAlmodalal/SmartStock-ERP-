@@ -428,8 +428,8 @@ export const api = {
     call<SupplierOrder>("POST", "create_reorder_draft", body).then((r) => r.data),
   createSupplierOrder: (body: { company_id: string; supplier_id: string; product_id?: string; quantity?: number; lines?: { product_id: string; quantity: number }[] }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
-  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }): Promise<SupplierOrder> =>
-    call<SupplierOrder>("POST", "receive_supplier_order", body).then((r) => r.data),
+  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }): Promise<SupplierOrder & { receipt_stock_entry?: string }> =>
+    call<SupplierOrder & { receipt_stock_entry?: string }>("POST", "receive_supplier_order", body).then((r) => r.data),
   reverseSupplierOrder: (body: { company_id: string; order_id: string; action: "cancel" | "return";
     expected_status: "draft" | "partial" | "received"; stock_entry: string | null;
     invoice_reference: string | null; payment_entry?: string | null }): Promise<SupplierOrder> =>

@@ -300,7 +300,7 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
             given = {} if "lines" not in payload else {e.get("product_id"): e.get("quantity") for e in payload["lines"] if isinstance(e, dict)}
             if same[0]["location"] != location_id or ("lines" in payload and same[0]["lines"] != given):
                 raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
-            return _order_row(order.name, for_update=True)
+            return {**_order_row(order.name, for_update=True), "receipt_stock_entry": same[0]["stock_entry"]}
     if order.status == "received":
         # Only an exact replay found above is an acknowledgement of a referenced
         # delivery. The legacy unreferenced "receive all" remains a no-op.
@@ -342,7 +342,7 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     status = "received" if complete else "partial"
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": status, "location": location.name, "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received" if complete else "supplier_order_part_received", {"status": order.status}, {"status": status, "quantity": sum(wanted.values()), "location": location.location_code, "stock_entry": entry.name, "reference": reference})
-    return _order_row(order.name, for_update=True)
+    return {**_order_row(order.name, for_update=True), "receipt_stock_entry": entry.name}
 
 
 def _payment_amount(value):

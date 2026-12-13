@@ -18,7 +18,7 @@ class TestSupplierReceiptSnapshot(unittest.TestCase):
                    "reference": "same-reference", "lines": {PRODUCT_A: 2}}
         body = {"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01,
                 "reference": "same-reference", "lines": [{"product_id": PRODUCT_A, "quantity": 2}]}
-        fresh = {"status": "partial", "stock_entry": "saved-entry"}
+        fresh = {"status": "partial", "stock_entry": "later-entry"}
         with (
             patch.object(suppliers, "_manager", return_value=SimpleNamespace(company_id=COMPANY_A)),
             patch.object(suppliers.frappe, "db", Mock(), create=True),
@@ -28,7 +28,8 @@ class TestSupplierReceiptSnapshot(unittest.TestCase):
             patch.object(suppliers, "_receipt_lines", side_effect=AssertionError("replay reached posting work")),
             patch.object(suppliers.frappe, "get_doc", side_effect=AssertionError("replay wrote a document"), create=True),
         ):
-            self.assertEqual(suppliers.receive_supplier_order(body), fresh)
+            self.assertEqual(suppliers.receive_supplier_order(body),
+                             {**fresh, "receipt_stock_entry": "saved-entry"})
         result.assert_called_once_with(self.order, for_update=True)
 
     def test_receiving_everything_open_counts_a_concurrent_partial_delivery(self):

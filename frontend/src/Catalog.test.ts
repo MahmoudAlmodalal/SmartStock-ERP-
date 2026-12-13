@@ -220,7 +220,7 @@ describe("catalog warehouse switching", () => {
       lines: [{ product_id: "A", quantity: 4, received_quantity: 1 }], status: "partial", location_id: "A-01",
       stock_entry: null, invoice_amount: null, invoice_reference: null,
     };
-    const received = { ...draft, status: "received", stock_entry: "same-receipt" };
+    const received = { ...draft, status: "received", stock_entry: "latest-order-entry", receipt_stock_entry: "same-receipt" };
     vi.spyOn(api, "supplierOrders").mockResolvedValueOnce({ orders: [draft] }).mockResolvedValue({ orders: [received] });
     vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
     const receive = vi.spyOn(api, "receiveSupplierOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"))
@@ -247,6 +247,9 @@ describe("catalog warehouse switching", () => {
     await flush();
     expect(receive.mock.calls.map(([payload]) => payload)).toEqual([first, first]);
     expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
+    const acknowledgement = root.querySelector('[data-test="supplier-receipt-saved"]')!.textContent;
+    expect(acknowledgement).toContain("same-receipt");
+    expect(acknowledgement).not.toContain("latest-order-entry");
     sessionStorage.clear();
   });
 

@@ -348,6 +348,7 @@ const ar: typeof en = {
   supplierPartDraftHelp: "استخدم الاستلام الجزئي للكميات المدخلة، أو امسحها لاستلام كل المتبقي.",
   supplierReceiptHistory: "سجل الاستلام",
   supplierReceiptHistoryEmpty: "ما في عمليات استلام لهذا الطلب.",
+  supplierReceiptSaved: "تأكّد استلام دفعة المورد:",
   supplierReceiptPending: "استلام المورد مش مؤكّد. أعد محاولة الاستلام الأصلي.",
   receiptStorageError: "لم يُرسل الاستلام لأن المتصفح ما قدر يحفظ مرجعه.",
   supplierOrderRefreshError: "تعذّر تحديث طلبات الموردين. أعد تحديث القائمة من دون تسجيل استلام جديد.",

@@ -399,6 +399,11 @@ class TestPartialReceipts(IntegrationTestCase):
         second = self.receive(lines, "HISTORY-2")
         self.assertNotEqual(first["stock_entry"], second["stock_entry"])
         before = self.stock(PRODUCT_A)
+        replayed = self.receive(lines, "HISTORY-1")
+        self.assertEqual(replayed["receipt_stock_entry"], first["stock_entry"])
+        self.assertEqual(replayed["stock_entry"], second["stock_entry"])
+        self.assertEqual(replayed["lines"][0]["received_quantity"], 4)
+        self.assertEqual(self.stock(PRODUCT_A), before)
         rows = list_supplier_receipts(COMPANY_A, self.order)["receipts"]
         self.assertEqual([r["stock_entry"] for r in rows], [first["stock_entry"], second["stock_entry"]])
         self.assertEqual([r["reference"] for r in rows], ["HISTORY-1", "HISTORY-2"])

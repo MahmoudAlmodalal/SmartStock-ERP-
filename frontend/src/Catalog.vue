@@ -127,6 +127,7 @@ type SupplierReceiptAttempt = {
 };
 const supplierReceiptKey = "smartstock:pending-supplier-receipt:" + JSON.stringify([props.companyId, props.userLogin]);
 const pendingReceipt = ref<SupplierReceiptAttempt | null>(readPendingSupplierReceipt());
+const savedSupplierReceipt = ref<{ reference: string; stockEntry: string } | null>(null);
 const receiptStorageError = ref(false);
 const supplierOrderRefreshError = ref(false);
 const supplierOrdersRefreshing = ref(false);
@@ -220,8 +221,12 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
   if (busy.value || supplierOrdersRefreshing.value) return;
   busy.value = true;
   error.value = null;
+  savedSupplierReceipt.value = null;
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
+    if (updated.receipt_stock_entry) {
+      savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
+    }
     clearSupplierReceipt(attempt);
     closeSupplierHistory(attempt.request.order_id);
     supplierOrders.value = supplierOrders.value.map((order) => order.order_id === updated.order_id ? updated : order);
@@ -662,6 +667,9 @@ onMounted(load);
           <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingReceipt.supplier }} · {{ pendingReceipt.summary }}</bdi></p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retrySupplierReceipt">{{ t("pendingRetry") }}</button>
         </div>
+        <p v-if="savedSupplierReceipt" role="status" data-test="supplier-receipt-saved">
+          {{ t("supplierReceiptSaved") }} <bdi>{{ savedSupplierReceipt.reference }} · {{ savedSupplierReceipt.stockEntry }}</bdi>
+        </p>
         <div v-if="supplierOrderRefreshError" data-test="supplier-order-refresh-error">
           <p role="alert">{{ t("supplierOrderRefreshError") }}</p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing" data-test="supplier-order-refresh" @click="refreshSupplierOrders">{{ t("retry") }}</button>

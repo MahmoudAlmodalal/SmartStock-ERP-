@@ -490,8 +490,10 @@ createServer(async (req, res) => {
       const earlier = body.reference && state.supplierReceipts.get(key);
       if (earlier) {
         if (earlier !== fingerprint) return fail(res, 409, "idempotency_conflict", "This receipt reference was already used for a different receipt.");
-        return send(res, 200, { message: so2 });
+        const receipt = state.supplierReceiptHistory.get(so2.order_id)?.find(row => row.reference === body.reference);
+        return send(res, 200, { message: { ...so2, receipt_stock_entry: receipt?.stock_entry } });
       }
+      if (so2.status === "received" && body.reference) return fail(res, 409, "receipt_exceeds_order", "More than the open quantity of the order.");
       if (so2.status === "draft" || so2.status === "partial") {
         so2.lines = so2.lines ?? [{ product_id: so2.product_id, quantity: so2.quantity }];
         const want = body.lines ?? so2.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity - (l.received_quantity ?? 0) })).filter((l) => l.quantity > 0);
@@ -516,6 +518,7 @@ createServer(async (req, res) => {
         state.supplierReceiptHistory.set(so2.order_id, history);
 
         if (body.reference) state.supplierReceipts.set(key, fingerprint);
+        return send(res, 200, { message: { ...so2, receipt_stock_entry: so2.stock_entry } });
       }
       return send(res, 200, { message: so2 });
     }
