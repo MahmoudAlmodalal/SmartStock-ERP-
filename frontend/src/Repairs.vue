@@ -18,6 +18,7 @@ const products = ref<Product[]>([]);
 const shelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"]>([]);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
+const confirmedIntake = ref<{ repairId: string; serial: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
 const part = ref({ location_id: "", quantity: 1 });
 const selectedPart = ref<SkuSelection | null>(null);
@@ -107,7 +108,11 @@ async function withReference<T>(kind: string, body: object, action: (reference: 
 
 async function refresh(repairId?: string) {
   rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1, appliedSerial.value);
-  if (repairId) detail.value = await api.repairDetail(props.companyId, repairId);
+  if (repairId) {
+    const loaded = await api.repairDetail(props.companyId, repairId);
+    if (detail.value?.repair_id === loaded.repair_id) detail.value = loaded;
+    else selectRepair(loaded);
+  }
 }
 
 onMounted(() => run(async () => {
@@ -120,21 +125,34 @@ onMounted(() => run(async () => {
   await refresh();
 }));
 
-const receive = () => run(async () => {
-  const body = { ...company, ...intake.value };
-  const result = await withReference("intake", body, (operation_reference) => api.receiveRepair({ ...body, operation_reference }));
-  intake.value = { customer_id: "", device: "", serial_number: "", intake_condition: "" };
-  await refresh(result.repair_id);
-});
-const openRepair = (repair: Repair) => run(async () => {
-  detail.value = await api.repairDetail(props.companyId, repair.repair_id);
-  diagnosis.value = detail.value.diagnosis ?? "";
+function receive() {
+  if (busy.value || historyNeedsRefresh.value) return;
+  return run(async () => {
+    const body = { ...company, ...intake.value };
+    const result = await withReference("intake", body, async (operation_reference) => {
+      const received = await api.receiveRepair({ ...body, operation_reference });
+      if (!received?.repair_id) throw new ApiError("server", 502, "Missing repair intake confirmation.");
+      return received;
+    });
+    confirmedIntake.value = { repairId: result.repair_id, serial: result.serial_number };
+    intake.value = { customer_id: "", device: "", serial_number: "", intake_condition: "" };
+    detail.value = null;
+    await refreshActivityHistory(result.repair_id);
+  });
+}
+
+function selectRepair(repair: RepairDetail) {
+  detail.value = repair;
+  diagnosis.value = repair.diagnosis ?? "";
   selectedPart.value = null;
   part.value = { location_id: "", quantity: 1 };
   labor.value = { minutes: 30, hourly_cost: "" };
   fee.value = "";
   const customer = customers.value.find((record) => record.customer_id === repair.customer_id);
   billing.value = { name: customer?.display_name ?? "", country: customer?.destination_country ?? "", buyer_type: "b2c" };
+}
+const openRepair = (repair: Repair) => run(async () => {
+  selectRepair(await api.repairDetail(props.companyId, repair.repair_id));
 });
 const advance = (status: Repair["status"]) => run(async () => {
   if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id || pendingActivity.value?.request.repair_id === detail.value.repair_id) return;
@@ -148,7 +166,7 @@ async function refreshActivityHistory(repairId: string) {
     await refresh(repairId);
     historyNeedsRefresh.value = "";
   } catch {
-    // The saved activity and its confirmation are independent of these reads.
+    // A confirmed write stays confirmed even when these reads fail.
   }
 }
 
@@ -283,6 +301,9 @@ function searchRepairs(clear = false) {
         {{ t(activitySettled ? "quoteRetryCleanup" : "repairLaborRetry") }}
       </button>
     </div>
+    <p v-if="confirmedIntake" role="status" data-test="repair-intake-confirmed">
+      {{ t("repairIntakeConfirmed") }} <bdi>{{ confirmedIntake.serial }}</bdi> · <bdi>{{ confirmedIntake.repairId }}</bdi>
+    </p>
     <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
       {{ t("repairPartConfirmed") }} {{ confirmedPart.sku }} × {{ confirmedPart.quantity }} · <bdi>{{ confirmedPart.stockEntry }}</bdi>
     </p>
@@ -293,7 +314,7 @@ function searchRepairs(clear = false) {
       {{ t("repairInvoiceConfirmed") }} <bdi>{{ lastInvoice }}</bdi>
     </p>
     <div v-if="historyNeedsRefresh && !busy" data-test="repair-history-stale" class="space-y-2">
-      <p role="alert">{{ t("repairActivityHistoryStale") }}</p>
+      <p role="alert">{{ t(confirmedIntake?.repairId === historyNeedsRefresh && !detail ? "repairIntakeHistoryStale" : "repairActivityHistoryStale") }}</p>
       <button type="button" :class="button" data-test="repair-history-retry" @click="retryActivityHistory">{{ t("repairActivityHistoryRetry") }}</button>
     </div>
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
@@ -307,7 +328,7 @@ function searchRepairs(clear = false) {
       <label>{{ t("repairDevice") }}<input v-model="intake.device" :class="input" maxlength="140" required></label>
       <label>{{ t("trackingSerialNumber") }}<input v-model="intake.serial_number" :class="input" maxlength="80" required></label>
       <label>{{ t("repairCondition") }}<textarea v-model="intake.intake_condition" :class="input" maxlength="500" required></textarea></label>
-      <button :class="button" :disabled="busy">{{ t("repairIntake") }}</button>
+      <button :class="button" :disabled="busy || !!historyNeedsRefresh">{{ t("repairIntake") }}</button>
     </form>
     <form :class="[card, 'flex flex-wrap items-end gap-2']" @submit.prevent="searchRepairs()">
       <label>{{ t("repairSerialSearch") }}

@@ -1633,8 +1633,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await repairsPanel.getByLabel("Device and model", { exact: true }).fill("Workshop terminal");
   await repairsPanel.getByLabel("Serial number", { exact: true }).fill("TERMINAL-001");
   await repairsPanel.getByLabel("Condition on arrival", { exact: true }).fill("No power");
-  await repairsPanel.getByRole("button", { name: "Receive device", exact: true }).click();
+  const receiveDevice = repairsPanel.getByRole("button", { name: "Receive device", exact: true });
   const repair = repairsPanel.locator('[data-test="repair-detail"]');
+  let intakeWrites = 0;
+  const observeRepairIntakes = request => { if (isFixturePost(request, "receive_repair")) intakeWrites++; };
+  admin.on("request", observeRepairIntakes);
+  try {
+    const received = await fixturePostReply(admin, "receive_repair", () => receiveDevice.click(), { failNextRead: "repair_detail" });
+    const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    const confirmation = await repairsPanel.locator('[data-test="repair-intake-confirmed"]').innerText();
+    check("the received device keeps its serial and exact repair ID when repair detail fails",
+      confirmation.includes("TERMINAL-001") && confirmation.includes(received.data.repair_id)
+        && (await repair.count()) === 0 && await receiveDevice.isDisabled()
+        && (await repairsPanel.getByLabel("Serial number", { exact: true }).inputValue()) === "");
+    await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+    await repair.getByRole("heading", { name: /Workshop terminal.*TERMINAL-001/ }).waitFor();
+    check("refreshing the acknowledged repair opens its record without repeating intake",
+      intakeWrites === 1 && (await stale.count()) === 0 && await receiveDevice.isEnabled());
+  } finally { admin.off("request", observeRepairIntakes); }
   await repair.getByRole("button", { name: "Start repair", exact: true }).click();
   try {
     const picker = repair.locator('[data-test="repair-part-product"]');

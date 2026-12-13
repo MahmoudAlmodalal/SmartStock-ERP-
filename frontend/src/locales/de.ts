@@ -260,6 +260,8 @@ const de: typeof en = {
   repairSerialSearch: "Reparaturen nach vollständiger Geräte-Seriennummer suchen",
   repairSerialEmpty: "Zu dieser Seriennummer gibt es keine Reparaturen.",
   repairIntake: "Gerät annehmen",
+  repairIntakeConfirmed: "Gerät angenommen.",
+  repairIntakeHistoryStale: "Das Gerät wurde angenommen, aber der Reparaturvorgang konnte nicht geladen werden. Laden Sie nur den Vorgang neu.",
   repairDevice: "Gerät und Modell",
   repairCondition: "Zustand bei Annahme",
   repairDiagnosis: "Diagnose und durchgeführte Arbeiten",

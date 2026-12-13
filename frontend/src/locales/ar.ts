@@ -260,6 +260,8 @@ const ar: typeof en = {
   repairSerialSearch: "ابحث عن الصيانة بالرقم التسلسلي الكامل للجهاز",
   repairSerialEmpty: "ما في سجلات صيانة مطابقة لهذا الرقم التسلسلي.",
   repairIntake: "استلام جهاز",
+  repairIntakeConfirmed: "تم استلام الجهاز.",
+  repairIntakeHistoryStale: "الجهاز انستلم، بس تفاصيل الصيانة ما تحمّلت. حدّث السجل من دون ما تسجّل الاستلام مرة ثانية.",
   repairDevice: "نوع الجهاز وموديله",
   repairCondition: "حالة الجهاز عند الاستلام",
   repairDiagnosis: "التشخيص والعمل المنفّذ",

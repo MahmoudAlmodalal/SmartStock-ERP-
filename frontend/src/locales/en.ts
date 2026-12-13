@@ -258,6 +258,8 @@ export default {
   repairSerialSearch: "Find repairs by complete device serial",
   repairSerialEmpty: "No repairs match this serial number.",
   repairIntake: "Receive device",
+  repairIntakeConfirmed: "Device received.",
+  repairIntakeHistoryStale: "The device was received, but its repair record could not be loaded. Reload the record without receiving it again.",
   repairDevice: "Device and model",
   repairCondition: "Condition on arrival",
   repairDiagnosis: "Diagnosis and work performed",
