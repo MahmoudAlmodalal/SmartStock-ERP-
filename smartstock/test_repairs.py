@@ -21,7 +21,8 @@ from smartstock.test_receiving import signed_in_as
 
 class TestRepairs(IntegrationTestCase):
     def test_device_custody_parts_labor_and_service_invoice_are_independent(self):
-        with signed_in_as(ADMINISTRATOR):
+        # Exercise compatibility with existing repair records before opting in to approval policy.
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_repairs": {}}):
             reserved_orders("REPAIR-BLOCK\ti1\t2026-12-01\tRAM-001\t4")
             customer = create_customer({"company_id": COMPANY_A, "display_name": "Repair customer",
                                         "shipping_address": "Werkstr. 1, Berlin", "destination_country": "DE"})
@@ -255,7 +256,8 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(balance(), before)
 
     def test_repair_part_replay_reuses_stock_entry_but_a_new_request_deducts_one_more_unit(self):
-        with signed_in_as(ADMINISTRATOR):
+        # Exercise compatibility with existing repair records before opting in to approval policy.
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_repairs": {}}):
             put_stock(5)
             start = float(balance()[0])
             customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture replay repair",

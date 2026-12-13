@@ -1733,6 +1733,46 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(await byReference(randomUUID()), { repair_id: null });
     check("real: the exact intake reference resolves only its repair ID, and an unused reference resolves nothing", true);
     await detail.getByRole("button", { name: "Start repair", exact: true }).click();
+    const approvalForm = detail.locator('[data-test="repair-approval-form"]');
+    const approvalSummary = detail.locator('[data-test="repair-approval-summary"]');
+    await approvalSummary.getByText(/No current approval/).waitFor();
+    await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
+    assert(await detail.getByRole("button", { name: "Use part", exact: true }).isDisabled());
+    await approvalForm.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
+    await approvalForm.locator('[data-test="repair-approval-channel"]').selectOption("written");
+    await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-${token}`);
+    await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
+    await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(receiptScope.product_id);
+    await approvalForm.locator('[data-test="repair-approval-add-part"]').click();
+    const saveApproval = approvalForm.locator('[data-test="repair-approval-submit"]');
+    assert(await saveApproval.isDisabled());
+    await approvalForm.locator('[data-test="repair-approval-attest"]').check();
+    const firstApproval = await fixturePostReply(admin, "record_repair_approval", () => saveApproval.click(), { loseReply: true });
+    const pendingApproval = panel.locator('[data-test="repair-approval-pending"]');
+    await pendingApproval.waitFor();
+    assert.equal(firstApproval.body.repair_id, ticket.repair_id);
+    assert.deepEqual(firstApproval.body.parts, [{ product_id: receiptScope.product_id, quantity: 1 }]);
+    const replayedApproval = await fixturePostReply(admin, "record_repair_approval",
+      () => panel.locator('[data-test="repair-approval-retry"]').click(), { failNextRead: "repair_detail" });
+    await panel.locator('[data-test="repair-history-stale"]').waitFor();
+    const approvalConfirmation = panel.locator('[data-test="repair-approval-saved"]');
+    check("real: replaying a recorded approval preserves the original ID if its history read fails",
+      replayedApproval.data.approval_id === firstApproval.data.approval_id
+        && JSON.stringify(replayedApproval.body) === JSON.stringify(firstApproval.body)
+        && (await approvalConfirmation.innerText()).includes(firstApproval.data.approval_id));
+    const [approvedDetail] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === ticket.repair_id && response.ok();
+      }),
+      panel.locator('[data-test="repair-history-retry"]').click(),
+    ]);
+    const { message: reviewedRepair } = await approvedDetail.json();
+    await approvalSummary.getByText(firstApproval.data.approval_id, { exact: true }).waitFor();
+    const afterApproval = await readShelf();
+    check("real: recording a free warranty approval does not move stock or issue an invoice",
+      (await approvalSummary.innerText()).includes("RAM-001 × 1") && afterApproval.quantity === beforeRepair.quantity
+        && reviewedRepair.invoice === null && reviewedRepair.activities.length === 0);
     await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(receiptScope.location_id);
     const sentPart = await fixturePostReply(admin, "issue_repair_part",
