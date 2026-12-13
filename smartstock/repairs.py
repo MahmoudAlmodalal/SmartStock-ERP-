@@ -13,6 +13,7 @@ from smartstock.catalog import PRODUCT, _rate
 from smartstock.members import _record_audit
 from smartstock.orders import _as_erpnext, _invalid, _manager, _shelves
 from smartstock.quotes import CUSTOMER
+from smartstock.repair_approval_rules import ApprovedPart, RepairApproval, RepairScope, allows_replacement
 from smartstock.receipt_rules import page_window, stock_identity
 
 REPAIR = "SmartStock Repair"
@@ -166,6 +167,51 @@ def record_approval(payload):
     return {"approval_id": approval.name}
 
 
+def _latest_approval(access, repair):
+    scope = RepairScope(access.company_id, repair.name, repair.customer)
+    rows = frappe.db.get_values(APPROVAL, {"company": scope.company_id, "repair": scope.repair_id, "customer": scope.customer_id},
+                                ["name", "request_json"], as_dict=True, for_update=True) or []
+    latest = None
+    ambiguous = False
+    for row in rows:
+        try:
+            request = _approval_request(json.loads(row.request_json))
+        except (AccessError, TypeError, ValueError, AttributeError):
+            return None, None
+        timestamp = request["approved_at"]  # Canonical UTC strings have the same width.
+        if latest is None or timestamp > latest[0]:
+            latest = (timestamp, request, row.name)
+            ambiguous = False
+        elif timestamp == latest[0]:
+            ambiguous = True
+    if latest is None or ambiguous:
+        return None, None
+    _, request, approval_id = latest
+    parts = tuple(ApprovedPart(part["product_id"], part["quantity"]) for part in request["parts"])
+    return approval_id, RepairApproval(scope, parts, request["currency"], Decimal(request["max_gross"]))
+
+
+def _approved_part_issue(access, repair, product_id, quantity):
+    scope = RepairScope(access.company_id, repair.name, repair.customer)
+    approval_id, approval = _latest_approval(access, repair)
+    earlier = frappe.db.get_values(ACTIVITY, {"company": scope.company_id, "repair": scope.repair_id, "kind": "parts"},
+                                   "request_json", as_dict=True, for_update=True) or []
+    used = 0
+    for row in earlier:
+        try:
+            saved = json.loads(row.request_json)
+            if saved["product_id"] == product_id:
+                already_issued = saved["quantity"]
+                if type(already_issued) is not int or already_issued <= 0:
+                    raise ValueError("Invalid prior issue quantity.")
+                used += already_issued
+        except (KeyError, TypeError, ValueError):
+            raise AccessError("repair_approval_required", 409, "Review the repair's previous stock issues before continuing.") from None
+    if not allows_replacement(approval, scope, product_id, quantity, used):
+        raise AccessError("repair_approval_required", 409, "Record the customer's approval for this replacement and cumulative quantity.")
+    return approval_id
+
+
 def status_update(payload):
     _fields(payload, {"repair_id", "status"}, {"diagnosis"})
     access = _staff(payload.get("company_id"), lock=True)
@@ -225,7 +271,9 @@ def issue_part(payload):
     request = {"product_id": product_id, "location_id": location_id, "quantity": qty}
     row, new = _activity(access, repair, payload, request, {}, "parts")
     if new:
-        _require_repair_posting(_repair_profile(access.company_id))
+        profile = _repair_profile(access.company_id)
+        _require_repair_posting(profile)
+        approval_id = _approved_part_issue(access, repair, product_id, qty) if profile.get("require_approval") is True else None
         item = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id, "active": 1}, "item")
         shelf = next((key for key, value in _shelves(access.company_id).items() if value["location_id"] == location_id), None)
         if not item or not shelf:
@@ -242,7 +290,10 @@ def issue_part(payload):
             entry.submit()
         row.stock_entry = entry.name
         row.insert(ignore_permissions=True)
-        _audit(access, repair, "repair_part_used", {"activity": row.name, "stock_entry": entry.name})
+        evidence = {"activity": row.name, "stock_entry": entry.name}
+        if approval_id:
+            evidence["approval"] = approval_id
+        _audit(access, repair, "repair_part_used", evidence)
     return {"activity_id": row.name, "stock_entry": row.stock_entry}
 
 
@@ -334,6 +385,8 @@ def issue_invoice(payload):
         raise AccessError("repair_state", 409, "Finish the repair before issuing its service invoice.")
     profile = _repair_profile(access.company_id)
     _require_repair_posting(profile)
+    if profile.get("require_approval") is True:
+        raise AccessError("repair_invoice_approval_pending", 409, "New invoices are disabled in this repair approval mode.")
     item = profile.get("service_item")
     if not isinstance(item, str) or not frappe.db.exists(
         "Item", {"name": item, "is_stock_item": 0, "is_sales_item": 1, "disabled": 0},

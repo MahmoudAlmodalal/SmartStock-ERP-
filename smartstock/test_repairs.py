@@ -133,6 +133,40 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(code(self, lambda: repairs.record_approval({**request, "repair_id": repeat["repair_id"]})),
                              "idempotency_conflict")
 
+    def test_replacement_approval_limits_cumulative_stock_and_keeps_replay_read_only(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture approved replacement",
+                                        "shipping_address": "Werkstr. 7, Berlin", "destination_country": "DE"})
+            ticket = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                     "device": "Fixture warranty device", "serial_number": "FIXTURE-APPROVED-PART",
+                                     "intake_condition": "Fixture warranty repair", "operation_reference": str(uuid4())})
+            base = {"company_id": COMPANY_A, "repair_id": ticket["repair_id"]}
+            request = {**base, "product_id": PRODUCT_A, "location_id": LOCATION_A1_A01, "quantity": 1,
+                       "operation_reference": str(uuid4())}
+            approval = {**base, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T09:00:00Z",
+                        "channel": "written", "evidence_reference": "FIXTURE-WARRANTY", "currency": "EUR", "max_gross": "0",
+                        "parts": [{"product_id": PRODUCT_A, "quantity": 1}]}
+            initial = float(balance()[0])
+            repairs.status_update({**base, "status": "in_repair"})
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"require_approval": True}}}):
+                self.assertEqual(code(self, lambda: repairs.issue_part(request)), "repair_approval_required")
+                self.assertEqual(float(balance()[0]), initial)
+                repairs.record_approval(approval)
+                first = repairs.issue_part(request)
+                self.assertEqual(repairs.issue_part(request), first)
+                second_request = {**request, "operation_reference": str(uuid4())}
+                self.assertEqual(code(self, lambda: repairs.issue_part(second_request)), "repair_approval_required")
+                self.assertEqual(float(balance()[0]), initial - 1)
+                repairs.record_approval({**approval, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T10:00:00Z",
+                                         "evidence_reference": "FIXTURE-RENEWED", "parts": [{"product_id": PRODUCT_A, "quantity": 2}]})
+                second = repairs.issue_part(second_request)
+                self.assertNotEqual(first["stock_entry"], second["stock_entry"])
+                self.assertEqual(float(balance()[0]), initial - 2)
+                repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced approved modules."})
+                self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "1.00"})), "repair_invoice_approval_pending")
+                self.assertIsNone(repairs.repair_detail(**base)["invoice"])
+
     def test_diagnosis_only_allows_custody_and_labor_without_new_stock_or_invoices(self):
         with signed_in_as(ADMINISTRATOR):
             put_stock(3)
