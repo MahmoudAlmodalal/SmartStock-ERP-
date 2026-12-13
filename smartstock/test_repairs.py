@@ -93,6 +93,7 @@ class TestRepairs(IntegrationTestCase):
 
     def test_customer_approval_is_scoped_append_only_and_does_not_post(self):
         with signed_in_as(ADMINISTRATOR):
+            put_stock(3)
             customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture repair approval",
                                         "shipping_address": "Werkstr. 6, Berlin", "destination_country": "DE"})
             intake = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "device": "Fixture approval device",
@@ -103,6 +104,7 @@ class TestRepairs(IntegrationTestCase):
                        "channel": "phone", "evidence_reference": "APPROVAL-001", "currency": "EUR", "max_gross": "0.00",
                        "parts": [{"product_id": PRODUCT_A, "quantity": 1}]}
             before = balance()
+            native_counts = {doctype: frappe.db.count(doctype) for doctype in ("Stock Entry", "Sales Invoice")}
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repairs.record_approval(request)), "permission_denied")
             self.assertEqual(code(self, lambda: repairs.record_approval({**request, "parts": [
@@ -112,7 +114,8 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(repairs.record_approval({**request, "approved_at": "2025-01-01T08:00:00Z", "max_gross": "0"}), first)
             self.assertEqual(code(self, lambda: repairs.record_approval({**request, "max_gross": "20.00"})), "idempotency_conflict")
             renewal = repairs.record_approval({**request, "operation_reference": str(uuid4()),
-                                               "evidence_reference": "APPROVAL-002", "max_gross": "20.00"})
+                                               "evidence_reference": "APPROVAL-002", "approved_at": "2025-01-01T10:00:00+01:00",
+                                               "max_gross": "20.00"})
             self.assertNotEqual(renewal["approval_id"], first["approval_id"])
             original = frappe.get_doc(repairs.APPROVAL, first["approval_id"])
             self.assertEqual(original.customer, customer["customer_id"])
@@ -121,6 +124,7 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(repairs.repair_detail(**base)["activities"], [])
             self.assertIsNone(repairs.repair_detail(**base)["invoice"])
             self.assertEqual(balance(), before)
+            self.assertEqual({doctype: frappe.db.count(doctype) for doctype in native_counts}, native_counts)
             for status in ("in_repair", "ready", "returned"):
                 repairs.status_update({**base, "status": status, **({"diagnosis": "Fixture diagnosis"} if status == "ready" else {})})
             self.assertEqual(repairs.record_approval(request), first)
