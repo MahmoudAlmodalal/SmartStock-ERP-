@@ -1,0 +1,24 @@
+{
+  "kind": "synthetic-review-data-not-an-import-file",
+  "warehouse": "Fixture warehouse",
+  "stocked_order_seed": [
+    {"sku": "FIX-MOUSE", "shelf": "A-01", "quantity": 1},
+    {"sku": "FIX-MOUSE", "shelf": "B-01", "quantity": 1},
+    {"sku": "FIX-KEYBOARD", "shelf": "A-02", "quantity": 1},
+    {"sku": "FIX-STOCK-SSD", "shelf": "A-01", "quantity": 1},
+    {"sku": "FIX-STOCK-SSD", "shelf": "B-02", "quantity": 1},
+    {"sku": "FIX-CABLE", "shelf": "B-02", "quantity": 3},
+    {"sku": "FIX-MONITOR", "shelf": "C-01", "quantity": 1}
+  ],
+  "build_output": {"sku": "FIX-PC", "quantity": 1},
+  "build_components": [
+    {"sku": "FIX-CPU", "shelf": "C-02", "quantity": 1},
+    {"sku": "FIX-BOARD", "shelf": "C-02", "quantity": 1},
+    {"sku": "FIX-RAM", "shelf": "C-03", "quantity": 2},
+    {"sku": "FIX-GPU", "shelf": "C-04", "quantity": 1, "fixture_serials": ["FIX-GPU-ORIGINAL"], "replacement_fixture_serial": "FIX-GPU-SPARE"},
+    {"sku": "FIX-BUILD-SSD", "shelf": "C-03", "quantity": 1},
+    {"sku": "FIX-PSU", "shelf": "C-04", "quantity": 1},
+    {"sku": "FIX-CASE", "shelf": "D-01", "quantity": 1},
+    {"sku": "FIX-COOLER", "shelf": "D-02", "quantity": 1}
+  ]
+}
