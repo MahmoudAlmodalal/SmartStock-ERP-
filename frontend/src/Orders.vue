@@ -276,7 +276,7 @@ onMounted(load);
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
         <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" autocomplete="off" :class="input" data-test="import-seller" /></label>
         <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
-        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file"></textarea></label>
+        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea dir="ltr" v-model="fileText" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file"></textarea></label>
         <div class="flex gap-2">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !fileText.trim()" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !fileText.trim()" data-test="import-run">{{ t("importRun") }}</button>
@@ -352,7 +352,7 @@ onMounted(load);
             <CarrierLabel v-if="carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
-                <span>{{ line.sku }} · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
+                <span><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
                 <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
               </label>
               <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
@@ -400,7 +400,7 @@ onMounted(load);
             <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
               <p v-if="returnSelection.shipment" class="code">{{ returnSelection.shipment.delivery_note }}</p>
               <fieldset v-for="line in returnSelection.lines" :key="line.item_code" class="rounded border border-slate-300 p-2 dark:border-slate-600">
-                <legend class="px-1">{{ line.sku }} · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
+                <legend class="px-1"><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
                 <div v-if="line.tracking === 'serial'" class="flex max-h-40 flex-wrap gap-2 overflow-auto">
                   <label v-for="serial in line.serial_numbers" :key="serial" class="flex min-h-11 items-center gap-2 px-2">
                     <input v-model="line.selectedSerials" :value="serial" type="checkbox">
@@ -449,7 +449,7 @@ onMounted(load);
               <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3">
                   <label v-if="l.requires_serials">{{ t("pickScanSerials") }}
-                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" data-test="pick-scan-serials"></textarea>
+                    <textarea dir="ltr" v-model="collectSerials[lineKey(l)]" rows="2" :class="input" data-test="pick-scan-serials"></textarea>
                     <span>{{ scans(l).length }} / {{ l.quantity }}</span>
                   </label>
                   <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
@@ -457,7 +457,7 @@ onMounted(load);
             </table>
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
-              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · <bdi dir="ltr">{{ invoicePanel.data.total }} {{ invoicePanel.data.currency }}</bdi> · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
               <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="busy" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
@@ -471,7 +471,7 @@ onMounted(load);
                 <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="busy" data-test="transfer-retry" @click="retryTransfer(o)">{{ t("syncRetry") }}</button>
               </div>
               <div v-for="(line, index) in invoicePanel.data.lines" :key="index">
-                <p>{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</p>
+                <p><bdi dir="ltr">{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</bdi></p>
                 <p v-if="line.serial_numbers?.length" class="break-words">{{ t("trackingSerialNumber") }} · <span class="code">{{ line.serial_numbers.join(", ") }}</span></p>
                 <p v-if="line.batch_numbers?.length" class="break-words">{{ t("trackingBatchNumber") }} · <span class="code">{{ line.batch_numbers.join(", ") }}</span></p>
               </div>

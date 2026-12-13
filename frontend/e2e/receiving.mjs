@@ -21,6 +21,18 @@ async function open(user, locale = "en", reset = true) {
   await page.waitForSelector("h2");
   return page;
 }
+async function checkPrintLocales(page, button, titles) {
+  for (const locale of ["ar", "de", "en"]) {
+    await page.selectOption('[data-test="locale"]', locale);
+    const [printout] = await Promise.all([page.context().waitForEvent("page"), button.click()]);
+    const title = await printout.locator("h1").innerText();
+    check(`${locale} print opens ${titles[locale]} in the correct direction`,
+      title === titles[locale] && (await printout.locator("html").getAttribute("lang")) === locale &&
+      (await printout.locator("html").getAttribute("dir")) === (locale === "ar" ? "rtl" : "ltr"));
+    await printout.close();
+  }
+}
+
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 
 async function receive(page, shelfSearch, shelfText, qty) {
@@ -565,10 +577,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="picked-line"]');
   check("the partly picked order shows what is in staging and what is left", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
   await shot(admin, "erp-orders-short-pick");
-  const [printout] = await Promise.all([admin.context().waitForEvent("page"), open2.locator('[data-test="order-print-picklist"]').click()]);
-  await printout.waitForLoadState();
-  check("the pick list print opens the Kommissionierliste", (await printout.content()).includes("Kommissionierliste"));
-  await printout.close();
+  await checkPrintLocales(admin, open2.locator('[data-test="order-print-picklist"]'), { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" });
   await open2.locator('[data-test="order-pick"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-status="picked"]'));
   check("a picked order offers dispatch, not another pick", (await open2.locator('[data-test="order-dispatch"]').count()) === 1 && (await open2.locator('[data-test="order-pick"]').count()) === 0);
@@ -593,10 +602,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await build.locator('[data-test="build-complete"]').click();
   await admin.waitForSelector('[data-test="orders-error"]');
   check("completing before the parts are picked is refused with a message", (await admin.locator('[data-test="orders-error"]').innerText()).includes("cannot take that step"));
-  const [parts] = await Promise.all([admin.context().waitForEvent("page"), build.locator('[data-test="build-print"]').click()]);
-  await parts.waitForLoadState();
-  check("the parts list print opens the Kommissionierliste Montage", (await parts.content()).includes("Kommissionierliste Montage"));
-  await parts.close();
+  await checkPrintLocales(admin, build.locator('[data-test="build-print"]'), { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" });
   await shot(admin, "erp-orders-assembling");
   await build.locator('[data-test="build-pick"]').click();
   await build.locator('[data-test="build-complete"]').click();
@@ -619,10 +625,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="invoice-panel"]');
   check("the invoice shows its number, total and that it waits for accounting", (await sold.locator('[data-test="invoice-panel"]').innerText()).includes("20.00") && (await sold.locator('[data-test="invoice-sync"]').innerText()).includes("Waiting"));
   await shot(admin, "erp-orders-invoice");
-  const [bill] = await Promise.all([admin.context().waitForEvent("page"), sold.locator('[data-test="invoice-print"]').click()]);
-  await bill.waitForLoadState();
-  check("the invoice print opens the Rechnung", (await bill.content()).includes("Rechnung"));
-  await bill.close();
+  await checkPrintLocales(admin, sold.locator('[data-test="invoice-print"]'), { de: "Rechnung", en: "Invoice", ar: "فاتورة" });
+  await checkPrintLocales(admin, sold.locator('[data-test="order-print-delivery"]'), { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" });
   await sold.locator('[data-test="transfer-retry"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-test="invoice-sync"]')?.textContent.includes("Sent to accounting"));
   check("retrying a pending transfer shows it as sent with the accounting reference", (await sold.locator('[data-test="invoice-external"]').innerText()).includes("MOCK-EXT-1") && (await sold.locator('[data-test="transfer-retry"]').count()) === 0);
