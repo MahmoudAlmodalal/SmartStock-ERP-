@@ -43,9 +43,13 @@ const importBlocked = computed(() => actionsBlocked.value || fileReading.value |
 const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
 let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
+const importFieldErrors = ref<Partial<Record<"seller_account" | "marketplace" | "file_text", string>>>({});
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
-watch([seller, marketplace, fileText], () => {
+watch([seller, marketplace, fileText], ([name, market, text], [oldName, oldMarket, oldText]) => {
   result.value = null;
+  if (name !== oldName) delete importFieldErrors.value.seller_account;
+  if (market !== oldMarket) delete importFieldErrors.value.marketplace;
+  if (text !== oldText) delete importFieldErrors.value.file_text;
   if (error.value?.code === "import_empty_rows") error.value = null;
 }, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
@@ -213,6 +217,7 @@ function resetFileRead() {
   ++fileReadRevision;
   fileReading.value = false;
   fileReadError.value = null;
+  delete importFieldErrors.value.file_text;
 }
 
 async function openImportFile(event: Event) {
@@ -244,6 +249,7 @@ function send(dry: boolean) {
   if (importBlocked.value) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
+  importFieldErrors.value = {};
   let createdOrders = false;
   return run(async () => {
     try {
@@ -253,6 +259,15 @@ function send(dry: boolean) {
         createdOrders = response.orders_new > 0;
       }
       result.value = response;
+    } catch (problem) {
+      if (!(problem instanceof ApiError) || problem.code !== "validation_error" || !problem.fields) throw problem;
+      const { seller_account, marketplace: market, file_text } = problem.fields;
+      if (!seller_account && !market && !file_text) throw problem;
+      importFieldErrors.value = {
+        ...(seller_account ? { seller_account: seller_account } : {}),
+        ...(market ? { marketplace: market } : {}),
+        ...(file_text ? { file_text } : {}),
+      };
     } finally {
       if (!dry) void loadReviews(1);
     }
@@ -616,14 +631,29 @@ onMounted(() => {
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
         <p class="text-sm">{{ t("importTemplateHint") }}</p>
         <button type="button" :class="[button, 'border border-slate-500 px-3']" data-test="import-template" @click="downloadImportTemplate()">{{ t("importTemplate") }}</button>
-        <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-seller" /></label>
-        <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" :readonly="actionsBlocked" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
+        <div>
+          <label class="block"><span class="font-medium">{{ t("importSeller") }}</span>
+            <input v-model="seller" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.seller_account ? true : undefined" :aria-describedby="importFieldErrors.seller_account ? 'orders-import-seller-error' : undefined" autocomplete="off" :class="input" data-test="import-seller" />
+          </label>
+          <p v-if="importFieldErrors.seller_account" id="orders-import-seller-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importSellerInvalid") }}</p>
+        </div>
+        <div>
+          <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span>
+            <input v-model="marketplace" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.marketplace ? true : undefined" :aria-describedby="importFieldErrors.marketplace ? 'orders-import-marketplace-error' : undefined" autocomplete="off" :class="input" data-test="import-marketplace" />
+          </label>
+          <p v-if="importFieldErrors.marketplace" id="orders-import-marketplace-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importMarketplaceInvalid") }}</p>
+        </div>
         <label class="block"><span class="font-medium">{{ t("importChooseFile") }}</span>
           <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="actionsBlocked" :class="input" data-test="import-picker" @change="openImportFile" />
         </label>
         <p v-if="fileReading" role="status">{{ t("importFileReading") }}</p>
         <p v-if="fileReadError" role="alert" class="text-sm text-red-900 dark:text-red-300" data-test="import-read-error">{{ t(fileReadError) }}</p>
-        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" :readonly="actionsBlocked" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea></label>
+        <div>
+          <label class="block"><span class="font-medium">{{ t("importFile") }}</span>
+            <textarea v-model="fileText" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
+          </label>
+          <p v-if="importFieldErrors.file_text" id="orders-import-file-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ importFieldErrors.file_text }}</p>
+        </div>
         <div class="flex gap-2">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked" data-test="import-run">{{ t("importRun") }}</button>

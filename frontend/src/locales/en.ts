@@ -161,6 +161,8 @@ export default {
   importMarketplace: "Marketplace",
   importTemplate: "Download blank CSV template",
   importTemplateHint: "Keep the column headers unchanged. Use YYYY-MM-DD for the purchase date and a SKU from your catalog.",
+  importSellerInvalid: "Enter a seller account using up to 60 letters, numbers, spaces, periods, hyphens or underscores.",
+  importMarketplaceInvalid: "Enter a marketplace code with 2–20 letters or numbers, such as DE.",
   importChooseFile: "Choose an order file (CSV or TSV)",
   importFileReading: "Reading the file…",
   importFileTooLarge: "The file is larger than 1 MB. Choose a smaller file.",

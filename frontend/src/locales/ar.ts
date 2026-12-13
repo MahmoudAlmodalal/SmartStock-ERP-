@@ -163,6 +163,8 @@ const ar: typeof en = {
   importMarketplace: "السوق",
   importTemplate: "نزّل قالب CSV فارغ",
   importTemplateHint: "خلّي عناوين الأعمدة مثل ما هي. اكتب تاريخ الشراء بصيغة YYYY-MM-DD واستخدم رمز صنف من الكتالوج.",
+  importSellerInvalid: "أدخل حساب البائع باستخدام 60 رمزًا كحد أقصى من الأحرف الإنجليزية أو الأرقام أو المسافات أو النقطة أو الشرطة.",
+  importMarketplaceInvalid: "أدخل رمز السوق من حرفين إلى 20 حرفًا أو رقمًا، مثل DE.",
   importChooseFile: "اختر ملف الطلبات (CSV أو TSV)",
   importFileReading: "جارٍ قراءة الملف…",
   importFileTooLarge: "حجم الملف أكبر من 1 ميغابايت. اختر ملفًا أصغر.",

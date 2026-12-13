@@ -360,7 +360,18 @@ createServer(async (req, res) => {
     case "import_orders": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      const rows = String(body.file_text ?? "").split("\n").slice(1).filter(line => !/^[\s,]*$/.test(line)).map(l => l.split("\t"));
+      if (!/^[0-9A-Za-z][0-9A-Za-z_. -]{0,59}$/.test(String(body.seller_account ?? "").trim())) {
+        return fail(res, 400, "validation_error", "Invalid request.", { seller_account: "Enter the seller account." });
+      }
+      if (!/^[A-Z0-9]{2,20}$/.test(String(body.marketplace ?? "").trim().toUpperCase())) {
+        return fail(res, 400, "validation_error", "Invalid request.", { marketplace: "Enter the marketplace code." });
+      }
+      const [header, ...data] = String(body.file_text ?? "").replace(/^\uFEFF/, "").split("\n");
+      const delimiter = header.includes("\t") ? "\t" : ",";
+      const columns = header.split(delimiter).map(column => column.trim().toLowerCase());
+      const missing = ["order-id", "order-item-id", "purchase-date", "sku", "quantity-purchased"].filter(column => !columns.includes(column));
+      if (missing.length) return fail(res, 400, "validation_error", "Invalid request.", { file_text: "Missing columns: " + missing.join(", ") });
+      const rows = data.filter(line => !/^[\s,]*$/.test(line)).map(line => line.split(delimiter));
       if (!rows.length) return fail(res, 400, "import_empty_rows", "Add at least one order row below the column headers.");
       const dry = body.dry_run === "1";
       const byOrder = new Map();

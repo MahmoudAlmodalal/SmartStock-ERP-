@@ -163,6 +163,8 @@ const de: typeof en = {
   importMarketplace: "Marktplatz",
   importTemplate: "Leere CSV-Vorlage herunterladen",
   importTemplateHint: "Lass die Spaltenüberschriften unverändert. Verwende für das Kaufdatum JJJJ-MM-TT und die SKU aus deinem Produktkatalog.",
+  importSellerInvalid: "Gib ein Verkäuferkonto mit bis zu 60 Buchstaben, Zahlen, Leerzeichen, Punkten, Bindestrichen oder Unterstrichen ein.",
+  importMarketplaceInvalid: "Gib einen Marktplatzcode mit 2–20 Buchstaben oder Zahlen ein, zum Beispiel DE.",
   importChooseFile: "Bestelldatei auswählen (CSV oder TSV)",
   importFileReading: "Datei wird gelesen …",
   importFileTooLarge: "Die Datei ist größer als 1 MB. Wähle eine kleinere Datei.",

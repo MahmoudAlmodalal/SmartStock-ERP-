@@ -864,6 +864,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.locator('[data-test="order"]').count() === 0);
   await admin.fill('[data-test="import-file"]', "");
   await emptyError.waitFor({ state: "hidden" });
+  const sellerField = admin.locator('[data-test="import-seller"]');
+  await sellerField.fill("Seller!");
+  await admin.fill('[data-test="import-file"]', blankCsv);
+  await admin.click('[data-test="import-preview"]');
+  const sellerError = admin.locator("#orders-import-seller-error");
+  await sellerError.waitFor();
+  check("invalid seller details appear beside the seller field",
+    await sellerField.getAttribute("aria-invalid") === "true" &&
+    await sellerField.getAttribute("aria-describedby") === "orders-import-seller-error" &&
+    await emptyError.count() === 0);
+  await sellerField.fill("Seller A");
+  await sellerError.waitFor({ state: "hidden" });
+  await admin.fill('[data-test="import-file"]', "");
   importPosts = 0;
   await picker.setInputFiles({ name: "oversized.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.alloc(1_000_001) });
   await readError.waitFor();
@@ -961,6 +974,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.reload();
   await admin.click('[data-test="nav-orders"]').catch(() => {});
   await admin.waitForSelector('[data-test="order"]');
+  // Reloading clears the import draft fields; enter the fixture seller and market again.
+  await admin.fill('[data-test="import-seller"]', "Seller A");
+  await admin.fill('[data-test="import-marketplace"]', "DE");
   const open2 = admin.locator('[data-test="order"]').filter({ hasText: "100-2" });
   await open2.locator('[data-test="order-picklist"]').click();
   await admin.waitForSelector('[data-test="picklist"]');
@@ -989,7 +1005,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelectorAll('[data-status="cancelled"]').length === 2);
   check("confirming the return closes the order", true);
   await admin.fill('[data-test="import-file"]', [H, "300-1\ti1\t2026-12-01\tRAM-001\t3", "300-2\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  const markedImport = admin.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith(".import_orders"));
   await admin.click('[data-test="import-run"]');
+  const markedResponse = await markedImport;
+  const markedBody = await markedResponse.json();
+  assert.equal(markedResponse.status(), 200, JSON.stringify(markedBody.error));
+  assert.equal(markedBody.message.orders_new, 2, JSON.stringify(markedBody.message));
   const short = admin.locator('[data-test="order"]').filter({ hasText: "300-1" });
   await short.locator('[data-test="order-assemble"]').waitFor();
   await short.locator('[data-test="order-assemble"]').click();

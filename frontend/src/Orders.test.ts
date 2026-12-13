@@ -413,6 +413,29 @@ describe("order pick list selection", () => {
     expect(list).toHaveBeenCalledTimes(1);
   });
 
+  it("associates an import validation message with the field and clears it when edited", async () => {
+    vi.spyOn(api, "importOrders").mockRejectedValueOnce(new ApiError("validation_error", 400, "Invalid request.", {
+      file_text: "Missing columns: sku",
+    }));
+    await mount();
+    const file = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    file.value = "broken header";
+    file.dispatchEvent(new Event("input"));
+    await nextTick();
+    root.querySelector<HTMLButtonElement>('[data-test="import-preview"]')!.click();
+    await flush();
+    expect(file.getAttribute("aria-invalid")).toBe("true");
+    const description = file.getAttribute("aria-describedby");
+    expect(description).toBeTruthy();
+    expect(root.querySelector("#" + description)?.textContent).toContain("Missing columns: sku");
+    expect(root.querySelector('[data-test="orders-error"]')).toBeNull();
+    file.value = "corrected header";
+    file.dispatchEvent(new Event("input"));
+    await flush();
+    expect(file.hasAttribute("aria-invalid")).toBe(false);
+    expect(root.querySelector("#" + description)).toBeNull();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

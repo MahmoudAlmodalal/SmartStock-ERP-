@@ -373,6 +373,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: trying to import a header-only template asks for an order row",
       emptyResult.error.code === "import_empty_rows" && await ord.count() === 1 &&
       await admin.locator('[data-test="import-result"]').count() === 0);
+    await admin.fill('[data-test="import-file"]', header.replace(",sku,", ","));
+    await admin.click('[data-test="import-preview"]');
+    const importFile = admin.locator('[data-test="import-file"]');
+    const fieldError = admin.locator("#orders-import-file-error");
+    await fieldError.waitFor();
+    check("real: invalid import headers identify the missing column on the file field",
+      (await fieldError.innerText()).includes("Missing columns: sku") && await importFile.getAttribute("aria-invalid") === "true" &&
+      await importFile.getAttribute("aria-describedby") === "orders-import-file-error");
     const previewFile = [H, ...Array.from({ length: 102 }, (_, i) =>
       `SMOKE-BAD-PREVIEW-${i}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`)].join("\n");
     await admin.fill('[data-test="import-file"]', previewFile);
