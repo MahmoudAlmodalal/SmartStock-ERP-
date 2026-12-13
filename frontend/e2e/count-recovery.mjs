@@ -5,8 +5,8 @@ export const isCountPost = (request) => isFixturePost(request, "count_stock");
 
 // Read one fixture acknowledgement inside the browser before optionally hiding
 // it from the app. Each wait has a deadline, even when a response never arrives.
-export async function fixturePostReply(page, method, click, { loseReply = false } = {}) {
-  await page.evaluate(({ method, lose }) => {
+export async function fixturePostReply(page, method, click, { loseReply = false, failNextRead = "" } = {}) {
+  await page.evaluate(({ method, lose, nextRead }) => {
     const fetchNormally = window.fetch.bind(window);
     delete window.__fixturePostReply;
     window.fetch = async (url, options) => {
@@ -22,13 +22,25 @@ export async function fixturePostReply(page, method, click, { loseReply = false 
           status: response.status, body: JSON.parse(options.body), data: reply.message,
         };
         if (lose && response.ok) throw new TypeError("Fixture: acknowledgement lost after commit");
+        if (nextRead && response.ok) {
+          // Arm the failure only once this write is acknowledged. An unrelated list
+          // request from an earlier action must not consume the failure.
+          window.fetch = async (readUrl, readOptions) => {
+            const readTarget = new URL(readUrl, window.location.href).pathname;
+            if ((readOptions?.method ?? "GET") === "GET" && readTarget.endsWith("smartstock.api.v1." + nextRead)) {
+              window.fetch = fetchNormally;
+              throw new TypeError("Fixture: follow-up read failed after commit");
+            }
+            return fetchNormally(readUrl, readOptions);
+          };
+        }
         return response;
       } catch (error) {
         window.__fixturePostReply ??= { failure: String(error) };
         throw error;
       }
     };
-  }, { method, lose: loseReply });
+  }, { method, lose: loseReply, nextRead: failNextRead });
   await click();
   const handle = await page.waitForFunction(() => window.__fixturePostReply, null, { timeout: 45000 });
   const reply = await handle.jsonValue();

@@ -679,7 +679,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="supplier-order"]');
   check("leaving and reopening the Catalog keeps the suppliers and orders", (await admin.locator('[data-test="supplier"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
   await admin.selectOption('[data-test="order-shelf"]', { label: "A-01" });
-  await admin.click('[data-test="order-receive"]');
+  const acknowledged = await fixturePostReply(admin, "receive_supplier_order",
+    () => admin.click('[data-test="order-receive"]'), { failNextRead: "list_supplier_orders" });
+  const readError = admin.locator('[data-test="supplier-order-refresh-error"]');
+  await readError.waitFor();
+  check("a supplier receipt acknowledgement is retained when its next list read fails",
+    acknowledged.data.status === "received" && await admin.locator('[data-test="order-receive"]').count() === 0);
+  await admin.click('[data-test="supplier-order-refresh"]');
+  await readError.waitFor({ state: "hidden" });
   await admin.waitForFunction(() => document.querySelector('[data-test="supplier-order"]')?.textContent?.toLowerCase().includes("received"));
   check("receiving a draft marks it received", (await admin.locator('[data-test="supplier-order"]').innerText()).toLowerCase().includes("received"));
   await shot(admin, "erp-catalog-supplier-received");

@@ -239,8 +239,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".receive_supplier_order")) receiptPosts++;
     };
     admin.on("request", countSupplierPosts);
-    await admin.route(url => url.pathname.endsWith(".list_supplier_orders"), route => route.abort("failed"), { times: 1 });
-    const fullReceipt = await fixturePostReply(admin, "receive_supplier_order", () => order.locator('[data-test="order-receive"]').click());
+    const fullReceipt = await fixturePostReply(admin, "receive_supplier_order",
+      () => order.locator('[data-test="order-receive"]').click(), { failNextRead: "list_supplier_orders" });
     const listError = admin.locator('[data-test="supplier-order-refresh-error"]');
     await listError.waitFor();
     await order.locator('[data-test="order-return"]').waitFor({ timeout: 45000 });
