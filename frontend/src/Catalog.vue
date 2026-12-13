@@ -191,22 +191,92 @@ function addLine() {
   orderQty.value = "";
 }
 const skuOf = (id: string) => products.value.find((p) => p.product_id === id)?.sku ?? "";
+type DraftRequest = {
+  company_id: string;
+  supplier_id: string;
+  operation_reference: string;
+  lines: { product_id: string; quantity: number }[];
+};
+type DraftAttempt = { request: DraftRequest; summary: string };
+const draftKey = "smartstock:pending-supplier-draft:" + JSON.stringify([props.companyId, props.userLogin]);
+function readSupplierDraft(): DraftAttempt | null {
+  try {
+    const saved: DraftAttempt | null = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+    if (saved?.request?.company_id === props.companyId && typeof saved.request.operation_reference === "string" &&
+        typeof saved.request.supplier_id === "string" && Array.isArray(saved.request.lines) &&
+        saved.request.lines.length > 0 && saved.request.lines.every(line =>
+          typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0) &&
+        typeof saved.summary === "string") return saved;
+  } catch { /* No readable pending draft. */ }
+  return null;
+}
+const pendingSupplierDraft = ref(readSupplierDraft());
+const savedSupplierDraft = ref(false);
+const draftStorageError = ref(false);
+const draftConflict = ref(false);
+const supplierDraftLocked = computed(() =>
+  busy.value || !!pendingSupplierDraft.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value);
+
+function clearSupplierDraft(attempt: DraftAttempt) {
+  pendingSupplierDraft.value = null;
+  try {
+    if (readSupplierDraft()?.request.operation_reference === attempt.request.operation_reference) sessionStorage.removeItem(draftKey);
+  } catch { /* The saved operation reference still prevents a duplicate. */ }
+}
+async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
+  if (busy.value || !loaded.value || supplierOrdersRefreshing.value) return;
+  busy.value = true;
+  error.value = null;
+  fieldError.value = "";
+  savedSupplierDraft.value = false;
+  draftConflict.value = false;
+  try {
+    const saved = await api.createSupplierOrder(attempt.request);
+    if (!saved?.order_id) throw new ApiError("server", 0, "The draft acknowledgement did not identify an order.");
+    clearSupplierDraft(attempt);
+    savedSupplierDraft.value = true;
+    const known = supplierOrders.value.some(order => order.order_id === saved.order_id);
+    supplierOrders.value = known ? supplierOrders.value.map(order => order.order_id === saved.order_id ? saved : order)
+      : [...supplierOrders.value, saved];
+    orderQty.value = "";
+    pendingLines.value = [];
+  } catch (failure) {
+    const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
+    // A fresh rejection need not be retried. A retry can be refused for lost
+    // permission even if the first attempt saved, so keep that reference.
+    draftConflict.value = apiError.code === "idempotency_conflict";
+    if ((!retry && !apiError.uncertain) || draftConflict.value) clearSupplierDraft(attempt);
+    if (!draftConflict.value) error.value = apiError;
+    return;
+  } finally {
+    busy.value = false;
+  }
+  await refreshSupplierOrders();
+}
+function retrySupplierDraft() {
+  if (pendingSupplierDraft.value) return postSupplierDraft(pendingSupplierDraft.value, true);
+}
 async function saveSupplierOrder() {
+  if (!loaded.value || supplierDraftLocked.value) return;
   const last = currentLine();
   const filled = !!orderProduct.value || !!orderQty.value.trim();
   orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
-  const lines = [...pendingLines.value, ...(last ? [last] : [])];
-  await run(async () => {
-    await api.createSupplierOrder(
-      lines.length === 1
-        ? { company_id: props.companyId, supplier_id: orderSupplier.value, product_id: lines[0].product_id, quantity: lines[0].quantity }
-        : { company_id: props.companyId, supplier_id: orderSupplier.value, lines },
-    );
-    orderQty.value = "";
-    pendingLines.value = [];
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
-  });
+  const lines = [...pendingLines.value, ...(last ? [last] : [])].map(line => ({ ...line }));
+  draftStorageError.value = false;
+  const attempt: DraftAttempt = {
+    request: { company_id: props.companyId, supplier_id: orderSupplier.value, lines, operation_reference: crypto.randomUUID() },
+    summary: [suppliers.value.find(s => s.supplier_id === orderSupplier.value)?.name,
+      ...lines.map(line => `${skuOf(line.product_id) || line.product_id} × ${line.quantity}`)].filter(Boolean).join(" · "),
+  };
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify(attempt));
+  } catch {
+    draftStorageError.value = true;
+    return;
+  }
+  pendingSupplierDraft.value = attempt;
+  await postSupplierDraft(attempt, false);
 }
 function receiveOrder(o: SupplierOrder) {
   const shelf = activeShelves.value.find(row => row.location_id === receiveShelf.value[o.order_id]);
@@ -662,6 +732,13 @@ onMounted(load);
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
+        <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
+        <p v-if="draftStorageError" role="alert" data-test="supplier-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>
+        <div v-if="pendingSupplierDraft && !busy" class="space-y-2" data-test="supplier-draft-pending">
+          <p role="status">{{ t("supplierDraftPending") }} <bdi>{{ pendingSupplierDraft.summary }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="!loaded || supplierOrdersRefreshing" data-test="supplier-draft-retry" @click="retrySupplierDraft">{{ t("pendingRetry") }}</button>
+        </div>
+        <p v-if="savedSupplierDraft" role="status" data-test="supplier-draft-saved">{{ t("supplierDraftSaved") }}</p>
         <p v-if="receiptStorageError" role="alert">{{ t("receiptStorageError") }}</p>
         <div v-if="pendingReceipt && !busy" class="space-y-2" data-test="supplier-receipt-pending">
           <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingReceipt.supplier }} · {{ pendingReceipt.summary }}</bdi></p>
@@ -754,21 +831,23 @@ onMounted(load);
           </li>
         </ul>
         <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
-        <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
-          <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
-        </label>
-        <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ skuOf(l.product_id) }} × {{ l.quantity }}</li></ul>
-        <label class="block"><span class="font-medium">{{ t("product") }}</span>
-          <select v-model="orderProduct" :class="input" data-test="order-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
-        </label>
-        <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
-          <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
-        </label>
-        <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
-        </div>
+        <fieldset class="space-y-3" :disabled="supplierDraftLocked">
+          <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
+            <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
+          </label>
+          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ skuOf(l.product_id) }} × {{ l.quantity }}</li></ul>
+          <label class="block"><span class="font-medium">{{ t("product") }}</span>
+            <select v-model="orderProduct" :class="input" data-test="order-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
+          </label>
+          <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
+            <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
+          </label>
+          <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
+            <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+          </div>
+        </fieldset>
       </form>
 
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">

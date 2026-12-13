@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -470,8 +470,22 @@ createServer(async (req, res) => {
         seen.add(l.product_id);
       }
       const lines = raw.map((l) => ({ product_id: l.product_id, quantity: Number(l.quantity) }));
-      const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: lines[0].product_id, quantity: lines.reduce((s, l) => s + l.quantity, 0), lines, status: "draft" };
-      state.supplierOrders.push({ ...so, company_id: body.company_id, location_id: null, stock_entry: null });
+      const reference = body.operation_reference;
+      if (reference !== undefined && (typeof reference !== "string" || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reference))) {
+        return fail(res, 400, "validation_error", "Invalid draft reference.");
+      }
+      const key = JSON.stringify([body.company_id, reference?.toLowerCase()]);
+      const fingerprint = JSON.stringify([sup.supplier_id, lines.map(l => [l.product_id, l.quantity]).sort()]);
+      const prior = reference ? state.supplierDrafts.get(key) : null;
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Draft reference used for different lines.");
+        return send(res, 200, { message: prior.order });
+      }
+      const so = { order_id: randomUUID(), company_id: body.company_id, supplier_id: sup.supplier_id, supplier: sup.name,
+        product_id: lines[0].product_id, quantity: lines.reduce((s, l) => s + l.quantity, 0), lines, status: "draft",
+        location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null };
+      state.supplierOrders.push(so);
+      if (reference) state.supplierDrafts.set(key, { fingerprint, order: so });
       return send(res, 200, { message: so });
     }
     case "list_supplier_receipts": {

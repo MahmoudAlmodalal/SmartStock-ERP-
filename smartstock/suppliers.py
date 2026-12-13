@@ -74,7 +74,7 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
 MAX_ORDER_LINES = 20
 
 
-def _parse_lines(access, payload: dict[str, Any]) -> list[tuple[str, int, str]]:
+def _parse_lines(payload: dict[str, Any]) -> list[tuple[str, int]]:
     """Either one product and quantity, or a `lines` list of up to 20 distinct products."""
     if "lines" in payload:
         if "product_id" in payload or "quantity" in payload:
@@ -84,7 +84,7 @@ def _parse_lines(access, payload: dict[str, Any]) -> list[tuple[str, int, str]]:
             raise _invalid("lines", f"Send 1 to {MAX_ORDER_LINES} lines.")
     else:
         raw = [{"product_id": payload.get("product_id"), "quantity": payload.get("quantity")}]
-    parsed: list[tuple[str, int, str]] = []
+    parsed: list[tuple[str, int]] = []
     seen: set[str] = set()
     for entry in raw:
         if not isinstance(entry, dict) or set(entry) - {"product_id", "quantity"}:
@@ -96,25 +96,37 @@ def _parse_lines(access, payload: dict[str, Any]) -> list[tuple[str, int, str]]:
         if product_id in seen:
             raise _invalid("lines", "Each product can appear once.")
         seen.add(product_id)
-        product = frappe.db.get_value(PRODUCT, product_id, ["company", "active", "sku"], as_dict=True)
-        if not product or product.company != access.company_id or not product.active:
-            raise _invalid("product_id", "Choose an active product of this company.")
-        parsed.append((product_id, quantity, product.sku))
+        parsed.append((product_id, quantity))
     return parsed
 
 
 def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     """A draft supplier order: supplier and one or more product lines. No receipt or payable yet."""
-    unknown = sorted(set(payload) - {"company_id", "supplier_id", "product_id", "quantity", "lines"})
+    unknown = sorted(set(payload) - {"company_id", "supplier_id", "product_id", "quantity", "lines", "operation_reference"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     supplier_id = public_uuid(payload.get("supplier_id"), "supplier_id")
+    reference = public_uuid(payload["operation_reference"], "operation_reference") if "operation_reference" in payload else None
+    parsed = _parse_lines(payload)
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
-    supplier = frappe.db.get_value(SUPPLIER, supplier_id, ["company", "active", "supplier_name"], as_dict=True)
+    if reference:
+        # Use a current read after locking; the permission check may have opened an older snapshot.
+        prior = frappe.db.get_value(SUPPLIER_ORDER, {"company": access.company_id, "draft_reference": reference},
+                                    ["name", "supplier"], as_dict=True, for_update=True)
+        if prior:
+            if prior.supplier != supplier_id or dict(_lines(prior.name, for_update=True)) != dict(parsed):
+                raise AccessError("idempotency_conflict", 409, "This reference was already used for a different supplier order.")
+            return _order_row(prior.name, for_update=True)
+    supplier = frappe.db.get_value(SUPPLIER, supplier_id, ["company", "active", "supplier_name"], as_dict=True, for_update=True)
     if not supplier or supplier.company != access.company_id or not supplier.active:
         raise _invalid("supplier_id", "Choose an active supplier of this company.")
-    lines = _parse_lines(access, payload)
+    lines: list[tuple[str, int, str]] = []
+    for product_id, quantity in parsed:
+        product = frappe.db.get_value(PRODUCT, product_id, ["company", "active", "sku"], as_dict=True, for_update=True)
+        if not product or product.company != access.company_id or not product.active:
+            raise _invalid("product_id", "Choose an active product of this company.")
+        lines.append((product_id, quantity, product.sku))
     doc = frappe.get_doc(
         {
             "doctype": SUPPLIER_ORDER,
@@ -124,6 +136,7 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
             "quantity": lines[0][1],
             "lines": [{"product": p, "quantity": q} for p, q, _ in lines],
             "status": "draft",
+            "draft_reference": reference,
         }
     ).insert(ignore_permissions=True)
     _record_audit(access.company_id, access.membership, f"supplier order {supplier.supplier_name}", access.actor, "supplier_order_created", {}, {"supplier": supplier.supplier_name, "lines": [{"sku": s, "quantity": q} for _, q, s in lines], "sku": lines[0][2], "quantity": sum(q for _, q, _ in lines)})

@@ -229,9 +229,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "4");
-    await admin.click('[data-test="order-add"]');
-    await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 30000 });
-    check("real: a draft supplier order is created", true);
+    const draftBaseline = await admin.locator('[data-test="supplier-order"]').count();
+    const lostDraft = await fixturePostReply(admin, "create_supplier_order",
+      () => admin.click('[data-test="order-add"]'), { loseReply: true });
+    await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
+    await admin.reload();
+    await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
+    assert.ok(await admin.locator('[data-test="order-add"]').isDisabled());
+    const retriedDraft = await fixturePostReply(admin, "create_supplier_order",
+      () => admin.click('[data-test="supplier-draft-retry"]'));
+    await admin.locator('[data-test="supplier-draft-saved"]').waitFor();
+    await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
+      draftBaseline + 1, { timeout: 30000 });
+    assert.deepEqual(retriedDraft.body, lostDraft.body);
+    check("real: manual supplier draft replay after reload creates only one order",
+      lostDraft.data.order_id === retriedDraft.data.order_id);
     const order = admin.locator('[data-test="supplier-order"]').last();
     await order.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     let receiptPosts = 0;

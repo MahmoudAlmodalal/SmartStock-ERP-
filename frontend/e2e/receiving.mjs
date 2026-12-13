@@ -670,7 +670,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
   await admin.fill('[data-test="order-qty"]', "40");
-  await admin.click('[data-test="order-add"]');
+  let draftPosts = 0;
+  const countDraftPosts = request => { if (isFixturePost(request, "create_supplier_order")) draftPosts++; };
+  admin.on("request", countDraftPosts);
+  const firstDraft = await fixturePostReply(admin, "create_supplier_order",
+    () => admin.click('[data-test="order-add"]'), { loseReply: true });
+  await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
+  await admin.reload();
+  await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
+  check("a pending supplier draft survives reload and blocks a fresh creation",
+    await admin.locator('[data-test="order-add"]').isDisabled() && draftPosts === 1);
+  const replayedDraft = await fixturePostReply(admin, "create_supplier_order",
+    () => admin.click('[data-test="supplier-draft-retry"]'), { failNextRead: "list_supplier_orders" });
+  await admin.locator('[data-test="supplier-draft-saved"]').waitFor();
+  await admin.locator('[data-test="supplier-order-refresh-error"]').waitFor();
+  await admin.click('[data-test="supplier-order-refresh"]');
+  await admin.locator('[data-test="supplier-order-refresh-error"]').waitFor({ state: "hidden" });
+  check("a recovered supplier draft reuses its reference and list refresh never sends another creation",
+    firstDraft.body.operation_reference === replayedDraft.body.operation_reference &&
+    firstDraft.data.order_id === replayedDraft.data.order_id && draftPosts === 2);
+  admin.off("request", countDraftPosts);
   await admin.waitForSelector('[data-test="supplier-order"]');
   check("a draft supplier order is created and listed", (await admin.locator('[data-test="supplier-order"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').innerText()).includes("40"));
   await shot(admin, "erp-catalog-supplier-orders");

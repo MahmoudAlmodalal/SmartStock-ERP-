@@ -20,9 +20,17 @@
     "payment_entry",
     "payment_reference",
     "payment_amount",
-    "reorder_reference"
+    "reorder_reference",
+    "draft_reference"
   ],
   "fields": [
+    {
+      "fieldname": "draft_reference",
+      "fieldtype": "Data",
+      "label": "Manual draft reference",
+      "search_index": 1,
+      "read_only": 1
+    },
     {
       "fieldname": "reorder_reference",
       "fieldtype": "Data",

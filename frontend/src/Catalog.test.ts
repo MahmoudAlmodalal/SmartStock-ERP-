@@ -116,6 +116,38 @@ describe("catalog warehouse switching", () => {
   const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
   const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
 
+  it("retains the same draft reference if the acknowledgement lacks an order ID", async () => {
+    const key = 'smartstock:pending-supplier-draft:' + JSON.stringify(["company", "admin"]);
+    const request = { company_id: "company", supplier_id: "fixture-supplier", operation_reference: "fixture-reference",
+      lines: [{ product_id: "A", quantity: 4 }] };
+    sessionStorage.setItem(key, JSON.stringify({ request, summary: "Fixture · A × 4" }));
+    const order: SupplierOrder = {
+      order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A",
+      quantity: 4, lines: request.lines, status: "draft", location_id: null, stock_entry: null,
+      invoice_amount: null, invoice_reference: null,
+    };
+    const create = vi.spyOn(api, "createSupplierOrder").mockResolvedValueOnce({} as SupplierOrder).mockResolvedValueOnce(order);
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const retry = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-draft-retry"]')!.click();
+    try {
+      retry();
+      await flush();
+      expect(JSON.parse(sessionStorage.getItem(key)!).request).toEqual(request);
+      expect(root.querySelector('[data-test="supplier-draft-saved"]')).toBeNull();
+      retry();
+      await flush();
+      expect(create.mock.calls).toEqual([[request], [request]]);
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(root.querySelector('[data-test="supplier-draft-saved"]')).not.toBeNull();
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  });
+
   it("shows a posted supplier credit separately from a voided reference-only invoice", async () => {
     const returned: SupplierOrder = {
       order_id: "reference-only", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
