@@ -1792,7 +1792,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const admin = await ctx.newPage();
   let granted = false;
   function setDiagnosisMembership(enabled) {
-    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.set_browser_diagnosis_membership --kwargs '${JSON.stringify({ enabled })}'`, {
+    // Bench execute parses arguments as Python values. These fixed string arrays work in both formats.
+    const args = enabled ? '["grant"]' : '["revoke"]';
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.set_browser_diagnosis_membership --args '${args}'`, {
       stdio: "pipe", timeout: 60000,
     });
   }
@@ -1829,12 +1831,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: diagnosis-only company allows intake and diagnosis, hiding the repair part form",
       (await detail.locator('[data-test="repair-part-product"]').count()) === 0);
     await detail.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    const handBack = detail.getByRole("button", { name: "Hand device back", exact: true });
+    await handBack.waitFor();
     const [returned] = await Promise.all([
       admin.waitForResponse(response => {
         const url = new URL(response.url());
         return url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === ticket.data.repair_id && response.ok();
       }),
-      detail.getByRole("button", { name: "Hand device back", exact: true }).click(),
+      handBack.click(),
     ]);
     const { message: record } = await returned.json();
     await detail.getByText(/Returned · Fixture symptom/).waitFor();

@@ -333,15 +333,15 @@ def reset_browser_memberships():
     frappe.db.commit()
 
 
-def set_browser_diagnosis_membership(enabled: bool):
+def set_browser_diagnosis_membership(action: str):
     """Temporarily grant the synthetic administrator access to diagnosis-only Company B."""
     _require_browser_fixture()
-    if type(enabled) is not bool:
-        raise ValueError("Use a boolean for the browser fixture membership.")
+    if action not in ("grant", "revoke"):
+        raise ValueError("Use grant or revoke for the browser fixture membership.")
     table = "SmartStock Company Membership"
     scope = {"company": data.COMPANY_B, "user": data.ADMINISTRATOR}
     existing = frappe.db.get_value(table, scope, ["name", "role", "can_receive"], as_dict=True)
-    if enabled:
+    if action == "grant":
         if existing:
             raise ValueError("Unexpected diagnosis-only membership already exists.")
         frappe.get_doc({"doctype": table, **scope, "role": "Administrator", "active": 1, "can_receive": 0}).insert(ignore_permissions=True)
