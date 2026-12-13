@@ -1405,13 +1405,42 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
   const admin = await ctx.newPage();
   try {
-    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Bulk import requires a disposable fixture site");
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Sales order and bulk import require a disposable fixture site");
     await admin.goto(`${BASE}/smartstock`);
     await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
-    await admin.click('[data-test="nav-orders"]');
     const randomPrefix = randomUUID().slice(0, 8);
+
+    // Make a real direct order first so the bulk import pushes it off the initial page.
+    const buyer = `Fixture link buyer ${randomPrefix}`;
+    const priceList = `Fixture link rates ${randomPrefix}`;
+    await admin.click('[data-test="nav-quotes"]');
+    await admin.fill('[data-test="quote-customer-name"]', buyer);
+    await admin.fill('[data-test="quote-customer-address"]', "Fixture address, Berlin");
+    await admin.fill('[data-test="quote-customer-country"]', "DE");
+    await fixturePostReply(admin, "create_sales_customer", () => admin.click('[data-test="quote-customer-save"]'));
+    await admin.fill('[data-test="quote-price-list-name"]', priceList);
+    const priceProduct = admin.locator('[data-test="quote-price-product"]');
+    const ram = await priceProduct.locator("option").filter({ hasText: /^RAM-001 ·/ }).getAttribute("value");
+    assert.ok(ram);
+    await priceProduct.selectOption(ram);
+    await admin.fill('[data-test="quote-price-value"]', "15.50");
+    await admin.click('[data-test="quote-price-add"]');
+    await fixturePostReply(admin, "save_sales_price_list", () => admin.click('[data-test="quote-price-list-save"]'));
+    await admin.selectOption('[data-test="quote-select-customer"]', { label: `${buyer} · DE` });
+    await admin.selectOption('[data-test="quote-select-price-list"]', { label: priceList });
+    await admin.selectOption('[data-test="quote-product"]', ram);
+    await admin.fill('[data-test="quote-quantity"]', "2");
+    await admin.click('[data-test="quote-line-add"]');
+    const { data: savedQuote } = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'));
+    const quote = admin.locator('[data-test="quote-result"]').filter({ hasText: savedQuote.quote_id });
+    const { data: converted } = await fixturePostReply(admin, "convert_sales_quote", () => quote.locator('[data-test="quote-convert"]').click());
+    assert.ok(converted.order_id);
+    assert.equal(converted.quote_id, savedQuote.quote_id);
+    assert.equal(converted.total, "31.00");
+    await quote.locator('[data-test="quote-converted"]').waitFor();
+    await admin.click('[data-test="nav-orders"]');
     const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
     const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     await admin.fill('[data-test="import-seller"]', "Smoke Pagination");
@@ -1527,8 +1556,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: manually reloading import reviews stays on review page two without rereading orders",
       reviewPage.page === 2 && orderReads === 0);
     admin.off("request", observeOrders);
+
+    check("real: the converted quote order is no longer on the initial order page",
+      await rows.count() === 100 && !(await rows.allTextContents()).includes(savedQuote.quote_id));
+    await admin.click('[data-test="nav-quotes"]');
+    const matchQuoteListing = response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_orders") && url.searchParams.get("order_reference") === savedQuote.quote_id && response.ok();
+    };
+    const [linkedListing] = await Promise.all([
+      admin.waitForResponse(matchQuoteListing),
+      quote.locator('[data-test="quote-converted"]').click(),
+    ]);
+    const { message: orderListing } = await linkedListing.json();
+    await rows.filter({ hasText: savedQuote.quote_id }).waitFor();
+    check("real: the converted quote link retrieves the original order beyond the first page",
+      orderListing.total === 1 && orderListing.orders[0]?.order_id === converted.order_id
+        && JSON.stringify(await rows.allTextContents()) === JSON.stringify([savedQuote.quote_id]));
+    const [afterReload] = await Promise.all([admin.waitForResponse(matchQuoteListing), admin.reload()]);
+    const { message: reloadedOrderListing } = await afterReload.json();
+    await admin.getByText(savedQuote.quote_id, { exact: true }).waitFor();
+    check("real: reloading the quote's order link keeps the same exact order",
+      reloadedOrderListing.total === 1 && reloadedOrderListing.orders[0]?.order_id === converted.order_id
+        && (await admin.locator('[data-test="orders-search"]').inputValue()) === savedQuote.quote_id);
   } catch (error) {
-    console.log("real order pagination failed:", String(error).slice(0, 350));
+    console.log("real order pagination or quote link failed:", String(error).slice(0, 350));
     check("real: order pagination across 101 synthetic drafts", false);
   } finally {
     await ctx.close();
