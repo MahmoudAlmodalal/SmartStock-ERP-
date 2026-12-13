@@ -393,7 +393,7 @@ export const api = {
       company_id, page, page_size: 100, order_reference, status,
     }).then((r) => r.data),
   sales: (company_id: string) =>
-    call<{ customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),
+    call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
   saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; prices: Record<string, string> }) =>

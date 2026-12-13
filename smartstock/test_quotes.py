@@ -1,5 +1,7 @@
 """Quote pricing, fulfillment, and authorization on the fixture ERPNext site."""
 
+from datetime import timedelta
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -62,7 +64,11 @@ class TestQuotes(IntegrationTestCase):
         with signed_in_as(ADMINISTRATOR):
             customer = self.customer()
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
-            body = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": frappe.utils.nowdate()}
+            site_today = frappe.utils.getdate()
+            self.assertEqual(list_sales(COMPANY_A)["business_date"], site_today.isoformat())
+            body = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": site_today.isoformat()}
+            past = {**body, "valid_until": (site_today - timedelta(days=1)).isoformat(), "lines": [{"product_id": PRODUCT_A, "quantity": 2}]}
+            self.assertEqual(code(self, lambda: create_quote(past)), "validation_error")
             self.assertEqual(code(self, lambda: create_quote({**body, "lines": [{"product_id": PRODUCT_B, "quantity": 2}]})), "validation_error")
             quote = create_quote({**body, "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}

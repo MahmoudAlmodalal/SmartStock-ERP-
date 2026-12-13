@@ -236,7 +236,9 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Sales access is required.");
       const sales = state.sales;
-      if (m[1] === "list_sales") return send(res, 200, { message: sales });
+      if (m[1] === "list_sales") return send(res, 200, { message: {
+        ...sales, business_date: new Date().toISOString().slice(0, 10),
+      } });
       if (m[1] === "create_sales_customer") {
         const customer = { customer_id: randomUUID(), display_name: body.display_name, destination_country: body.destination_country };
         sales.customers.push(customer);

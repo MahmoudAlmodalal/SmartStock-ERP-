@@ -9,7 +9,7 @@ const props = defineProps<{ companyId: string }>();
 const card = "space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const input = "mt-1 block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
 const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
-const today = new Date().toISOString().slice(0, 10);
+const today = ref("");
 const data = ref<Awaited<ReturnType<typeof api.sales>>>();
 const products = ref<Product[]>([]);
 const busy = ref(false);
@@ -26,7 +26,7 @@ const priceSkus = ref<Record<string, string>>({});
 const price = ref("");
 const quoteCustomer = ref("");
 const quoteList = ref("");
-const validUntil = ref(today);
+const validUntil = ref("");
 const quoteProduct = ref<SkuSelection | null>(null);
 const quoteQuantity = ref(1);
 const portalCustomer = ref("");
@@ -61,8 +61,14 @@ async function run(action: () => Promise<void>) {
   }
 }
 
+function applyBusinessDate(date: string) {
+  today.value = date;
+  if (!validUntil.value || validUntil.value < date) validUntil.value = date;
+}
+
 onMounted(() => run(async () => {
   const [sales, catalog] = await Promise.all([api.sales(props.companyId), api.catalog(props.companyId)]);
+  applyBusinessDate(sales.business_date);
   data.value = sales;
   products.value = catalog.products.filter(product => product.active);
 }));
@@ -107,11 +113,25 @@ function addLine() {
   quoteQuantity.value = 1;
 }
 
-const saveQuote = () => run(async () => {
-  const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value.map(({ product_id, quantity }) => ({ product_id, quantity })) });
-  data.value!.quotes.unshift(quote);
-  lines.value = [];
-});
+const canSaveQuote = computed(() => !busy.value && !!quoteCustomer.value && !!lines.value.length
+  && !!today.value && !!validUntil.value && validUntil.value >= today.value);
+const saveQuote = () => {
+  if (!canSaveQuote.value) return;
+  return run(async () => {
+    try {
+      const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value.map(({ product_id, quantity }) => ({ product_id, quantity })) });
+      data.value!.quotes.unshift(quote);
+      lines.value = [];
+    } catch (failure) {
+      // A tab can stay open past midnight. Refresh the date, but never resubmit the draft automatically.
+      if (failure instanceof ApiError && failure.code === "validation_error" && failure.fields?.valid_until) {
+        const sales = await api.sales(props.companyId).catch(() => undefined);
+        if (sales) applyBusinessDate(sales.business_date);
+      }
+      throw failure;
+    }
+  });
+};
 
 const convert = (quote: SalesQuote) => run(async () => {
   const updated = await api.convertSalesQuote({ company_id: props.companyId, quote_id: quote.quote_id });
@@ -188,7 +208,7 @@ const download = (quote: SalesQuote) => run(async () => {
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
           <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
-          <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input"></label>
+          <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input" data-test="quote-valid-until"></label>
         </div>
         <ActiveSkuPicker v-model="quoteProduct" :company-id="companyId" :products="products"
           :excluded-ids="stagedIds" search-test="quote" select-test="quote-product"
@@ -198,7 +218,7 @@ const download = (quote: SalesQuote) => run(async () => {
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
         <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
-        <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !quoteCustomer || !validUntil || !lines.length" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
+        <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
       </div>
 
       <ul class="space-y-3">

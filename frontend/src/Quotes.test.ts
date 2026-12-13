@@ -1,6 +1,6 @@
 import { createApp, h, nextTick } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
-import { api, type Product } from "./api";
+import { api, ApiError, type Product } from "./api";
 import Quotes from "./Quotes.vue";
 
 afterEach(() => vi.restoreAllMocks());
@@ -9,7 +9,7 @@ it("stages a searched active SKU once and makes it selectable again when removed
   const first: Product = { product_id: "first", sku: "SKU-001", name: "First", active: true, unit_code: "pcs" };
   const offPage: Product = { ...first, product_id: "off-page", sku: "SKU-101", name: "Search result" };
   const archived: Product = { ...offPage, product_id: "archived", sku: "SKU-101-OLD", active: false };
-  vi.spyOn(api, "sales").mockResolvedValue({ customers: [], price_lists: [], quotes: [] });
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [], quotes: [] });
   const catalog = vi.spyOn(api, "catalog").mockImplementation(async (_company, query) =>
     query ? { products: [offPage, archived], total: 2 } : { products: [first], total: 101 });
   const root = document.createElement("div");
@@ -53,5 +53,63 @@ it("stages a searched active SKU once and makes it selectable again when removed
     expect(options()).toEqual(["", "off-page"]);
   } finally {
     app.unmount();
+  }
+});
+
+it("uses the site's expiry date and recovers a midnight rejection without resubmitting", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-13T22:30:00Z"));
+  const customer = { customer_id: "buyer", display_name: "Buyer", destination_country: "DE" };
+  const catalog: Product = { product_id: "first", sku: "SKU-001", name: "First", active: true, unit_code: "pcs" };
+  const sales = { business_date: "2026-12-14", customers: [customer], price_lists: [], quotes: [] };
+  const load = vi.spyOn(api, "sales").mockResolvedValueOnce(sales)
+    .mockResolvedValueOnce({ ...sales, business_date: "2026-12-15" });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [catalog], total: 1 });
+  const submit = vi.spyOn(api, "createSalesQuote")
+    .mockRejectedValueOnce(new ApiError("validation_error", 400, "Invalid date", { valid_until: "Use today or a future date." }))
+    .mockResolvedValueOnce({ quote_id: "quote", customer_id: "buyer", price_list_id: null, valid_until: "2026-12-20",
+      currency: "EUR", order_id: null, total: "15.50", lines: [{ product_id: "first", sku: "SKU-001", quantity: 1, unit_price: "15.50" }] });
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => {
+    for (let i = 0; i < 12; ++i) await Promise.resolve();
+    await nextTick();
+  };
+  const el = <T extends HTMLElement>(test: string) => root.querySelector<T>(`[data-test="${test}"]`)!;
+  const set = (input: HTMLInputElement | HTMLSelectElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? "change" : "input"));
+  };
+  try {
+    await flush();
+    const expiry = el<HTMLInputElement>("quote-valid-until");
+    expect([expiry.min, expiry.value]).toEqual(["2026-12-14", "2026-12-14"]);
+    set(el<HTMLSelectElement>("quote-select-customer"), "buyer");
+    set(el<HTMLSelectElement>("quote-product"), "first");
+    await nextTick();
+    el<HTMLButtonElement>("quote-line-add").click();
+    await nextTick();
+    const save = el<HTMLButtonElement>("quote-create");
+    set(expiry, "2026-12-13");
+    await nextTick();
+    expect(save.disabled).toBe(true);
+    set(expiry, "2026-12-14");
+    await nextTick();
+    save.click();
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect([expiry.min, expiry.value]).toEqual(["2026-12-15", "2026-12-15"]);
+    expect(el("quote-draft-lines").textContent).toContain("SKU-001 × 1");
+    set(expiry, "2026-12-20");
+    await nextTick();
+    save.click();
+    await flush();
+    expect(submit.mock.calls.map(([body]) => body.valid_until)).toEqual(["2026-12-14", "2026-12-20"]);
+    expect(el("quote-result").textContent).toContain("2026-12-20");
+  } finally {
+    app.unmount();
+    vi.useRealTimers();
   }
 });

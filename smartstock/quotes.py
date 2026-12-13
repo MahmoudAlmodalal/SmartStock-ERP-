@@ -125,6 +125,7 @@ def list_sales(company_id):
         row["product_skus"] = {ident: product_skus[ident] for ident in row["prices"] if ident in product_skus}
     quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json"], order_by="creation desc, name asc", limit=100)
     return {
+        "business_date": frappe.utils.getdate().isoformat(),
         "customers": [{"customer_id": row.name, "display_name": row.display_name, "destination_country": row.destination_country} for row in customers],
         "price_lists": price_lists,
         "quotes": [_quote_view(row) for row in quotes],
