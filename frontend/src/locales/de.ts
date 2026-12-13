@@ -277,6 +277,7 @@ const de: typeof en = {
   "repairApprovalChannel.phone": "Telefon",
   "repairApprovalChannel.email": "E-Mail",
   "repairApprovalChannel.written": "Schriftlich",
+  repairApprovalRemaining: "Verbleibende freigegebene Menge:",
   repairApprovalLimit: "Freigegebener Bruttohöchstbetrag:",
   repairApprovalReference: "Freigabedatensatz:",
   repairApprovalMissing: "Keine aktuelle Freigabe erfasst. Die Diagnose ist weiterhin verfügbar.",

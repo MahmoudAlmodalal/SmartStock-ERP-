@@ -275,6 +275,7 @@ export default {
   "repairApprovalChannel.phone": "Phone",
   "repairApprovalChannel.email": "Email",
   "repairApprovalChannel.written": "Written",
+  repairApprovalRemaining: "Remaining approved quantity:",
   repairApprovalLimit: "Approved gross limit:",
   repairApprovalReference: "Approval record:",
   repairApprovalMissing: "No current approval is recorded. Diagnosis is still available.",

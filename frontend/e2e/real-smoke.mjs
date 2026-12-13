@@ -1818,6 +1818,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       check("real: repair history refresh sends no part issue and stock falls by one unit only",
         extraPosts === 0 && activities.length === 1 && activities[0].stock_entry === sentPart.data.stock_entry
           && (await issuedLine.innerText()).includes("RAM-001 × 1") && afterRepair.quantity === beforeRepair.quantity - 1);
+      await approvalSummary.getByText("Remaining approved quantity: 0", { exact: true }).waitFor();
+      await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
+      check("real: a consumed approval shows zero remaining and prevents a fresh part issue",
+        await detail.getByRole("button", { name: "Use part", exact: true }).isDisabled() && extraPosts === 0);
     } finally {
       admin.off("request", observePosts);
     }

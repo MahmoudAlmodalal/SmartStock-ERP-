@@ -277,6 +277,7 @@ const ar: typeof en = {
   "repairApprovalChannel.phone": "هاتف",
   "repairApprovalChannel.email": "بريد إلكتروني",
   "repairApprovalChannel.written": "موافقة مكتوبة",
+  repairApprovalRemaining: "الكمية المتبقية ضمن الموافقة:",
   repairApprovalLimit: "السقف الموافق عليه شامل الضريبة:",
   repairApprovalReference: "سجلّ الموافقة:",
   repairApprovalMissing: "ما في موافقة سارية مسجّلة. التشخيص بيضل متاح.",

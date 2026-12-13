@@ -24,10 +24,19 @@ const intake = ref({ customer_id: "", device: "", serial_number: "", intake_cond
 const part = ref({ location_id: "", quantity: 1 });
 const selectedPart = ref<SkuSelection | null>(null);
 const currentApproval = computed(() => detail.value?.current_approval ?? null);
-const partInApproval = computed(() => currentApproval.value?.parts.some(line => line.product_id === selectedPart.value?.product_id) ?? false);
+function approvedRemaining(productId: string, approvedQuantity: number) {
+  const used = detail.value?.activities.reduce((total, activity) =>
+    total + (activity.kind === "parts" && activity.product_id === productId ? activity.quantity : 0), 0) ?? 0;
+  return Math.max(0, approvedQuantity - used);
+}
+const selectedPartRemaining = computed(() => {
+  if (!detail.value?.requires_approval) return 10000;
+  const approved = currentApproval.value?.parts.find(line => line.product_id === selectedPart.value?.product_id);
+  return approved ? approvedRemaining(approved.product_id, approved.quantity) : 0;
+});
 const approvalUnconfirmed = computed(() => !!pendingApproval.value && pendingApproval.value.repair_id === detail.value?.repair_id);
 const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.value
-  && (!detail.value?.requires_approval || partInApproval.value));
+  && Number.isInteger(part.value.quantity) && part.value.quantity >= 1 && part.value.quantity <= selectedPartRemaining.value);
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
 const labor = ref({ minutes: 30, hourly_cost: "" });
@@ -361,8 +370,7 @@ function startActivity(attempt: ActivityAttempt) {
 
 function addPart() {
   if (!canIssuePart.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
-    || !selectedPart.value || !part.value.location_id || !Number.isInteger(part.value.quantity)
-    || part.value.quantity < 1 || part.value.quantity > 10000) return;
+    || !selectedPart.value || !part.value.location_id) return;
   return startActivity({
     sku: selectedPart.value.sku,
     request: { ...company, repair_id: detail.value.repair_id, ...part.value,
@@ -523,7 +531,10 @@ function searchRepairs(clear = false) {
         <template v-if="currentApproval">
           <p>{{ t("repairApprovalLimit") }} <bdi>{{ currentApproval.max_gross }} {{ currentApproval.currency }}</bdi></p>
           <ul v-if="currentApproval.parts.length">
-            <li v-for="line in currentApproval.parts" :key="line.product_id"><bdi>{{ line.sku ?? line.product_id }}</bdi> × {{ line.quantity }}</li>
+            <li v-for="line in currentApproval.parts" :key="line.product_id">
+              <bdi>{{ line.sku ?? line.product_id }}</bdi> × {{ line.quantity }} ·
+              <span data-test="repair-approval-remaining">{{ t("repairApprovalRemaining") }} {{ approvedRemaining(line.product_id, line.quantity) }}</span>
+            </li>
           </ul>
           <p>{{ t("repairApprovalReference") }} <bdi class="break-all">{{ currentApproval.approval_id }}</bdi></p>
         </template>
@@ -591,7 +602,8 @@ function searchRepairs(clear = false) {
                 <option v-for="shelf in shelves" :key="shelf.location_id" :value="shelf.location_id">{{ shelf.warehouse_name }} · {{ shelf.location_code }}</option>
               </select>
             </label>
-            <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1" max="10000" :class="input" required></label>
+            <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1"
+              :max="Math.max(1, selectedPartRemaining)" :class="input" required data-test="repair-part-quantity"></label>
             <button :class="button" :disabled="busy || !canIssuePart || !selectedPart || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
           </div>
         </form>

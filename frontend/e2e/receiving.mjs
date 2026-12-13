@@ -1954,6 +1954,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
         (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
           && await usePart.isEnabled() && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
+      const remaining = summary.locator('[data-test="repair-approval-remaining"]');
+      const qty = repair.locator('[data-test="repair-part-quantity"]');
+      await qty.fill("2");
+      check("the repair prevents an issue above the remaining approved quantity",
+        (await remaining.innerText()).includes("Remaining approved quantity: 1") && await usePart.isDisabled());
+      await qty.fill("1");
+      const shelf = repair.locator('[data-test="repair-part-shelf"]');
+      const firstShelf = await shelf.locator("option").filter({ hasText: "A-01" }).first().getAttribute("value");
+      assert(firstShelf);
+      await shelf.selectOption(firstShelf);
+      await fixturePostReply(admin, "issue_repair_part", () => usePart.click());
+      await summary.getByText("Remaining approved quantity: 0", { exact: true }).waitFor();
+      await partPicker.selectOption(ramId);
+      check("the issued quantity exhausts approval for that SKU until the customer renews it",
+        await usePart.isDisabled() && writes.filter(row => row.method === "issue_repair_part").length === 1);
     } finally { admin.off("request", watchApproval); }
   } finally { await admin.unroute(repairDetailRoute); }
 
