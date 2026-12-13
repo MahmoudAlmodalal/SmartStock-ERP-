@@ -230,6 +230,7 @@ createServer(async (req, res) => {
     }
     case "list_sales":
     case "get_sales_quote":
+    case "print_sales_quote":
     case "create_sales_customer":
     case "save_sales_price_list":
     case "create_sales_quote":
@@ -245,10 +246,14 @@ createServer(async (req, res) => {
         })),
         business_date: new Date().toISOString().slice(0, 10),
       } });
-      if (m[1] === "get_sales_quote") {
+      if (["get_sales_quote", "print_sales_quote"].includes(m[1])) {
         const id = q.get("quote_id")?.toLowerCase();
         const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === id);
-        return quote ? send(res, 200, { message: quote }) : fail(res, 404, "quote_not_found", "Quote not found.");
+        if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
+        if (m[1] === "print_sales_quote") return send(res, 200, {
+          message: { pdf_base64: Buffer.from("%PDF-1.4\nSynthetic test quote\n%%EOF").toString("base64") },
+        });
+        return send(res, 200, { message: quote });
       }
       if (m[1] === "create_sales_customer") {
         const customer = { customer_id: randomUUID(), display_name: body.display_name, destination_country: body.destination_country };

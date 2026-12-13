@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type SalesPriceList, type SalesQuote } from "./api";
 import { t } from "./i18n";
@@ -170,8 +170,12 @@ const convert = (quote: SalesQuote) => run(async () => {
   data.value!.quotes = data.value!.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
   if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
 });
+let quoteViewActive = true;
+onBeforeUnmount(() => { quoteViewActive = false; });
 const download = (quote: SalesQuote) => run(async () => {
-  const { pdf_base64 } = await api.salesQuotePdf(props.companyId, quote.quote_id);
+  const company = props.companyId;
+  const { pdf_base64 } = await api.salesQuotePdf(company, quote.quote_id);
+  if (!quoteViewActive || company !== props.companyId) return;
   const bytes = Uint8Array.from(atob(pdf_base64), char => char.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   const link = document.createElement("a");
@@ -279,7 +283,7 @@ const download = (quote: SalesQuote) => run(async () => {
           <p>{{ t("quoteReference") }}: <bdi dir="ltr" data-test="quote-reference">{{ quote.quote_id }}</bdi></p>
           <p>{{ t("quoteValidUntil") }} {{ quote.valid_until }}</p>
           <ul><li v-for="line in quote.lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} · {{ line.unit_price }} {{ quote.currency }}</li></ul>
-          <button type="button" :class="[button, 'me-2']" :disabled="busy" @click="download(quote)">{{ t("quoteDownload") }}</button>
+          <button type="button" :class="[button, 'me-2']" :disabled="busy" data-test="quote-pdf" @click="download(quote)">{{ t("quoteDownload") }}</button>
           <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders', orderReference: quote.quote_id })" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}</a>
           <button v-else type="button" :class="button" :disabled="busy || quote.valid_until < today" data-test="quote-convert" @click="convert(quote)">{{ t("quoteConvert") }}</button>
         </li>

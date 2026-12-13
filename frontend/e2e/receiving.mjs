@@ -1518,6 +1518,43 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     && document.querySelectorAll('[data-test="order"]').length > 1);
   check("orders navigation clears the quote link filter", true);
   await admin.click('[data-test="nav-quotes"]');
+  const printQuote = admin.locator('[data-test="quote-result"]').filter({ hasText: quoteReference }).locator('[data-test="quote-pdf"]');
+  const expectedQuotePdf = `quote-${quoteReference}.pdf`;
+  const [pdfFile] = await Promise.all([admin.waitForEvent("download"), printQuote.click()]);
+  check("the open quote downloads a PDF named for its reference", pdfFile.suggestedFilename() === expectedQuotePdf);
+  const quotePdfEndpoint = url => url.pathname.endsWith(".print_sales_quote");
+  let releaseQuotePdf;
+  const heldQuotePdf = new Promise(resolve => { releaseQuotePdf = resolve; });
+  await admin.evaluate(filename => {
+    window.lateQuoteDownloads = 0;
+    const click = HTMLAnchorElement.prototype.click;
+    window.restoreQuoteClick = () => { HTMLAnchorElement.prototype.click = click; };
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download === filename) window.lateQuoteDownloads++;
+      return click.call(this);
+    };
+  }, expectedQuotePdf);
+  await admin.route(quotePdfEndpoint, async route => {
+    await heldQuotePdf;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    const requested = admin.waitForRequest(request => quotePdfEndpoint(new URL(request.url())));
+    await printQuote.click();
+    await requested;
+    await admin.click('[data-test="nav-orders"]');
+    await admin.locator('[data-test="orders-search"]').waitFor();
+    const lateReply = admin.waitForResponse(response => quotePdfEndpoint(new URL(response.url())));
+    releaseQuotePdf();
+    await (await lateReply).finished();
+    await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("leaving Quotes prevents a late PDF download", (await admin.evaluate(() => window.lateQuoteDownloads)) === 0);
+  } finally {
+    releaseQuotePdf();
+    await admin.unroute(quotePdfEndpoint);
+    await admin.evaluate(() => window.restoreQuoteClick());
+  }
+  await admin.click('[data-test="nav-quotes"]');
   const contacts = admin.locator('[data-test="portal-contacts"]');
   await contacts.getByRole("combobox").selectOption({ label: "Quote buyer" });
   await contacts.getByRole("textbox").fill("viewer@smartstock.example.com");
