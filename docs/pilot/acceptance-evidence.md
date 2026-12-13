@@ -4,7 +4,7 @@
 
 ## Latest verified development build
 
-[`a5241e7` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49059281361) passed 107 of 107 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. The accounting failure check used a synthetic destination and waited for its reply; no live Finance system was contacted.
+[`31e13e9` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519) passed 226 server tests and 113 of 113 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. The accounting failure check used a synthetic destination and waited for its reply; no live Finance system was contacted.
 
 ### Order import and operator recovery
 
@@ -14,7 +14,7 @@
 | Preview before saving | A preview did not save an order, open a review or add an audit entry. [The preview reported 102 problems while listing the first 100](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49048776587). The [affected order reference](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49057591590) appeared with the row when recognized. |
 | Recover a lost acknowledgement | Keep the seller account, marketplace and file unchanged. Preview the same file before sending it again. [After the save response was hidden, preview counted the order as already imported and left one order](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49056596810). |
 | Import from two sessions | [Submitting the same synthetic file simultaneously](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49054963644) returned one new order and one duplicate result; the database held one order and one open review. |
-| Find and follow up | [Paging reached 101 synthetic orders](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49039581135); [the full reference and status filter worked together](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49043243755). [All 102 saved reviews were reachable](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49049635381), and the [current build](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49059281361) refreshed the review page without reloading the orders. |
+| Find and follow up | [Paging reached 101 synthetic orders](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49039581135); [the full reference and status filter worked together](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49043243755). [All 102 saved reviews were reachable](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49049635381), and the [review refresh test](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49059281361) refreshed the review page without reloading the orders. |
 
 These checks do not approve the real seller export. Use a redacted sample to confirm its headers, SKU mappings and quantities, then have the operator review the exceptions before the pilot.
 
@@ -26,6 +26,19 @@ These checks do not approve the real seller export. Use a redacted sample to con
 | No accounting transfers from the rehearsal target | [`baf535e`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49013584606) stopped automatic delivery and manual retry without clearing pending transfers. | Finance chooses the destination and checks amounts, taxes and references in an approved test environment. No live destination was verified. |
 
 Use the [offline checks below](#check-the-seller-sample-locally) to validate the seller-file shape and opening-stock export before loading anything. Keep the migration rehearsal target isolated. Run Finance transfer acceptance separately, using only the approved test destination, rather than enabling delivery on the rehearsal target.
+
+### Supplier deliveries and returns
+
+| What to exercise | Verified on disposable ERPNext fixtures |
+|---|---|
+| Recover a lost supplier receipt | [Retrying all remaining stock after a lost reply returned the original stock entry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49064403215). A failed list refresh after a confirmed receipt did not send another write. |
+| Receive simultaneous deliveries | [Two submissions with the same reference produced one stock entry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49067699566). [Two different deliveries could not exceed the quantity still open](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49071070157). |
+| Receive one SKU in installments | [A three-unit order received two units, then the final unit after reload](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49072947922). The receipt history held two stock entries. |
+| Handle a delivery after the order is complete | [The saved reference reused the original stock entry; a different reference was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49075291563). Stock and receipt history were unchanged by the rejected call. |
+| Cancel or return with two tabs open | [A stale Cancel after another tab received two units was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49078003438). The order stayed partial and the two units remained in stock. |
+| Review a deliberate supplier return | [The review identified stock quantities and the recorded invoice](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519). Keeping the order sent no write; confirmation posted one return and voided the fixture invoice. |
+
+On the approved pilot site, the warehouse operator still needs to match an actual delivery and return to the physical shelf count, and Finance needs to confirm the invoice or credit treatment. The synthetic checks do not authorize stock movements or payments.
 
 ## Earlier fixture evidence on the development branch
 
