@@ -1,6 +1,21 @@
 # Subscription packaging and monetization
 
-Proposal for owner decision. It defines packaging structure, tier contents and pricing levers, not price points. Exact prices, discounts and contract terms remain owner decisions.
+[Decision #13](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/13) sets the first hosted Starter experiment. Other tiers, add-ons and trial mechanics below remain proposals.
+
+## Starter price test
+
+| Market | Monthly base | Monthly seat 6–10, each | One-time onboarding | Monthly savings required at base |
+|---|---:|---:|---:|---:|
+| Palestine | USD 49 | USD 5 | USD 149 | USD 147 |
+| Germany and European expansion | EUR 99 | EUR 10 | EUR 399 | EUR 297 |
+
+These are test prices awaiting buyer evidence. Start month-to-month. Allow cancellation at any time with access through the paid period. Once retention is established, offer annual prepayment at ten monthly payments.
+
+For the first three design partners, waive migration, warehouse configuration and training fees in exchange for structured feedback. Charge one month of Starter for the separate pilot and credit it toward the first subscription payment. The proposed free Professional trial does not apply. Track conversion and retention in the [pilot runbook](../pilot/runbook.md#buying-criteria).
+
+Starter includes unlimited products and orders, manual entry and seller files, assembly, basic serial capture and finished-device history, one accounting destination, basic reporting, backup, export and business-hours email. See [first-offer exclusions](requirements.md#first-paid-offer).
+
+## Packaging overview
 
 | Item | Proposal |
 |---|---|
@@ -21,7 +36,7 @@ A tier limit must never stop a normal working day. The following stay available 
 - Sign-in, membership checks, company switching and role enforcement.
 - Receiving, picking, staging, assembly-to-order, dispatch and shipment posting.
 - Issuing the sales invoice itself, and viewing its sync status.
-- Amazon order-file import, the only live order path until a connector is qualified.
+- Amazon order-file import and manual order entry.
 - Stock correctness, on-hand/reserved/available views, movement history and audit history.
 - Export of the tenant's own data, and backup/restore commitments.
 - Security fixes, tenant isolation and statutory record keeping (GoBD-style immutability and traceability).
@@ -34,7 +49,7 @@ The Starter usefulness test: a one-warehouse, one-company electronics business c
 Gate scale and advanced capability, not the daily loop:
 
 - Scale: extra warehouses, companies, named users, storage and API volume.
-- Advanced modules: serial tracking, repairs, approval rules, customer portal, SSO, scheduled and audit reports.
+- Advanced modules: advanced serial reporting, repairs, approval rules, customer portal, SSO, scheduled and audit reports.
 - Integrations: live marketplace connectors, accounting destinations beyond one, localization packs.
 - Service level: priority support, SLA, onboarding and migration services.
 
@@ -72,7 +87,7 @@ Tier rules:
 
 - One tenant is one Frappe site. Tiers apply to the tenant, never to a company inside it.
 - A named user consumes one seat regardless of how many company memberships the person holds. Customer portal contacts do not consume seats.
-- Extra warehouses and seats are available above the included allowance as add-ons in Professional and Enterprise. Starter must upgrade before adding a second warehouse.
+- Starter includes five named users and sells seats six through ten. Upgrade to Professional for an eleventh user or second warehouse. Professional and Enterprise can add seats and warehouses.
 - Enterprise limits are a negotiated schedule with floors, not unlimited by default. "Unlimited" is sold as a custom allowance with a fair-use clause.
 
 ### 2.1 Feature matrix
@@ -86,7 +101,7 @@ Tier rules:
 | Accounting destinations | 1 | 2 | Custom |
 | Amazon order-file import | Included | Included | Included |
 | Live marketplace connectors | Add-on only | 1 pack included, further packs as add-ons | All packs included |
-| Serial tracking | Not included | Included | Included |
+| Serial tracking | Basic, including finished-device history | Included | Included |
 | Repairs | Add-on | Add-on | Included |
 | Reports | Basic operational | Saved filters, scheduled exports | Plus audit and cross-company reports |
 | Customer portal | Not included | Included | Included |
@@ -97,7 +112,7 @@ Tier rules:
 
 ### 2.2 Buyer profile and upgrade path
 
-- Starter: a single-warehouse electronics business or a pilot team. Buys speed and stock accuracy. Upgrades when it opens a second warehouse, adds a shop-floor team, needs serials or wants a live marketplace connector.
+- Starter serves a single-warehouse electronics business or pilot team. Upgrade for a second warehouse or more than ten users.
 - Professional: a growing multi-warehouse or multi-company tenant. Buys scale, automation and integrations. Upgrades when it needs SSO, an SLA, a multi-step approval chain or a staging site.
 - Enterprise: a group with several companies, high order volume or a security review. Buys support, governance and procurement comfort. It is negotiated, including customer-installed delivery.
 
@@ -149,8 +164,8 @@ In-app upgrade moments to build first:
 |---|---|
 | Third Amazon file import in 14 days | "Connect Amazon to stop manual imports" |
 | Second warehouse created | Professional warehouse allowance |
-| Sixth user invited | Seat pack or Professional |
-| Serial scan requested on a receipt | Serial tracking (Professional) |
+| Sixth user invited | Additional Starter seat through ten users |
+| Eleventh user invited | Professional |
 | Scheduled report export requested | Professional reports |
 | Portal contact invited | Customer portal (Professional) |
 | Second company created | Professional company allowance |
@@ -233,11 +248,9 @@ Items 1-4 are needed before the first paid contract. Items 5-8 can ship with the
 | Question | Why it matters | Suggested default |
 |---|---|---|
 | What are the price points per tier, per warehouse and per seat? | Only the owner can set revenue targets and margin | Set after two or three pilot conversations |
-| Is Starter free, cheap, or trial-only? | Changes the funnel, support cost and cannibalization | Paid Starter with a 30-day trial |
-| What are the pilot contract terms for the first company? | Sets expectations and case-study rights | Fixed-term design-partner discount with conversion commitment |
 | Which discount policy applies (annual, multi-year, launch, nonprofit, partner)? | Discounts compound and are hard to withdraw | Annual only, capped, approved case by case |
 | Customer-installed: annual license plus maintenance, or perpetual? How is support included? | Must fit GPLv3 obligations and still fund updates | Annual license plus support, legal review required |
-| Is the DATEV localization pack included for German tenants? | Germany is the first market; gating it may hurt Starter | Included in Professional, add-on in Starter |
+| Is the DATEV localization pack included for German tenants? | Germany is the first European market. Gating it may hurt Starter. | Included in Professional, add-on in Starter |
 | Is the repair module included in Professional? | Repairs are niche but high value | Add-on in Professional, included in Enterprise |
 | Do shop-floor operators need cheaper seats than office users? | Affects adoption and ARPU | Keep one seat type until data disproves it |
 | Is a warehouse "enabled" or "active" for billing, and how does seasonal suspension work? | The value metric depends on it | Enabled, with one seasonal suspension per period |
