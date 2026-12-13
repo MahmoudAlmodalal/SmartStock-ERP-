@@ -91,7 +91,7 @@ A reviewer must explicitly record the operator and Finance outcomes. Automated c
 
 The owner's [device-history decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/19#issuecomment-7673563247) requires results and evidence for power-on self-test, hardware detection, memory, storage, temperature, stability and visual inspection. The development checklist validates all seven distinct results. A recorded failure is valid evidence but is not a pass; a missing result or evidence reference is refused. Use reference IDs for test evidence, not pasted logs or customer details.
 
-This validation is not yet connected to a stored device inspection or dispatch. Before sending a built device in a pilot, verify that the exact finished serial, Work Order, technician, time and evidence appear together; that missing or failed checks prevent a new Delivery Note; and that a complete retest can release only the inspected device. Verify separately that ordinary stocked orders retain their current fulfillment flow.
+The development API records a failed test or a separate retest for a staged single-device build and links it to the operator, order, Work Order and posted manufacturing entry. The captured label is not an ERPNext serial reconciliation. Saving an inspection is not yet a dispatch clearance. Before sending a built device in a pilot, verify that the exact finished serial, Work Order, technician, time and evidence appear together; that missing or failed checks prevent a new Delivery Note; and that a complete retest can release only the inspected device. Verify separately that ordinary stocked orders retain their current fulfillment flow.
 
 ## Earlier fixture evidence on the development branch
 

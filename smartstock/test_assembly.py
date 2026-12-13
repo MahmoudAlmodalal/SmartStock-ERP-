@@ -1,8 +1,13 @@
 """Assembly tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from uuid import uuid4
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock import assembly_inspections
+from smartstock.assembly_quality_rules import REQUIRED_PC_CHECKS
+from smartstock.test_invitations import acting_as
 from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, confirm_build_return, pick_build, release_build
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
 from smartstock.catalog import create_product
@@ -180,6 +185,42 @@ class TestAssemblyToOrder(IntegrationTestCase):
             note = frappe.get_doc("Delivery Note", shipped["delivery_note"])
             self.assertEqual((note.items[0].item_code, int(note.items[0].qty), note.items[0].against_sales_order), (device, 1, sales_order))
             self.assertEqual(int(frappe.db.get_value("Work Order", wo, "produced_qty")), 1)
+
+    def test_finished_device_inspection_preserves_failed_result_and_separate_retest(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            order, bom, device = self.device_order()
+            wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
+            checks = [{"check": name, "result": "fail" if name == "memory" else "pass", "evidence_reference": f"FIX-{name}"}
+                      for name in REQUIRED_PC_CHECKS]
+            request = {"company_id": COMPANY_A, "order_id": order, "operation_reference": str(uuid4()),
+                       "device_serial": "FIXTURE-DEVICE-001", "checks": checks}
+            self.assertEqual(code(self, lambda: assembly_inspections.record(request)), "assembly_inspection_state")
+            pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p"})
+            build = complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c"})
+            before = {table: frappe.db.count(table) for table in ("Delivery Note", "Stock Entry", "Stock Ledger Entry")}
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: assembly_inspections.record(request)), "permission_denied")
+            self.assertEqual(code(self, lambda: assembly_inspections.record({**request, "checks": checks[:-1]})), "validation_error")
+            failed = assembly_inspections.record(request)
+            self.assertFalse(failed["passed"])
+            self.assertEqual(assembly_inspections.record({**request, "checks": list(reversed(checks))}), failed)
+            corrected = [{**check, "result": "pass", "evidence_reference": f"RETEST-{check['check']}"} for check in checks]
+            self.assertEqual(code(self, lambda: assembly_inspections.record({**request, "checks": corrected})), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: assembly_inspections.record({**request, "checks": corrected,
+                                                                            "operation_reference": str(uuid4()),
+                                                                            "device_serial": "OTHER-DEVICE-001"})),
+                             "assembly_inspection_serial")
+            passed = assembly_inspections.record({**request, "checks": corrected, "operation_reference": str(uuid4())})
+            self.assertTrue(passed["passed"])
+            self.assertNotEqual(passed["inspection_id"], failed["inspection_id"])
+            original = frappe.get_doc(assembly_inspections.INSPECTION, failed["inspection_id"])
+            self.assertEqual((original.technician, original.manufacturing_entry, original.work_order),
+                             (ADMINISTRATOR, build["stock_entry"], wo))
+            self.assertFalse(original.passed)
+            self.assertEqual(frappe.db.count(assembly_inspections.INSPECTION, {"order": order}), 2)
+            self.assertEqual({table: frappe.db.count(table) for table in before}, before)
+            self.assertEqual(device_qty(device), 1)
 
     def test_a_short_build_leaves_the_order_imported_and_a_wrong_bom_is_refused(self):
         with signed_in_as(ADMINISTRATOR):
