@@ -937,7 +937,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Keep the bulk import last so its 101 synthetic drafts do not hide other test orders.
 {
-  const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
   const admin = await ctx.newPage();
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Bulk import requires a disposable fixture site");
@@ -979,6 +979,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(listing.page, 2);
     assert.equal(listing.page_size, 100);
     assert.deepEqual(pageTwo, listing.orders.map(order => order.external_order_id));
+    const number = value => new Intl.NumberFormat("en").format(value);
+    const range = admin.locator('[data-test="orders-range"]');
+    const expectedRange = pageTwo.length === 1 ? `Showing order 101 of ${number(listing.total)}` :
+      `Showing 101 to ${number(100 + pageTwo.length)} of ${number(listing.total)} orders`;
+    check("real: the result count matches the total across pages", (await range.innerText()).trim() === expectedRange);
     const imported = new Set(refs);
     const seen = [...pageOne, ...pageTwo].filter(ref => imported.has(ref));
     check("real: page two shows the 101st synthetic draft with no duplicate or omission across pages",
@@ -1006,6 +1011,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.getByText(offPage, { exact: true }).waitFor();
     check("real: finding a full order reference searches beyond the first page",
       await rows.count() === 1 && await next.count() === 0);
+    check("real: the result count reflects the exact order search", (await range.innerText()).trim() === "Showing order 1 of 1");
     await admin.selectOption('[data-test="orders-status"]', "confirmed");
     await admin.locator('[data-test="orders-empty"]').waitFor();
     check("real: the status filter excludes the draft even when its exact reference matches", await rows.count() === 0);

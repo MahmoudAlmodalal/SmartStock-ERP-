@@ -314,6 +314,19 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="orders-page"]')).toBeNull();
   });
 
+  it("announces the matching total and exact range on a short last page", async () => {
+    vi.spyOn(api, "orders")
+      .mockResolvedValueOnce({ orders: [order("FIRST"), order("SECOND")], page: 1, page_size: 2, total: 3 })
+      .mockResolvedValueOnce({ orders: [order("LAST")], page: 2, page_size: 2, total: 3 });
+    await mount();
+    const range = () => root.querySelector('[data-test="orders-range"]');
+    expect(range()?.getAttribute("aria-live")).toBe("polite");
+    expect(range()?.textContent).toBe("Bestellungen 1 bis 2 von 3");
+    root.querySelector<HTMLButtonElement>('[data-test="orders-next"]')!.click();
+    await flush();
+    expect(range()?.textContent).toBe("Bestellung 3 von 3");
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

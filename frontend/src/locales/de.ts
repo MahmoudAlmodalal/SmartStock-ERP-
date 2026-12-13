@@ -155,6 +155,8 @@ const de: typeof en = {
   ordersEmpty: "Noch keine Bestellungen. Importiere oben eine Verkäuferdatei.",
   ordersRefreshFailed: "Die Bestellungen konnten nicht aktualisiert werden. Laden Sie die Liste neu, bevor Sie fortfahren.",
   ordersRefreshRetry: "Bestellungen aktualisieren",
+  ordersRange: "Bestellungen {first} bis {last} von {total}",
+  ordersSingleRange: "Bestellung {first} von {total}",
   ordersPage: "Seite {page} von {pages}",
   importTitle: "Bestellungen importieren",
   importSeller: "Verkäuferkonto",

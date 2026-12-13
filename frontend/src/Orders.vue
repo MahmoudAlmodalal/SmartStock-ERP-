@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
-import { t } from "./i18n";
+import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
 const orders = ref<Order[]>([]);
@@ -11,6 +11,16 @@ const orderPage = ref(1);
 const ordersTotal = ref(0);
 const orderPageSize = ref(100);
 const lastOrderPage = computed(() => Math.max(1, Math.ceil(ordersTotal.value / orderPageSize.value)));
+const orderRange = computed(() => {
+  if (!orders.value.length) return "";
+  const offset = (orderPage.value - 1) * orderPageSize.value;
+  const format = (value: number) => numberFormat.value.format(value);
+  return t(orders.value.length === 1 ? "ordersSingleRange" : "ordersRange", {
+    first: format(offset + 1),
+    last: format(offset + orders.value.length),
+    total: format(ordersTotal.value),
+  });
+});
 let requestedOrderPage = 1;
 const orderQuery = ref("");
 const selectedOrderStatus = ref("");
@@ -548,7 +558,10 @@ onMounted(() => load());
           <button type="submit" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked || !orderQuery.trim()" data-test="orders-search-submit">{{ t("ordersSearch") }}</button>
           <button v-if="orderQuery || appliedOrderQuery" type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked" data-test="orders-search-clear" @click="searchOrders(true)">{{ t("ordersSearchClear") }}</button>
         </form>
-        <p v-if="!orders.length" role="status" data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</p>
+        <p aria-live="polite" aria-atomic="true" class="mb-3 text-sm" data-test="orders-range">
+          <span v-if="orders.length">{{ orderRange }}</span>
+          <span v-else data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
+        </p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
             <div class="flex flex-wrap items-center gap-3">
@@ -734,7 +747,7 @@ onMounted(() => load());
         </ul>
         <nav v-if="lastOrderPage > 1" :aria-label="t('ordersTitle')" class="mt-4 flex flex-wrap items-center gap-3">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || orderPage <= 1" data-test="orders-prev" @click="retryLoad(orderPage - 1)">{{ t("reportPrevious") }}</button>
-          <span aria-live="polite" data-test="orders-page">{{ t("ordersPage", { page: orderPage, pages: lastOrderPage }) }}</span>
+          <span data-test="orders-page">{{ t("ordersPage", { page: orderPage, pages: lastOrderPage }) }}</span>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || orderPage >= lastOrderPage" data-test="orders-next" @click="retryLoad(orderPage + 1)">{{ t("reportNext") }}</button>
         </nav>
       </div>

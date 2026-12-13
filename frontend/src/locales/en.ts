@@ -153,6 +153,8 @@ export default {
   ordersEmpty: "No orders yet. Import a seller file above.",
   ordersRefreshFailed: "Could not refresh the orders. Reload the list before taking another action.",
   ordersRefreshRetry: "Refresh orders",
+  ordersRange: "Showing {first} to {last} of {total} orders",
+  ordersSingleRange: "Showing order {first} of {total}",
   ordersPage: "Page {page} of {pages}",
   importTitle: "Import orders",
   importSeller: "Seller account",
