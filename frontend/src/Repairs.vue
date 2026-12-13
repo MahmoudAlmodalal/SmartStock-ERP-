@@ -29,6 +29,7 @@ type PartAttempt = { request: PartRequest; sku: string };
 const pendingKey = `smartstock:pending-repair-part:${props.companyId}:${props.userLogin ?? ""}`;
 const pendingPart = ref<PartAttempt | null>(null);
 const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number } | null>(null);
+const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null);
 const partSettled = ref(false);
 const partStorageIssue = ref<"blocked" | "cleanup" | null>(null);
 const historyNeedsRefresh = ref("");
@@ -114,18 +115,18 @@ const openRepair = (repair: Repair) => run(async () => {
   billing.value = { name: customer?.display_name ?? "", country: customer?.destination_country ?? "", buyer_type: "b2c" };
 });
 const advance = (status: Repair["status"]) => run(async () => {
-  if (!detail.value || pendingPart.value?.request.repair_id === detail.value.repair_id) return;
+  if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id || pendingPart.value?.request.repair_id === detail.value.repair_id) return;
   const repair_id = detail.value.repair_id;
   await api.updateRepair({ ...company, repair_id, status, diagnosis: status === "ready" ? diagnosis.value.trim() : undefined });
   await refresh(repair_id);
 });
-async function refreshPartHistory(repairId: string) {
+async function refreshActivityHistory(repairId: string) {
   historyNeedsRefresh.value = repairId;
   try {
     await refresh(repairId);
     historyNeedsRefresh.value = "";
   } catch {
-    // The stock issue and its confirmation are independent of these reads.
+    // The saved activity and its confirmation are independent of these reads.
   }
 }
 
@@ -148,7 +149,7 @@ const sendPart = (attempt: PartAttempt) => run(async () => {
   selectedPart.value = null;
   part.value = { location_id: "", quantity: 1 };
   clearPendingPart(attempt);
-  await refreshPartHistory(attempt.request.repair_id);
+  await refreshActivityHistory(attempt.request.repair_id);
 });
 
 function addPart() {
@@ -180,17 +181,26 @@ function retryPart() {
   partStorageIssue.value = null;
   return sendPart(pendingPart.value);
 }
-function retryPartHistory() {
+function retryActivityHistory() {
   if (busy.value || !historyNeedsRefresh.value) return;
   const repairId = historyNeedsRefresh.value;
-  return run(() => refreshPartHistory(repairId));
+  return run(() => refreshActivityHistory(repairId));
 }
-const addLabor = () => run(async () => {
-  if (!detail.value) return;
+function addLabor() {
+  if (busy.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair") return;
   const body = { ...company, repair_id: detail.value.repair_id, minutes: labor.value.minutes, hourly_cost: String(labor.value.hourly_cost) };
-  await withReference("labor", body, (operation_reference) => api.recordRepairLabor({ ...body, operation_reference }));
-  await refresh(body.repair_id);
-});
+  confirmedLabor.value = null;
+  return run(async () => {
+    const posted = await withReference("labor", body, async operation_reference => {
+      const reply = await api.recordRepairLabor({ ...body, operation_reference });
+      if (!reply?.activity_id) throw new ApiError("server", 502, "Missing labor confirmation.");
+      return reply;
+    });
+    confirmedLabor.value = { minutes: body.minutes, activityId: posted.activity_id };
+    labor.value = { minutes: 30, hourly_cost: "" };
+    await refreshActivityHistory(body.repair_id);
+  });
+}
 const invoice = () => run(async () => {
   if (!detail.value) return;
   const repair_id = detail.value.repair_id;
@@ -224,9 +234,12 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
     <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
       {{ t("repairPartConfirmed") }} {{ confirmedPart.sku }} × {{ confirmedPart.quantity }} · <bdi>{{ confirmedPart.stockEntry }}</bdi>
     </p>
+    <p v-if="confirmedLabor" role="status" data-test="repair-labor-confirmed">
+      {{ t("repairLaborConfirmed") }} {{ t("repairMinutes") }} {{ confirmedLabor.minutes }} · <bdi>{{ confirmedLabor.activityId }}</bdi>
+    </p>
     <div v-if="historyNeedsRefresh && !busy" data-test="repair-history-stale" class="space-y-2">
-      <p role="alert">{{ t("repairPartHistoryStale") }}</p>
-      <button type="button" :class="button" data-test="repair-history-retry" @click="retryPartHistory">{{ t("repairPartHistoryRetry") }}</button>
+      <p role="alert">{{ t("repairActivityHistoryStale") }}</p>
+      <button type="button" :class="button" data-test="repair-history-retry" @click="retryActivityHistory">{{ t("repairActivityHistoryRetry") }}</button>
     </div>
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
       <h3 class="font-medium sm:col-span-2">{{ t("repairIntake") }}</h3>
@@ -282,11 +295,11 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
           <label>{{ t("repairMinutes") }}<input v-model.number="labor.minutes" type="number" min="1" max="10080" :class="input" required></label>
           <label>{{ t("repairHourlyCost") }}<input v-model="labor.hourly_cost" type="number" min="0.01" step="0.01" :class="input" required></label>
-          <button :class="button" :disabled="busy">{{ t("repairRecordLabor") }}</button>
+          <button :class="button" :disabled="busy || !!historyNeedsRefresh">{{ t("repairRecordLabor") }}</button>
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
-          <button :class="button" :disabled="busy || pendingPart?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
+          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingPart?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
       <button v-if="detail.status === 'ready'" type="button" :class="button" :disabled="busy" @click="advance('returned')">{{ t("repairHandOver") }}</button>

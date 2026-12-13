@@ -1694,8 +1694,25 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     } finally { admin.off("request", observeParts); }
   } finally { await admin.unroute(repairProducts); }
   await repair.getByLabel("Cost per hour", { exact: true }).fill("60");
-  await repair.getByRole("button", { name: "Record labor", exact: true }).click();
-  await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
+  let laborWrites = 0;
+  const observeLabor = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".record_repair_labor")) laborWrites++;
+  };
+  admin.on("request", observeLabor);
+  try {
+    const laborReply = await fixturePostReply(admin, "record_repair_labor",
+      () => repair.getByRole("button", { name: "Record labor", exact: true }).click(), { failNextRead: "repair_detail" });
+    const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    const confirmation = repairsPanel.locator('[data-test="repair-labor-confirmed"]');
+    check("confirmed repair labor stays visible and cannot be resent while history is stale",
+      (await confirmation.innerText()).includes(laborReply.data.activity_id)
+        && await repair.getByRole("button", { name: "Record labor", exact: true }).isDisabled()
+        && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
+    await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+    await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
+    check("refreshing labor history does not record or charge labor twice", laborWrites === 1);
+  } finally { admin.off("request", observeLabor); }
   await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Replaced failed power supply.");
   await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
   await repair.getByLabel("Service fee", { exact: true }).fill("80");
