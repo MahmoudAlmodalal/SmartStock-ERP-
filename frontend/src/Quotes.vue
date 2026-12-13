@@ -280,7 +280,7 @@ const download = (quote: SalesQuote) => run(async () => {
           <p>{{ t("quoteValidUntil") }} {{ quote.valid_until }}</p>
           <ul><li v-for="line in quote.lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} · {{ line.unit_price }} {{ quote.currency }}</li></ul>
           <button type="button" :class="[button, 'me-2']" :disabled="busy" @click="download(quote)">{{ t("quoteDownload") }}</button>
-          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders' })" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}</a>
+          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders', orderReference: quote.quote_id })" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}</a>
           <button v-else type="button" :class="button" :disabled="busy || quote.valid_until < today" data-test="quote-convert" @click="convert(quote)">{{ t("quoteConvert") }}</button>
         </li>
       </ul>

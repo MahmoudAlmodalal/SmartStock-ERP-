@@ -14,7 +14,7 @@ import Finance from "./Finance.vue";
 import Reports from "./Reports.vue";
 import Repairs from "./Repairs.vue";
 import Quotes from "./Quotes.vue";
-import { formatRoute, parseRoute, VIEWS, type View } from "./route";
+import { formatRoute, parseRoute, VIEWS, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
@@ -83,15 +83,21 @@ const shelfName = (id: string) => {
   return l ? { code: l.location_code, warehouse: l.warehouse_name } : { code: id, warehouse: "" };
 };
 
+const linkedOrder = ref<Pick<Route, "companyId" | "orderReference">>();
+const linkedOrderReference = computed(() => view.value === "orders" && linkedOrder.value?.companyId === companyId.value
+  ? linkedOrder.value.orderReference : undefined);
+
 async function boot() {
   try {
     ctx.value = await api.context();
     const stored = localStorage.getItem("smartstock:company");
-    const wanted = parseRoute(location.hash).companyId || new URLSearchParams(location.search).get("company") || stored;
+    const route = parseRoute(location.hash);
+    linkedOrder.value = route.orderReference ? route : undefined;
+    const wanted = route.companyId || new URLSearchParams(location.search).get("company") || stored;
     companyId.value =
       ctx.value.companies.find((c) => c.company_id === wanted)?.company_id ??
       ctx.value.companies[0]?.company_id ?? "";
-    view.value = parseRoute(location.hash).view;
+    view.value = route.view;
     if (companyId.value) await loadCompany();
   } catch (e) {
     if (e instanceof ApiError && e.code === "authentication_required") authError.value = true;
@@ -167,7 +173,7 @@ async function acceptInvite() {
 
 function syncHash() {
   if (inviteToken.value) return;
-  const next = formatRoute({ companyId: companyId.value, view: view.value });
+  const next = formatRoute({ companyId: companyId.value, view: view.value, orderReference: linkedOrderReference.value });
   if (next && location.hash !== next) history.replaceState(null, "", next);
 }
 
@@ -179,6 +185,7 @@ function onHashChange() {
   const invite = location.hash.match(/^#\/invite\/([\w-]{20,100})$/)?.[1];
   if (invite) { inviteToken.value = invite; return; }
   const route = parseRoute(location.hash);
+  linkedOrder.value = route.orderReference ? route : undefined;
   view.value = route.view;
   if (route.companyId && route.companyId !== companyId.value && ctx.value?.companies.some((c) => c.company_id === route.companyId)) {
     companyId.value = route.companyId;
@@ -350,7 +357,10 @@ function again() {
   error.value = null;
 }
 
-watch(companyId, (next, previous) => previous && next && ctx.value && loadCompany());
+watch(companyId, (next, previous) => {
+  if (linkedOrder.value && linkedOrder.value.companyId !== next) linkedOrder.value = undefined;
+  if (previous && next && ctx.value) void loadCompany();
+});
 watch(productId, () => { serialText.value = batchNumber.value = ""; });
 watch(view, syncHash);
 onMounted(() => {
@@ -431,7 +441,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <template v-else-if="ctx && companyReady">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
-        <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" />
+        <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"
+          :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" :initial-order-reference="linkedOrderReference" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
         <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes v-if="view === 'quotes'" :key="companyId" :company-id="companyId" />

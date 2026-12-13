@@ -11,6 +11,14 @@ describe("route", () => {
   it("round-trips the warehouse view", () => {
     expect(parseRoute(formatRoute({ companyId: ID, view: "warehouse" }))).toEqual({ companyId: ID, view: "warehouse" });
   });
+  it("round-trips a converted quote's exact order reference only for the orders view", () => {
+    const reference = "12345678-90ab-4cde-8123-123456789abc";
+    const route = { companyId: ID, view: "orders" as const, orderReference: reference };
+    expect(parseRoute(formatRoute(route))).toEqual(route);
+    expect(parseRoute(`#/${ID}/orders/${reference.toUpperCase()}`)).toEqual(route);
+    expect(parseRoute(`#/${ID}/orders/invalid`)).toEqual({ companyId: ID, view: "orders" });
+    expect(formatRoute({ ...route, view: "stock" })).toBe(`#/${ID}/stock`);
+  });
   it("falls back for junk", () => {
     expect(parseRoute("#/not-a-company/other")).toEqual({ companyId: "", view: "receiving" });
     expect(parseRoute("")).toEqual({ companyId: "", view: "receiving" });

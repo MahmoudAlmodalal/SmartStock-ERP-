@@ -1505,8 +1505,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally {
     await admin.unroute(recentSales);
   }
-  await admin.locator('[data-test="order"]').filter({ hasText: "DIRECT" }).waitFor();
-  check("a converted quote appears with the warehouse orders", true);
+  const quoteOrder = admin.locator('[data-test="order"]').filter({ hasText: quoteReference });
+  await quoteOrder.waitFor();
+  const onlyQuoteOrder = async () => (await admin.locator('[data-test="order-ref"]').allTextContents()).join() === quoteReference
+    && (await admin.locator('[data-test="orders-search"]').inputValue()) === quoteReference;
+  check("the converted quote link opens warehouse orders filtered by its exact reference", await onlyQuoteOrder());
+  await admin.reload();
+  await quoteOrder.waitFor();
+  check("reloading a linked warehouse order keeps its exact reference filter", await onlyQuoteOrder());
+  await admin.click('[data-test="nav-orders"]');
+  await admin.waitForFunction(() => document.querySelector('[data-test="orders-search"]')?.value === ""
+    && document.querySelectorAll('[data-test="order"]').length > 1);
+  check("orders navigation clears the quote link filter", true);
   await admin.click('[data-test="nav-quotes"]');
   const contacts = admin.locator('[data-test="portal-contacts"]');
   await contacts.getByRole("combobox").selectOption({ label: "Quote buyer" });

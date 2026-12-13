@@ -5,7 +5,7 @@ import CarrierLabel from "./CarrierLabel.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string }>();
 const orders = ref<Order[]>([]);
 const orderHeading = ref<HTMLElement>();
 const orderPage = ref(1);
@@ -23,7 +23,7 @@ const orderRange = computed(() => {
   });
 });
 let requestedOrderPage = 1;
-const orderQuery = ref("");
+const orderQuery = ref(props.initialOrderReference ?? "");
 const selectedOrderStatus = ref("");
 const appliedOrderQuery = ref("");
 const appliedOrderStatus = ref("");
@@ -611,7 +611,7 @@ function closeOrderPanels() {
   carrierTarget.value = "";
 }
 onMounted(() => {
-  void load();
+  void load(1, orderQuery.value);
   void loadReviews();
 });
 </script>
