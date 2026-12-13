@@ -54,6 +54,8 @@ export type ApiErrorCode =
   | "bom_mismatch"
   | "bom_not_approved"
   | "work_order_state"
+  | "assembly_inspection_state"
+  | "assembly_inspection_serial"
   | "work_order_not_found"
   | "review_not_found"
   | "datev_batch_not_found"
@@ -111,6 +113,8 @@ const KNOWN: ApiErrorCode[] = [
   "bom_mismatch",
   "bom_not_approved",
   "work_order_state",
+  "assembly_inspection_state",
+  "assembly_inspection_serial",
   "work_order_not_found",
   "review_not_found",
   "datev_batch_not_found",
@@ -244,14 +248,23 @@ export type QuoteSubmission = {
   lines: { product_id: string; quantity: number }[];
 };
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
+export type AssemblyInspectionCheck = { check: string; result: "pass" | "fail"; evidence_reference: string };
+export type AssemblyInspectionRequest = {
+  company_id: string;
+  order_id: string;
+  operation_reference: string;
+  device_serial: string;
+  checks: AssemblyInspectionCheck[];
+};
 export interface AssemblyInspection {
   work_order: string | null;
+  can_record: boolean;
   latest: null | {
     inspection_id: string;
     device_serial: string;
     passed: boolean;
     recorded_at: string;
-    checks: { check: string; result: "pass" | "fail"; evidence_reference: string }[];
+    checks: AssemblyInspectionCheck[];
   };
 }
 export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
@@ -531,6 +544,8 @@ export const api = {
     call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
   stockAgeing: (company_id: string, as_of: string) =>
     call<{ filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }).then((r) => r.data),
+  recordAssemblyInspection: (body: AssemblyInspectionRequest) =>
+    call<{ inspection_id: string; passed: boolean }>("POST", "record_assembly_inspection", body).then((r) => r.data),
   latestAssemblyInspection: (company_id: string, order_id: string) =>
     call<AssemblyInspection>("GET", "latest_assembly_inspection", { company_id, order_id }).then((r) => r.data),
   assembleOrder: (body: { company_id: string; order_id: string }) =>

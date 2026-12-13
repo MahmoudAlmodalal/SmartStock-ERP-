@@ -673,12 +673,36 @@ createServer(async (req, res) => {
       else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
       return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
     }
-    case "latest_assembly_inspection": {
+    case "latest_assembly_inspection":
+    case "record_assembly_inspection": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Inspection history is not available.");
-      const order = state.orders.find(row => row.order_id === q.get("order_id"));
+      const order = state.orders.find(row => row.order_id === (q.get("order_id") ?? body.order_id));
       if (!order) return fail(res, 404, "order_not_found", "Order not found.");
-      return send(res, 200, { message: { work_order: order.work_order ?? null, latest: null } });
+      const records = order.device_inspections ??= [];
+      const newest = records.at(-1);
+      const can_record = !!order.work_order && order.status === "picked"
+        && order.lines.length === 1 && order.lines[0].quantity === 1;
+      if (m[1] === "latest_assembly_inspection") {
+        const latest = newest ? { inspection_id: newest.inspection_id, device_serial: newest.device_serial,
+          passed: newest.passed, checks: newest.checks, recorded_at: newest.recorded_at } : null;
+        return send(res, 200, { message: { work_order: order.work_order ?? null, can_record, latest } });
+      }
+      const earlier = records.find(row => row.operation_reference === body.operation_reference);
+      if (earlier) {
+        if (earlier.device_serial !== body.device_serial || JSON.stringify(earlier.checks) !== JSON.stringify(body.checks)) {
+          return fail(res, 409, "idempotency_conflict", "The inspection reference already belongs to different results.");
+        }
+        return send(res, 200, { message: { inspection_id: earlier.inspection_id, passed: earlier.passed } });
+      }
+      if (!can_record) return fail(res, 409, "assembly_inspection_state", "Build is not ready for inspection.");
+      if (newest && newest.device_serial !== body.device_serial) {
+        return fail(res, 409, "assembly_inspection_serial", "Retest needs the same label.");
+      }
+      const row = { ...body, inspection_id: randomUUID(), passed: body.checks.every(item => item.result === "pass"),
+        recorded_at: new Date().toISOString() };
+      records.push(row);
+      return send(res, 200, { message: { inspection_id: row.inspection_id, passed: row.passed } });
     }
     case "assemble_order":
     case "pick_build":

@@ -202,7 +202,7 @@ class TestAssemblyToOrder(IntegrationTestCase):
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: assembly_inspections.record(request)), "permission_denied")
                 self.assertEqual(code(self, lambda: assembly_inspections.latest(COMPANY_A, order)), "permission_denied")
-            self.assertEqual(assembly_inspections.latest(COMPANY_A, order), {"work_order": wo, "latest": None})
+            self.assertEqual(assembly_inspections.latest(COMPANY_A, order), {"work_order": wo, "can_record": True, "latest": None})
             self.assertEqual(code(self, lambda: assembly_inspections.record({**request, "checks": checks[:-1]})), "validation_error")
             failed = assembly_inspections.record(request)
             self.assertFalse(failed["passed"])

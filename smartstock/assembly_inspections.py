@@ -75,21 +75,24 @@ def latest(company_id, order_id):
     """Read the latest recorded attempt, not a declaration of shipment clearance."""
     access = _manager(public_uuid(company_id, "company_id"))
     order_name = public_uuid(order_id, "order_id")
-    order = frappe.db.get_value(ORDER, {"name": order_name, "company": access.company_id}, ["work_order"], as_dict=True)
+    order = frappe.db.get_value(ORDER, {"name": order_name, "company": access.company_id}, ["work_order", "status"], as_dict=True)
     if not order:
         raise AccessError("order_not_found", 404, "The order was not found in this company.")
     if not order.work_order:
-        return {"work_order": None, "latest": None}
+        return {"work_order": None, "can_record": False, "latest": None}
+    can_record = order.status == "picked" and bool(frappe.db.exists("Work Order", {
+        "name": order.work_order, "company": access.erpnext_company, "docstatus": 1, "qty": 1, "produced_qty": 1,
+    }))
     row = frappe.db.get_value(
         INSPECTION, {"company": access.company_id, "order": order_name, "work_order": order.work_order},
         ["name", "work_order", "device_serial", "passed", "checks_json", "creation"],
         order_by="creation desc, name desc", as_dict=True,
     )
     if not row:
-        return {"work_order": order.work_order, "latest": None}
+        return {"work_order": order.work_order, "can_record": can_record, "latest": None}
     try:
         checks = parse_pc_checklist(json.loads(row.checks_json))
     except (ChecklistError, TypeError, ValueError):
         raise AccessError("assembly_inspection_state", 409, "This inspection needs review.") from None
-    return {"work_order": order.work_order, "latest": {**_result(row), "passed": checks.passes,
+    return {"work_order": order.work_order, "can_record": can_record, "latest": {**_result(row), "passed": checks.passes,
             "recorded_at": str(row.creation), "checks": [asdict(check) for check in checks.checks]}}

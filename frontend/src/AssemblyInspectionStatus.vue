@@ -1,12 +1,63 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { api, type AssemblyInspection } from "./api";
+import { computed, onMounted, ref } from "vue";
+import { api, ApiError, type AssemblyInspection, type AssemblyInspectionRequest } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; orderId: string }>();
 const inspection = ref<AssemblyInspection | null>(null);
 const failed = ref(false);
 const loading = ref(false);
+const inspectionChecks = ["power_on_self_test", "hardware_detection", "memory", "storage", "temperatures", "stability", "visual"] as const;
+const newChecks = () => inspectionChecks.map(check => ({ check, result: "" as "pass" | "fail" | "", evidence_reference: "" }));
+const checks = ref(newChecks());
+const deviceSerial = ref("");
+const recording = ref(false);
+const saving = ref(false);
+const saveError = ref("");
+const confirmed = ref("");
+const pending = ref<AssemblyInspectionRequest | null>(null);
+const valid = computed(() => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(deviceSerial.value) && checks.value.every(row =>
+  !!row.result && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(row.evidence_reference)));
+
+function start() {
+  if (saving.value || loading.value || pending.value || !inspection.value?.can_record) return;
+  checks.value = newChecks();
+  deviceSerial.value = inspection.value.latest?.device_serial ?? "";
+  saveError.value = "";
+  recording.value = true;
+}
+
+async function submit() {
+  if (saving.value || loading.value || !pending.value) return;
+  saveError.value = "";
+  saving.value = true;
+  try {
+    const result = await api.recordAssemblyInspection(pending.value);
+    if (!result?.inspection_id) throw new ApiError("server", 502, "Missing inspection confirmation.");
+    confirmed.value = result.inspection_id;
+    pending.value = null;
+    recording.value = false;
+    await load();
+  } catch (error) {
+    const failure = error as ApiError;
+    saveError.value = failure.code ?? "unknown";
+    if (failure instanceof ApiError && !failure.uncertain
+      && !["authentication_required", "permission_denied"].includes(failure.code)) pending.value = null;
+  } finally {
+    saving.value = false;
+  }
+}
+
+function record() {
+  if (!recording.value || !inspection.value?.can_record || !valid.value || pending.value || loading.value || saving.value) return;
+  confirmed.value = "";
+  pending.value = { company_id: props.companyId, order_id: props.orderId, device_serial: deviceSerial.value,
+    operation_reference: crypto.randomUUID(), checks: checks.value.map(row => ({
+      check: row.check, result: row.result === "pass" ? "pass" : "fail", evidence_reference: row.evidence_reference,
+    })) };
+  return submit();
+}
+
 async function load() {
   if (loading.value) return;
   loading.value = true;
@@ -43,7 +94,38 @@ onMounted(load);
         </ul>
       </template>
     </template>
-    <button type="button" class="min-h-11 rounded border border-slate-500 px-3" :disabled="loading"
+    <p v-if="confirmed" role="status" data-test="assembly-inspection-confirmed">{{ t("buildInspectionSaved") }} <bdi>{{ confirmed }}</bdi></p>
+    <p v-if="saveError" role="alert">{{ t("errors." + saveError) }}</p>
+    <button v-if="pending && !saving" type="button" class="min-h-11 rounded border px-3"
+      data-test="assembly-inspection-retry" @click="submit">{{ t("buildInspectionRetry") }}</button>
+    <form v-if="recording" autocomplete="off" data-test="assembly-inspection-form" @submit.prevent="record">
+      <fieldset :disabled="saving || !!pending || !inspection?.can_record" class="space-y-2">
+        <legend class="font-medium">{{ t("buildInspectionRecord") }}</legend>
+        <p>{{ t("buildInspectionEvidenceOnly") }}</p>
+        <label class="block">{{ t("buildInspectionScannedLabel") }}
+          <input v-model.trim="deviceSerial" class="block min-h-11 w-full rounded border px-3" required maxlength="80"
+            :readonly="!!inspection?.latest" data-test="assembly-inspection-serial" dir="ltr">
+        </label>
+        <div v-for="row in checks" :key="row.check" :data-check="row.check" class="grid gap-2 sm:grid-cols-2">
+          <label>{{ t("buildInspectionCheck." + row.check) }}
+            <select v-model="row.result" class="block min-h-11 w-full rounded border px-3" required data-test="assembly-inspection-result">
+              <option value="">–</option>
+              <option value="pass">{{ t("buildInspectionCheckPass") }}</option>
+              <option value="fail">{{ t("buildInspectionCheckFail") }}</option>
+            </select>
+          </label>
+          <label>{{ t("buildInspectionEvidence") }}
+            <input v-model.trim="row.evidence_reference" class="block min-h-11 w-full rounded border px-3"
+              required maxlength="80" data-test="assembly-inspection-evidence" dir="ltr">
+          </label>
+        </div>
+        <button :disabled="!valid" class="min-h-11 rounded border px-3" data-test="assembly-inspection-save">{{ t("buildInspectionSave") }}</button>
+        <button type="button" class="ms-2 min-h-11 rounded border px-3" @click="recording = false">{{ t("cancel") }}</button>
+      </fieldset>
+    </form>
+    <button v-if="inspection?.can_record && !recording" type="button" class="min-h-11 rounded border px-3"
+      :disabled="loading || saving || !!pending" data-test="assembly-inspection-record" @click="start">{{ t("buildInspectionRecord") }}</button>
+    <button type="button" class="min-h-11 rounded border border-slate-500 px-3" :disabled="loading || saving"
       data-test="assembly-inspection-refresh" @click="load">{{ t("buildInspectionRefresh") }}</button>
   </section>
 </template>

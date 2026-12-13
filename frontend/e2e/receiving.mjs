@@ -1233,6 +1233,42 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("refreshing inspection shows the failed check and label on the selected device",
     (await inspectionPanel.innerText()).includes("DEVICE-FIXTURE-9")
       && /Memory\s*·\s*Fail/.test(await inspectionPanel.locator('[data-test="assembly-inspection-checks"]').innerText()));
+  await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+  await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+  await inspectionPanel.locator('[data-test="assembly-inspection-record"]').click();
+  const inspectionForm = inspectionPanel.locator('[data-test="assembly-inspection-form"]');
+  const saveInspection = inspectionForm.locator('[data-test="assembly-inspection-save"]');
+  await inspectionForm.locator('[data-test="assembly-inspection-serial"]').fill("DEVICE-FIXTURE-9");
+  const fillChecks = async failedCheck => {
+    const rows = await inspectionForm.locator("[data-check]").all();
+    assert.equal(rows.length, 7);
+    for (const row of rows) {
+      const checkName = await row.getAttribute("data-check");
+      await row.locator('[data-test="assembly-inspection-result"]').selectOption(checkName === failedCheck ? "fail" : "pass");
+      await row.locator('[data-test="assembly-inspection-evidence"]').fill(`FIXTURE-${failedCheck ?? "RETEST"}-${checkName}`);
+    }
+  };
+  check("the inspection form will not send partial results", await saveInspection.isDisabled());
+  await fillChecks("memory");
+  const failedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
+  const retry = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');
+  await retry.waitFor();
+  const replayed = await fixturePostReply(admin, "record_assembly_inspection", () => retry.click(), { failNextRead: "latest_assembly_inspection" });
+  await inspectionPanel.getByText("Could not load the inspection. Try again.", { exact: true }).waitFor();
+  check("recording an inspection with a lost reply keeps the same ID and confirms it independently of reading history",
+    failedInspection.data.passed === false && replayed.data.inspection_id === failedInspection.data.inspection_id
+      && (await inspectionPanel.locator('[data-test="assembly-inspection-confirmed"]').innerText()).includes(failedInspection.data.inspection_id));
+  await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+  await inspectionPanel.getByText("The latest inspection failed.", { exact: true }).waitFor();
+  await inspectionPanel.locator('[data-test="assembly-inspection-record"]').click();
+  const serialInput = inspectionForm.locator('[data-test="assembly-inspection-serial"]');
+  assert.equal(await serialInput.inputValue(), "DEVICE-FIXTURE-9");
+  assert(await serialInput.getAttribute("readonly") !== null);
+  await fillChecks(null);
+  const passedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click());
+  await inspectionPanel.getByText("Latest checks passed. This is not shipment clearance.", { exact: true }).waitFor();
+  check("a complete retest preserves the device label and creates a separate inspection", passedInspection.data.passed
+    && passedInspection.data.inspection_id !== failedInspection.data.inspection_id && passedInspection.body.device_serial === "DEVICE-FIXTURE-9");
   await inspectionButton.click();
   await inspectionPanel.waitFor({ state: "detached" });
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
