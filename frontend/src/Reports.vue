@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
 const props = defineProps<{ companyId: string; canSchedule?: boolean }>();
-const today = new Date().toISOString().slice(0, 10);
-const start = ref(today.slice(0, 8) + "01");
-const end = ref(today);
+const start = ref("");
+const end = ref("");
 const summary = ref<OperationsSummary>();
 const audit = ref<Awaited<ReturnType<typeof api.operationsAudit>>>();
 const error = ref<ApiError>();
 const busy = ref(false);
+let active = true;
+onBeforeUnmount(() => { active = false; });
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
@@ -35,7 +36,11 @@ const loadAudit = (page: number) => run(async () => {
   audit.value = await api.operationsAudit(props.companyId, page);
 });
 const downloadAgeing = () => run(async () => {
-  const report = await api.stockAgeing(props.companyId, end.value);
+  const company = props.companyId;
+  const cutoff = end.value;
+  if (!cutoff || !summary.value || cutoff > summary.value.business_date) return;
+  const report = await api.stockAgeing(company, cutoff);
+  if (!active || props.companyId !== company) return;
   const url = URL.createObjectURL(new Blob(["\ufeff" + report.csv], { type: "text/csv" }));
   const link = document.createElement("a");
   link.href = url;
@@ -44,7 +49,13 @@ const downloadAgeing = () => run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 onMounted(() => run(async () => {
-  [summary.value, audit.value] = await Promise.all([api.operationsSummary(props.companyId, start.value, end.value), api.operationsAudit(props.companyId, 1)]);
+  const [initial, history] = await Promise.all([
+    api.operationsSummary(props.companyId), api.operationsAudit(props.companyId, 1),
+  ]);
+  summary.value = initial;
+  audit.value = history;
+  start.value = initial.period_start;
+  end.value = initial.period_end;
 }));
 </script>
 
@@ -68,7 +79,7 @@ onMounted(() => run(async () => {
           <label>{{ t("datevStart") }}<input v-model="start" type="date" :class="input" required></label>
           <label>{{ t("datevEnd") }}<input v-model="end" type="date" :min="start" :class="input" required></label>
           <button :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
-          <button type="button" :class="button" :disabled="busy || !end || end > today" @click="downloadAgeing">{{ t("reportDownloadAgeing") }}</button>
+          <button type="button" :class="button" :disabled="busy || !end || end > summary.business_date" @click="downloadAgeing">{{ t("reportDownloadAgeing") }}</button>
         </form>
         <dl class="mt-3 grid grid-cols-2 gap-3">
           <div v-for="(totals, review) in { reportSales: summary.sales, reportPurchases: summary.purchases }" :key="review">

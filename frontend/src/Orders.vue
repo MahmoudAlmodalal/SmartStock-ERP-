@@ -1,24 +1,89 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
-import { t } from "./i18n";
+import orderImportTemplate from "./order-import-template.csv?raw";
+import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
 const orders = ref<Order[]>([]);
+const orderHeading = ref<HTMLElement>();
+const orderPage = ref(1);
+const ordersTotal = ref(0);
+const orderPageSize = ref(100);
+const lastOrderPage = computed(() => Math.max(1, Math.ceil(ordersTotal.value / orderPageSize.value)));
+const orderRange = computed(() => {
+  if (!orders.value.length) return "";
+  const offset = (orderPage.value - 1) * orderPageSize.value;
+  const format = (value: number) => numberFormat.value.format(value);
+  return t(orders.value.length === 1 ? "ordersSingleRange" : "ordersRange", {
+    first: format(offset + 1),
+    last: format(offset + orders.value.length),
+    total: format(ordersTotal.value),
+  });
+});
+let requestedOrderPage = 1;
+const orderQuery = ref("");
+const selectedOrderStatus = ref("");
+const appliedOrderQuery = ref("");
+const appliedOrderStatus = ref("");
+let requestedOrderQuery = "";
+let requestedOrderStatus = "";
 const error = ref<ApiError | null>(null);
+const refreshError = ref<ApiError | null>(null);
 const busy = ref(false);
+const actionsBlocked = computed(() => busy.value || !!refreshError.value);
 const loaded = ref(false);
 const seller = ref("");
 const marketplace = ref("");
 const fileText = ref("");
+const fileReading = ref(false);
+const fileReadError = ref<"importFileTooLarge" | "importFileUnreadable" | null>(null);
+const importBlocked = computed(() => actionsBlocked.value || fileReading.value || !!fileReadError.value || !fileText.value.trim());
+const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
+let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
+const importUnconfirmed = ref(false);
+const importFieldErrors = ref<Partial<Record<"seller_account" | "marketplace" | "file_text", string>>>({});
+// A reply describes one set of inputs only; clear synchronously before setting a save result.
+watch([seller, marketplace, fileText], ([name, market, text], [oldName, oldMarket, oldText]) => {
+  result.value = null;
+  if (name !== oldName) delete importFieldErrors.value.seller_account;
+  if (market !== oldMarket) delete importFieldErrors.value.marketplace;
+  if (text !== oldText) delete importFieldErrors.value.file_text;
+  if (error.value?.code === "import_empty_rows") error.value = null;
+}, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
+const reviewPage = ref(1);
+const reviewLastPage = ref(1);
+let requestedReviewPage = 1;
+const reviewsLoading = ref(false);
+const reviewsFailed = ref(false);
+let reviewRevision = 0;
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
-const collect = ref<Record<string, number>>({});
+const loadingPickOrder = ref("");
+let pickListRevision = 0;
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; });
+const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
-const lineKey = (line: PickLine) => line.location_id + ":" + line.sku;
+const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
 const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
+function collectedQuantity(line: PickLine): number {
+  if (line.requires_serials) return scans(line).length;
+  const value = collect.value[lineKey(line)];
+  return value === "" ? NaN : Number(value);
+}
+const serialFormat = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+function invalidCollected(line: PickLine): boolean {
+  const quantity = collectedQuantity(line);
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > line.quantity) return true;
+  if (!line.requires_serials) return false;
+  const serials = scans(line);
+  return serials.length > 1000 || serials.some(value => !serialFormat.test(value)) ||
+    new Set(serials.map(value => value.toLowerCase())).size !== serials.length;
+}
+const hasCollected = computed(() => (picklist.value?.lines ?? []).some(line => collectedQuantity(line) > 0));
+const canConfirmCollected = computed(() => hasCollected.value && !(picklist.value?.lines ?? []).some(invalidCollected));
 const returnShelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"] | null>(null);
 const selectedReturnShelf = ref<Record<string, string>>({});
 const carrierTarget = ref("");
@@ -31,41 +96,199 @@ const STATUS: Record<string, string> = { imported: "statusImported", assembling:
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
 
-async function load() {
+async function load(page = orderPage.value, query = appliedOrderQuery.value, status = appliedOrderStatus.value) {
+  requestedOrderPage = page;
+  requestedOrderQuery = query;
+  requestedOrderStatus = status;
   try {
-    orders.value = (await api.orders(props.companyId)).orders;
-    reviews.value = (await api.importReviews(props.companyId)).reviews;
-    if (orders.value.some((order) => order.status === "return_inspection" || order.shipments?.some((shipment) => shipment.status === "return_inspection")) && returnShelves.value === null) {
+    const listing = status ? api.orders(props.companyId, page, query, status) :
+      query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
+    const list = await listing;
+    const size = list.page_size ?? 100;
+    const lastPage = Math.max(1, Math.ceil(list.total / size));
+    if (page > lastPage && !list.orders.length) {
+      await load(lastPage, query, status);
+      return;
+    }
+    if (list.orders.some((order) => order.status === "return_inspection" || order.shipments?.some((shipment) => shipment.status === "return_inspection")) && returnShelves.value === null) {
       returnShelves.value = (await api.returnLocations(props.companyId)).locations;
     }
-  } catch (e) {
-    error.value = e as ApiError;
-  } finally {
+    const nextPage = list.page ?? page;
+    const viewChanged = nextPage !== orderPage.value || query !== appliedOrderQuery.value || status !== appliedOrderStatus.value;
+    if (viewChanged) closeOrderPanels();
+    appliedOrderQuery.value = query;
+    appliedOrderStatus.value = status;
+    orderPage.value = nextPage;
+    orderPageSize.value = size;
+    ordersTotal.value = list.total;
+    orders.value = list.orders;
+    refreshError.value = null;
     loaded.value = true;
+    if (viewChanged) {
+      await nextTick();
+      orderHeading.value?.focus();
+    }
+  } catch (e) {
+    refreshError.value = e as ApiError;
   }
 }
 
-async function run(action: () => Promise<unknown>) {
+async function retryLoad(page = requestedOrderPage, query = requestedOrderQuery, status = requestedOrderStatus) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await load(page, query, status);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function searchOrders(clear = false) {
+  if (actionsBlocked.value) return;
+  if (clear) orderQuery.value = "";
+  return retryLoad(1, orderQuery.value.trim(), appliedOrderStatus.value);
+}
+
+function filterOrderStatus(event: Event) {
+  if (actionsBlocked.value) return;
+  selectedOrderStatus.value = (event.target as HTMLSelectElement).value;
+  return retryLoad(1, appliedOrderQuery.value, selectedOrderStatus.value);
+}
+
+async function run(action: () => Promise<unknown>, refreshAfterImport?: () => boolean) {
+  if (actionsBlocked.value) return;
   busy.value = true;
   error.value = null;
   try {
-    await action();
-  } catch (e) {
-    error.value = e as ApiError;
+    try {
+      await action();
+    } catch (e) {
+      error.value = e as ApiError;
+    }
+    // The actions still show the old order state until the refresh settles.
+    if (refreshAfterImport?.()) {
+      orderQuery.value = "";
+      selectedOrderStatus.value = "";
+      await load(1, "", "");
+    } else {
+      await load();
+    }
   } finally {
     busy.value = false;
-    await load();
   }
 }
 
-const send = (dry: boolean) =>
-  run(async () => {
-    result.value = await api.importOrders({
-      company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value, dry_run: dry ? "1" : "0",
-    });
-    if (!dry) fileText.value = "";
+async function loadReviews(page = requestedReviewPage) {
+  requestedReviewPage = page;
+  const revision = ++reviewRevision;
+  reviewsLoading.value = true;
+  try {
+    const reply = await api.importReviews(props.companyId, page);
+    if (revision !== reviewRevision) return;
+    const lastPage = Math.max(1, Math.ceil((reply.total ?? reply.reviews.length) / (reply.page_size ?? 100)));
+    if (page > lastPage && !reply.reviews.length) {
+      await loadReviews(lastPage);
+      return;
+    }
+    reviewPage.value = reply.page ?? page;
+    reviewLastPage.value = lastPage;
+    reviews.value = reply.reviews;
+    reviewsFailed.value = false;
+  } catch {
+    if (revision !== reviewRevision) return;
+    // Failed reads must not leave actionable review entries on screen.
+    reviews.value = [];
+    reviewsFailed.value = true;
+  } finally {
+    if (revision === reviewRevision) reviewsLoading.value = false;
+  }
+}
+
+function downloadImportTemplate() {
+  const csv = "\uFEFF" + orderImportTemplate.replace(/\r?\n/g, "\r\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "smartstock-order-template.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function resetFileRead() {
+  ++fileReadRevision;
+  fileReading.value = false;
+  fileReadError.value = null;
+  delete importFieldErrors.value.file_text;
+}
+
+async function openImportFile(event: Event) {
+  const picker = event.target as HTMLInputElement;
+  const file = picker.files?.[0];
+  picker.value = "";
+  if (!file || actionsBlocked.value) return;
+  resetFileRead();
+  const revision = fileReadRevision;
+  result.value = null;
+  if (file.size > MAX_IMPORT_BYTES) {
+    fileReadError.value = "importFileTooLarge";
+    return;
+  }
+  fileReading.value = true;
+  try {
+    const bytes = await file.arrayBuffer();
+    if (revision !== fileReadRevision) return;
+    fileText.value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    if (revision !== fileReadRevision) return;
+    fileReadError.value = "importFileUnreadable";
+  } finally {
+    if (revision === fileReadRevision) fileReading.value = false;
+  }
+}
+
+function send(dry: boolean) {
+  if (importBlocked.value) return;
+  const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
+  result.value = null;
+  importFieldErrors.value = {};
+  let createdOrders = false;
+  return run(async () => {
+    try {
+      const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
+      if (!dry) {
+        fileText.value = "";
+        createdOrders = response.orders_new > 0;
+      }
+      result.value = response;
+      importUnconfirmed.value = false;
+    } catch (problem) {
+      if (!dry && problem instanceof ApiError && problem.uncertain) {
+        importUnconfirmed.value = true;
+        return;
+      }
+      if (!(problem instanceof ApiError) || problem.code !== "validation_error" || !problem.fields) throw problem;
+      const { seller_account, marketplace: market, file_text } = problem.fields;
+      if (!seller_account && !market && !file_text) throw problem;
+      importFieldErrors.value = {
+        ...(seller_account ? { seller_account: seller_account } : {}),
+        ...(market ? { marketplace: market } : {}),
+        ...(file_text ? { file_text } : {}),
+      };
+    } finally {
+      if (!dry) void loadReviews(1);
+    }
+  }, () => createdOrders);
+}
+function resolveReview(r: ImportReview) {
+  if (reviewsLoading.value || reviewsFailed.value) return;
+  return run(async () => {
+    try {
+      await api.resolveReview({ company_id: props.companyId, review_id: r.review_id });
+    } finally {
+      void loadReviews();
+    }
   });
-const resolveReview = (r: ImportReview) => run(() => api.resolveReview({ company_id: props.companyId, review_id: r.review_id }));
+}
 async function loadPortalReturns(order: Order) {
   const { returns } = await api.portalStaffReturns(props.companyId, order.order_id);
   portalReturns.value = { orderId: order.order_id, rows: returns };
@@ -104,15 +327,33 @@ const refreshInvoiceStatus = () => run(async () => {
   const data = await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId);
   if (invoicePanel.value === panel) panel.data.synchronization = data.synchronization;
 });
-const earlier = ref<"posted" | "not_posted">("not_posted");
+const earlier = ref<"" | "posted" | "not_posted">("");
 const earlierRef = ref("");
-const retryTransfer = (o: Order) =>
-  run(async () => {
-    const d = invoicePanel.value!.data;
-    const body = { company_id: props.companyId, invoice: d.invoice, operation_reference: crypto.randomUUID() };
-    const r = await api.retryTransfer(d.synchronization.status === "needs_reconciliation" ? { ...body, earlier_posting: earlier.value, external_reference: earlier.value === "posted" ? earlierRef.value : undefined } : body);
-    d.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
+const transferStatus = computed(() => invoicePanel.value?.data.synchronization.status);
+watch([invoicePanel, transferStatus], () => {
+  earlier.value = "";
+  earlierRef.value = "";
+});
+const canRetryTransfer = computed(() => {
+  const sync = invoicePanel.value?.data.synchronization;
+  return !!sync && sync.destination !== "DATEV" && (
+    sync.status === "pending" || (sync.status === "needs_reconciliation" &&
+      (earlier.value === "not_posted" || (earlier.value === "posted" && !!earlierRef.value.trim())))
+  );
+});
+function retryTransfer() {
+  const data = invoicePanel.value?.data;
+  if (!data || busy.value || !canRetryTransfer.value) return;
+  const earlierPosting = earlier.value;
+  const body = { company_id: props.companyId, invoice: data.invoice, operation_reference: crypto.randomUUID() };
+  const payload = transferStatus.value === "needs_reconciliation" && earlierPosting
+    ? { ...body, earlier_posting: earlierPosting, external_reference: earlierPosting === "posted" ? earlierRef.value.trim() : undefined }
+    : body;
+  return run(async () => {
+    const r = await api.retryTransfer(payload);
+    data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
   });
+}
 type QuantityChoice = Pick<ReturnOption, "item_code" | "sku" | "quantity"> & { selected: number | string };
 type ReturnChoice = ReturnOption & { selected: number | string; selectedSerials: string[]; lotQuantities: Record<string, number> };
 const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: ReturnChoice[] } | null>(null);
@@ -193,26 +434,42 @@ const assemble = (o: Order) =>
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
-const cancel = (o: Order) => run(() => api.cancelOrder({ company_id: props.companyId, order_id: o.order_id }));
+const cancel = (o: Order) => run(() => {
+  if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
+  return api.cancelOrder({ company_id: props.companyId, order_id: o.order_id });
+});
+function closePickList() {
+  pickListRevision++;
+  loadingPickOrder.value = "";
+  picklist.value = null;
+}
 function openPickList(o: Order, data: Awaited<ReturnType<typeof api.pickList>>) {
   picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
   collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), line.quantity]));
   collectSerials.value = {};
 }
 const showPickList = async (o: Order) => {
+  if (actionsBlocked.value) return;
+  const wasSelected = loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id;
+  closePickList();
+  if (wasSelected) return;
   error.value = null;
+  loadingPickOrder.value = o.order_id;
+  const revision = pickListRevision;
   try {
-    if (picklist.value?.order_id === o.order_id) {
-      picklist.value = null;
-      return;
-    }
-    openPickList(o, await api.pickList(props.companyId, o.order_id));
+    const data = await api.pickList(props.companyId, o.order_id);
+    if (revision === pickListRevision) openPickList(o, data);
   } catch (e) {
-    error.value = e as ApiError;
+    if (revision === pickListRevision) error.value = e as ApiError;
+  } finally {
+    if (revision === pickListRevision) loadingPickOrder.value = "";
   }
 };
 const pick = (o: Order) => run(async () => {
+  closePickList();
+  const revision = pickListRevision;
   const data = await api.pickList(props.companyId, o.order_id);
+  if (revision !== pickListRevision) return;
   if (data.lines.some((line) => line.requires_serials)) {
     openPickList(o, data);
     return;
@@ -222,9 +479,12 @@ const pick = (o: Order) => run(async () => {
 });
 const pickCollected = (o: Order) =>
   run(async () => {
-    const picked = (picklist.value?.lines ?? []).map((line) => {
+    const selected = picklist.value;
+    if (selected?.order_id !== o.order_id || !canConfirmCollected.value) return;
+    const picked = selected.lines.map((line) => {
       const serials = line.requires_serials ? scans(line) : [];
-      return { location_id: line.location_id, sku: line.sku, quantity: line.requires_serials ? serials.length : Number(collect.value[lineKey(line)] ?? 0),
+      return { ...(line.reservation_id ? { reservation_id: line.reservation_id } : {}),
+        location_id: line.location_id, sku: line.sku, quantity: collectedQuantity(line),
         ...(serials.length ? { serial_numbers: serials } : {}) };
     });
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
@@ -248,61 +508,220 @@ async function print(o: Order, document: "pick_list" | "delivery_note", shipment
     error.value = e as ApiError;
   }
 }
-const dispatch = (o: Order) => run(() => api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id }));
+type ShipmentLine = { item_code: string; quantity: number };
+type DispatchAttempt = {
+  request: { company_id: string; order_id: string; operation_reference: string; lines: ShipmentLine[] };
+  orderLabel: string;
+};
+const shipmentKey = "smartstock:pending-shipment:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingShipment = ref<DispatchAttempt | null>(readPendingShipment());
+const shipmentStorageError = ref(false);
 const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
-const dispatchReferences = new Map<string, string>();
+
+function validShipmentLines(lines: unknown): lines is ShipmentLine[] {
+  return Array.isArray(lines) && lines.length >= 1 && lines.length <= 100 &&
+    lines.every(line => line && typeof line.item_code === "string" && line.item_code.length > 0 &&
+      Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= 999999) &&
+    new Set(lines.map(line => line.item_code)).size === lines.length;
+}
+function readPendingShipment(): DispatchAttempt | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(shipmentKey) ?? "null");
+    const request = saved?.request;
+    if (request?.company_id === props.companyId && typeof request.order_id === "string" &&
+        typeof request.operation_reference === "string" && validShipmentLines(request.lines) &&
+        typeof saved.orderLabel === "string") return saved;
+  } catch { /* No usable attempt to recover. */ }
+  return null;
+}
+function clearShipment(attempt: DispatchAttempt): boolean {
+  try {
+    if (readPendingShipment()?.request.operation_reference === attempt.request.operation_reference) {
+      sessionStorage.removeItem(shipmentKey);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function discardShipment() {
+  if (busy.value || !pendingShipment.value) return;
+  shipmentStorageError.value = !clearShipment(pendingShipment.value);
+  if (!shipmentStorageError.value) {
+    pendingShipment.value = null;
+    dispatchSelection.value = null;
+    error.value = null;
+  }
+}
+async function postShipment(attempt: DispatchAttempt, retry: boolean) {
+  try {
+    await api.dispatchOrder(attempt.request);
+    clearShipment(attempt);
+    pendingShipment.value = null;
+    dispatchSelection.value = null;
+  } catch (failure) {
+    // The shipment-specific pending banner already explains an uncertain outcome.
+    if (failure instanceof ApiError && failure.uncertain) return;
+    if (!retry && failure instanceof ApiError && failure.code !== "authentication_required" &&
+        clearShipment(attempt)) pendingShipment.value = null;
+    throw failure;
+  }
+}
+const retryShipment = () => run(async () => {
+  shipmentStorageError.value = false;
+  if (pendingShipment.value) await postShipment(pendingShipment.value, true);
+});
+const dispatch = (o: Order) => run(async () => {
+  if (!pendingShipment.value) await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id });
+});
 const chooseShipment = (o: Order) => run(async () => {
+  if (pendingShipment.value) return;
   const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
   dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
 });
-const dispatchShipment = (o: Order, lines?: ReturnLine[]) => run(async () => {
-  const key = JSON.stringify([o.order_id, lines]);
-  const reference = dispatchReferences.get(key) ?? crypto.randomUUID();
-  dispatchReferences.set(key, reference);
-  await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id, operation_reference: reference, lines });
-  dispatchReferences.delete(key);
-  dispatchSelection.value = null;
+const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
+  if (pendingShipment.value) return;
+  // Freeze remaining quantities too: an exact retry must not use a later idea of "remaining".
+  const selected = lines ?? (await api.shipmentOptions(props.companyId, o.order_id)).lines
+    .map(({ item_code, quantity }) => ({ item_code, quantity }));
+  if (!validShipmentLines(selected)) throw new ApiError("validation_error", 400, "Invalid shipment quantities.");
+  const attempt: DispatchAttempt = {
+    request: { company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), lines: selected },
+    orderLabel: o.external_order_id,
+  };
+  shipmentStorageError.value = false;
+  try {
+    sessionStorage.setItem(shipmentKey, JSON.stringify(attempt));
+  } catch {
+    shipmentStorageError.value = true;
+    return;
+  }
+  pendingShipment.value = attempt;
+  await postShipment(attempt, false);
 });
 const giveBack = (o: Order) => run(() => api.confirmReturn({ company_id: props.companyId, order_id: o.order_id }));
-onMounted(load);
+function closeOrderPanels() {
+  closePickList();
+  dispatchSelection.value = null;
+  returnSelection.value = null;
+  returnHistory.value = null;
+  invoicePanel.value = null;
+  billingReview.value = null;
+  portalReturns.value = null;
+  carrierTarget.value = "";
+}
+onMounted(() => {
+  void load();
+  void loadReviews();
+});
 </script>
 
 <template>
   <section class="space-y-6" data-test="orders">
     <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="orders-error">✕ {{ t("errors." + error.code) }}</div>
 
-    <template v-if="loaded && !(error && error.code === 'permission_denied')">
+    <div v-if="refreshError" class="rounded border border-amber-600 p-3">
+      <p role="alert" data-test="orders-refresh-error">{{ t(
+        ['permission_denied', 'authentication_required'].includes(refreshError.code) ? "errors." + refreshError.code : "ordersRefreshFailed"
+      ) }}</p>
+      <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad()">{{ t("ordersRefreshRetry") }}</button>
+    </div>
+    <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
+      <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
+      <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
+        <p role="alert">{{ t("shipmentPending", { order: pendingShipment.orderLabel }) }}</p>
+        <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="discardShipment">{{ t("shipmentDiscard") }}</button>
+      </div>
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="send(false)">
         <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
-        <label class="block"><span class="font-medium">{{ t("importSeller") }}</span><input v-model="seller" autocomplete="off" :class="input" data-test="import-seller" /></label>
-        <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span><input v-model="marketplace" autocomplete="off" :class="input" data-test="import-marketplace" /></label>
-        <label class="block"><span class="font-medium">{{ t("importFile") }}</span><textarea v-model="fileText" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file"></textarea></label>
-        <div class="flex gap-2">
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !fileText.trim()" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !fileText.trim()" data-test="import-run">{{ t("importRun") }}</button>
+        <p class="text-sm">{{ t("importTemplateHint") }}</p>
+        <button type="button" :class="[button, 'border border-slate-500 px-3']" data-test="import-template" @click="downloadImportTemplate()">{{ t("importTemplate") }}</button>
+        <div>
+          <label class="block"><span class="font-medium">{{ t("importSeller") }}</span>
+            <input v-model="seller" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.seller_account ? true : undefined" :aria-describedby="importFieldErrors.seller_account ? 'orders-import-seller-error' : undefined" autocomplete="off" :class="input" data-test="import-seller" />
+          </label>
+          <p v-if="importFieldErrors.seller_account" id="orders-import-seller-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importSellerInvalid") }}</p>
         </div>
+        <div>
+          <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span>
+            <input v-model="marketplace" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.marketplace ? true : undefined" :aria-describedby="importFieldErrors.marketplace ? 'orders-import-marketplace-error' : undefined" autocomplete="off" :class="input" data-test="import-marketplace" />
+          </label>
+          <p v-if="importFieldErrors.marketplace" id="orders-import-marketplace-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importMarketplaceInvalid") }}</p>
+        </div>
+        <label class="block"><span class="font-medium">{{ t("importChooseFile") }}</span>
+          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="actionsBlocked" :class="input" data-test="import-picker" @change="openImportFile" />
+        </label>
+        <p v-if="fileReading" role="status">{{ t("importFileReading") }}</p>
+        <p v-if="fileReadError" role="alert" class="text-sm text-red-900 dark:text-red-300" data-test="import-read-error">{{ t(fileReadError) }}</p>
+        <div>
+          <label class="block"><span class="font-medium">{{ t("importFile") }}</span>
+            <textarea v-model="fileText" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
+          </label>
+          <p v-if="importFieldErrors.file_text" id="orders-import-file-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ importFieldErrors.file_text }}</p>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked" data-test="import-run">{{ t("importRun") }}</button>
+        </div>
+        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t("importUnconfirmed") }}</p>
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>
           <p><span data-test="import-new">{{ t("importNew") }}: {{ result.orders_new }}</span> · <span data-test="import-dup">{{ t("importDuplicate") }}: {{ result.orders_duplicate }}</span> · <span data-test="import-review">{{ t("importReview") }}: {{ result.orders_review }}</span></p>
+          <p v-if="(result.problems_total ?? 0) > result.problems.length" class="mt-2 font-medium" data-test="import-problem-limit">
+            {{ t("importProblemLimit", { shown: numberFormat.format(result.problems.length), total: numberFormat.format(result.problems_total ?? result.problems.length) }) }}
+          </p>
           <ul v-if="result.problems.length" class="mt-2 list-disc ps-5">
-            <li v-for="(p, i) in result.problems" :key="i" data-test="import-problem">{{ t("importRow") }} {{ p.row }}: <span class="code">{{ p.reason }}</span> {{ p.detail }}</li>
+            <li v-for="(p, i) in result.problems" :key="i" data-test="import-problem">
+              {{ t("importRow") }} {{ p.row }}:
+              <span v-if="p.order_id">{{ t("importProblemOrder") }} <bdi class="code" data-test="import-problem-ref">{{ p.order_id }}</bdi> · </span>
+              <span class="code">{{ p.reason }}</span> {{ p.detail }}
+            </li>
           </ul>
         </div>
       </form>
 
-      <div v-if="reviews.length" :class="card" data-test="review-panel">
-        <h2 class="mb-3 text-lg font-semibold">{{ t("reviewTitle") }}</h2>
-        <ul class="space-y-2 text-sm">
+      <div :class="card" :aria-busy="reviewsLoading" data-test="review-panel">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-semibold">{{ t("reviewTitle") }}</h2>
+          <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading" data-test="review-refresh" @click="loadReviews()">{{ t("reviewReadRetry") }}</button>
+        </div>
+        <p v-if="reviewsFailed" role="alert" data-test="review-error">{{ t("reviewReadFailed") }}</p>
+        <p v-else-if="!reviews.length" role="status" :data-test="reviewsLoading ? 'review-loading' : 'review-empty'">
+          {{ t(reviewsLoading ? "reviewReading" : "reviewEmpty") }}
+        </p>
+        <ul v-else class="space-y-2 text-sm">
           <li v-for="r in reviews" :key="r.review_id" class="rounded border border-amber-600 bg-amber-50 p-2 dark:bg-amber-950" data-test="review-row">
-            <span class="code">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
-            <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="busy" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
+            <span class="code" data-test="review-ref">{{ r.external_order_id }}</span> · {{ t("importRow") }} {{ r.row }} · {{ t(REASON[r.reason] ?? "importReview") }}<span v-if="r.detail"> — {{ r.detail }}</span>
+            <button type="button" :class="[button, 'ms-2 border border-slate-500 px-2']" :disabled="actionsBlocked || reviewsLoading" data-test="review-resolve" @click="resolveReview(r)">{{ t("reviewResolve") }}</button>
           </li>
         </ul>
+        <nav v-if="reviews.length && reviewLastPage > 1" :aria-label="t('reviewTitle')" class="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading || reviewPage <= 1" data-test="review-prev" @click="loadReviews(reviewPage - 1)">{{ t("reportPrevious") }}</button>
+          <span aria-live="polite" data-test="review-page">{{ t("ordersPage", { page: reviewPage, pages: reviewLastPage }) }}</span>
+          <button type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="reviewsLoading || reviewPage >= reviewLastPage" data-test="review-next" @click="loadReviews(reviewPage + 1)">{{ t("reportNext") }}</button>
+        </nav>
       </div>
 
       <div :class="card">
-        <h2 class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
-        <p v-if="!orders.length" data-test="orders-empty">{{ t("ordersEmpty") }}</p>
+        <h2 ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
+        <form class="mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
+          <label class="min-w-44 flex-1"><span>{{ t("ordersSearchLabel") }}</span>
+            <input v-model="orderQuery" :readonly="actionsBlocked" maxlength="60" autocomplete="off" :class="input" data-test="orders-search" />
+          </label>
+          <label class="min-w-44"><span>{{ t("ordersFilterStatus") }}</span>
+            <select :value="selectedOrderStatus" :disabled="actionsBlocked" :class="input" data-test="orders-status" @change="filterOrderStatus">
+              <option value="">{{ t("ordersAllStatuses") }}</option>
+              <option v-for="(label, status) in STATUS" :key="status" :value="status">{{ t(label) }}</option>
+            </select>
+          </label>
+          <button type="submit" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked || !orderQuery.trim()" data-test="orders-search-submit">{{ t("ordersSearch") }}</button>
+          <button v-if="orderQuery || appliedOrderQuery" type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked" data-test="orders-search-clear" @click="searchOrders(true)">{{ t("ordersSearchClear") }}</button>
+        </form>
+        <p aria-live="polite" aria-atomic="true" class="mb-3 text-sm" data-test="orders-range">
+          <span v-if="orders.length">{{ orderRange }}</span>
+          <span v-else data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
+        </p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
             <div class="flex flex-wrap items-center gap-3">
@@ -310,32 +729,32 @@ onMounted(load);
               <span>{{ o.seller_account }} · {{ o.marketplace }}</span>
               <span class="font-medium" :data-status="o.status" data-test="order-status">{{ MARK[o.status] }}{{ t(STATUS[o.status] ?? "statusImported") }}</span>
               <span class="ms-auto flex flex-wrap gap-y-1">
-                <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
-                <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
-                <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
-                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
-                <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
-                <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
-                <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
-                <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
-                <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
-                <button v-if="o.channel === 'direct'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" :aria-expanded="portalReturns?.orderId === o.order_id" @click="showPortalReturns(o)">{{ t("portalCustomerReturns") }}</button>
-                <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
+                <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
+                <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
+                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
+                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
+                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
+                <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
+                <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
+                <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
+                <button v-if="o.delivery_return" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
+                <button v-if="o.channel === 'direct'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="portalReturns?.orderId === o.order_id" @click="showPortalReturns(o)">{{ t("portalCustomerReturns") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-delivery" @click="print(o, 'delivery_note')">{{ t("orderPrintDelivery") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.shipments?.length" type="button" :class="[button, 'me-1 border border-slate-500']" :aria-expanded="carrierTarget === o.order_id" @click="carrierTarget = carrierTarget === o.order_id ? '' : o.order_id">{{ t("carrierLabel") }}</button>
-                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
-                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
-                <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
-                <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
-                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
-                <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
-                <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" :aria-busy="loadingPickOrder === o.order_id" :aria-expanded="picklist?.order_id === o.order_id" data-test="order-picklist" @click="showPickList(o)">{{ t("orderPickList") }}</button>
+                <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
+                <button v-if="o.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
+                <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
+                <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
+                <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
+                <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
               </span>
             </div>
             <ul class="mt-2">
-              <li v-for="l in o.lines" :key="l.seller_sku"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
+              <li v-for="(l, index) in o.lines" :key="index"><span class="code">{{ l.seller_sku }}</span> × {{ l.quantity }}</li>
             </ul>
             <p v-if="o.marketplace_hold" class="mt-2 text-sm text-amber-900 dark:text-amber-200" data-test="marketplace-hold">{{ t("errors.marketplace_hold") }} {{ o.marketplace_hold }}</p>
             <section v-if="portalReturns?.orderId === o.order_id" class="mt-2 space-y-2">
@@ -344,38 +763,38 @@ onMounted(load);
                 <p><span class="code">{{ entry.delivery_note }}</span> · {{ t("portalReturnStatus." + entry.status) }}</p>
                 <p class="break-words">{{ entry.reason }}</p>
                 <template v-if="entry.status === 'requested'">
-                  <button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" @click="decidePortalReturn(o, entry, 'authorized')">{{ t("portalAuthorize") }}</button>
-                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="decidePortalReturn(o, entry, 'rejected')">{{ t("portalReject") }}</button>
+                  <button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" @click="decidePortalReturn(o, entry, 'authorized')">{{ t("portalAuthorize") }}</button>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="decidePortalReturn(o, entry, 'rejected')">{{ t("portalReject") }}</button>
                 </template>
               </div>
             </section>
-            <CarrierLabel v-if="carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
+            <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
                 <span>{{ line.sku }} · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
                 <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
               </label>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="dispatchSelection = null">{{ t("cancel") }}</button>
             </form>
             <ul v-if="o.shipments?.length" class="mt-3 space-y-2">
               <li v-for="shipment in o.shipments" :key="shipment.shipment_id" class="rounded border border-slate-300 p-2 dark:border-slate-600" data-test="order-shipment">
                 <p><span class="code">{{ shipment.delivery_note }}</span> · {{ t(STATUS[shipment.status] ?? "statusDispatched") }} · {{ shipment.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
                 <div class="mt-2 flex flex-wrap gap-1">
-                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="print(o, 'delivery_note', shipment.shipment_id)">{{ t("orderPrintDelivery") }}</button>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="print(o, 'delivery_note', shipment.shipment_id)">{{ t("orderPrintDelivery") }}</button>
                   <button v-if="shipment.status === 'dispatched'" type="button" :class="[button, 'border border-slate-500']" :aria-expanded="carrierTarget === shipment.shipment_id" @click="carrierTarget = carrierTarget === shipment.shipment_id ? '' : shipment.shipment_id">{{ t("carrierLabel") }}</button>
-                  <button v-if="!shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
+                  <button v-if="!shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
                   <template v-if="shipment.sales_invoice">
-                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="showInvoice(o, shipment.shipment_id)">{{ t("invoiceShow") }}</button>
-                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="printInvoice(o, shipment.shipment_id)">{{ t("invoicePrint") }}</button>
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="showInvoice(o, shipment.shipment_id)">{{ t("invoiceShow") }}</button>
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="printInvoice(o, shipment.shipment_id)">{{ t("invoicePrint") }}</button>
                   </template>
                   <template v-if="['dispatched', 'partially_returned'].includes(shipment.status)">
-                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="returnShipment(o, undefined, shipment)">{{ t(shipment.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
-                    <button v-if="shipment.sales_invoice" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="showReturnSelection(o, shipment)">{{ t("returnSelectLines") }}</button>
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="returnShipment(o, undefined, shipment)">{{ t(shipment.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
+                    <button v-if="shipment.sales_invoice" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="showReturnSelection(o, shipment)">{{ t("returnSelectLines") }}</button>
                   </template>
-                  <button v-if="shipment.delivery_return" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" :aria-expanded="historyIsOpen(o, shipment)" @click="showReturnHistory(o, shipment)">{{ t("returnHistory") }}</button>
+                  <button v-if="shipment.delivery_return" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" :aria-expanded="historyIsOpen(o, shipment)" @click="showReturnHistory(o, shipment)">{{ t("returnHistory") }}</button>
                 </div>
-                <CarrierLabel v-if="carrierTarget === shipment.shipment_id" :company-id="companyId" :order-id="o.order_id" :shipment-id="shipment.shipment_id" :input="input" :button="button" />
+                <CarrierLabel v-if="!refreshError && carrierTarget === shipment.shipment_id" :company-id="companyId" :order-id="o.order_id" :shipment-id="shipment.shipment_id" :input="input" :button="button" />
               </li>
             </ul>
             <form v-if="billingReview?.orderId === o.order_id" class="mt-3 grid gap-2 sm:grid-cols-2" @submit.prevent="confirmInvoice(o, billingReview!.details)">
@@ -393,7 +812,7 @@ onMounted(load);
                 <label>{{ t("billingVerification") }}<input v-model="billingReview.details.verification_reference" maxlength="140" :class="input"></label>
               </template>
               <div class="flex gap-2">
-                <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy">{{ t("invoiceIssue") }}</button>
+                <button :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked">{{ t("invoiceIssue") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" @click="billingReview = null">{{ t("cancel") }}</button>
               </div>
             </form>
@@ -415,7 +834,7 @@ onMounted(load);
                 </div>
                 <label v-else>{{ t("quantity") }} <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required></label>
               </fieldset>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="busy || !chosenReturns(returnSelection.lines).length">{{ t("shipmentReturn") }}</button>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !chosenReturns(returnSelection.lines).length">{{ t("shipmentReturn") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="returnSelection = null">{{ t("cancel") }}</button>
             </form>
             <template v-for="shipment in (o.shipments?.length ? o.shipments : [undefined])" :key="shipment?.shipment_id ?? o.order_id">
@@ -430,8 +849,8 @@ onMounted(load);
                   </option>
                 </select>
               </label>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
             </div>
             </template>
             <ul v-if="returnHistory?.orderId === o.order_id" class="mt-2 space-y-2" data-test="return-history">
@@ -449,26 +868,30 @@ onMounted(load);
               <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3">
                   <label v-if="l.requires_serials">{{ t("pickScanSerials") }}
-                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" data-test="pick-scan-serials"></textarea>
+                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" :aria-invalid="invalidCollected(l)" data-test="pick-scan-serials"></textarea>
                     <span>{{ scans(l).length }} / {{ l.quantity }}</span>
                   </label>
-                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                  <p v-if="invalidCollected(l)" class="text-sm text-red-800 dark:text-red-300">
+                    {{ t(l.requires_serials ? "pickInvalidSerials" : "pickInvalidQuantity", { maximum: l.quantity }) }}
+                  </p>
                 </td></tr>
             </table>
-            <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="busy" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
+            <p v-if="picklist?.order_id === o.order_id && !hasCollected" class="mt-2 text-sm">{{ t("pickAtLeastOne") }}</p>
+            <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !canConfirmCollected" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
               <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
-              <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="busy" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
+              <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="actionsBlocked" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
               <div v-if="invoicePanel.data.synchronization.destination !== 'DATEV' && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
                 <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
                   <label class="me-2">{{ t("syncEarlier") }}
-                    <select v-model="earlier" :class="input" data-test="transfer-earlier"><option value="not_posted">{{ t("syncNotPosted") }}</option><option value="posted">{{ t("syncPosted") }}</option></select>
+                    <select v-model="earlier" :class="input" data-test="transfer-earlier"><option disabled value="">{{ t("syncChooseOutcome") }}</option><option value="not_posted">{{ t("syncNotPosted") }}</option><option value="posted">{{ t("syncPosted") }}</option></select>
                   </label>
-                  <input v-if="earlier === 'posted'" v-model="earlierRef" :class="input" :placeholder="t('syncReference')" data-test="transfer-reference" />
+                  <input v-if="earlier === 'posted'" v-model="earlierRef" :class="input" :aria-label="t('syncReference')" :placeholder="t('syncReference')" data-test="transfer-reference" />
                 </template>
-                <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="busy" data-test="transfer-retry" @click="retryTransfer(o)">{{ t("syncRetry") }}</button>
+                <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="actionsBlocked || !canRetryTransfer" data-test="transfer-retry" @click="retryTransfer">{{ t("syncRetry") }}</button>
               </div>
               <div v-for="(line, index) in invoicePanel.data.lines" :key="index">
                 <p>{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</p>
@@ -478,10 +901,15 @@ onMounted(load);
             </div>
             <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>
             <p v-if="buildShort?.order_id === o.order_id && o.status !== 'assembling'" role="status" class="mt-2 text-sm" data-test="build-short">! {{ t("buildShort") }}: {{ buildShort.count }}</p>
-            <p v-for="l in o.status === 'picking' ? picklist?.picked ?? [] : []" :key="'p' + l.location_id + l.sku" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
+            <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
           </li>
         </ul>
+        <nav v-if="lastOrderPage > 1" :aria-label="t('ordersTitle')" class="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || orderPage <= 1" data-test="orders-prev" @click="retryLoad(orderPage - 1)">{{ t("reportPrevious") }}</button>
+          <span data-test="orders-page">{{ t("ordersPage", { page: orderPage, pages: lastOrderPage }) }}</span>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || orderPage >= lastOrderPage" data-test="orders-next" @click="retryLoad(orderPage + 1)">{{ t("reportNext") }}</button>
+        </nav>
       </div>
     </template>
     <p v-else-if="loaded" data-test="orders-denied">{{ t("noOrdersAccess") }}</p>

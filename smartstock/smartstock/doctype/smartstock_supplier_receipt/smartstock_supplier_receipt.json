@@ -4,7 +4,7 @@
   "engine": "InnoDB",
   "field_order": ["order", "reference", "location", "stock_entry", "lines_json"],
   "fields": [
-    {"fieldname": "order", "fieldtype": "Link", "label": "Supplier order", "options": "SmartStock Supplier Order", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "order", "fieldtype": "Link", "label": "Supplier order", "options": "SmartStock Supplier Order", "reqd": 1, "in_list_view": 1, "search_index": 1},
     {"fieldname": "reference", "fieldtype": "Data", "label": "Receipt reference", "length": 64},
     {"fieldname": "location", "fieldtype": "Link", "label": "Receiving location", "options": "SmartStock Location", "reqd": 1},
     {"fieldname": "stock_entry", "fieldtype": "Link", "label": "Stock Entry", "options": "Stock Entry", "reqd": 1},

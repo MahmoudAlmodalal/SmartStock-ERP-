@@ -1,24 +1,65 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
+const props = defineProps<{ companyId: string; userLogin: string; coverageRevision: number; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
 const emit = defineEmits<{ draft: [] }>();
 const rules = ref<ReorderRule[]>([]);
-const opened = ref(false);
 const busy = ref(false);
+const refreshing = ref(false);
+const refreshError = ref(false);
+let readRevision = 0;
 const error = ref<ApiError | null>(null);
 const product = ref("");
 const supplier = ref("");
 const minimum = ref(0);
 const target = ref(1);
 const lead = ref(0);
-const references = new Map<string, string>();
+type ReorderRequest = Parameters<typeof api.createReorderDraft>[0];
+type ReorderAttempt = { request: ReorderRequest; sku: string };
+const draftKey = "smartstock:pending-reorder-draft:" + JSON.stringify([props.companyId, props.userLogin]);
+function readAttempt(): ReorderAttempt | null {
+  try {
+    const saved: ReorderAttempt | null = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+    const request = saved?.request;
+    if (request?.company_id === props.companyId && typeof request.product_id === "string" &&
+        typeof request.supplier_id === "string" && typeof request.operation_reference === "string" &&
+        Number.isInteger(request.quantity) && request.quantity > 0 && typeof saved?.sku === "string") return saved;
+  } catch { /* A new attempt needs readable storage before it can be sent. */ }
+  return null;
+}
+const pending = ref(readAttempt());
+const opened = ref(!!pending.value);
+const savedDraft = ref(false);
+const storageError = ref(false);
+const draftConflict = ref(false);
+function clearAttempt(attempt: ReorderAttempt) {
+  pending.value = null;
+  try {
+    if (readAttempt()?.request.operation_reference === attempt.request.operation_reference) sessionStorage.removeItem(draftKey);
+  } catch { /* The same reference cannot create another draft. */ }
+}
 
 async function refresh() {
-  rules.value = (await api.reorderRules(props.companyId)).rules;
+  const revision = ++readRevision;
+  refreshing.value = true;
+  refreshError.value = false;
+  try {
+    const { rules: latest } = await api.reorderRules(props.companyId);
+    if (revision !== readRevision) return false;
+    rules.value = latest;
+    return true;
+  } catch {
+    if (revision === readRevision) refreshError.value = true;
+    return false;
+  } finally {
+    if (revision === readRevision) refreshing.value = false;
+  }
 }
+watch(() => props.coverageRevision, () => { if (opened.value) void refresh(); });
+onMounted(() => { if (opened.value) void refresh(); });
+onBeforeUnmount(() => { ++readRevision; });
 
 async function run(action: () => Promise<unknown>) {
   error.value = null;
@@ -34,7 +75,8 @@ async function run(action: () => Promise<unknown>) {
 
 function toggle() {
   opened.value = !opened.value;
-  if (opened.value) void run(refresh);
+  if (opened.value) void refresh();
+  else ++readRevision;
 }
 
 function choose(id: string) {
@@ -51,36 +93,64 @@ const save = (remove = false) => run(async () => {
   await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
     ...body, supplier_id: supplier.value, minimum: minimum.value, target: target.value, lead_days: lead.value,
   });
-  await refresh();
-  choose(product.value);
+  if (await refresh()) choose(product.value);
 });
 
-const draft = (rule: ReorderRule) => run(async () => {
-  const key = JSON.stringify([rule.product_id, rule.supplier_id, rule.suggested]);
-  const reference = references.get(key) ?? crypto.randomUUID();
-  references.set(key, reference);
-  try {
-    await api.createReorderDraft({
-      company_id: props.companyId, product_id: rule.product_id, supplier_id: rule.supplier_id,
-      quantity: rule.suggested, operation_reference: reference,
-    });
-  } catch (e) {
-    if (e instanceof ApiError && e.code === "reorder_changed") {
-      references.delete(key);
-      await refresh();
+async function postDraft(attempt: ReorderAttempt, retry: boolean) {
+  if (busy.value || refreshing.value) return;
+  savedDraft.value = false;
+  draftConflict.value = false;
+  await run(async () => {
+    try {
+      const saved = await api.createReorderDraft(attempt.request);
+      if (!saved?.order_id) throw new ApiError("server", 0, "The draft acknowledgement did not identify an order.");
+    } catch (failure) {
+      const issue = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
+      const changed = issue.code === "reorder_changed";
+      draftConflict.value = issue.code === "idempotency_conflict";
+      // Reorder_changed is decisive even on retries: the API looks up the
+      // original operation before it checks whether the suggestion changed.
+      if (changed || draftConflict.value || (!retry && !issue.uncertain)) clearAttempt(attempt);
+      if (changed || draftConflict.value) await refresh();
+      if (!draftConflict.value) throw issue;
+      return;
     }
-    throw e;
+    clearAttempt(attempt);
+    savedDraft.value = true;
+    emit("draft");
+    await refresh();
+  });
+}
+function draft(rule: ReorderRule) {
+  if (busy.value || refreshing.value || refreshError.value || pending.value) return;
+  storageError.value = false;
+  const attempt: ReorderAttempt = { sku: rule.sku, request: {
+    company_id: props.companyId, product_id: rule.product_id, supplier_id: rule.supplier_id,
+    quantity: rule.suggested, operation_reference: crypto.randomUUID(),
+  } };
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify(attempt));
+  } catch {
+    storageError.value = true;
+    return;
   }
-  references.delete(key);
-  emit("draft");
-  await refresh();
-});
+  pending.value = attempt;
+  return postDraft(attempt, false);
+}
+const retryDraft = () => pending.value && postDraft(pending.value, true);
 </script>
 
 <template>
-  <section class="space-y-3">
+  <section class="space-y-3" data-test="replenishment" :aria-busy="refreshing">
     <button type="button" :class="[button, 'border border-slate-500']" :aria-expanded="opened" @click="toggle">{{ t("reorderTitle") }}</button>
     <template v-if="opened">
+      <p v-if="storageError" role="alert" data-test="reorder-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>
+      <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
+      <div v-if="pending && !busy" class="space-y-2" data-test="reorder-draft-pending">
+        <p role="status">{{ t("supplierDraftPending") }} <bdi>{{ pending.sku }} × {{ pending.request.quantity }}</bdi></p>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="refreshing" data-test="reorder-draft-retry" @click="retryDraft">{{ t("pendingRetry") }}</button>
+      </div>
+      <p v-if="savedDraft" role="status" data-test="reorder-draft-saved">{{ t("supplierDraftSaved") }}</p>
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
       <form class="grid gap-2 sm:grid-cols-2" @submit.prevent="save()">
         <label>{{ t("colSku") }}
@@ -103,11 +173,16 @@ const draft = (rule: ReorderRule) => run(async () => {
           <button v-if="rules.some((r) => r.product_id === product)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="save(true)">{{ t("reorderRemove") }}</button>
         </div>
       </form>
-      <ul class="space-y-2">
+      <p v-if="refreshing" role="status">{{ t("loading") }}</p>
+      <div v-else-if="refreshError" class="space-y-2" data-test="replenishment-refresh-error">
+        <p role="alert">{{ t("reorderRefreshError") }}</p>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="replenishment-retry" @click="refresh">{{ t("retry") }}</button>
+      </div>
+      <ul v-else class="space-y-2">
         <li v-for="rule in rules" :key="rule.product_id" class="flex flex-wrap items-center gap-2 text-sm">
           <button type="button" :class="[button, 'border border-slate-500 code']" @click="choose(rule.product_id)">{{ rule.sku }}</button>
-          <span>{{ rule.supplier || t("reorderSupplierInactive") }} · {{ t("reorderCoverage", { available: rule.available, incoming: rule.incoming }) }}</span>
-          <button v-if="rule.suggested" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="draft(rule)">{{ t("reorderCreate", { qty: rule.suggested }) }}</button>
+          <span data-test="replenishment-coverage">{{ rule.supplier || t("reorderSupplierInactive") }} · {{ t("reorderCoverage", { available: rule.available, incoming: rule.incoming }) }}</span>
+          <button v-if="rule.suggested && !pending" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="draft(rule)">{{ t("reorderCreate", { qty: rule.suggested }) }}</button>
         </li>
       </ul>
     </template>

@@ -89,8 +89,88 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual((second["orders_new"], second["orders_duplicate"]), (0, 1))
             orders = list_orders(COMPANY_A)["orders"]
             self.assertEqual(len(orders), 1)
-            self.assertEqual(sorted(line["quantity"] for line in orders[0]["lines"]), [1, 2])
+            self.assertEqual([line["quantity"] for line in orders[0]["lines"]], [2, 1])
             self.assertEqual(orders[0]["external_order_id"], "111-1")
+
+    def test_repeated_file_item_goes_to_review_without_importing_partial_order(self):
+        with signed_in_as(ADMINISTRATOR):
+            first = "REPEAT-1\ti1\t2026-12-01\tRAM-001\t1"
+            other = first.replace("REPEAT-1", "REPEAT-2")
+            repeated = first.removesuffix("1") + "2"
+            preview = run(first, other, repeated, dry_run="1")
+            self.assertEqual((preview["orders_new"], preview["orders_review"], preview["lines_new"]), (1, 1, 1))
+            self.assertEqual(list_orders(COMPANY_A)["orders"], [])
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+            result = run(first, other, repeated)
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "REPEAT-2")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["row"], problem["reason"], problem["detail"]),
+                             (3, "malformed", "This order item ID repeats data row 1."))
+            self.assertEqual(len(list_import_reviews(COMPANY_A)["reviews"]), 1)
+            self.assertEqual(run(first)["orders_new"], 1)
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+
+    def test_short_row_blocks_its_order_instead_of_importing_the_remaining_lines(self):
+        with signed_in_as(ADMINISTRATOR):
+            result = run(
+                "CAT-12\ti1\t2026-12-01\tRAM-001\t1",
+                "CAT-34\ti1\t2026-12-01\tRAM-001\t1",
+                "CAT-12\ti2",
+            )
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "CAT-34")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["order_id"], problem["row"], problem["reason"]), ("CAT-12", 3, "malformed"))
+
+    def test_broken_quoting_rejects_the_file_before_writing_any_orders_or_reviews(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = (frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT))
+            result = code(self, lambda: run_address(
+                "QUOTE-1\ti1\t2026-12-01\tRAM-001\t1\tSample Person\tSample Street\t\t\tBerlin\tBerlin\t10115\tDE",
+                'QUOTE-2\ti1\t2026-12-01\tRAM-001\t1\t"Unclosed name\tSample Street\t\t\tBerlin\tBerlin\t10115\tDE',
+            ))
+            self.assertEqual(result, "validation_error")
+            self.assertEqual((frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)), before)
+
+    def test_duplicate_quantity_header_rejects_the_file_without_writes(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = (frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT))
+            result = code(self, lambda: import_orders({
+                "company_id": COMPANY_A, "seller_account": "Seller A", "marketplace": "DE",
+                "file_text": f"{HEADER}\t Quantity-Purchased \nHEADER-1\ti1\t2026-12-01\tRAM-001\t1\t50",
+            }))
+            self.assertEqual(result, "validation_error")
+            self.assertEqual((frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)), before)
+
+    def test_surplus_column_blocks_only_the_affected_order(self):
+        with signed_in_as(ADMINISTRATOR):
+            result = run(
+                "WIDE-1\ti1\t2026-12-01\tRAM-001\t1",
+                "WIDE-1\ti2\t2026-12-01\tRAM-001\t1\tspare field",
+                "WIDE-2\ti1\t2026-12-01\tRAM-001\t1",
+            )
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "WIDE-2")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["order_id"], problem["detail"]), ("WIDE-1", "The row has too many columns."))
+
+    def test_impossible_purchase_date_holds_only_its_order_for_review(self):
+        with signed_in_as(ADMINISTRATOR):
+            result = run(
+                "BAD-DATE\ti1\t2026-04-30\tRAM-001\t1",
+                "BAD-DATE\ti2\t2026-04-31\tRAM-001\t1",
+                "GOOD-DATE\ti1\t2024-02-29T12:30:00+01:00\tRAM-001\t1",
+            )
+            self.assertEqual((result["orders_new"], result["orders_review"], result["lines_new"]), (1, 1, 1))
+            (order,) = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["external_order_id"], "GOOD-DATE")
+            (problem,) = result["problems"]
+            self.assertEqual((problem["order_id"], problem["row"]), ("BAD-DATE", 2))
+            self.assertEqual(frappe.db.get_value(ORDER, order["order_id"], "purchased_at"), "2024-02-29T12:30:00+01:00")
 
     def test_an_import_keeps_the_recipient_and_the_same_file_stays_one_order(self):
         with signed_in_as(ADMINISTRATOR):
@@ -157,6 +237,28 @@ class TestOrders(IntegrationTestCase):
             run("333-3\ti1\t2026-12-01\tRAM-001\t1", "333-3\ti2\t2026-12-01\tNOPE-9\t1")
             self.assertEqual(frappe.db.count(REVIEW, {"company": COMPANY_A, "status": "open", "reason": "unmapped_sku"}), 1)
 
+    def test_empty_template_does_not_create_any_import_audit(self):
+        with signed_in_as(ADMINISTRATOR):
+            scope = {"company": COMPANY_A, "action": "orders_imported"}
+            before = frappe.db.count(AUDIT, scope)
+            for mode in ("0", "1"):
+                self.assertEqual(code(self, lambda: run(dry_run=mode)), "import_empty_rows")
+            self.assertEqual(frappe.db.count(AUDIT, scope), before)
+            self.assertEqual(list_orders(COMPANY_A)["orders"], [])
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+
+    def test_open_review_pages_keep_exact_scope_and_totals_after_resolution(self):
+        with signed_in_as(ADMINISTRATOR):
+            run(*(f"REVIEW-PAGE-{i}\ti1\t2026-12-01\tNOPE-9\t1" for i in range(3)))
+            pages = [list_import_reviews(COMPANY_A, page=p, page_size=1) for p in (1, 2, 3)]
+            self.assertEqual([(r["page"], r["page_size"], r["total"]) for r in pages], [(1, 1, 3), (2, 1, 3), (3, 1, 3)])
+            self.assertEqual({r["reviews"][0]["external_order_id"] for r in pages}, {"REVIEW-PAGE-0", "REVIEW-PAGE-1", "REVIEW-PAGE-2"})
+            self.assertEqual(code(self, lambda: list_import_reviews(COMPANY_B, page=1)), "permission_denied")
+            self.assertEqual(code(self, lambda: list_import_reviews(COMPANY_A, page_size=101)), "validation_error")
+            resolve_import_review({"company_id": COMPANY_A, "review_id": pages[-1]["reviews"][0]["review_id"]})
+            self.assertEqual(list_import_reviews(COMPANY_A, page=3, page_size=1), {"reviews": [], "page": 3, "page_size": 1, "total": 2})
+            self.assertEqual(list_import_reviews(COMPANY_A, "resolved")["total"], 1)
+
     def test_fixing_the_catalog_lets_the_order_in_and_closes_its_review(self):
         with signed_in_as(ADMINISTRATOR):
             row = "777-7\ti1\t2026-12-01\tNEW-77\t4"
@@ -178,12 +280,36 @@ class TestOrders(IntegrationTestCase):
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: resolve_import_review({"company_id": COMPANY_A, "review_id": review["review_id"]})), "permission_denied")
 
+    def test_large_preview_counts_duplicates_across_query_batches_without_writing(self):
+        with signed_in_as(ADMINISTRATOR):
+            rows = [f"BATCH-PREVIEW-{i}\ti1\t2026-12-01\tRAM-001\t1" for i in range(205)]
+            self.assertEqual(run(rows[0], rows[-1])["orders_new"], 2)
+            before = frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "orders_imported"})
+            preview = run(*rows, dry_run="1")
+            self.assertEqual((preview["orders_new"], preview["orders_duplicate"], preview["orders_review"]), (203, 2, 0))
+            self.assertEqual(frappe.db.count(ORDER, {"company": COMPANY_A}), 2)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "orders_imported"}), before)
+
     def test_a_preview_writes_nothing(self):
         with signed_in_as(ADMINISTRATOR):
-            before = frappe.db.count(ORDER) + frappe.db.count(REVIEW)
-            result = run("888-8\ti1\t2026-12-01\tRAM-001\t1", "999-9\ti1\t2026-12-01\tNOPE\t1", dry_run="1")
-            self.assertEqual((result["dry_run"], result["orders_new"], result["orders_review"]), (True, 1, 1))
-            self.assertEqual(frappe.db.count(ORDER) + frappe.db.count(REVIEW), before)
+            def counts():
+                return frappe.db.count(ORDER), frappe.db.count(REVIEW), frappe.db.count(AUDIT)
+
+            before = counts()
+            rows = ("888-8\ti1\t2026-12-01\tRAM-001\t1", "999-9\ti1\t2026-12-01\tNOPE\t1")
+            for mode in (True, 1, "1", " TRUE "):
+                with self.subTest(mode=mode):
+                    result = run(*rows, dry_run=mode)
+                    self.assertEqual((result["dry_run"], result["orders_new"], result["orders_review"]), (True, 1, 1))
+                    self.assertEqual(counts(), before)
+            with self.assertRaises(AccessError) as caught:
+                run(*rows, dry_run="preview")
+            self.assertEqual(caught.exception.code, "validation_error")
+            self.assertIn("dry_run", caught.exception.fields)
+            self.assertEqual(counts(), before)
+            committed = run(*rows, dry_run=False)
+            self.assertEqual((committed["dry_run"], committed["orders_new"], committed["orders_review"]), (False, 1, 1))
+            self.assertEqual(counts(), tuple(value + 1 for value in before))
 
     def test_roles_and_bad_input(self):
         for actor in (OWNER, VIEWER, SINGLE_RECEIVER):
@@ -261,5 +387,15 @@ class TestOrders(IntegrationTestCase):
             self.assertEqual((len(a), len(b)), (1, 1))
             self.assertNotEqual(a[0]["order_id"], b[0]["order_id"])
             self.assertNotEqual(a[0]["lines"][0]["product_id"], b[0]["lines"][0]["product_id"])
+            for company, expected in ((COMPANY_A, a[0]), (COMPANY_B, b[0])):
+                ref = expected["external_order_id"]
+                page = list_orders(company, page=1, page_size=1, order_reference=f" {ref} ")
+                self.assertEqual((page["total"], page["orders"]), (1, [expected]))
+                self.assertEqual(list_orders(company, page=2, page_size=1, order_reference=ref)["orders"], [])
+                self.assertEqual(list_orders(company, order_reference=ref[:-1])["total"], 0)
+                self.assertEqual(list_orders(company, order_reference=ref, status="imported")["orders"], [expected])
+                self.assertEqual(list_orders(company, order_reference=ref, status="confirmed")["total"], 0)
+                self.assertEqual(code(self, lambda: list_orders(company, status="unknown")), "validation_error")
+                self.assertEqual(code(self, lambda: list_orders(company, order_reference="A" * 61)), "validation_error")
             # An order of company A cannot be confirmed through company B.
             self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")

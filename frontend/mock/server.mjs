@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -265,7 +265,18 @@ createServer(async (req, res) => {
     case "list_orders": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { orders: state.orders, total: state.orders.length, page: 1, page_size: 100 } });
+      const page = Number(q.get("page") || 1);
+      const page_size = Number(q.get("page_size") || 100);
+      if (!Number.isInteger(page) || page < 1 || !Number.isInteger(page_size) || page_size < 1 || page_size > 100) {
+        return fail(res, 400, "validation_error", "Invalid order page.");
+      }
+      const offset = (page - 1) * page_size;
+      const ref = (q.get("order_reference") ?? "").trim().toLowerCase();
+      if (ref.length > 60) return fail(res, 400, "validation_error", "Invalid order reference.");
+      const status = q.get("status") ?? "";
+      if (status && !["imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending", "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled"].includes(status)) return fail(res, 400, "validation_error", "Invalid order status.");
+      const orders = state.orders.filter(row => (!ref || row.external_order_id.toLowerCase() === ref) && (!status || row.status === status));
+      return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
     }
     case "portal_staff_access":
     case "set_portal_access": {
@@ -349,12 +360,24 @@ createServer(async (req, res) => {
     case "import_orders": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      const rows = String(body.file_text ?? "").split("\n").slice(1).filter(Boolean).map((l) => l.split("\t"));
+      if (!/^[0-9A-Za-z][0-9A-Za-z_. -]{0,59}$/.test(String(body.seller_account ?? "").trim())) {
+        return fail(res, 400, "validation_error", "Invalid request.", { seller_account: "Enter the seller account." });
+      }
+      if (!/^[A-Z0-9]{2,20}$/.test(String(body.marketplace ?? "").trim().toUpperCase())) {
+        return fail(res, 400, "validation_error", "Invalid request.", { marketplace: "Enter the marketplace code." });
+      }
+      const [header, ...data] = String(body.file_text ?? "").replace(/^\uFEFF/, "").split("\n");
+      const delimiter = header.includes("\t") ? "\t" : ",";
+      const columns = header.split(delimiter).map(column => column.trim().toLowerCase());
+      const missing = ["order-id", "order-item-id", "purchase-date", "sku", "quantity-purchased"].filter(column => !columns.includes(column));
+      if (missing.length) return fail(res, 400, "validation_error", "Invalid request.", { file_text: "Missing columns: " + missing.join(", ") });
+      const rows = data.filter(line => !/^[\s,]*$/.test(line)).map(line => line.split(delimiter));
+      if (!rows.length) return fail(res, 400, "import_empty_rows", "Add at least one order row below the column headers.");
       const dry = body.dry_run === "1";
       const byOrder = new Map();
       const problems = [];
       rows.forEach((r, i) => {
-        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3] }); byOrder.set(r[0], null); if (!dry && !state.reviews.some((v) => v.external_order_id === r[0] && v.row === i + 2)) state.reviews.push({ review_id: randomUUID(), external_order_id: r[0], row: i + 2, reason: "unmapped_sku", detail: r[3], source_ref: "mock" }); return; }
+        if (r[3]?.toUpperCase() !== "RAM-001") { problems.push({ row: i + 2, reason: "unmapped_sku", detail: r[3], order_id: /^[0-9A-Za-z][0-9A-Za-z_.-]{0,59}$/.test(r[0]) ? r[0] : "" }); byOrder.set(r[0], null); if (!dry && !state.reviews.some((v) => v.external_order_id === r[0] && v.row === i + 2)) state.reviews.push({ review_id: randomUUID(), external_order_id: r[0], row: i + 2, reason: "unmapped_sku", detail: r[3], source_ref: "mock" }); return; }
         if (byOrder.get(r[0]) !== null) byOrder.set(r[0], [...(byOrder.get(r[0]) ?? []), { seller_sku: "RAM-001", quantity: Number(r[4]) }]);
       });
       let fresh = 0, dup = 0, review = 0;
@@ -364,12 +387,19 @@ createServer(async (req, res) => {
         fresh++;
         if (!dry) state.orders.push({ order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
       }
-      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems } });
+      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems: problems.slice(0, 100), problems_total: problems.length } });
     }
     case "list_import_reviews": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { reviews: state.reviews } });
+      const page = Number(q.get("page") || 1);
+      const page_size = Number(q.get("page_size") || 100);
+      if (!Number.isInteger(page) || page < 1 || !Number.isInteger(page_size) || page_size < 1 || page_size > 100) {
+        return fail(res, 400, "validation_error", "Invalid review page.");
+      }
+      const offset = (page - 1) * page_size;
+      const rows = state.reviews.slice().reverse();
+      return send(res, 200, { message: { reviews: rows.slice(offset, offset + page_size), total: rows.length, page, page_size } });
     }
     case "resolve_import_review": {
       if (company(body.company_id) !== true) return;
@@ -395,7 +425,16 @@ createServer(async (req, res) => {
     }
     case "list_supplier_orders": {
       if (company(companyId) !== true) return;
-      return send(res, 200, { message: { orders: state.supplierOrders } });
+      const orders = state.supplierOrders.filter(order => order.company_id === companyId).map(order => ({
+        ...order,
+        lines: order.lines.map(line => {
+          const product = state.catalog.find(item => item.product_id === line.product_id) ?? PRODUCTS[line.product_id];
+          return { ...line, sku: product?.sku ?? null, product_name: product?.name ?? null };
+        }),
+        receipt_stock_entries: state.supplierReceiptHistory.get(order.order_id)?.map(row => row.stock_entry) ??
+          (order.stock_entry ? [order.stock_entry] : []),
+      }));
+      return send(res, 200, { message: { orders } });
     }
     case "reorder_rules": {
       if (company(companyId) !== true) return;
@@ -440,19 +479,61 @@ createServer(async (req, res) => {
         seen.add(l.product_id);
       }
       const lines = raw.map((l) => ({ product_id: l.product_id, quantity: Number(l.quantity) }));
-      const so = { order_id: randomUUID(), supplier_id: sup.supplier_id, supplier: sup.name, product_id: lines[0].product_id, quantity: lines.reduce((s, l) => s + l.quantity, 0), lines, status: "draft" };
-      state.supplierOrders.push({ ...so, location_id: null, stock_entry: null });
+      const reference = body.operation_reference;
+      if (reference !== undefined && (typeof reference !== "string" || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reference))) {
+        return fail(res, 400, "validation_error", "Invalid draft reference.");
+      }
+      const key = JSON.stringify([body.company_id, reference?.toLowerCase()]);
+      const fingerprint = JSON.stringify([sup.supplier_id, lines.map(l => [l.product_id, l.quantity]).sort()]);
+      const prior = reference ? state.supplierDrafts.get(key) : null;
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Draft reference used for different lines.");
+        return send(res, 200, { message: prior.order });
+      }
+      const so = { order_id: randomUUID(), company_id: body.company_id, supplier_id: sup.supplier_id, supplier: sup.name,
+        product_id: lines[0].product_id, quantity: lines.reduce((s, l) => s + l.quantity, 0), lines, status: "draft",
+        location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null };
+      state.supplierOrders.push(so);
+      if (reference) state.supplierDrafts.set(key, { fingerprint, order: so });
       return send(res, 200, { message: so });
+    }
+    case "list_supplier_receipts": {
+      if (company(companyId) !== true) return;
+      const order = state.supplierOrders.find((x) => x.order_id === q.get("order_id") && x.company_id === companyId);
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      return send(res, 200, { message: { receipts: state.supplierReceiptHistory.get(order.order_id) ?? [] } });
     }
     case "receive_supplier_order": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const so2 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so2) return fail(res, 404, "order_not_found", "Not found.");
+      if ("lines" in body) {
+        if (!body.reference) return fail(res, 400, "validation_error", "A partial receipt needs a reference.", { reference: "required" });
+        if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 20) {
+          return fail(res, 400, "validation_error", "Send 1 to 20 receipt lines.");
+        }
+        const seen = new Set();
+        for (const line of body.lines) {
+          if (!line || typeof line !== "object" || Object.keys(line).some(key => !["product_id", "quantity"].includes(key)) ||
+              typeof line.product_id !== "string" || seen.has(line.product_id) || !Number.isInteger(line.quantity) || line.quantity < 1) {
+            return fail(res, 400, "validation_error", "Send valid distinct products and whole receipt quantities.");
+          }
+          seen.add(line.product_id);
+        }
+      }
+      const key = `${body.company_id}:${body.order_id}:${body.reference ?? ""}`;
+      const fingerprint = JSON.stringify([body.location_id, Object.entries(Object.fromEntries((body.lines ?? []).map((l) => [l.product_id, l.quantity]))).sort()]);
+      const earlier = body.reference && state.supplierReceipts.get(key);
+      if (earlier) {
+        if (earlier !== fingerprint) return fail(res, 409, "idempotency_conflict", "This receipt reference was already used for a different receipt.");
+        const receipt = state.supplierReceiptHistory.get(so2.order_id)?.find(row => row.reference === body.reference);
+        return send(res, 200, { message: { ...so2, receipt_stock_entry: receipt?.stock_entry } });
+      }
+      if (so2.status === "received" && body.reference) return fail(res, 409, "receipt_exceeds_order", "More than the open quantity of the order.");
       if (so2.status === "draft" || so2.status === "partial") {
         so2.lines = so2.lines ?? [{ product_id: so2.product_id, quantity: so2.quantity }];
         const want = body.lines ?? so2.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity - (l.received_quantity ?? 0) })).filter((l) => l.quantity > 0);
-        if (body.lines && !body.reference) return fail(res, 400, "validation_error", "A partial receipt needs a reference.", { reference: "required" });
         for (const w of want) {
           const line = so2.lines.find((l) => l.product_id === w.product_id);
           if (!line) return fail(res, 400, "validation_error", "This product is not on the order.", { product_id: "unknown" });
@@ -466,6 +547,14 @@ createServer(async (req, res) => {
         so2.status = so2.lines.every((l) => l.received_quantity >= l.quantity) ? "received" : "partial";
         so2.location_id = body.location_id;
         so2.stock_entry = randomUUID();
+        const shelf = [...LOCATIONS, ...state.newLocs].find((l) => l.id === body.location_id);
+        const history = state.supplierReceiptHistory.get(so2.order_id) ?? [];
+        history.push({ stock_entry: so2.stock_entry, reference: body.reference ?? null, location_id: body.location_id, location_code: shelf?.code ?? null,
+          warehouse_name: WAREHOUSES[shelf?.wh]?.name ?? null, lines: want.map((l) => ({ ...l, sku: (PRODUCTS[l.product_id] ?? state.catalog.find((p) => p.product_id === l.product_id))?.sku ?? null })) });
+        state.supplierReceiptHistory.set(so2.order_id, history);
+
+        if (body.reference) state.supplierReceipts.set(key, fingerprint);
+        return send(res, 200, { message: { ...so2, receipt_stock_entry: so2.stock_entry } });
       }
       return send(res, 200, { message: so2 });
     }
@@ -474,9 +563,16 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const so4 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so4) return fail(res, 404, "order_not_found", "Not found.");
-      if (so4.status === "cancelled" || so4.status === "returned") return send(res, 200, { message: so4 });
+      const expected = body.action === "cancel" ? ["draft"] : body.action === "return" ? ["received", "partial"] : [];
+      if (!expected.includes(body.expected_status)) return fail(res, 422, "validation_error", "Choose an action and expected state.");
+      if (so4.status === (body.action === "cancel" ? "cancelled" : "returned")) return send(res, 200, { message: so4 });
+      if (so4.status !== body.expected_status || ["stock_entry", "invoice_reference", "payment_entry"].some(field =>
+        (body[field] || null) !== (so4[field] || null))) {
+        return fail(res, 409, "supplier_order_changed", "The order changed; review it and try again.");
+      }
       if (so4.invoice_amount) so4.invoice_voided = true;
       so4.status = so4.status === "draft" ? "cancelled" : "returned";
+      if (so4.status === "returned") so4.return_stock_entry = randomUUID();
       return send(res, 200, { message: so4 });
     }
     case "record_supplier_invoice": {
@@ -550,18 +646,31 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");
       const sk = `${body.product_id}|${body.location_id}`;
       state.counts = state.counts ?? new Map();
-      const done = state.counts.get(body.operation_reference);
-      if (done) return send(res, 200, { message: { ...done, replayed: true } });
+      const countKey = `${body.company_id}|${body.operation_reference}`;
+      const done = state.counts.get(countKey);
+      if (done) {
+        if (done.location_id !== body.location_id || done.product_id !== body.product_id || done.counted_quantity !== Number(body.counted_quantity)) {
+          return fail(res, 409, "idempotency_conflict", "This count reference was used for a different count.");
+        }
+        return send(res, 200, { message: { ...done, replayed: true } });
+      }
       const system = state.stock.get(sk) ?? 0;
       const row = { count_id: randomUUID(), location_id: body.location_id, product_id: body.product_id, system_quantity: system, counted_quantity: body.counted_quantity, difference: body.counted_quantity - system, stock_entry: body.counted_quantity === system ? null : "MOCK-STE-" + (state.counts.size + 1), replayed: false };
       state.stock.set(sk, body.counted_quantity);
-      state.counts.set(body.operation_reference, row);
+      state.counts.set(countKey, { ...row, company_id: body.company_id });
       return send(res, 200, { message: row });
     }
     case "list_counts": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Stock counts are not allowed.");
-      return send(res, 200, { message: { counts: [...(state.counts ?? new Map()).values()].reverse() } });
+      const counts = [...(state.counts ?? new Map()).values()].reverse()
+        .filter((r) => r.company_id === companyId && (!q.get("location_id") || q.get("location_id") === r.location_id))
+        .map(({ company_id: _companyId, ...r }) => {
+          const shelf = [...LOCATIONS, ...state.newLocs].find((l) => l.id === r.location_id);
+          const product = PRODUCTS[r.product_id] ?? state.catalog.find((p) => p.product_id === r.product_id);
+          return { ...r, location_code: shelf?.code ?? null, warehouse_name: WAREHOUSES[shelf?.wh]?.name ?? null, sku: product?.sku ?? null };
+        });
+      return send(res, 200, { message: { counts } });
     }
     case "retry_transfer": {
       if (company(body.company_id) !== true) return;
@@ -584,7 +693,10 @@ createServer(async (req, res) => {
       if (m[1] === "stock_ageing_csv") {
         return send(res, 200, { message: { filename: `stock-ageing-${q.get("as_of")}.csv`, csv: "sku,warehouse,shelf,quantity,average_age_days\n" } });
       }
-      return send(res, 200, { message: { sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
+      const business_date = new Date().toISOString().slice(0, 10);
+      const period_start = q.get("period_start") ?? business_date.slice(0, 8) + "01";
+      const period_end = q.get("period_end") ?? business_date;
+      return send(res, 200, { message: { business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
     }
     case "manufacturing_boms":
     case "manufacturing_overview":

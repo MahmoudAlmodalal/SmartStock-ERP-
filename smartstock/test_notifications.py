@@ -6,7 +6,8 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, VIEWER
-from smartstock.notifications import NOTIFICATION, NotificationRejected, deliver, scan, set_notifications
+from smartstock.notifications import NOTIFICATION, NotificationRejected, deliver, frappe_email, queue_message, scan, set_notifications
+from smartstock.operations import scan as scan_operations
 from smartstock.test_invitations import acting_as
 from smartstock.test_invoice import TestReturn
 from smartstock.test_orders import code
@@ -72,6 +73,29 @@ class TestNotifications(IntegrationTestCase):
         frappe.conf.pop("smartstock_notification_channel")
         self.assertEqual(deliver(key), "not_configured")
         self.assertEqual((SENT, frappe.db.get_value(NOTIFICATION, key, "status")), ([], "pending"))
+
+    def test_marked_rehearsal_keeps_notifications_pending_without_resolving_the_channel(self):
+        key = f"{COMPANY_A}:message-isolation-fixture"
+        self.addCleanup(frappe.db.delete, NOTIFICATION, {"name": key})
+        queue_message(COMPANY_A, "isolation_fixture", key, "recipient@example.invalid", "Synthetic notification")
+        with (
+            patch.dict(frappe.conf, {
+                "smartstock_migration_target": True,
+                "smartstock_operations_email": {"company_id": COMPANY_A, "recipient": "recipient@example.invalid"},
+            }),
+            patch.object(frappe, "get_attr") as get_attr,
+            patch.object(frappe, "sendmail") as sendmail,
+            patch("smartstock.operations.queue_message") as queue_alert,
+        ):
+            self.assertEqual(scan(), {"sent": 0})
+            self.assertEqual(deliver(key), "not_configured")
+            self.assertEqual(scan_operations(), {"queued": 0})
+            with self.assertRaisesRegex(NotificationRejected, "disabled on a migration rehearsal target"):
+                frappe_email(key, "recipient@example.invalid", "Synthetic notification")
+        for dependency in (get_attr, sendmail, queue_alert):
+            dependency.assert_not_called()
+        self.assertEqual(frappe.db.get_value(NOTIFICATION, key, "status"), "pending")
+        self.assertEqual([msg for msg in SENT if msg[0] == key], [])
 
     def test_a_lost_acknowledgement_is_never_resent_on_a_channel_without_a_key(self):
         set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})

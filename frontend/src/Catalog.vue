@@ -1,15 +1,63 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type TrackingMode, type Warehouse } from "./api";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import ActiveSkuPicker from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
+import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; userLogin: string }>();
 const products = ref<Product[]>([]);
+const productSearch = ref("");
+const productQuery = computed(() => productSearch.value.trim());
+const productMatches = ref<Product[]>([]);
+const productMatchCount = ref(0);
+const productSearching = ref(false);
+const productSearchError = ref<ApiError | null>(null);
+const displayedProducts = computed(() => productQuery.value ? productMatches.value : products.value);
+let productSearchRevision = 0;
+let productSearchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleProductSearch(query: string, debounce: boolean) {
+  const revision = ++productSearchRevision;
+  clearTimeout(productSearchTimer);
+  productSearchError.value = null;
+  productSearching.value = !!query;
+  if (!query) {
+    productMatches.value = [];
+    productMatchCount.value = 0;
+    return;
+  }
+  const search = async () => {
+    try {
+      const result = await api.catalog(props.companyId, query);
+      if (revision !== productSearchRevision) return;
+      productMatches.value = result.products;
+      productMatchCount.value = result.total;
+    } catch (failure) {
+      if (revision === productSearchRevision) productSearchError.value = failure as ApiError;
+    } finally {
+      if (revision === productSearchRevision) productSearching.value = false;
+    }
+  };
+  if (debounce) productSearchTimer = setTimeout(search, 250);
+  else void search();
+}
+watch(productQuery, (query) => scheduleProductSearch(query, true), { flush: "sync" });
+onBeforeUnmount(() => {
+  ++productSearchRevision;
+  clearTimeout(productSearchTimer);
+});
 const warehouses = ref<Warehouse[]>([]);
 const shelves = ref<ShelfRow[]>([]);
 const warehouseId = ref("");
+const loadingShelves = ref(false);
+const shelfError = ref<ApiError | null>(null);
+let shelfRevision = 0;
+const activeShelves = computed(() => loadingShelves.value || shelfError.value
+  ? [] : shelves.value.filter((shelf) => shelf.active && shelf.warehouse_id === warehouseId.value));
+const hasShelf = (id: string | undefined) => activeShelves.value.some((shelf) => shelf.location_id === id);
 const warehouseName = ref("");
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -21,7 +69,7 @@ const tracking = ref<TrackingMode>("none");
 const shelfCode = ref("");
 const shelfLabel = ref("");
 const fieldError = ref("");
-const countProduct = ref("");
+const countProduct = shallowRef<Product | null>(null);
 const countShelf = ref("");
 const countQty = ref("");
 const counts = ref<StockCount[]>([]);
@@ -29,15 +77,94 @@ const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
 const supplierOrders = ref<SupplierOrder[]>([]);
+const replenishmentRevision = ref(0);
+const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
+let supplierHistoryRevision = 0;
+onBeforeUnmount(() => { ++supplierHistoryRevision; });
+
+function closeSupplierHistory(orderId: string) {
+  if (supplierHistory.value?.orderId === orderId) {
+    ++supplierHistoryRevision;
+    supplierHistory.value = null;
+  }
+}
+async function toggleSupplierHistory(orderId: string) {
+  if (supplierHistory.value?.orderId === orderId) {
+    closeSupplierHistory(orderId);
+    return;
+  }
+  const revision = ++supplierHistoryRevision;
+  supplierHistory.value = { orderId };
+  try {
+    const result = await api.supplierReceipts(props.companyId, orderId);
+    if (revision === supplierHistoryRevision) supplierHistory.value = { orderId, rows: result.receipts };
+  } catch (failure) {
+    if (revision === supplierHistoryRevision) supplierHistory.value = { orderId, error: failure as ApiError };
+  }
+}
+
 const orderSupplier = ref("");
-const orderProduct = ref("");
+const orderProduct = shallowRef<Product | null>(null);
 const orderQty = ref("");
 const orderInvalid = ref(false);
-const pendingLines = ref<{ product_id: string; quantity: number }[]>([]);
+type DraftLine = { product_id: string; quantity: number; sku: string };
+const pendingLines = ref<DraftLine[]>([]);
 const receiveShelf = ref<Record<string, string>>({});
 const partQty = ref<Record<string, string>>({});
-// One reference per attempt: a retry after an unclear failure repeats the same receipt instead of posting twice.
-const partRef = new Map<string, string>();
+const partInputError = ref<Record<string, ReceiptInputError>>({});
+const partKey = (orderId: string, productId: string) => orderId + ":" + productId;
+const remainingFor = (line: SupplierOrder["lines"][number]) => line.remaining_quantity ?? line.quantity - (line.received_quantity ?? 0);
+const showsPartialReceipt = (order: SupplierOrder) => order.status === "partial" || order.lines.length > 1 ||
+  order.lines.some(line => remainingFor(line) > 1);
+const hasReceiptDraft = (order: SupplierOrder) => order.lines.some((line) => {
+  const draft = (partQty.value[partKey(order.order_id, line.product_id)] ?? "").trim();
+  return draft !== "" && !/^0+$/.test(draft);
+});
+const partErrorLabel = (failure: ReceiptInputError) => failure.code === "empty" ? t("supplierPartEmpty")
+  : failure.code === "invalid" ? t("supplierPartInvalid", { sku: skuOf(failure.productId ?? "") })
+  : t("supplierPartTooMany", { sku: skuOf(failure.productId ?? ""), remaining: failure.remaining ?? 0 });
+type SupplierReceiptAttempt = {
+  request: Required<Parameters<typeof api.receiveSupplierOrder>[0]>;
+  supplier: string;
+  summary: string;
+};
+const supplierReceiptKey = "smartstock:pending-supplier-receipt:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingReceipt = ref<SupplierReceiptAttempt | null>(readPendingSupplierReceipt());
+const savedSupplierReceipt = ref<{ reference: string; stockEntry: string } | null>(null);
+const receiptStorageError = ref(false);
+const supplierOrderRefreshError = ref(false);
+const supplierOrdersRefreshing = ref(false);
+
+function readPendingSupplierReceipt(): SupplierReceiptAttempt | null {
+  try {
+    const saved: SupplierReceiptAttempt | null = JSON.parse(sessionStorage.getItem(supplierReceiptKey) ?? "null");
+    const request = saved?.request;
+    if (request?.company_id === props.companyId && typeof request.order_id === "string" &&
+        typeof request.location_id === "string" && typeof request.reference === "string" &&
+        Array.isArray(request.lines) && request.lines.length > 0 &&
+        request.lines.every((line) => typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0) &&
+        typeof saved?.supplier === "string" && typeof saved?.summary === "string") return saved;
+  } catch { /* A new receipt requires usable storage before it can be sent. */ }
+  return null;
+}
+const pendingOrder = (id: string) => pendingReceipt.value?.request.order_id === id;
+function clearSupplierReceipt(attempt: SupplierReceiptAttempt) {
+  pendingReceipt.value = null;
+  try {
+    if (readPendingSupplierReceipt()?.request.reference === attempt.request.reference) sessionStorage.removeItem(supplierReceiptKey);
+  } catch { /* Replaying an acknowledged receipt with the same reference is safe. */ }
+}
+async function refreshSupplierOrders() {
+  supplierOrdersRefreshing.value = true;
+  supplierOrderRefreshError.value = false;
+  try {
+    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+  } catch {
+    supplierOrderRefreshError.value = true;
+  } finally {
+    supplierOrdersRefreshing.value = false;
+  }
+}
 const invoiceAmount = ref<Record<string, string>>({});
 const invoiceRef = ref<Record<string, string>>({});
 const paymentAmount = ref<Record<string, string>>({});
@@ -52,66 +179,294 @@ async function saveSupplier() {
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
-function currentLine(): { product_id: string; quantity: number } | null {
+function currentLine(): DraftLine | null {
   const q = orderQty.value.trim();
-  if (!orderProduct.value || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
-  if (pendingLines.value.some((l) => l.product_id === orderProduct.value)) return null;
-  return { product_id: orderProduct.value, quantity: Number(q) };
+  const product = orderProduct.value;
+  if (!product || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
+  if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
+  return { product_id: product.product_id, quantity: Number(q), sku: product.sku };
 }
 function addLine() {
   const line = currentLine();
   orderInvalid.value = !line;
   if (!line) return;
   pendingLines.value.push(line);
-  orderProduct.value = "";
+  orderProduct.value = null;
   orderQty.value = "";
 }
-const skuOf = (id: string) => products.value.find((p) => p.product_id === id)?.sku ?? "";
+const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
+const skuOf = (id: string) => productsById.value.get(id)?.sku ?? "";
+type SupplierOrderLine = SupplierOrder["lines"][number];
+const supplierSku = (line: SupplierOrderLine) => line.sku || skuOf(line.product_id) || line.product_id;
+const supplierLines = (order: SupplierOrder): SupplierOrderLine[] =>
+  order.lines?.length ? order.lines : [{ product_id: order.product_id, quantity: order.quantity }];
+const supplierStatusLabels = {
+  draft: "supplierOrderDraft", partial: "supplierOrderPartial", received: "supplierOrderReceived",
+  cancelled: "supplierOrderCancelled", returned: "supplierOrderReturned",
+} as const;
+type SupplierStatus = keyof typeof supplierStatusLabels;
+const supplierStatusLabel = (status: string) => t(supplierStatusLabels[status as SupplierStatus] ?? "supplierOrderDraft");
+const supplierOrderStatus = ref<SupplierStatus | "">("");
+const supplierOrderSearch = ref("");
+const supplierOrderNeedle = computed(() => supplierOrderSearch.value.trim().toLowerCase());
+const supplierOrderFiltersActive = computed(() => !!(supplierOrderStatus.value || supplierOrderNeedle.value));
+const matchingSupplierOrders = computed(() => supplierOrders.value.filter(order => {
+  if (supplierOrderStatus.value && order.status !== supplierOrderStatus.value) return false;
+  const needle = supplierOrderNeedle.value;
+  if (!needle) return true;
+  const items = supplierLines(order).flatMap(line => [supplierSku(line), line.product_name || productsById.value.get(line.product_id)?.name]);
+  return [order.supplier, order.order_id, order.invoice_reference, order.purchase_invoice, order.purchase_credit, order.stock_entry, order.return_stock_entry,
+    ...(order.receipt_stock_entries ?? []), ...items].some(value => value?.toLowerCase().includes(needle));
+}));
+const SUPPLIER_ORDER_PAGE_SIZE = 25;
+const supplierOrderPage = ref(1);
+const supplierOrderPages = computed(() => Math.max(1, Math.ceil(matchingSupplierOrders.value.length / SUPPLIER_ORDER_PAGE_SIZE)));
+const visibleSupplierOrders = computed(() => {
+  const start = (supplierOrderPage.value - 1) * SUPPLIER_ORDER_PAGE_SIZE;
+  return matchingSupplierOrders.value.slice(start, start + SUPPLIER_ORDER_PAGE_SIZE);
+});
+watch([supplierOrderNeedle, supplierOrderStatus], () => { supplierOrderPage.value = 1; }, { flush: "sync" });
+watch(supplierOrderPages, pages => { supplierOrderPage.value = Math.min(supplierOrderPage.value, pages); }, { flush: "sync" });
+function goToSupplierOrderPage(page: number) {
+  supplierOrderPage.value = Math.max(1, Math.min(page, supplierOrderPages.value));
+}
+function rememberSupplierOrder(updated: SupplierOrder & { receipt_stock_entry?: string | null }) {
+  const previous = supplierOrders.value.find(order => order.order_id === updated.order_id);
+  const entries = new Set([...(previous?.receipt_stock_entries ?? []), ...(updated.receipt_stock_entries ?? []),
+    previous?.stock_entry, updated.stock_entry, updated.receipt_stock_entry].filter((entry): entry is string => !!entry));
+  const row = { ...updated, receipt_stock_entries: [...entries] };
+  supplierOrders.value = previous ? supplierOrders.value.map(order => order.order_id === row.order_id ? row : order)
+    : [...supplierOrders.value, row];
+}
+function clearSupplierOrderFilters() {
+  supplierOrderSearch.value = "";
+  supplierOrderStatus.value = "";
+}
+type DraftRequest = {
+  company_id: string;
+  supplier_id: string;
+  operation_reference: string;
+  lines: { product_id: string; quantity: number }[];
+};
+type DraftAttempt = { request: DraftRequest; summary: string };
+const draftKey = "smartstock:pending-supplier-draft:" + JSON.stringify([props.companyId, props.userLogin]);
+function readSupplierDraft(): DraftAttempt | null {
+  try {
+    const saved: DraftAttempt | null = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+    if (saved?.request?.company_id === props.companyId && typeof saved.request.operation_reference === "string" &&
+        typeof saved.request.supplier_id === "string" && Array.isArray(saved.request.lines) &&
+        saved.request.lines.length > 0 && saved.request.lines.every(line =>
+          typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0) &&
+        typeof saved.summary === "string") return saved;
+  } catch { /* No readable pending draft. */ }
+  return null;
+}
+const pendingSupplierDraft = ref(readSupplierDraft());
+const savedSupplierDraft = ref(false);
+const draftStorageError = ref(false);
+const draftConflict = ref(false);
+const supplierDraftLocked = computed(() =>
+  busy.value || !!pendingSupplierDraft.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value);
+
+function clearSupplierDraft(attempt: DraftAttempt) {
+  pendingSupplierDraft.value = null;
+  try {
+    if (readSupplierDraft()?.request.operation_reference === attempt.request.operation_reference) sessionStorage.removeItem(draftKey);
+  } catch { /* The saved operation reference still prevents a duplicate. */ }
+}
+async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
+  if (busy.value || !loaded.value || supplierOrdersRefreshing.value) return;
+  busy.value = true;
+  error.value = null;
+  fieldError.value = "";
+  savedSupplierDraft.value = false;
+  draftConflict.value = false;
+  try {
+    const saved = await api.createSupplierOrder(attempt.request);
+    if (!saved?.order_id) throw new ApiError("server", 0, "The draft acknowledgement did not identify an order.");
+    clearSupplierDraft(attempt);
+    savedSupplierDraft.value = true;
+    ++replenishmentRevision.value;
+    rememberSupplierOrder(saved);
+    if (!supplierOrderFiltersActive.value) {
+      const index = matchingSupplierOrders.value.findIndex(order => order.order_id === saved.order_id);
+      if (index >= 0) goToSupplierOrderPage(Math.floor(index / SUPPLIER_ORDER_PAGE_SIZE) + 1);
+    }
+    orderQty.value = "";
+    pendingLines.value = [];
+  } catch (failure) {
+    const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
+    // A fresh rejection need not be retried. A retry can be refused for lost
+    // permission even if the first attempt saved, so keep that reference.
+    draftConflict.value = apiError.code === "idempotency_conflict";
+    if ((!retry && !apiError.uncertain) || draftConflict.value) clearSupplierDraft(attempt);
+    if (!draftConflict.value) error.value = apiError;
+    return;
+  } finally {
+    busy.value = false;
+  }
+  await refreshSupplierOrders();
+}
+function retrySupplierDraft() {
+  if (pendingSupplierDraft.value) return postSupplierDraft(pendingSupplierDraft.value, true);
+}
 async function saveSupplierOrder() {
+  if (!loaded.value || supplierDraftLocked.value) return;
   const last = currentLine();
   const filled = !!orderProduct.value || !!orderQty.value.trim();
   orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
-  const lines = [...pendingLines.value, ...(last ? [last] : [])];
-  await run(async () => {
-    await api.createSupplierOrder(
-      lines.length === 1
-        ? { company_id: props.companyId, supplier_id: orderSupplier.value, product_id: lines[0].product_id, quantity: lines[0].quantity }
-        : { company_id: props.companyId, supplier_id: orderSupplier.value, lines },
-    );
-    orderQty.value = "";
-    pendingLines.value = [];
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
-  });
+  const staged = [...pendingLines.value, ...(last ? [last] : [])];
+  const lines = staged.map(({ product_id, quantity }) => ({ product_id, quantity }));
+  draftStorageError.value = false;
+  const attempt: DraftAttempt = {
+    request: { company_id: props.companyId, supplier_id: orderSupplier.value, lines, operation_reference: crypto.randomUUID() },
+    summary: [suppliers.value.find(s => s.supplier_id === orderSupplier.value)?.name,
+      ...staged.map(line => `${line.sku} × ${line.quantity}`)].filter(Boolean).join(" · "),
+  };
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify(attempt));
+  } catch {
+    draftStorageError.value = true;
+    return;
+  }
+  pendingSupplierDraft.value = attempt;
+  await postSupplierDraft(attempt, false);
 }
-async function receiveOrder(o: SupplierOrder) {
-  const shelf = receiveShelf.value[o.order_id];
+function receiveOrder(o: SupplierOrder) {
+  const shelf = activeShelves.value.find(row => row.location_id === receiveShelf.value[o.order_id]);
+  if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value ||
+      pendingReceipt.value || hasReceiptDraft(o) || !shelf) return;
+  const lines = o.lines.map(line => ({ product_id: line.product_id, quantity: remainingFor(line) }))
+    .filter(line => line.quantity > 0);
+  if (!lines.length) return;
+  return stageSupplierReceipt(o, shelf, lines, "FULL");
+}
+async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boolean) {
+  if (busy.value || supplierOrdersRefreshing.value) return;
+  busy.value = true;
+  error.value = null;
+  savedSupplierReceipt.value = null;
+  try {
+    const updated = await api.receiveSupplierOrder(attempt.request);
+    if (updated.receipt_stock_entry) {
+      savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
+    }
+    clearSupplierReceipt(attempt);
+    ++replenishmentRevision.value;
+    closeSupplierHistory(attempt.request.order_id);
+    rememberSupplierOrder(updated);
+    for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
+  } catch (failure) {
+    const apiError = failure as ApiError;
+    // An excess-quantity response is definitive even on a retry: the server
+    // checks the saved reference before testing the remaining quantity.
+    const quantityChanged = apiError.code === "receipt_exceeds_order";
+    if (quantityChanged || (!retry && !apiError.uncertain)) clearSupplierReceipt(attempt);
+    error.value = apiError;
+    if (!quantityChanged) return;
+  } finally {
+    busy.value = false;
+  }
+  // Read the latest quantities without resending a rejected or acknowledged receipt.
+  await refreshSupplierOrders();
+}
+function retrySupplierReceipt() {
+  if (pendingReceipt.value) return postSupplierReceipt(pendingReceipt.value, true);
+}
+function receivePart(o: SupplierOrder) {
+  if (busy.value || pendingReceipt.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value) return;
+  receiptStorageError.value = false;
+  const shelf = activeShelves.value.find((row) => row.location_id === receiveShelf.value[o.order_id]);
   if (!shelf) return;
-  await run(async () => {
-    await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
-  });
+  error.value = null;
+  delete partInputError.value[o.order_id];
+  const parsed = parseReceiptLines(o.lines.map((line) => ({
+    productId: line.product_id,
+    raw: partQty.value[partKey(o.order_id, line.product_id)] ?? "",
+    remaining: remainingFor(line),
+  })));
+  if ("error" in parsed) {
+    partInputError.value[o.order_id] = parsed.error;
+    return;
+  }
+  return stageSupplierReceipt(o, shelf, parsed.lines, "PART");
 }
-async function receivePart(o: SupplierOrder) {
-  const shelf = receiveShelf.value[o.order_id];
-  const lines = o.lines
-    .map((l) => ({ product_id: l.product_id, quantity: Number((partQty.value[o.order_id + ":" + l.product_id] || "").trim()) }))
-    .filter((l) => l.quantity > 0);
-  if (!shelf || !lines.length || lines.some((l) => !Number.isInteger(l.quantity))) return;
-  const key = o.order_id + JSON.stringify([shelf, lines]);
-  const reference = partRef.get(key) ?? `PART-${crypto.randomUUID().slice(0, 12)}`;
-  partRef.set(key, reference);
-  await run(async () => {
-    await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf, lines, reference });
-    partRef.delete(key);
-    for (const l of o.lines) delete partQty.value[o.order_id + ":" + l.product_id];
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
-  });
+function stageSupplierReceipt(o: SupplierOrder, shelf: ShelfRow, lines: SupplierReceiptAttempt["request"]["lines"], tag: "FULL" | "PART") {
+  receiptStorageError.value = false;
+  const warehouse = warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name;
+  const attempt: SupplierReceiptAttempt = {
+    request: { company_id: props.companyId, order_id: o.order_id, location_id: shelf.location_id,
+      reference: `${tag}-${crypto.randomUUID()}`, lines },
+    supplier: o.supplier,
+    summary: [warehouse, shelf.location_code, ...lines.map((line) => `${skuOf(line.product_id) || line.product_id} × ${line.quantity}`)].filter(Boolean).join(" · "),
+  };
+  try {
+    sessionStorage.setItem(supplierReceiptKey, JSON.stringify(attempt));
+  } catch {
+    receiptStorageError.value = true;
+    return;
+  }
+  pendingReceipt.value = attempt;
+  return postSupplierReceipt(attempt, false);
+}
+type ReturnShelfLine = { key: string; shelf: string; sku: string; quantity: number };
+type ReturnReview = { order: SupplierOrder; rows?: ReturnShelfLine[]; failure?: ApiError };
+const returnReview = shallowRef<ReturnReview | null>(null);
+onBeforeUnmount(() => { returnReview.value = null; });
+async function reviewReturn(order: SupplierOrder) {
+  const review: ReturnReview = { order };
+  returnReview.value = review;
+  try {
+    const { receipts } = await api.supplierReceipts(props.companyId, order.order_id);
+    if (returnReview.value !== review) return;
+    const last = receipts[receipts.length - 1];
+    if (!last || last.stock_entry !== order.stock_entry) {
+      returnReview.value = { order, failure: new ApiError("supplier_order_changed", 409, "Receipt history changed.") };
+      await refreshSupplierOrders();
+      return;
+    }
+    const rows = new Map<string, ReturnShelfLine>();
+    for (const receipt of receipts) {
+      const shelf = [receipt.warehouse_name, receipt.location_code].filter(Boolean).join(" / ") || t("supplierReturnReviewUnknownShelf");
+      for (const line of receipt.lines) {
+        const key = JSON.stringify([receipt.location_id ?? receipt.stock_entry, line.product_id]);
+        const row = rows.get(key);
+        if (row) row.quantity += line.quantity;
+        else rows.set(key, { key, shelf, sku: line.sku || skuOf(line.product_id) || line.product_id, quantity: line.quantity });
+      }
+    }
+    returnReview.value = { order, rows: [...rows.values()] };
+  } catch (failure) {
+    if (returnReview.value === review) returnReview.value = { order, failure: failure as ApiError };
+  }
+}
+function confirmReturn() {
+  const review = returnReview.value;
+  if (!review?.rows?.length || busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(review.order.order_id)) return;
+  returnReview.value = null;
+  return reverseOrder(review.order);
 }
 async function reverseOrder(o: SupplierOrder) {
+  if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)) return;
+  if (o.status !== "draft" && o.status !== "partial" && o.status !== "received") return;
+  const expected = o.status;
   await run(async () => {
-    await api.reverseSupplierOrder({ company_id: props.companyId, order_id: o.order_id });
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    try {
+      const updated = await api.reverseSupplierOrder({
+        company_id: props.companyId, order_id: o.order_id, action: expected === "draft" ? "cancel" : "return",
+        expected_status: expected, stock_entry: o.stock_entry, invoice_reference: o.invoice_reference,
+        payment_entry: o.payment_entry,
+      });
+      rememberSupplierOrder(updated);
+      ++replenishmentRevision.value;
+    } catch (failure) {
+      if ((failure as ApiError).code === "supplier_order_changed") {
+        closeSupplierHistory(o.order_id);
+        await refreshSupplierOrders();
+      }
+      throw failure;
+    }
   });
 }
 async function saveInvoice(o: SupplierOrder) {
@@ -129,17 +484,103 @@ const recordPayment = (order: SupplierOrder) => run(async () => {
   delete paymentAmount.value[order.order_id];
   delete paymentRef.value[order.order_id];
 });
-async function saveCount() {
-  countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !countShelf.value;
-  if (countInvalid.value) return;
-  await run(async () => {
-    await api.countStock({ company_id: props.companyId, location_id: countShelf.value, product_id: countProduct.value, counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() });
-    countQty.value = "";
+type CountRequest = Parameters<typeof api.countStock>[0];
+type CountAttempt = { request: CountRequest; sku: string; shelf: string };
+const countKey = "smartstock:pending-count:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingCount = ref<CountAttempt | null>(readPendingCount());
+const countError = ref<ApiError | null>(null);
+const countStorageError = ref(false);
+const countSaved = ref(false);
+const historyError = ref(false);
+const historyLoading = ref(false);
+
+function readPendingCount(): CountAttempt | null {
+  try {
+    const attempt: CountAttempt | null = JSON.parse(sessionStorage.getItem(countKey) ?? "null");
+    const request = attempt?.request;
+    if (request?.company_id === props.companyId && typeof request.operation_reference === "string" &&
+        typeof request.product_id === "string" && typeof request.location_id === "string" &&
+        Number.isInteger(request.counted_quantity) && request.counted_quantity >= 0 &&
+        typeof attempt?.sku === "string" && typeof attempt?.shelf === "string") return attempt;
+  } catch {
+    // Storage may be disabled; require it before posting a new count.
+  }
+  return null;
+}
+function clearCountAttempt(attempt: CountAttempt) {
+  pendingCount.value = null;
+  try {
+    if (readPendingCount()?.request.operation_reference === attempt.request.operation_reference) {
+      sessionStorage.removeItem(countKey);
+    }
+  } catch { /* A stale stored attempt can only replay. */ }
+}
+async function refreshCountHistory() {
+  historyLoading.value = true;
+  historyError.value = false;
+  try {
     counts.value = (await api.listCounts(props.companyId)).counts;
-    suppliers.value = (await api.suppliers(props.companyId)).suppliers;
-  });
+  } catch {
+    historyError.value = true;
+  } finally {
+    historyLoading.value = false;
+  }
+}
+async function postCount(attempt: CountAttempt, retry: boolean) {
+  if (busy.value || historyLoading.value) return;
+  busy.value = true;
+  countError.value = null;
+  countSaved.value = false;
+  try {
+    await api.countStock(attempt.request);
+  } catch (failure) {
+    const error = failure as ApiError;
+    if (!retry && !error.uncertain) clearCountAttempt(attempt);
+    countError.value = error;
+    return;
+  } finally {
+    busy.value = false;
+  }
+  // The write was confirmed. Failure to reload history must not retry the write.
+  clearCountAttempt(attempt);
+  countQty.value = "";
+  countSaved.value = true;
+  ++replenishmentRevision.value;
+  await refreshCountHistory();
+}
+function saveCount() {
+  if (pendingCount.value || busy.value || historyLoading.value) return;
+  countStorageError.value = false;
+  countError.value = null;
+  countSaved.value = false;
+  const product = countProduct.value;
+  const shelf = activeShelves.value.find((row) => row.location_id === countShelf.value);
+  if (!product || !shelf || !/^\d{1,7}$/.test(countQty.value.trim())) {
+    countInvalid.value = true;
+    return;
+  }
+  countInvalid.value = false;
+  const attempt: CountAttempt = {
+    request: { company_id: props.companyId, location_id: shelf.location_id, product_id: product.product_id,
+      counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() },
+    sku: product.sku, shelf: (warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name ?? "") + " / " + shelf.location_code,
+  };
+  try {
+    sessionStorage.setItem(countKey, JSON.stringify(attempt));
+  } catch {
+    countStorageError.value = true;
+    return;
+  }
+  pendingCount.value = attempt;
+  return postCount(attempt, false);
+}
+function retryCount() {
+  if (pendingCount.value) return postCount(pendingCount.value, true);
 }
 const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string } | null>(null);
+const loadingProduct = ref(false);
+let editRevision = 0;
+onBeforeUnmount(() => { ++editRevision; });
 
 const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
 const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
@@ -149,10 +590,13 @@ async function load() {
   try {
     const [p, w] = await Promise.all([api.catalog(props.companyId), api.warehouses(props.companyId)]);
     products.value = p.products;
+    if (productQuery.value) scheduleProductSearch(productQuery.value, false);
     warehouses.value = w.warehouses;
-    if (!warehouses.value.some((x) => x.warehouse_id === warehouseId.value)) warehouseId.value = warehouses.value[0]?.warehouse_id ?? "";
-    shelves.value = warehouseId.value ? (await api.shelves(props.companyId, warehouseId.value)).locations : [];
-    counts.value = (await api.listCounts(props.companyId)).counts;
+    const selectedWarehouse = warehouses.value.some((x) => x.warehouse_id === warehouseId.value)
+      ? warehouseId.value : warehouses.value[0]?.warehouse_id ?? "";
+    if (selectedWarehouse !== warehouseId.value) warehouseId.value = selectedWarehouse;
+    else await loadShelves(selectedWarehouse);
+    await refreshCountHistory();
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   } catch (e) {
@@ -184,20 +628,29 @@ const addProduct = () =>
     tracking.value = "none";
   });
 async function edit(p: Product) {
+  if (busy.value) return;
+  const request = ++editRevision;
+  editing.value = null;
+  loadingProduct.value = true;
   error.value = null;
   try {
     const full = await api.product(props.companyId, p.product_id);
+    if (request !== editRevision) return;
     editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "" };
   } catch (e) {
-    error.value = e as ApiError;
+    if (request === editRevision) error.value = e as ApiError;
+  } finally {
+    if (request === editRevision) loadingProduct.value = false;
   }
 }
-const saveEdit = () =>
-  run(async () => {
-    const e = editing.value!;
+function saveEdit() {
+  const e = editing.value;
+  if (!e || busy.value) return;
+  return run(async () => {
     await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), approved_rate: e.rate.trim(), sales_rate: e.salesRate.trim() });
     editing.value = null;
   });
+}
 const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
 const addWarehouse = () => run(async () => {
   const warehouse = await api.createWarehouse({ company_id: props.companyId, name: warehouseName.value.trim() });
@@ -210,30 +663,57 @@ const addShelf = () =>
     shelfCode.value = shelfLabel.value = "";
   });
 const toggleShelf = (s: ShelfRow) => run(() => api.updateShelf({ company_id: props.companyId, location_id: s.location_id, active: s.active ? 0 : 1 }));
-watch(warehouseId, async (id) => {
-  if (!loaded.value || !id || busy.value) return;
+async function loadShelves(id: string) {
+  const request = ++shelfRevision;
+  shelfError.value = null;
+  loadingShelves.value = !!id;
+  if (!id) return;
   try {
     const result = await api.shelves(props.companyId, id);
-    if (id === warehouseId.value) shelves.value = result.locations;
+    if (request === shelfRevision) shelves.value = result.locations;
   } catch (failure) {
-    if (id === warehouseId.value) error.value = failure as ApiError;
+    if (request === shelfRevision) {
+      shelves.value = [];
+      shelfError.value = failure as ApiError;
+    }
+  } finally {
+    if (request === shelfRevision) loadingShelves.value = false;
   }
-});
+}
+watch(warehouseId, (id) => {
+  shelves.value = [];
+  countShelf.value = "";
+  receiveShelf.value = {};
+  void loadShelves(id);
+}, { flush: "sync" });
+onBeforeUnmount(() => { ++shelfRevision; });
 onMounted(load);
 </script>
 
 <template>
   <section class="space-y-6" data-test="catalog">
-    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">✕ {{ t("errors." + error.code) }}</div>
+    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">
+      ✕ {{ t("errors." + error.code) }}
+      <p v-if="error.code === 'stock_in_use' && error.fields?.shelf" data-test="supplier-return-shortage">
+        {{ t("supplierReturnShortage", error.fields) }}
+      </p>
+    </div>
 
     <template v-if="loaded && error?.code !== 'permission_denied'">
       <div :class="card">
         <h2 class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
-        <div class="overflow-x-auto">
+        <label class="mb-3 block text-sm font-medium">{{ t("catalogSearchSku") }}
+          <input v-model="productSearch" :class="input" type="search" maxlength="64" data-test="catalog-search" />
+        </label>
+        <p v-if="productSearching" role="status">{{ t("loading") }}</p>
+        <p v-else-if="productSearchError" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + productSearchError.code) }}</p>
+        <p v-else-if="productQuery && !displayedProducts.length" role="status" data-test="catalog-search-empty">{{ t("catalogSearchEmpty") }}</p>
+        <div v-else class="overflow-x-auto">
+          <p v-if="productQuery && productMatchCount > displayedProducts.length" role="status" class="mb-2 text-sm">{{ t("catalogSearchRefine") }}</p>
           <table class="w-full text-sm">
             <thead><tr class="text-slate-700 dark:text-slate-300"><th class="text-start">SKU</th><th class="text-start">{{ t("productName") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="p in products" :key="p.product_id" class="border-t border-slate-200 dark:border-slate-700" data-test="product">
+              <tr v-for="p in displayedProducts" :key="p.product_id" class="border-t border-slate-200 dark:border-slate-700" data-test="product">
                 <td class="py-2 pe-2"><span class="code">{{ p.sku }}</span></td>
                 <td>{{ p.name }}</td>
                 <td><span :class="p.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ p.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span></td>
@@ -244,6 +724,7 @@ onMounted(load);
         </div>
       </div>
 
+      <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
       <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
         <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
@@ -283,11 +764,13 @@ onMounted(load);
         <label class="block"><span class="font-medium">{{ t("warehouse") }}</span>
           <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
         </label>
-        <ul class="mt-3 space-y-2">
+        <p v-if="loadingShelves" role="status" class="mt-3" data-test="shelves-loading">{{ t("loading") }}</p>
+        <p v-else-if="shelfError" role="alert" class="mt-3 text-red-800 dark:text-red-300">{{ t("errors." + shelfError.code) }}</p>
+        <ul class="mt-3 space-y-2" :aria-busy="loadingShelves">
           <li v-for="s in shelves" :key="s.location_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="shelf">
             <span class="code">{{ s.location_code }}</span>
             <span :class="s.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ s.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span>
-            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-shelf" @click="toggleShelf(s)">{{ s.active ? t("archive") : t("restore") }}</button>
+            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || loadingShelves" data-test="toggle-shelf" @click="toggleShelf(s)">{{ s.active ? t("archive") : t("restore") }}</button>
           </li>
         </ul>
         <form novalidate class="mt-4 space-y-3" @submit.prevent="addShelf">
@@ -306,24 +789,70 @@ onMounted(load);
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
       </form>
 
-      <Replenishment :class="card" :company-id="companyId" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="load" />
+      <Replenishment :class="card" :company-id="companyId" :user-login="userLogin" :coverage-revision="replenishmentRevision" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="refreshSupplierOrders" />
 
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
-        <ul v-if="supplierOrders.length" class="space-y-1 text-sm">
-          <li v-for="o in supplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-            <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ o.status === "partial" ? t("supplierOrderPartial") : o.status === "received" ? t("supplierOrderReceived") : o.status === "cancelled" ? t("supplierOrderCancelled") : o.status === "returned" ? t("supplierOrderReturned") : t("supplierOrderDraft") }}</span>
+        <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
+        <p v-if="draftStorageError" role="alert" data-test="supplier-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>
+        <div v-if="pendingSupplierDraft && !busy" class="space-y-2" data-test="supplier-draft-pending">
+          <p role="status">{{ t("supplierDraftPending") }} <bdi>{{ pendingSupplierDraft.summary }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="!loaded || supplierOrdersRefreshing" data-test="supplier-draft-retry" @click="retrySupplierDraft">{{ t("pendingRetry") }}</button>
+        </div>
+        <p v-if="savedSupplierDraft" role="status" data-test="supplier-draft-saved">{{ t("supplierDraftSaved") }}</p>
+        <p v-if="receiptStorageError" role="alert">{{ t("receiptStorageError") }}</p>
+        <div v-if="pendingReceipt && !busy" class="space-y-2" data-test="supplier-receipt-pending">
+          <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingReceipt.supplier }} · {{ pendingReceipt.summary }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retrySupplierReceipt">{{ t("pendingRetry") }}</button>
+        </div>
+        <p v-if="savedSupplierReceipt" role="status" data-test="supplier-receipt-saved">
+          {{ t("supplierReceiptSaved") }} <bdi>{{ savedSupplierReceipt.reference }} · {{ savedSupplierReceipt.stockEntry }}</bdi>
+        </p>
+        <div v-if="supplierOrderRefreshError" data-test="supplier-order-refresh-error">
+          <p role="alert">{{ t("supplierOrderRefreshError") }}</p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing" data-test="supplier-order-refresh" @click="refreshSupplierOrders">{{ t("retry") }}</button>
+        </div>
+        <div v-if="supplierOrders.length" class="flex flex-wrap items-end gap-3">
+          <label class="grow"><span>{{ t("supplierOrderSearch") }}</span>
+            <input v-model="supplierOrderSearch" maxlength="140" type="search" autocomplete="off" :class="input" data-test="supplier-order-search" @keydown.enter.prevent />
+          </label>
+          <label><span>{{ t("supplierOrderStatusFilter") }}</span>
+            <select v-model="supplierOrderStatus" :class="input" data-test="supplier-order-status">
+              <option value="">{{ t("supplierOrderAllStatuses") }}</option>
+              <option v-for="(label, status) in supplierStatusLabels" :key="status" :value="status">{{ t(label) }}</option>
+            </select>
+          </label>
+          <button v-if="supplierOrderFiltersActive" type="button" :class="[button, 'border border-slate-500']" data-test="supplier-order-clear-filters" @click="clearSupplierOrderFilters">{{ t("supplierOrderClearFilters") }}</button>
+        </div>
+        <p v-if="supplierOrderFiltersActive" class="text-sm" role="status" data-test="supplier-order-filter-count">
+          {{ t("supplierOrderFilterCount", { shown: matchingSupplierOrders.length, total: supplierOrders.length }) }}
+        </p>
+        <div v-if="supplierOrderPages > 1" class="flex flex-wrap items-center gap-2" data-test="supplier-order-pagination">
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === 1"
+            data-test="supplier-order-prev" @click="goToSupplierOrderPage(supplierOrderPage - 1)">{{ t("reportPrevious") }}</button>
+          <p role="status" class="text-sm">{{ t("ordersPage", { page: supplierOrderPage, pages: supplierOrderPages }) }}</p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === supplierOrderPages"
+            data-test="supplier-order-next" @click="goToSupplierOrderPage(supplierOrderPage + 1)">{{ t("reportNext") }}</button>
+        </div>
+        <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
+          <li v-for="o in visibleSupplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
+            <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
             <template v-if="o.status === 'draft' || o.status === 'partial'">
-              <label v-for="l in o.lines.filter((x) => o.status === 'partial' || o.lines.length > 1)" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
-                <input v-model="partQty[o.order_id + ':' + l.product_id]" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(l.remaining_quantity ?? l.quantity)" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
-              <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !receiveShelf[o.order_id]" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
-              <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
-              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturn") }}</button>
+              <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
+                <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
+              <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+              <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+              <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(partInputError[o.order_id]) }}</p>
+              <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
+              <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
+              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
-            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }} <span v-if="o.purchase_credit" class="code">{{ o.purchase_credit }}</span></span>
+            <span v-else-if="o.purchase_credit" data-test="supplier-credit-posted">
+              {{ t("supplierCreditPosted") }} <bdi class="code">{{ o.purchase_credit }}</bdi>
+            </span>
+            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
             <template v-else-if="o.status === 'cancelled' || o.status === 'returned'" />
             <template v-else-if="o.invoice_amount">
               <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
@@ -339,51 +868,101 @@ onMounted(load);
                 <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
               </template>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturnInvoiced") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <template v-else>
               <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
               <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-return" @click="reverseOrder(o)">{{ t("supplierOrderReturn") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
+            <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
+              <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
+              <p>{{ t("supplierReturnReviewStock") }}</p>
+              <p v-if="returnReview.failure" role="alert">{{ t("errors." + returnReview.failure.code) }}</p>
+              <p v-else-if="!returnReview.rows" role="status">{{ t("loading") }}</p>
+              <ul v-else class="list-inside list-disc">
+                <li v-for="line in returnReview.rows" :key="line.key" data-test="supplier-return-shelf-line">
+                  <bdi>{{ line.shelf }}</bdi> · <bdi>{{ line.sku }} × {{ line.quantity }}</bdi>
+                </li>
+              </ul>
+              <p v-if="returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
+                {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewVoid") }}
+                <bdi>{{ returnReview.order.invoice_reference }}</bdi>
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
+                <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
+              </div>
+            </div>
+            <span v-if="o.status === 'returned' && o.return_stock_entry" data-test="supplier-return-stock-entry">
+              {{ t("supplierReturnStockEntry") }} <bdi class="code">{{ o.return_stock_entry }}</bdi>
+            </span>
+            <button v-if="o.stock_entry" type="button" :class="[button, 'border border-slate-500']"
+              :aria-expanded="supplierHistory?.orderId === o.order_id" data-test="supplier-receipt-history" @click="toggleSupplierHistory(o.order_id)">{{ t("supplierReceiptHistory") }}</button>
+            <div v-if="supplierHistory?.orderId === o.order_id" class="basis-full rounded border border-slate-300 p-2" data-test="supplier-receipt-list">
+              <p v-if="supplierHistory.error" role="alert">{{ t("errors." + supplierHistory.error.code) }}</p>
+              <p v-else-if="!supplierHistory.rows" role="status">{{ t("loading") }}</p>
+              <p v-else-if="!supplierHistory.rows.length" role="status">{{ t("supplierReceiptHistoryEmpty") }}</p>
+              <ol v-else class="space-y-1">
+                <li v-for="receipt in supplierHistory.rows" :key="receipt.stock_entry" data-test="supplier-receipt-row">
+                  <bdi>{{ receipt.stock_entry }}</bdi><template v-if="receipt.reference"> · <bdi>{{ receipt.reference }}</bdi></template>
+                  <template v-if="receipt.location_code"> · {{ receipt.warehouse_name }} / <bdi>{{ receipt.location_code }}</bdi></template>
+                  · {{ receipt.lines.map((line) => (line.sku || skuOf(line.product_id) || "–") + " × " + line.quantity).join(", ") }}
+                </li>
+              </ol>
+            </div>
           </li>
         </ul>
+        <p v-else-if="supplierOrderFiltersActive" class="text-sm" data-test="supplier-orders-no-match">{{ t("supplierOrderNoMatches") }}</p>
         <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
-        <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
-          <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
-        </label>
-        <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ skuOf(l.product_id) }} × {{ l.quantity }}</li></ul>
-        <label class="block"><span class="font-medium">{{ t("product") }}</span>
-          <select v-model="orderProduct" :class="input" data-test="order-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
-        </label>
-        <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
-          <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
-        </label>
-        <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
-        <div class="flex flex-wrap gap-2">
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
-        </div>
+        <fieldset class="space-y-3" :disabled="supplierDraftLocked">
+          <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
+            <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
+          </label>
+          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }}</li></ul>
+          <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
+            :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
+          <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
+            <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
+          </label>
+          <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
+            <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+          </div>
+        </fieldset>
       </form>
 
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
         <h2 class="text-lg font-semibold">{{ t("countTitle") }}</h2>
         <p class="text-sm">{{ t("countHelp") }}</p>
-        <label class="block"><span class="font-medium">{{ t("product") }}</span>
-          <select v-model="countProduct" :class="input" data-test="count-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
-        </label>
+        <ActiveSkuPicker v-model="countProduct" :company-id="companyId" :products="products"
+          :input-class="input" :button-class="button" search-test="count" select-test="count-product" />
         <label class="block"><span class="font-medium">{{ t("colShelf") }} ({{ warehouses.find((w) => w.warehouse_id === warehouseId)?.name }})</span>
-          <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in shelves.filter((x) => x.active)" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+          <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
         </label>
         <label class="block"><span class="font-medium">{{ t("countCounted") }}</span>
           <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
         </label>
         <p v-if="countInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="count-invalid">✕ {{ t("countInvalid") }}</p>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="count-save">{{ t("countSave") }}</button>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!pendingCount || historyLoading" data-test="count-save">{{ t("countSave") }}</button>
+        <p v-if="countStorageError" role="alert">{{ t("countStorageError") }}</p>
+        <div v-if="pendingCount && !busy" class="space-y-2" data-test="count-pending">
+          <p role="status">{{ t("countPending") }} <span class="code">{{ pendingCount.sku }} · {{ pendingCount.shelf }} · {{ pendingCount.request.counted_quantity }}</span></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="historyLoading" data-test="count-retry" @click="retryCount">{{ t("pendingRetry") }}</button>
+        </div>
+        <p v-if="countError" role="alert">{{ t("errors." + countError.code) }}</p>
+        <p v-if="countSaved" role="status" data-test="count-saved">{{ t("countSaved") }}</p>
+        <div v-if="historyError" data-test="count-history-error">
+          <p role="alert">{{ t("countHistoryError") }}</p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || historyLoading" data-test="count-history-refresh" @click="refreshCountHistory">{{ t("retry") }}</button>
+        </div>
         <ul class="text-sm" data-test="count-list">
           <li v-for="c in counts" :key="c.count_id" data-test="count-row">
-            {{ products.find((p) => p.product_id === c.product_id)?.sku }} · {{ shelves.find((s) => s.location_id === c.location_id)?.location_code }}:
+            <bdi>{{ c.sku ?? (skuOf(c.product_id) || "–") }}</bdi> ·
+            <template v-if="c.warehouse_name">{{ c.warehouse_name }} / </template>
+            <bdi>{{ c.location_code ?? shelves.find((s) => s.location_id === c.location_id)?.location_code ?? "–" }}</bdi>:
             {{ c.system_quantity }} → {{ c.counted_quantity }} ({{ c.difference > 0 ? "+" : "" }}{{ c.difference }})
           </li>
         </ul>

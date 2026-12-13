@@ -12,7 +12,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import fixtures, migration_rules
+from smartstock import amazon_orders, fixtures, migration_rules
 from smartstock.catalog import UNIT_UOM
 from smartstock.orders import _as_erpnext
 
@@ -37,6 +37,26 @@ def _guard() -> None:
         raise MigrationRefused("This site is not marked as a migration target (site config smartstock_migration_target).")
     if any(frappe.conf.get(key) for key in ("smartstock_accounting_destination", "smartstock_notification_channel", "smartstock_datev", "smartstock_operations_email")):
         raise MigrationRefused("Accounting and notification delivery must be off on a rehearsal target.")
+    if amazon_orders.enabled_profiles(frappe.conf.get("smartstock_amazon")):
+        raise MigrationRefused("Amazon order intake must be off on a rehearsal target.")
+
+
+def _check_target_company_identities(export: dict[str, Any]) -> None:
+    """Prevent a new export from reusing or changing an existing company's identity."""
+    for company in export["companies"]:
+        public_id, name, abbreviation = company["id"], company["name"].strip(), company["abbr"]
+        linked_name = frappe.db.get_value(COMPANY, public_id, "company")
+        if linked_name and linked_name != name:
+            raise MigrationRefused("This SmartStock company ID is already linked to a different ERPNext company.")
+        linked_id = frappe.db.get_value(COMPANY, {"company": name}, "name")
+        if linked_id and linked_id != public_id:
+            raise MigrationRefused("This ERPNext company is already linked to a different SmartStock company ID.")
+        existing = frappe.db.get_value("Company", {"name": name}, ["name", "abbr"], as_dict=True)
+        if existing and (existing.name != name or existing.abbr != abbreviation):
+            raise MigrationRefused("Use the exact name and abbreviation of the existing ERPNext company.")
+        by_abbreviation = frappe.db.get_value("Company", {"abbr": abbreviation}, "name")
+        if by_abbreviation and by_abbreviation != name:
+            raise MigrationRefused("This abbreviation is already used by a different ERPNext company.")
 
 
 def _apply(export: dict[str, Any]) -> None:
@@ -48,22 +68,25 @@ def _apply(export: dict[str, Any]) -> None:
     names: dict[str, str] = {}
     for w in export["warehouses"]:
         parent = frappe.db.get_value("Warehouse", {"company": erp[w["company_id"]], "is_group": 1, "parent_warehouse": ["is", "not set"]})
-        names[w["id"]] = w["name"].strip()
-        node = fixtures._record("Warehouse", f"{names[w['id']]} - {abbr[w['company_id']]}", company=erp[w["company_id"]], warehouse_name=names[w["id"]], parent_warehouse=parent, is_group=1, disabled=0)
+        label = names[w["id"]] = migration_rules.warehouse_label(w["name"])
+        target = migration_rules.warehouse_document_name(label, abbr[w["company_id"]])
+        node = fixtures._record("Warehouse", target, company=erp[w["company_id"]], warehouse_name=label, parent_warehouse=parent, is_group=1, disabled=0)
         fixtures._record(WAREHOUSE, w["id"], company=w["company_id"], warehouse=node, active=int(w.get("active", True)))
     company_of = {w["id"]: w["company_id"] for w in export["warehouses"]}
     for loc in export["locations"]:
         wid, code = loc["warehouse_id"], loc["code"].strip()
         parent = frappe.db.get_value(WAREHOUSE, wid, "warehouse")
-        leaf = fixtures._record("Warehouse", f"{names[wid]} {code} - {abbr[company_of[wid]]}", company=erp[company_of[wid]], warehouse_name=f"{names[wid]} {code}", parent_warehouse=parent, is_group=0, disabled=0)
-        fixtures._record(LOCATION, loc["id"], warehouse=wid, location_code=code, label=loc.get("label") or f"{names[wid]} {code}", erpnext_warehouse=leaf, active=int(loc.get("active", True)))
+        label = migration_rules.warehouse_label(names[wid], code)
+        target = migration_rules.warehouse_document_name(label, abbr[company_of[wid]])
+        leaf = fixtures._record("Warehouse", target, company=erp[company_of[wid]], warehouse_name=label, parent_warehouse=parent, is_group=0, disabled=0)
+        fixtures._record(LOCATION, loc["id"], warehouse=wid, location_code=code, label=loc.get("label") or label, erpnext_warehouse=leaf, active=int(loc.get("active", True)))
     email = {u["id"]: u["email"].strip().lower() for u in export["users"]}
     for u in export["users"]:
         # No password and no welcome email: each person activates the account again on the new site.
-        fixtures._user(email[u["id"]], enabled=bool(u.get("enabled", True)))
+        fixtures._user(email[u["id"]], enabled=u.get("enabled", True))
     for m in export["memberships"]:
         assigned = [a for a in m.get("warehouse_ids", [])]
-        membership = fixtures._record(MEMBERSHIP, {"company": m["company_id"], "user": email[m["user_id"]]}, role=m["role"], active=int(bool(m.get("active"))), can_receive=int(bool(assigned)))
+        membership = fixtures._record(MEMBERSHIP, {"company": m["company_id"], "user": email[m["user_id"]]}, role=m["role"], active=int(m.get("active", False)), can_receive=int(bool(assigned)))
         for wid in assigned:
             fixtures._record(ASSIGNMENT, {"membership": membership, "warehouse": wid})
     group = frappe.db.get_value("Item Group", {"is_group": 0})
@@ -77,17 +100,58 @@ def _apply(export: dict[str, Any]) -> None:
 
 def reconcile(export: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     """Compare the target against the export, company by company."""
+    emails = {u["id"]: u["email"].strip().lower() for u in export["users"]}
+    assignments: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    active_companies = {c["id"] for c in export["companies"] if c.get("active", True)}
+    expected_owners = {}
+    for member in export["memberships"]:
+        if member["role"] == "Owner" and member.get("active", False):
+            expected_owners[member["company_id"]] = emails[member["user_id"]]
+        assignments[member["company_id"]].update(
+            (emails[member["user_id"]], warehouse) for warehouse in member.get("warehouse_ids", [])
+        )
     rows = []
     for company, expected in report["counts"].items():
+        memberships = frappe.get_all(MEMBERSHIP, {"company": company}, ["name", "user", "role", "active"])
+        members = {m.name: m.user for m in memberships}
+        actual_assignments = {
+            (members[row.membership], row.warehouse)
+            for row in frappe.get_all(ASSIGNMENT, {"membership": ["in", list(members)]}, ["membership", "warehouse"])
+        } if members else set()
+        assignment_match = actual_assignments == assignments[company]
         found = {
-            "memberships": frappe.db.count(MEMBERSHIP, {"company": company}),
+            "memberships": len(members),
             "products": frappe.db.count(PRODUCT, {"company": company}),
             "warehouses": frappe.db.count(WAREHOUSE, {"company": company}),
             "locations": len(frappe.get_all(LOCATION, {"warehouse": ["in", frappe.get_all(WAREHOUSE, {"company": company}, pluck="name") or [""]]}, pluck="name")),
         }
-        owners = frappe.db.count(MEMBERSHIP, {"company": company, "role": "Owner", "active": 1})
-        rows.append({"company": company, "expected": expected, "found": found, "active_owners": owners, "match": found == expected and owners == 1})
+        owners = [m.user for m in memberships if m.role == "Owner" and m.active == 1]
+        enabled_owner_match = company not in active_companies or (
+            len(owners) == 1 and owners[0] == expected_owners.get(company)
+            and bool(frappe.db.exists("User", {"name": owners[0], "enabled": 1}))
+        )
+        rows.append({
+            "company": company, "expected": expected, "found": found, "active_owners": len(owners),
+            "warehouse_assignments_match": assignment_match, "enabled_owner_match": enabled_owner_match,
+            "match": found == expected and len(owners) == 1 and assignment_match and enabled_owner_match,
+        })
     return {"companies": rows, "match": all(r["match"] for r in rows)}
+
+
+def _check_opening_item_tracking(export: dict[str, Any]) -> None:
+    """The opening balance document cannot preserve serial or batch identities."""
+    checked: set[str] = set()
+    for index, row in enumerate(export.get("opening_stock", []), start=1):
+        product = row["product_id"]
+        if product in checked:
+            continue
+        checked.add(product)
+        mapped = frappe.db.get_value(PRODUCT, product, "item")
+        item = frappe.db.get_value(
+            "Item", mapped or {"item_code": product}, ["has_serial_no", "has_batch_no"], as_dict=True,
+        )
+        if item and (item.has_serial_no or item.has_batch_no):
+            raise MigrationRefused(f"Opening stock row {index} maps to a tracked item and requires a separate rehearsal.")
 
 
 def _opening_stock(export: dict[str, Any]) -> list[dict]:
@@ -143,6 +207,8 @@ def rehearse(export: Any) -> dict[str, Any]:
         raise MigrationRefused(json.dumps({"preflight": report["errors"]}))
     frappe.db.savepoint("smartstock_migration")
     try:
+        _check_target_company_identities(export)
+        _check_opening_item_tracking(export)
         _apply(export)
         result = reconcile(export, report)
         if not result["match"]:
@@ -157,5 +223,9 @@ def rehearse(export: Any) -> dict[str, Any]:
 
 
 def rehearse_file(path: str) -> None:
-    with open(path, encoding="utf-8") as handle:
-        print(json.dumps(rehearse(json.load(handle)), indent=2))
+    try:
+        with open(path, "rb") as handle:
+            export = migration_rules.decode_export(handle.read())
+    except migration_rules.ExportFileError as error:
+        raise MigrationRefused(str(error)) from None
+    print(json.dumps(rehearse(export), indent=2))

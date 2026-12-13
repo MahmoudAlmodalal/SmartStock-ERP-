@@ -24,9 +24,10 @@ def _profiles():
 
 
 def scan() -> None:
-    for company_id, profile in _profiles().items():
-        if isinstance(profile, dict) and profile.get("enabled") is True:
-            frappe.enqueue(sync, company_id=company_id, job_id=f"smartstock-amazon-{company_id}", deduplicate=True, timeout=160)
+    if frappe.conf.get("smartstock_migration_target"):
+        return
+    for company_id in amazon_orders.enabled_profiles(_profiles()):
+        frappe.enqueue(sync, company_id=company_id, job_id=f"smartstock-amazon-{company_id}", deduplicate=True, timeout=160)
 
 
 def _credentials(profile):
@@ -128,6 +129,9 @@ def _apply_order(company_id, profile, source):
 
 
 def sync(company_id):
+    # A copied queue may already contain a job even when the scheduler is paused.
+    if frappe.conf.get("smartstock_migration_target"):
+        return {"status": "disabled"}
     company_id = public_uuid(company_id, "company_id")
     try:
         profile = _profile(company_id)

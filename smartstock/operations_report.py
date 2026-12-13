@@ -40,9 +40,13 @@ def _financial_totals(doctype, identifiers, access, start, end):
     return [{"currency": currency, "total": str(value)} for currency, value in sorted(currencies.items())]
 
 
-def summary(company_id, period_start, period_end):
+def summary(company_id, period_start=None, period_end=None):
     access = _access(company_id)
-    start, end = _date(period_start, "period_start"), _date(period_end, "period_end")
+    business_date = frappe.utils.getdate()
+    if period_start is None and period_end is None:
+        start, end = business_date.replace(day=1), business_date
+    else:
+        start, end = _date(period_start, "period_start"), _date(period_end, "period_end")
     if end < start:
         raise _invalid("period_end", "Choose an end date on or after the start date.")
     orders = frappe.get_all(ORDER, {"company": access.company_id}, ["status", "sales_invoice", "credit_note"])
@@ -53,6 +57,7 @@ def summary(company_id, period_start, period_end):
     purchase_docs = {ref for row in purchases for ref in (row.purchase_invoice, row.purchase_credit) if ref}
     inventory = stock_report(access.company_id)
     return {
+        "business_date": str(business_date), "period_start": str(start), "period_end": str(end),
         "sales": _financial_totals("Sales Invoice", sales_docs, access, start, end),
         "purchases": _financial_totals("Purchase Invoice", purchase_docs, access, start, end),
         "orders_waiting": sum(row.status in ("imported", "shortage", "confirmed", "assembling", "picking", "picked", "partially_dispatched", "return_pending", "return_inspection") for row in orders),

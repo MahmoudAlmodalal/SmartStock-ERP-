@@ -1,16 +1,160 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import conftest  # noqa: F401
 
 from smartstock import order_import_rules as rules
+from smartstock import orders
+from smartstock.access import AccessError
 
 HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tbuyer-name"
 
 
+class TestImportModeValidation(unittest.TestCase):
+    def test_header_only_files_are_refused_before_looking_up_the_company(self):
+        payload = {
+            "company_id": "0c1b32d8-e466-454c-ad2b-a31f448d0ced", "seller_account": "Fixture Seller", "marketplace": "DE",
+        }
+        with patch.object(orders, "_manager", side_effect=AssertionError("empty file reached company lookup")):
+            for mode in ("0", "1"):
+                for blank_rows in ("", "\n,,,,\n"):
+                    with self.subTest(mode=mode, blank_rows=blank_rows):
+                        with self.assertRaises(AccessError) as error:
+                            orders.import_orders({**payload, "dry_run": mode, "file_text": ",".join(rules.REQUIRED) + blank_rows})
+                        self.assertEqual(error.exception.code, "import_empty_rows")
+
+    def test_unknown_modes_are_rejected_before_opening_the_company_for_import(self):
+        payload = {
+            "company_id": "0c1b32d8-e466-454c-ad2b-a31f448d0ced",
+            "seller_account": "Fixture Seller",
+            "marketplace": "DE",
+            "file_text": "order-id,order-item-id,purchase-date,sku,quantity-purchased\n9,1,2026-12-01,A,3",
+        }
+        with patch.object(orders, "_manager", side_effect=AssertionError("invalid mode reached import")):
+            for mode in ("preview", "", "2", -1, 1.0, None, ["1"]):
+                with self.subTest(mode=mode):
+                    with self.assertRaises(AccessError) as caught:
+                        orders.import_orders({**payload, "dry_run": mode})
+                    self.assertEqual(caught.exception.code, "validation_error")
+                    self.assertIn("dry_run", caught.exception.fields)
+
+
+class TestImportCompanyLock(unittest.TestCase):
+    def test_order_preview_does_not_take_the_company_write_lock(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        file = ",".join(rules.REQUIRED) + "\nFIXTURE-9,i1,2026-12-01,RAM-001,1"
+        payload = {"company_id": company, "seller_account": "Fixture Seller", "marketplace": "DE", "file_text": file}
+        for mode in ("1", "0"):
+            with self.subTest(dry_run=mode):
+                database = Mock()
+                database.get_value.side_effect = lambda _doctype, _key, field, **_opts: 5 if field == "max_line_quantity" else None
+                database.exists.return_value = False
+                available = SimpleNamespace(name="p1", sku="RAM-001", active=True)
+                with (
+                    patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+                    patch.object(orders.frappe, "db", database, create=True),
+                    patch.object(orders.frappe, "get_all", side_effect=[[available], []], create=True),
+                    patch.object(orders.frappe, "get_doc", create=True) as new_document,
+                    patch.object(orders, "_record_audit") as audit,
+                ):
+                    result = orders.import_orders({**payload, "dry_run": mode})
+                self.assertEqual(result["orders_new"], 1)
+                reads = database.get_value.call_args_list
+                locking_reads = [call for call in reads if call.kwargs.get("for_update")]
+                if mode == "1":
+                    self.assertEqual(locking_reads, [])
+                    new_document.assert_not_called()
+                    audit.assert_not_called()
+                else:
+                    self.assertEqual(len(locking_reads), 2)
+                    self.assertEqual(locking_reads[0].args, (orders.COMPANY, company, "name"))
+                    self.assertEqual(locking_reads[1].args[0], orders.ORDER)
+                    self.assertEqual(locking_reads[1].args[1]["company"], company)
+                    new_document.return_value.insert.assert_called_once()
+                    audit.assert_called_once()
+
+
+    def test_preview_reads_a_thousand_order_keys_in_five_company_scoped_batches(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        refs = [f"PREVIEW-{i}" for i in range(1000)]
+        file = "\n".join([",".join(rules.REQUIRED), *(f"{ref},i1,2026-12-01,RAM-001,1" for ref in refs)])
+        payload = {"company_id": company, "seller_account": "Fixture Seller", "marketplace": "DE", "dry_run": "1", "file_text": file}
+        expected_keys = [rules.dedupe_key(company, "Fixture Seller", "DE", ref) for ref in refs]
+        existing = {expected_keys[0], expected_keys[-1]}
+        batches = []
+        database = Mock()
+        database.get_value.return_value = 5
+        database.exists.side_effect = AssertionError("read one order at a time")
+
+        def read(doctype, filters, fields=None, *, pluck=None):
+            self.assertEqual(filters["company"], company)
+            if doctype == orders.PRODUCT:
+                return [SimpleNamespace(name="p1", sku="RAM-001", active=True)]
+            self.assertEqual((doctype, pluck), (orders.ORDER, "dedupe_key"))
+            operation, batch = filters["dedupe_key"]
+            self.assertEqual(operation, "in")
+            batches.append(batch)
+            return [key for key in batch if key in existing]
+
+        with (
+            patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+            patch.object(orders.frappe, "db", database, create=True),
+            patch.object(orders.frappe, "get_all", side_effect=read, create=True),
+            patch.object(orders.frappe, "get_doc", side_effect=AssertionError("preview wrote an order"), create=True),
+        ):
+            result = orders.import_orders(payload)
+        self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (998, 2, 0))
+        self.assertEqual([len(batch) for batch in batches], [200] * 5)
+        self.assertEqual([key for batch in batches for key in batch], expected_keys)
+
+    def test_concurrent_save_reads_latest_committed_order_and_review(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        file = ",".join(rules.REQUIRED) + "\nSAVED-1,i1,2026-12-01,RAM-001,1\nREVIEW-1,i1,2026-12-01,NOPE,1"
+        payload = {"company_id": company, "seller_account": "Fixture Seller", "marketplace": "DE", "file_text": file}
+        saved = rules.dedupe_key(company, "Fixture Seller", "DE", "SAVED-1")
+        already_reviewed = rules.dedupe_key(company, "Fixture Seller", "DE", "REVIEW-1")
+        available = SimpleNamespace(name="p1", sku="RAM-001", active=True)
+        database = Mock()
+        database.exists.return_value = False  # An old transaction snapshot predates the concurrent save.
+
+        def read(doctype, key, field, *, for_update=False):
+            if doctype == orders.COMPANY:
+                return "fixture-company" if for_update else 5
+            if for_update and doctype == orders.ORDER and key["dedupe_key"] == saved:
+                return "just-committed-order"
+            if for_update and doctype == orders.REVIEW and key["dedupe_key"] == already_reviewed:
+                return "just-committed-review"
+            return None
+
+        database.get_value.side_effect = read
+        with (
+            patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+            patch.object(orders.frappe, "db", database, create=True),
+            patch.object(orders.frappe, "get_all", side_effect=[[available], []], create=True),
+            patch.object(orders.frappe, "get_doc", create=True) as new_document,
+            patch.object(orders, "_record_audit"),
+        ):
+            result = orders.import_orders(payload)
+
+        self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (0, 1, 1))
+        new_document.assert_not_called()
+        database.exists.assert_not_called()
+
+
 class TestParse(unittest.TestCase):
+    def test_download_template_contains_only_the_current_required_columns(self):
+        template = Path(__file__).resolve().parents[1] / "frontend/src/order-import-template.csv"
+        contents = template.read_text(encoding="utf-8-sig")
+        self.assertEqual(contents.splitlines(), [",".join(rules.REQUIRED)])
+        self.assertEqual(rules.parse(contents).rows, 0)
+        sample = rules.parse(contents + "FIXTURE-1,i1,2026-12-01,RAM-001,1\n")
+        self.assertEqual(sample.malformed, [])
+        self.assertEqual(sample.orders["FIXTURE-1"][0].quantity, 1)
+
     def test_groups_rows_by_order_and_ignores_extra_columns(self):
         header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tgift-message"
         text = f"{header}\n111-1\ti1\t2026-12-01T10:00:00Z\tram-001\t2\thello\n111-1\ti2\t2026-12-01T10:00:00Z\tCAB-9\t1\thello\n222-2\ti1\t2026-12-02\tram-001\t1\tx"
@@ -18,6 +162,15 @@ class TestParse(unittest.TestCase):
         self.assertEqual(parsed.rows, 3)
         self.assertEqual({k: len(v) for k, v in parsed.orders.items()}, {"111-1": 2, "222-2": 1})
         self.assertEqual(parsed.malformed, [])
+
+    def test_repeated_item_id_in_one_order_is_malformed_even_if_quantity_changes(self):
+        first = "111-1\ti1\t2026-12-01\tSKU-A\t1\tx"
+        other_order = first.replace("111-1", "222-2")
+        for repeated in (first, first.replace("\t1\tx", "\t3\tx").replace("\ti1\t", "\t i1 \t")):
+            with self.subTest(repeated=repeated):
+                parsed = rules.parse(f"{HEADER}\n{first}\n{other_order}\n{repeated}")
+                self.assertEqual({key: len(rows) for key, rows in parsed.orders.items()}, {"111-1": 1, "222-2": 1})
+                self.assertEqual(parsed.malformed, [(3, "111-1", "This order item ID repeats data row 1.")])
 
     def test_comma_files_and_bom_work(self):
         parsed = rules.parse("\ufefforder-id,order-item-id,purchase-date,sku,quantity-purchased\n9,1,2026-12-01,A,3\n")
@@ -28,6 +181,66 @@ class TestParse(unittest.TestCase):
         parsed = rules.parse(text)
         self.assertEqual(parsed.orders, {})
         self.assertEqual([m[0] for m in parsed.malformed], [1, 2, 3, 4, 5, 6])
+
+    def test_short_rows_keep_only_recognizable_order_ids(self):
+        parsed = rules.parse(f"{HEADER}\nABC-1\ti1\n invalid id \ti1\nABC-1\ti2\t2026-12-01\tA\t1\tx")
+        self.assertEqual(parsed.malformed, [
+            (1, "ABC-1", "The row has too few columns."),
+            (2, "", "The row has too few columns."),
+        ])
+        self.assertEqual(len(parsed.orders["ABC-1"]), 1)
+        reordered = HEADER.replace("order-id\torder-item-id", "order-item-id\torder-id")
+        parsed = rules.parse(f"{reordered}\ni1")
+        self.assertEqual(parsed.malformed, [(1, "", "The row has too few columns.")])
+
+    def test_broken_quoted_field_rejects_the_file_instead_of_swallowing_rows(self):
+        for delimiter in ("\t", ","):
+            header = HEADER.replace("\t", delimiter)
+            good = delimiter.join(("A-1", "i1", "2026-12-01", "SKU-A", "1", "Person"))
+            for invalid in ('"Unclosed field', '"Closed field"junk'):
+                bad = delimiter.join(("A-2", "i2", "2026-12-01", "SKU-A", "1", invalid))
+                with self.subTest(delimiter=delimiter, invalid=invalid):
+                    with self.assertRaisesRegex(rules.FileError, "The file could not be read as CSV or TSV"):
+                        rules.parse(f"{header}\n{good}\n{bad}\n{good}\n")
+
+    def test_valid_multiline_quoted_fields_keep_their_data_row_number(self):
+        first = 'A-1\ti1\t2026-12-01\tSKU-A\t1\t"First ""Nickname""\nLast"'
+        second = "A-2\ti1\t2026-12-01\tSKU-A\t2\tOther Person"
+        parsed = rules.parse(f"{HEADER}\n{first}\n{second}\n")
+        self.assertEqual(parsed.orders["A-1"][0].recipient.name, 'First "Nickname"\nLast')
+        self.assertEqual(parsed.orders["A-2"][0].row, 2)
+
+    def test_duplicate_required_header_is_rejected_after_normalization(self):
+        for delimiter in ("\t", ","):
+            header = HEADER.replace("\t", delimiter) + delimiter + " Quantity-Purchased "
+            with self.subTest(delimiter=delimiter), self.assertRaisesRegex(rules.FileError, "Duplicate required columns: quantity-purchased"):
+                rules.parse(header)
+
+    def test_surplus_columns_are_not_silently_ignored_but_named_columns_are(self):
+        header = HEADER + "\tgift-message"
+        valid = 'WIDE-1\ti1\t2026-12-01\tA\t1\tName\t"gift\twith tab"'
+        for extra in ("\tunexpected", "\t"):
+            row = valid.replace("i1", "i2") + extra
+            with self.subTest(extra=extra):
+                parsed = rules.parse(f"{header}\n{valid}\n{row}")
+                self.assertEqual(len(parsed.orders["WIDE-1"]), 1)
+                self.assertEqual(parsed.malformed, [(2, "WIDE-1", "The row has too many columns.")])
+
+    def test_purchase_date_rejects_impossible_calendar_clock_and_offset_values(self):
+        for bad in ("2026-02-29", "2026-04-31", "0000-01-01", "2026-13-01", "2026-12-01T24:00",
+                    "2026-12-01T23:60", "2026-12-01T23:59:60Z", "2026-12-01T10:00+24:00", "2026-12-01T10:00-0160"):
+            with self.subTest(bad=bad):
+                parsed = rules.parse(f"{HEADER}\nA-1\ti1\t{bad}\tSKU-A\t1\tx")
+                self.assertEqual(parsed.orders, {})
+                self.assertEqual(parsed.malformed, [(1, "A-1", "The purchase date is not a valid ISO date or time.")])
+
+    def test_supported_valid_purchase_dates_are_preserved(self):
+        for valid in ("2024-02-29", "2026-12-01T09:00", "2026-12-01T09:00:30Z",
+                      "2026-12-01T09:00+05:30", "2026-12-01T09:00:30-0430"):
+            with self.subTest(valid=valid):
+                parsed = rules.parse(f"{HEADER}\nA-1\ti1\t{valid}\tSKU-A\t1\tx")
+                self.assertEqual(parsed.malformed, [])
+                self.assertEqual(parsed.orders["A-1"][0].purchased_at, valid)
 
     def test_unreadable_files_are_rejected(self):
         for text in ("", "sku\tquantity\n1\t2"):

@@ -11,6 +11,7 @@
     "status",
     "location",
     "stock_entry",
+    "return_stock_entry",
     "invoice_amount",
     "invoice_reference",
     "invoice_voided",
@@ -19,9 +20,17 @@
     "payment_entry",
     "payment_reference",
     "payment_amount",
-    "reorder_reference"
+    "reorder_reference",
+    "draft_reference"
   ],
   "fields": [
+    {
+      "fieldname": "draft_reference",
+      "fieldtype": "Data",
+      "label": "Manual draft reference",
+      "search_index": 1,
+      "read_only": 1
+    },
     {
       "fieldname": "reorder_reference",
       "fieldtype": "Data",
@@ -78,6 +87,13 @@
       "fieldtype": "Link",
       "label": "Stock Entry",
       "options": "Stock Entry"
+    },
+    {
+      "fieldname": "return_stock_entry",
+      "fieldtype": "Link",
+      "label": "Return stock entry",
+      "options": "Stock Entry",
+      "read_only": 1
     },
     {
       "fieldname": "invoice_amount",

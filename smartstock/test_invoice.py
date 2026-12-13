@@ -9,7 +9,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.assembly import assemble_order, complete_build, pick_build
-from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, retry_transfer, scan
+from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, enqueue_after_commit, retry_transfer, scan
 from smartstock.catalog import create_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
@@ -80,7 +80,7 @@ class TestInvoice(IntegrationTestCase):
             frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
             put_stock(5)
             for sku, rate in (("DEV-RATE", "25.50"), ("DEV-NORATE", None)):
-                product = create_product({"company_id": COMPANY_A, "sku": sku, "name": sku, "unit_code": "pcs", **({"approved_rate": rate} if rate else {})})
+                product = create_product({"company_id": COMPANY_A, "sku": sku, "name": sku, "unit_code": "pcs", **({"approved_rate": "10.00", "sales_rate": rate} if rate else {})})
                 device = frappe.db.get_value("SmartStock Company Product", product["product_id"], "item")
                 bom = make_bom(2, device)
                 run(f"D-{sku}\ti1\t2026-12-01\t{sku}\t1")
@@ -88,12 +88,20 @@ class TestInvoice(IntegrationTestCase):
                 wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
                 pick_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "p"})
                 complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c"})
-                dispatch_order({"company_id": COMPANY_A, "order_id": order})
+                sent = dispatch_order({"company_id": COMPANY_A, "order_id": order})
                 if rate:
+                    moves = ledger()
+                    sales = frappe.db.count("Sales Invoice")
                     invoice = issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})
                     self.assertEqual((invoice["lines"][0]["item_code"], invoice["lines"][0]["quantity"], invoice["total"]), (device, 1, "25.5"))
-                    note = frappe.get_doc("Delivery Note", invoice["delivery_note"])
+                    self.assertEqual(invoice["delivery_note"], sent["delivery_note"])
+                    doc = frappe.get_doc("Sales Invoice", invoice["invoice"])
+                    self.assertEqual((doc.update_stock, doc.items[0].delivery_note), (0, sent["delivery_note"]))
+                    note = frappe.get_doc("Delivery Note", sent["delivery_note"])
                     self.assertEqual(note.items[0].against_sales_order, invoice["sales_order"])
+                    self.assertEqual(issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i-again"}), invoice)
+                    self.assertEqual(frappe.db.count("Sales Invoice"), sales + 1)
+                    self.assertEqual(ledger(), moves)
                 else:
                     self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "i"})), "invoice_rate_missing")
 
@@ -293,11 +301,26 @@ class TestReturn(IntegrationTestCase):
 
 
 SENT = []
+FIXTURE_MODE_KEY = "smartstock_ci_accounting_mode"
+
+
+def set_fixture_accounting_mode(mode: str) -> None:
+    """Set the browser fixture's mode in its database, not in a worker-local config cache."""
+    site = frappe.local.site or ""
+    if not site.startswith("fixture-") or not site.endswith("-a.smartstock.localhost"):
+        raise ValueError("Use a disposable SmartStock fixture site.")
+    if mode not in {"accept", "reject", "lose_ack"}:
+        raise ValueError("Invalid synthetic accounting mode.")
+    frappe.db.set_default(FIXTURE_MODE_KEY, mode)
+    frappe.db.commit()
 
 
 def synthetic(key, payload):
     """Synthetic destination: records postings by key and enforces the key like an idempotent API."""
     mode = frappe.conf.get("synthetic_mode")
+    if mode is None:
+        # Fresh per-call reads let Bench and browser workers see the same fixture state.
+        mode = frappe.db.get_value("DefaultValue", {"parent": "__default", "defkey": FIXTURE_MODE_KEY}, "defvalue", cache=False)
     if mode == "reject":
         raise DeliveryRejected()
     if not any(k == key for k, _ in SENT):
@@ -342,6 +365,26 @@ class TestAccounting(IntegrationTestCase):
         self.assertEqual(deliver(key), "skipped")
         self.assertEqual([k for k, _ in SENT].count(key), 1)
 
+    def test_rehearsal_target_does_not_send_or_queue_accounting_transfers(self):
+        key, invoice = f"{COMPANY_A}:accounting-isolation-fixture", "ACCOUNTING-ISOLATION-FIXTURE"
+        table = "SmartStock Accounting Transfer"
+        self.addCleanup(frappe.db.delete, table, {"name": key})
+        frappe.get_doc({
+            "doctype": table, "company": COMPANY_A, "invoice": invoice,
+            "destination": "default", "transfer_key": key, "status": "pending", "payload": "{}",
+        }).insert(ignore_permissions=True)
+        with patch.dict(frappe.conf, {"smartstock_migration_target": True}):
+            with patch.object(frappe, "get_attr") as get_attr, patch.object(frappe, "enqueue") as enqueue:
+                enqueue_after_commit(key)
+                self.assertEqual(deliver(key), "not_configured")
+                self.assertEqual(scan(), {"delivered": 0, "pending": 0})
+            get_attr.assert_not_called()
+            enqueue.assert_not_called()
+            request = {"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "fixture"}
+            self.assertEqual(code(self, lambda: retry_transfer(request)), "transfer_rehearsal_disabled")
+        self.assertEqual(self.status(key).status, "pending")
+        self.assertEqual(SENT, [])
+
     def test_a_claimed_transfer_is_skipped_by_a_second_job(self):
         key = self.issued("ACC-2")
         frappe.db.set_value("SmartStock Accounting Transfer", key, "status", "in_flight")
@@ -368,6 +411,18 @@ class TestAccounting(IntegrationTestCase):
             retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r"})
         done = retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r", "earlier_posting": "posted", "external_reference": "EXT-OLD"})
         self.assertEqual((done["status"], done["external_reference"]), ("confirmed", "EXT-OLD"))
+
+    def test_fixture_destination_reads_the_current_database_mode(self):
+        key = self.issued("ACC-MODE")
+        try:
+            frappe.db.set_default(FIXTURE_MODE_KEY, "reject")
+            self.assertEqual(deliver(key), "pending")
+            self.assertEqual(SENT, [])
+            frappe.db.set_default(FIXTURE_MODE_KEY, "accept")
+            self.assertEqual(deliver(key), "confirmed")
+            self.assertEqual([k for k, _ in SENT].count(key), 1)
+        finally:
+            frappe.db.set_default(FIXTURE_MODE_KEY, "accept")
 
     def test_a_rejected_delivery_stays_pending_and_other_roles_cannot_retry(self):
         key = self.issued("ACC-5")

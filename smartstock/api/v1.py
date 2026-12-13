@@ -314,13 +314,13 @@ def import_orders():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_orders(company_id: str, page=None, page_size=None):
-    return _guard(lambda: orders.list_orders(company_id, page, page_size))
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None):
+    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_import_reviews(company_id: str, status: str = "open"):
-    return _guard(lambda: orders.list_import_reviews(company_id, status))
+def list_import_reviews(company_id: str, status: str = "open", page=None, page_size=None):
+    return _guard(lambda: orders.list_import_reviews(company_id, status, page, page_size))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -505,7 +505,7 @@ def decide_datev_batch():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def operations_summary(company_id: str, period_start: str, period_end: str):
+def operations_summary(company_id: str, period_start: str | None = None, period_end: str | None = None):
     return _guard(lambda: operations_report.summary(company_id, period_start, period_end))
 
 
@@ -612,6 +612,11 @@ def add_supplier():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_supplier_orders(company_id: str):
     return _guard(lambda: suppliers.list_supplier_orders(company_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def list_supplier_receipts(company_id: str, order_id: str):
+    return _guard(lambda: suppliers.list_supplier_receipts(company_id, order_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

@@ -1,0 +1,112 @@
+# Warehouse pilot acceptance record
+
+**Status: inputs pending.** No operator pilot, live accounting check, or production cutover is recorded here. Use the [pilot runbook](runbook.md) for the sequence and pause rules. Fill a copy of this record for each candidate build.
+
+## Latest verified development build
+
+[`31e13e9` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519) passed 226 server tests and 113 of 113 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. The accounting failure check used a synthetic destination and waited for its reply; no live Finance system was contacted.
+
+### Order import and operator recovery
+
+| What to exercise | Verified on disposable ERPNext fixtures |
+|---|---|
+| Prepare the seller file | Download the blank CSV template or choose an existing CSV or TSV. [Choosing a file did not submit it](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49046944594); [an empty template was refused without an import audit entry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49050555945). |
+| Preview before saving | A preview did not save an order, open a review or add an audit entry. [The preview reported 102 problems while listing the first 100](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49048776587). The [affected order reference](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49057591590) appeared with the row when recognized. |
+| Recover a lost acknowledgement | Keep the seller account, marketplace and file unchanged. Preview the same file before sending it again. [After the save response was hidden, preview counted the order as already imported and left one order](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49056596810). |
+| Import from two sessions | [Submitting the same synthetic file simultaneously](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49054963644) returned one new order and one duplicate result; the database held one order and one open review. |
+| Find and follow up | [Paging reached 101 synthetic orders](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49039581135); [the full reference and status filter worked together](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49043243755). [All 102 saved reviews were reachable](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49049635381), and the [review refresh test](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49059281361) refreshed the review page without reloading the orders. |
+
+These checks do not approve the real seller export. Use a redacted sample to confirm its headers, SKU mappings and quantities, then have the operator review the exceptions before the pilot.
+
+| Rehearsal safeguard | Fixture evidence | Still needed for the pilot |
+|---|---|---|
+| Opening balances and values | [`2f0cdf4`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49000960214) posted exact opening balances in ERPNext. Retrying the same input reused the posted reconciliation; changed input was refused. | Operator and Finance compare approved quantities and values against the physical count and approve the reconciliation. |
+| No Amazon intake on the rehearsal target | [`aa0e39c`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49011329412) prevented scheduled and already-queued intake, and refused rehearsal with an enabled seller profile. | Supply an approved file shape for manual import. No seller account was connected. |
+| No SmartStock notifications from the rehearsal target | [`8bb8c6d`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49012397180) left notifications pending without resolving a delivery channel and stopped new operations reminders. | Configure and check alerts separately for the intended deployment. No live notification was sent. |
+| No accounting transfers from the rehearsal target | [`baf535e`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49013584606) stopped automatic delivery and manual retry without clearing pending transfers. | Finance chooses the destination and checks amounts, taxes and references in an approved test environment. No live destination was verified. |
+
+Use the [offline checks below](#check-the-seller-sample-locally) to validate the seller-file shape and opening-stock export before loading anything. Keep the migration rehearsal target isolated. Run Finance transfer acceptance separately, using only the approved test destination, rather than enabling delivery on the rehearsal target.
+
+### Supplier deliveries and returns
+
+| What to exercise | Verified on disposable ERPNext fixtures |
+|---|---|
+| Recover a lost supplier receipt | [Retrying all remaining stock after a lost reply returned the original stock entry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49064403215). A failed list refresh after a confirmed receipt did not send another write. |
+| Receive simultaneous deliveries | [Two submissions with the same reference produced one stock entry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49067699566). [Two different deliveries could not exceed the quantity still open](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49071070157). |
+| Receive one SKU in installments | [A three-unit order received two units, then the final unit after reload](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49072947922). The receipt history held two stock entries. |
+| Handle a delivery after the order is complete | [The saved reference reused the original stock entry; a different reference was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49075291563). Stock and receipt history were unchanged by the rejected call. |
+| Cancel or return with two tabs open | [A stale Cancel after another tab received two units was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49078003438). The order stayed partial and the two units remained in stock. |
+| Review a deliberate supplier return | [The review identified stock quantities and the recorded invoice](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519). Keeping the order sent no write; confirmation posted one return and voided the fixture invoice. |
+
+On the approved pilot site, the warehouse operator still needs to match an actual delivery and return to the physical shelf count, and Finance needs to confirm the invoice or credit treatment. The synthetic checks do not authorize stock movements or payments.
+
+## Earlier fixture evidence on the development branch
+
+| Candidate and evidence | What passed | What it does not establish |
+|---|---|---|
+| `8181682` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48975422276) | A stock count was posted, the browser lost the reply, and retry after reload returned the same ERPNext Stock Entry. | Physical count accuracy or recovery for a real operator session. |
+| `cfc240e` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48977293537) | A partial supplier receipt replay returned its original Stock Entry; a separate delivery of the same quantity produced a different entry. All 66 browser checks passed. | A real supplier delivery or review of warehouse procedures. |
+| `cdef17a` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48979949250) | 67 browser checks passed, including receipt history across separate deliveries, and restoration to a second disposable site passed. | Customer backup recovery targets, live accounting reconciliation, or approval to open writes. |
+| `ba33b7e` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48982076296) | 67 browser checks passed, including accounting retry and ownership transfer in the selected company. Second-site restoration passed. | Live Finance acceptance or an ownership change outside a disposable fixture. |
+| `5efa5de` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48990719041) | All 67 real-browser checks passed, including ownership transfer and hand-back. The disposable-site restore passed. | Recovery targets for a production site, or pilot sign-off. |
+| `36d8fb3` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48992810671) | Restore ran and verified stock, memberships, audit, attachments and pending work even though the browser job failed. | A passing browser suite. The assembly fixture and ownership browser checks failed in this run. |
+| `5a55e34` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48994087429) | 71 of 71 real-browser checks passed. An imported build-to-order device reserved its default BOM; the printout showed two parts on shelf A-01. Picking and assembly produced one device, and dispatch produced a matching delivery printout. Ownership hand-back and second-site restore also passed. | Real stock reconciliation, an invoice for this build-to-order case, or operator/Finance approval. |
+| `87e6ae8` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/48996843130) | 74 of 74 real-browser checks passed. The assembled device invoice matched its delivery note, quantity, selling price and printout; reopening showed the original invoice. The server test confirmed retries created no duplicate invoice or stock movement, and restore passed. | Finance approval of live prices, taxes, accounting transfer or access to open customer writes. |
+| `52e9ab1` · [ERPNext smoke run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49015463965) | 74 of 74 real-browser checks and restore passed. The preview was read-only, an unknown mode was rejected, and an explicit save wrote one order and one review. | A production seller export, configured account, or approval to migrate. |
+
+Fixture results apply only to the listed commits and synthetic data. If the candidate changes, record the new commit and evidence below. Keep screenshots and test data private if they contain real people or business records.
+
+## Required before scheduling the pilot
+
+| Input | Who provides it | Evidence to record |
+|---|---|---|
+| Seller order-file shape | Seller or project owner | One header row and a few redacted or synthetic rows matching the real export. Include a ready-made item and a build-to-order item; preserve delimiters, dates and quantity formats. |
+| Warehouse setup and opening balances | Warehouse operator | One warehouse, shelf codes, units and precision; an approved opening-stock source and the person who reconciles totals against the physical count. |
+| Accounting destination and transfer method | Finance | Program name, test import method, approved rate source and a redacted account/tax mapping. Identify who is allowed to issue invoices and approve reconciliation. |
+| Test environment and recovery owner | Operator | Candidate commit and image digest, isolated site, approved backup location, and target recovery time and point. |
+| Pilot start and stop authority | Project owner | The operator and Finance reviewers, pilot time window, and the person who can pause the pilot. |
+
+Do not attach credentials, secret keys, unredacted order files, customer addresses or production backups to the repository or GitHub issues.
+
+### Check the seller sample locally
+
+From the repository root, run the same parser used by SmartStock without starting ERPNext:
+
+```sh
+python3 -m smartstock.order_file_preflight docs/pilot/seller-order-sample.tsv
+python3 -m smartstock.order_file_preflight /path/to/redacted-seller-sample.csv
+```
+
+The [checked-in sample](seller-order-sample.tsv) is fictional. The checker prints counts and row errors, not order IDs, SKUs, addresses or filenames. Data rows start at 1 after the header; additional lines inside a quoted field do not affect the row number. It exits 0 when the sample passes the format check and 1 when it needs work. If an item ID repeats within one order, the checker reports both data row numbers; the importer holds that order for review and can still import unrelated orders. Every data row must match the header width, including empty trailing fields. A row with too few or too many columns holds its order for review when the order ID is readable. Extra named columns are allowed, but repeated required headers are not. Broken CSV or TSV quoting rejects the entire file before import, since a broken field can hide subsequent rows. Purchase dates and times must be valid calendar and clock values. The original time zone offset, when supplied, is kept. The check does not verify SKU mappings, account permissions, company settings, duplicates against existing orders or posting.
+
+### Check an opening-stock export locally
+
+Use the same validation rules as the migration rehearsal before loading anything into ERPNext:
+
+```sh
+python3 -m smartstock.migration_preflight docs/pilot/opening-stock-sample.json
+python3 -m smartstock.migration_preflight /path/to/approved-opening-export.json
+```
+
+The [sample](opening-stock-sample.json) is fictional. The checker requires the migration JSON with its company, product and shelf mappings, plus at least one opening balance. The checker and file-based rehearsal both accept UTF-8 with or without a byte-order mark (BOM) and reject repeated JSON keys or non-finite numbers. It checks for duplicate product/shelf balances, invalid quantities or valuation rates, and cross-company references. Opening rows support untracked quantity and value only. The checker rejects unsupported row fields and products explicitly marked for tracking in those rows; ERPNext also checks the mapped Item before writing. If the warehouse uses serial numbers or lot IDs for its opening stock, plan a separate rehearsal that preserves those existing identities. It reads up to 5 MB, makes no network calls and changes nothing. The report shows record counts, grouped error codes, and the first 100 opening-stock errors by one-based position in the `opening_stock` array (not the file's line numbers). Duplicates also show the first record's position. The report omits source IDs, SKU values, emails, prices and file paths. Exit 0 means the file passed these checks; it does not certify physical counts, approve valuation rates, or create Stock Reconciliation entries.
+
+## Run record
+
+| Field | Evidence |
+|---|---|
+| Candidate commit, image digest and date | Pending |
+| Isolated environment and synthetic or expressly approved dataset | Pending |
+| Warehouse operator and Finance reviewer | Pending |
+| Ready-made order reference and build-to-order reference | Pending |
+| Baseline measurements | Pending |
+
+| Acceptance check | Evidence required for a pass | Result |
+|---|---|---|
+| Order import and stock | Both approved examples import once. Physical counts match before and after pick, staging and dispatch. Record the order, shelf and delivery-note references. | Pending |
+| Assembly | Component quantities match the BOM and finished stock matches the build. Record the work order and any approved variance. | Pending |
+| Accounting | One invoice per approved shipment, matching amount, taxes and currency in the chosen test accounting program. Record the invoice, external reference and Finance decision. | Pending |
+| Operator workflow | The operator verifies printed pick list, parts list, delivery note and invoice. Log corrections and compare the [baseline measures](runbook.md#baseline-record-before-the-pilot-same-measures-after). | Pending |
+| Return or interrupted operation | Show how a return or lost response is reconciled. Prove no second stock entry or invoice was created. Record the decision and follow-up. | Pending |
+| Backup and recovery | Restore the approved backup to an isolated target, then verify stock, roles, attachments and queued work. Record the recovery time and what was checked. | Pending |
+
+**Release decision:** pending. A fixture CI pass is not authorization to migrate production data, activate a live connector, merge the development branch, or open customer writes.

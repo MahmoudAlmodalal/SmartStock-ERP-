@@ -66,6 +66,8 @@ def queue_message(company_id, event, key, recipient, message):
 
 def frappe_email(key: str, recipient: str, message: str) -> str:
     """Hand off to Frappe's durable mail queue once per SmartStock notification."""
+    if frappe.conf.get("smartstock_migration_target"):
+        raise NotificationRejected("Email delivery is disabled on a migration rehearsal target.")
     frappe.db.get_value(NOTIFICATION, key, "name", for_update=True)
     message_id = hashlib.sha256(f"{frappe.local.site}:{key}".encode()).hexdigest() + "@smartstock.invalid"
     queued = frappe.db.get_value("Email Queue", {"message_id": message_id}, "name")
@@ -84,6 +86,8 @@ frappe_email.idempotent = True
 
 
 def _channel():
+    if frappe.conf.get("smartstock_migration_target"):
+        return None
     path = frappe.conf.get("smartstock_notification_channel")
     return frappe.get_attr(path) if path else None
 

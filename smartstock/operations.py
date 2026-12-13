@@ -27,6 +27,8 @@ def _late_queue(now, minutes):
 
 
 def scan():
+    if frappe.conf.get("smartstock_migration_target"):
+        return {"queued": 0}
     settings = frappe.conf.get("smartstock_operations_email")
     if not settings or not frappe.conf.get("smartstock_notification_channel"):
         return {"queued": 0}

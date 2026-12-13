@@ -38,6 +38,15 @@ def codes(e):
 
 
 class TestPreflight(unittest.TestCase):
+    def test_export_decoder_allows_bom_and_metadata_without_opening_stock(self):
+        self.assertEqual(rules.decode_export(b'\xef\xbb\xbf{"users": []}'), {"users": []})
+
+    def test_export_decoder_refuses_ambiguous_values_without_echoing_the_file(self):
+        for raw in (b'{"private-key": 1, "private-key": 2}', b'{"x": Infinity}', b'{"x": -Infinity}',
+                    b'{"x": NaN}', b'{"x": 1e999}', b'{"opening_stock": [{"quantity": 1, "quantity": 2}]}', b"\xff"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(rules.ExportFileError, "unique field names and finite numbers"):
+                rules.decode_export(raw)
+
     def test_opening_stock_uses_one_valued_balance_per_product_and_shelf(self):
         data = export()
         company, product, shelf = data["companies"][0], data["products"][0], data["locations"][0]
@@ -71,6 +80,22 @@ class TestPreflight(unittest.TestCase):
         e["memberships"][0]["active"] = False
         self.assertEqual(codes(e), ["owner_count"])
 
+    def test_active_company_rejects_its_disabled_owner_but_keeps_disabled_non_owners(self):
+        e = export()
+        e["users"][2]["enabled"] = False
+        self.assertTrue(rules.preflight(e)["ok"])
+        e["users"][0]["enabled"] = False
+        self.assertEqual(codes(e), ["owner_user_disabled"])
+        e["companies"][0]["active"] = False
+        self.assertTrue(rules.preflight(e)["ok"])
+
+    def test_owner_related_state_flags_require_json_booleans(self):
+        e = export()
+        e["users"][2]["enabled"] = "false"
+        e["companies"][0]["active"] = 1
+        e["memberships"][1]["active"] = None
+        self.assertEqual(codes(e), ["bad_company_active", "bad_membership_active", "bad_user_enabled"])
+
     def test_two_active_owners_fail(self):
         e = export()
         e["memberships"][1]["role"] = "Owner"
@@ -85,6 +110,25 @@ class TestPreflight(unittest.TestCase):
         e = export()
         e["products"][0]["sku"] = "CAFE\u0301-1"
         self.assertEqual(codes(e), ["sku_not_composed"])
+
+    def test_warehouse_assignments_are_unique_and_belong_to_the_members_company(self):
+        e = export()
+        home, other = [warehouse["id"] for warehouse in e["warehouses"]]
+        member = e["memberships"][1]
+        member["warehouse_ids"] = [home]
+        self.assertTrue(rules.preflight(e)["ok"])
+        member["warehouse_ids"] = [home, home, other, u(), False, {}]
+        self.assertEqual(codes(e), [
+            "bad_assignment_warehouse_id", "bad_assignment_warehouse_id", "duplicate_warehouse_assignment",
+            "unknown_assignment_warehouse", "warehouse_assignment_tenant_mismatch",
+        ])
+
+    def test_warehouse_assignment_must_be_a_list_not_a_single_string_or_null(self):
+        for value in (u(), None, {"id": u()}):
+            with self.subTest(value=value):
+                e = export()
+                e["memberships"][1]["warehouse_ids"] = value
+                self.assertEqual(codes(e), ["bad_warehouse_assignments"])
 
     def test_tenant_mismatches_fail(self):
         e = export()
@@ -103,6 +147,32 @@ class TestPreflight(unittest.TestCase):
         report = rules.preflight(e)
         self.assertEqual(sorted(x["code"] for x in report["errors"]), ["bad_email", "bad_role", "bad_unit", "duplicate_code", "duplicate_email"])
         self.assertTrue(all(x["entity"] and "message" in x for x in report["errors"]))
+
+    def test_company_names_cannot_merge_separate_company_ids(self):
+        e = export()
+        e["companies"][0]["name"] = "Café Warehouse"
+        e["companies"][1]["name"] = " cafe\u0301 warehouse "
+        self.assertEqual(codes(e), ["duplicate_company_name"])
+
+    def test_reused_company_abbreviation_is_rejected_even_for_distinct_company_names(self):
+        e = export()
+        e["companies"][1]["abbr"] = e["companies"][0]["abbr"].lower()
+        self.assertEqual(codes(e), ["duplicate_company_abbr"])
+
+    def test_warehouse_labels_must_not_map_two_records_to_the_same_target_name(self):
+        e = export()
+        first, second = e["warehouses"]
+        second["name"] = first["name"]
+        self.assertTrue(rules.preflight(e)["ok"], "Different company suffixes keep equal names separate.")
+        e["warehouses"].append({**first, "id": u(), "name": " hall 1 "})
+        self.assertEqual(codes(e), ["duplicate_warehouse_target"])
+
+    def test_shelf_label_does_not_reuse_a_warehouse_name(self):
+        e = export()
+        first = e["warehouses"][0]
+        e["locations"][0]["code"] = "A-01"
+        e["warehouses"].append({**first, "id": u(), "name": "Hall 1 a-01"})
+        self.assertEqual(codes(e), ["duplicate_warehouse_target"])
 
     def test_missing_names_abbreviations_and_bad_location_codes_fail(self):
         e = export()

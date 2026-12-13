@@ -111,7 +111,7 @@ def create_draft(payload):
     if prior:
         if (prior.product, prior.supplier, prior.quantity) != (product, supplier, quantity):
             raise AccessError("idempotency_conflict", 409, "Another draft uses this reference.")
-        return _order_row(prior.name)
+        return _order_row(prior.name, for_update=True)
     rules = _rules(access.company_id, product, for_update=True)
     if not rules or not quantity or (rules[0]["supplier_id"], rules[0]["suggested"]) != (supplier, quantity):
         raise AccessError("reorder_changed", 409, "Stock or inbound quantities changed. Refresh the suggestion.")

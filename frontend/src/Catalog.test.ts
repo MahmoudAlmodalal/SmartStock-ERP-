@@ -1,0 +1,467 @@
+import { createApp, nextTick, type App } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, ApiError, type Product, type SupplierOrder } from "./api";
+import Catalog from "./Catalog.vue";
+
+vi.mock("./InventoryTrace.vue", () => ({ default: { render: () => null } }));
+vi.mock("./Replenishment.vue", () => ({ default: { render: () => null } }));
+
+const products: Product[] = ["A", "B"].map((sku) => ({
+  product_id: sku, sku, name: "Product " + sku, active: true, unit_code: "pcs",
+}));
+type Detail = Awaited<ReturnType<typeof api.product>>;
+const detail = (index: number): Detail => ({ ...products[index], approved_rate: null });
+
+function pending() {
+  let resolve!: (data: Detail) => void;
+  let reject!: (error: ApiError) => void;
+  const promise = new Promise<Detail>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  await nextTick();
+};
+let app: App;
+let root: HTMLDivElement;
+async function openEdit(productIndex: number) {
+  root.querySelectorAll<HTMLButtonElement>('[data-test="edit-product"]')[productIndex].click();
+  await flush();
+}
+
+const formValue = () => root.querySelector<HTMLInputElement>('[data-test="edit-name"]')?.value;
+
+describe("catalog product editor", () => {
+  beforeEach(async () => {
+    vi.spyOn(api, "catalog").mockResolvedValue({ products, total: products.length });
+    vi.spyOn(api, "warehouses").mockResolvedValue({ warehouses: [] });
+    vi.spyOn(api, "listCounts").mockResolvedValue({ counts: [] });
+    vi.spyOn(api, "suppliers").mockResolvedValue({ suppliers: [] });
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [] });
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+  });
+  afterEach(() => {
+    app.unmount();
+    vi.restoreAllMocks();
+  });
+
+  it("does not reopen an earlier product when its reply finishes last", async () => {
+    const earlier = pending();
+    vi.spyOn(api, "product").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(detail(1));
+    await openEdit(0);
+    expect(root.querySelector('[data-test="edit-loading"]')).not.toBeNull();
+    await openEdit(1);
+    expect(formValue()).toBe("Product B");
+    earlier.resolve(detail(0));
+    await flush();
+    expect(formValue()).toBe("Product B");
+    expect(root.querySelector('[data-test="edit-loading"]')).toBeNull();
+  });
+
+  it("does not keep the previous editable form visible during a new load", async () => {
+    const later = pending();
+    vi.spyOn(api, "product").mockResolvedValueOnce(detail(0)).mockReturnValueOnce(later.promise);
+    await openEdit(0);
+    expect(formValue()).toBe("Product A");
+    await openEdit(1);
+    expect(formValue()).toBeUndefined();
+    later.reject(new ApiError("network", 0, "offline"));
+    await flush();
+    expect(root.querySelector('[data-test="catalog-error"]')).not.toBeNull();
+    expect(formValue()).toBeUndefined();
+  });
+
+  it("ignores a failed reply for a product the operator no longer wants", async () => {
+    const earlier = pending();
+    vi.spyOn(api, "product").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(detail(1));
+    await openEdit(0);
+    await openEdit(1);
+    earlier.reject(new ApiError("network", 0, "offline"));
+    await flush();
+    expect(root.querySelector('[data-test="catalog-error"]')).toBeNull();
+    expect(formValue()).toBe("Product B");
+  });
+});
+
+describe("catalog warehouse switching", () => {
+  const warehouses = ["A", "B", "C"].map((id) => ({
+    warehouse_id: id, name: "Warehouse " + id, active: true, locations: 1,
+  }));
+  const locations = (id: string) => ({ locations: [{
+    location_id: id + "-01", warehouse_id: id, location_code: id + "-01", label: "", active: true,
+  }] });
+
+  beforeEach(() => {
+    vi.spyOn(api, "catalog").mockResolvedValue({ products, total: products.length });
+    vi.spyOn(api, "warehouses").mockResolvedValue({ warehouses });
+    vi.spyOn(api, "listCounts").mockResolvedValue({ counts: [] });
+    vi.spyOn(api, "suppliers").mockResolvedValue({ suppliers: [] });
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [] });
+  });
+  afterEach(() => {
+    app.unmount();
+    vi.restoreAllMocks();
+  });
+
+  const select = async (name: string, value: string) => {
+    const input = root.querySelector<HTMLSelectElement>(`[data-test="${name}"]`)!;
+    input.value = value;
+    input.dispatchEvent(new Event("change"));
+    await flush();
+  };
+  const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
+  const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
+
+  it("paginates supplier orders but searches every page and resets when filters change", async () => {
+    const rows: SupplierOrder[] = Array.from({ length: 52 }, (_, index) => ({
+      order_id: "order-" + index, supplier_id: "fixture-supplier", supplier: "Supplier " + (index + 1),
+      product_id: "A", quantity: 1, lines: [{ product_id: "A", quantity: 1 }], status: index % 2 ? "draft" : "cancelled",
+      location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: "VENDOR-" + (index + 1),
+    }));
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: rows });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const rendered = () => root.querySelectorAll('[data-test="supplier-order"]');
+    const click = async (selector: string) => {
+      root.querySelector<HTMLButtonElement>(selector)!.click();
+      await flush();
+    };
+    expect(rendered()).toHaveLength(25);
+    expect(rendered()[0].textContent).toContain("Supplier 1");
+    await click('[data-test="supplier-order-next"]');
+    expect(rendered()).toHaveLength(25);
+    expect(rendered()[0].textContent).toContain("Supplier 26");
+    await click('[data-test="supplier-order-next"]');
+    expect(rendered()).toHaveLength(2);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="supplier-order-next"]')?.disabled).toBe(true);
+    await select("supplier-order-status", "draft");
+    expect(rendered()).toHaveLength(25);
+    expect(rendered()[0].textContent).toContain("Supplier 2");
+    const search = root.querySelector<HTMLInputElement>('[data-test="supplier-order-search"]')!;
+    search.value = "  vendor-52  ";
+    search.dispatchEvent(new Event("input"));
+    await flush();
+    expect(rendered()).toHaveLength(1);
+    expect(rendered()[0].textContent).toContain("Supplier 52");
+    expect(root.querySelector('[data-test="supplier-order-pagination"]')).toBeNull();
+    await click('[data-test="supplier-order-clear-filters"]');
+    expect(rendered()).toHaveLength(25);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="supplier-order-prev"]')?.disabled).toBe(true);
+    expect(api.supplierOrders).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a selected remote SKU and staged label when the draft search changes", async () => {
+    const offPage = { ...products[0], product_id: "outside-page", sku: "SKU-101" };
+    let finishOld!: (value: { products: Product[]; total: number }) => void;
+    const old = new Promise<{ products: Product[]; total: number }>(resolve => { finishOld = resolve; });
+    const catalog = vi.spyOn(api, "catalog").mockImplementation((_company, query) =>
+      query === "old" ? old : Promise.resolve({
+        products: query === "101" ? [offPage] : query === "empty" ? [] : products,
+        total: query === "101" ? 1 : query === "empty" ? 0 : products.length,
+      }));
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-test="supplier-draft-sku-search"]')!;
+    const search = async (query: string) => {
+      input.value = query;
+      input.dispatchEvent(new Event("input"));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flush();
+    };
+    await search("old");
+    await search("101");
+    expect(catalog).toHaveBeenCalledWith("company", "101", 1);
+    await select("order-product", offPage.product_id);
+    await search("empty");
+    finishOld({ products: [products[1]], total: 1 });
+    await flush();
+    expect(root.querySelector<HTMLSelectElement>('[data-test="order-product"]')?.value).toBe(offPage.product_id);
+    expect(root.querySelector('[data-test="supplier-draft-search-empty"]')).not.toBeNull();
+    const qty = root.querySelector<HTMLInputElement>('[data-test="order-qty"]')!;
+    qty.value = "2";
+    qty.dispatchEvent(new Event("input"));
+    root.querySelector<HTMLButtonElement>('[data-test="order-add-line"]')!.click();
+    await search("");
+    expect(root.querySelector('[data-test="order-line"]')?.textContent).toContain("SKU-101 × 2");
+  });
+
+  it("keeps a remote stock-count selection and quantity through a failed search and read-only retry", async () => {
+    const offPage = { ...products[0], product_id: "outside-page", sku: "SKU-101" };
+    const archived = { ...products[1], product_id: "archived", sku: "SKU-OLD", active: false };
+    let failures = 0;
+    const catalog = vi.spyOn(api, "catalog").mockImplementation(async (_company, query) => {
+      if (query === "101") return { products: [offPage, archived], total: 1 };
+      if (query === "next") {
+        if (failures++ === 0) throw new ApiError("network", 0, "offline");
+        return { products: [], total: 0 };
+      }
+      return { products, total: products.length };
+    });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const count = vi.spyOn(api, "countStock").mockRejectedValue(new ApiError("network", 0, "lost"));
+    sessionStorage.clear();
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const searchInput = root.querySelector<HTMLInputElement>('[data-test="count-sku-search"]')!;
+    const search = async (query: string) => {
+      searchInput.value = query;
+      searchInput.dispatchEvent(new Event("input"));
+      searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flush();
+    };
+    const picker = root.querySelector<HTMLSelectElement>('[data-test="count-product"]')!;
+    expect(Array.from(picker.options, option => option.value)).not.toContain(offPage.product_id);
+    await search("101");
+    expect(catalog).toHaveBeenCalledWith("company", "101", 1);
+    expect(Array.from(picker.options, option => option.value)).toEqual(["", offPage.product_id]);
+    expect(root.querySelector<HTMLInputElement>('[data-test="supplier-draft-sku-search"]')?.value).toBe("");
+    await select("count-product", offPage.product_id);
+    await select("count-shelf", "A-01");
+    const qty = root.querySelector<HTMLInputElement>('[data-test="count-qty"]')!;
+    qty.value = "7";
+    qty.dispatchEvent(new Event("input"));
+    await search("next");
+    root.querySelector<HTMLButtonElement>('[data-test="count-search-retry"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="count-search-empty"]')).not.toBeNull();
+    expect(picker.value).toBe(offPage.product_id);
+    expect(qty.value).toBe("7");
+    expect(count).not.toHaveBeenCalled();
+    root.querySelector('[data-test="count-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(count).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "company", product_id: offPage.product_id, location_id: "A-01", counted_quantity: 7,
+    }));
+    expect(root.querySelector('[data-test="count-pending"]')?.textContent).toContain("SKU-101");
+    sessionStorage.clear();
+  });
+
+  it("shows and searches an order-line product that is not on the first catalog page", async () => {
+    const order: SupplierOrder = {
+      order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "outside-page", quantity: 4,
+      lines: [{ product_id: "outside-page", quantity: 4, sku: "SKU-101", product_name: "Industrial relay" }], status: "draft",
+      location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [order] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("SKU-101 × 4");
+    const search = root.querySelector<HTMLInputElement>('[data-test="supplier-order-search"]')!;
+    for (const term of ["  sku-101  ", "industrial relay"]) {
+      search.value = term;
+      search.dispatchEvent(new Event("input"));
+      await flush();
+      expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("SKU-101");
+    }
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the same draft reference if the acknowledgement lacks an order ID", async () => {
+    const key = 'smartstock:pending-supplier-draft:' + JSON.stringify(["company", "admin"]);
+    const request = { company_id: "company", supplier_id: "fixture-supplier", operation_reference: "fixture-reference",
+      lines: [{ product_id: "A", quantity: 4 }] };
+    sessionStorage.setItem(key, JSON.stringify({ request, summary: "Fixture · A × 4" }));
+    const order: SupplierOrder = {
+      order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A",
+      quantity: 4, lines: request.lines, status: "draft", location_id: null, stock_entry: null,
+      invoice_amount: null, invoice_reference: null,
+    };
+    const create = vi.spyOn(api, "createSupplierOrder").mockResolvedValueOnce({} as SupplierOrder).mockResolvedValueOnce(order);
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const retry = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-draft-retry"]')!.click();
+    try {
+      retry();
+      await flush();
+      expect(JSON.parse(sessionStorage.getItem(key)!).request).toEqual(request);
+      expect(root.querySelector('[data-test="supplier-draft-saved"]')).toBeNull();
+      retry();
+      await flush();
+      expect(create.mock.calls).toEqual([[request], [request]]);
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(root.querySelector('[data-test="supplier-draft-saved"]')).not.toBeNull();
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  });
+
+  it("shows a posted supplier credit separately from a voided reference-only invoice", async () => {
+    const returned: SupplierOrder = {
+      order_id: "reference-only", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
+      lines: [{ product_id: "A", quantity: 4 }], status: "returned", location_id: "A-01",
+      stock_entry: "receipt", invoice_amount: "40", invoice_reference: "REF-1", invoice_voided: true,
+    };
+    const credited = { ...returned, order_id: "posted-bill", purchase_invoice: "PO-1", purchase_credit: "CREDIT-10", return_stock_entry: "RETURN-10" };
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: [credited, returned] });
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const [posted, referenceOnly] = [...root.querySelectorAll('[data-test="supplier-order"]')];
+    expect(posted.querySelector('[data-test="supplier-credit-posted"]')?.textContent).toContain("CREDIT-10");
+    expect(posted.querySelector('[data-test="order-invoice-voided"]')).toBeNull();
+    expect(referenceOnly.querySelector('[data-test="order-invoice-voided"]')?.textContent).toContain("REF-1");
+    expect(referenceOnly.querySelector('[data-test="supplier-credit-posted"]')).toBeNull();
+    expect(posted.querySelector('[data-test="supplier-return-stock-entry"]')?.textContent).toContain("RETURN-10");
+    expect(referenceOnly.querySelector('[data-test="supplier-return-stock-entry"]')).toBeNull();
+  });
+
+  it("shows a full receipt as saved even if refreshing supplier orders fails", async () => {
+    const draft: SupplierOrder = {
+      order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
+      lines: [{ product_id: "A", quantity: 4 }], status: "draft", location_id: null,
+      stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    const received = { ...draft, status: "received", location_id: "A-01", stock_entry: "fixture-receipt" };
+    const list = vi.spyOn(api, "supplierOrders")
+      .mockResolvedValueOnce({ orders: [draft] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValue({ orders: [received] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockResolvedValue(received);
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await select("order-shelf", "A-01");
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive"]')!.click();
+    await flush();
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-order-refresh-error"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="order-receive"]')).toBeNull();
+    expect(root.querySelector('[data-test="catalog-error"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-order-refresh"]')!.click();
+    await flush();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-order-refresh-error"]')).toBeNull();
+  });
+
+  it.each([false, true])("refreshes a conflicting supplier delivery without posting again (retry %s)", async (retry) => {
+    sessionStorage.clear();
+    const draft: SupplierOrder = {
+      order_id: "conflict-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 3,
+      lines: [{ product_id: "A", quantity: 3 }], status: "draft", location_id: null,
+      stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    const current: SupplierOrder = { ...draft, status: "partial", stock_entry: "other-entry",
+      lines: [{ product_id: "A", quantity: 3, received_quantity: 2, remaining_quantity: 1 }] };
+    const list = vi.spyOn(api, "supplierOrders")
+      .mockResolvedValueOnce({ orders: [draft] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ orders: [current] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const receive = vi.spyOn(api, "receiveSupplierOrder");
+    if (retry) receive.mockRejectedValueOnce(new ApiError("network", 0, "offline"));
+    receive.mockRejectedValueOnce(new ApiError("receipt_exceeds_order", 409, "More than the open quantity."));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await select("order-shelf", "A-01");
+    const qtySelector = '[data-test="part-qty"]';
+    const qty = root.querySelector<HTMLInputElement>(qtySelector)!;
+    qty.value = "2";
+    qty.dispatchEvent(new Event("input"));
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive-part"]')!.click();
+    await flush();
+    if (retry) {
+      root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
+      await flush();
+      expect(receive.mock.calls[1][0]).toEqual(receive.mock.calls[0][0]);
+    }
+    const sent = retry ? 2 : 1;
+    expect(receive).toHaveBeenCalledTimes(sent);
+    expect(root.querySelector('[data-test="catalog-error"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="order-receive-part"]')!.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-order-refresh"]')!.click();
+    await flush();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(receive).toHaveBeenCalledTimes(sent);
+    expect(root.querySelector<HTMLInputElement>(qtySelector)!.placeholder).toBe("1");
+    expect(root.querySelector<HTMLInputElement>(qtySelector)!.value).toBe("2");
+  });
+
+  it("replays a full supplier receipt with unchanged quantities and reference after reloading", async () => {
+    sessionStorage.clear();
+    const draft: SupplierOrder = {
+      order_id: "full-fixture", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
+      lines: [{ product_id: "A", quantity: 4, received_quantity: 1 }], status: "partial", location_id: "A-01",
+      stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    const received = { ...draft, status: "received", stock_entry: "latest-order-entry", receipt_stock_entry: "same-receipt" };
+    vi.spyOn(api, "supplierOrders").mockResolvedValueOnce({ orders: [draft] }).mockResolvedValue({ orders: [received] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce(received);
+    const mount = async () => {
+      root = document.createElement("div");
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    };
+    await mount();
+    await select("order-shelf", "A-01");
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    const first = receive.mock.calls[0][0];
+    expect(first.lines).toEqual([{ product_id: "A", quantity: 3 }]);
+    expect(first.reference).toBeTruthy();
+    app.unmount();
+    await mount();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    expect(receive).toHaveBeenCalledTimes(1);
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
+    await flush();
+    expect(receive.mock.calls.map(([payload]) => payload)).toEqual([first, first]);
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
+    const acknowledgement = root.querySelector('[data-test="supplier-receipt-saved"]')!.textContent;
+    expect(acknowledgement).toContain("same-receipt");
+    expect(acknowledgement).not.toContain("latest-order-entry");
+    sessionStorage.clear();
+  });
+
+  it("clears the previous shelf choice immediately and rejects out-of-order warehouse results", async () => {
+    let finishB!: (rows: ReturnType<typeof locations>) => void;
+    const slowB = new Promise<ReturnType<typeof locations>>((resolve) => { finishB = resolve; });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => id === "B" ? slowB : Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    expect(listedShelves()).toEqual(["A-01"]);
+    await select("count-shelf", "A-01");
+    expect(countShelfValue()).toBe("A-01");
+    await select("warehouse", "B");
+    expect(listedShelves()).toEqual([]);
+    expect(countShelfValue()).toBe("");
+    expect(root.querySelector('[data-test="shelves-loading"]')).not.toBeNull();
+    await select("warehouse", "C");
+    expect(listedShelves()).toEqual(["C-01"]);
+    finishB(locations("B"));
+    await flush();
+    expect(listedShelves()).toEqual(["C-01"]);
+    expect(countShelfValue()).toBe("");
+  });
+});

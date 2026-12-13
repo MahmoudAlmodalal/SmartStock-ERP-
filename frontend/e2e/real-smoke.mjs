@@ -4,7 +4,10 @@
 //      CHROME, SHOTS (SMOKE_USER optional). Synthetic fixture data only; the receipt posts to a disposable site.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { execSync as runCommand } from "node:child_process";
+import assert from "node:assert/strict";
+import { countReply, fixturePostReply } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
@@ -17,10 +20,20 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
   args: ["--no-sandbox", "--ignore-certificate-errors", `--host-resolver-rules=MAP ${SITE} 127.0.0.1`],
 });
+const execSync = (command, options = {}) => runCommand(command, { timeout: 90000, killSignal: "SIGKILL", ...options });
+function setAccountingMode(mode) {
+  execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.test_invoice.set_fixture_accounting_mode --kwargs '${JSON.stringify({ mode })}'`, { stdio: "pipe", timeout: 60000 });
+}
+async function smokeContext(options) {
+  const context = await browser.newContext(options);
+  context.setDefaultTimeout(30000);
+  context.setDefaultNavigationTimeout(45000);
+  return context;
+}
 const results = [];
 const check = (name, ok) => { results.push([name, ok]); console.log(ok ? "PASS" : "FAIL", name); };
 
-const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+const context = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
 const page = await context.newPage();
 
 // Real sign-in through the app's own form on /smartstock, the same path a user takes.
@@ -51,13 +64,46 @@ await page.selectOption('[data-test="product"]', { index: 1 });
 await page.fill('[data-test="shelf-search"]', "A-01");
 const shelfCount = await page.getByRole("radio").count();
 check("a real shelf matches the search", shelfCount >= 1);
-await page.getByRole("radio").nth(0).check();
+const selectedShelf = page.getByRole("radio").first();
+await selectedShelf.check();
+const receiptScope = {
+  company_id: new URL(page.url()).hash.split("/")[1],
+  product_id: await page.inputValue('[data-test="product"]'),
+  location_id: await selectedShelf.inputValue(),
+};
+const readShelf = () => page.evaluate(async scope => {
+  const params = new URLSearchParams({ ...scope, page_size: "100" });
+  const read = async method => {
+    const response = await fetch("/api/method/smartstock.api.v1." + method + "?" + params, { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Fixture shelf check failed: HTTP " + response.status);
+    return (await response.json()).message;
+  };
+  const [balances, ledger] = await Promise.all([read("list_balances"), read("list_movements")]);
+  return { quantity: Number(balances.balances[0]?.total_quantity ?? 0), movements: ledger.movements, total: ledger.total };
+}, receiptScope);
+const beforeReceipt = await readShelf();
 await page.fill('[data-test="quantity"]', "3");
 await page.click('[data-test="review"]');
-await page.click('[data-test="confirm"]');
+const sent = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="confirm"]'), { loseReply: true });
+await page.locator('[data-test="error"]').waitFor();
+check("real: an acknowledged server receipt with a lost browser reply blocks a fresh receipt",
+  !!sent.data.movement_id && await page.locator('[data-test="review"]').isDisabled());
+await page.reload();
+await page.locator('[data-test="pending"]').waitFor();
+check("real: the new receipt stays blocked after reloading an unresolved reference",
+  await page.locator('[data-test="review"]').isDisabled());
+const replay = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="retry-pending"]'));
 await page.waitForSelector('[data-test="done"]', { timeout: 30000 });
+assert.deepEqual(replay.body, sent.body);
+assert.deepEqual(replay.data, sent.data);
 const done = await page.locator('[data-test="done"]').innerText();
-check("the real receipt confirms with a non-mock reference", !/MOCK/.test(done));
+check("the real receipt confirms with the original non-mock reference on retry",
+  !/MOCK/.test(done) && done.includes(sent.data.movement_id) && /already posted/.test(done));
+const afterReceipt = await readShelf();
+const posted = afterReceipt.movements.filter(row => row.operation_ref === sent.body.operation_ref);
+check("real: retry leaves exactly one ERPNext movement and three added units",
+  afterReceipt.quantity === beforeReceipt.quantity + 3 && afterReceipt.total === beforeReceipt.total + 1 &&
+  posted.length === 1 && posted[0].movement_id === sent.data.movement_id && posted[0].quantity === "3");
 await shot("real-receipt-done");
 
 await page.reload();
@@ -84,9 +130,87 @@ await page.click('[data-test="nav-receiving"]');
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
 
+// Read-only stock exports on ERPNext: verify a fixture receipt and ignore a late CSV after switching companies.
+{
+  const companyA = "a0000000-0000-4000-8000-000000000001";
+  const companyB = "a0000000-0000-4000-8000-000000000002";
+  const endpoint = (company) => (url) => url.pathname.endsWith(".stock_report_csv") && url.searchParams.get("company_id") === company;
+  const previous = endpoint(companyA);
+  const next = endpoint(companyB);
+  const button = '[data-test="report-download"]';
+  const stockContext = await smokeContext({ ignoreHTTPSErrors: true, acceptDownloads: true });
+  const owner = await stockContext.newPage();
+  let release;
+  try {
+    await page.click('[data-test="nav-stock"]');
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click(button)]);
+    const rows = readFileSync(await download.path(), "utf8").replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+    const header = "warehouse,shelf,sku,unit,on_hand,reserved,available,unavailable,stock_value,currency";
+    const ram = page.locator('[data-test="balance"]').filter({ hasText: "RAM-001" });
+    const visible = await ram.locator("tbody tr").evaluateAll(entries => entries.map(tr => {
+      const code = tr.cells[0].querySelector("span").textContent.trim();
+      const warehouse = tr.cells[0].textContent.trim().slice(0, -code.length).trim();
+      return [warehouse, code, Number(tr.cells[1].textContent.trim())];
+    }));
+    const body = rows.slice(1).map(row => row.split(","));
+    check("real: the stock CSV matches displayed ERPNext quantities for both A-01 shelves",
+      download.suggestedFilename() === "stock-report.csv" && rows[0] === header &&
+      visible.filter(([, code]) => code === "A-01").length === 2 &&
+      visible.every(([warehouse, code, quantity]) => body.some(([wh, shelf, sku, unit, onHand]) =>
+        wh === warehouse && shelf === code && sku === "RAM-001" && unit === "pcs" && Number(onHand) === quantity)));
+
+    await owner.goto(`${BASE}/smartstock?company=${companyA}`);
+    await owner.waitForSelector('[data-test="signin"]');
+    await owner.fill('[data-test="usr"]', "owner@smartstock.example.com");
+    await owner.fill('[data-test="pwd"]', PASSWORD);
+    await owner.click('[data-test="signin-submit"]');
+    await owner.waitForURL(`**#/${companyA}/receiving`);
+    await owner.click('[data-test="nav-stock"]');
+    await owner.evaluate(() => {
+      window.stockExportClicks = 0;
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download === "stock-report.csv") window.stockExportClicks++;
+        return click.call(this);
+      };
+    });
+    const held = new Promise(resolve => { release = resolve; });
+    await owner.route(previous, async route => {
+      await held;
+      await route.continue();
+    });
+    const started = owner.waitForRequest(request => previous(new URL(request.url())));
+    await owner.click(button);
+    await started;
+    await owner.selectOption('[data-test="company"]', companyB);
+    await owner.waitForURL(`**#/${companyB}/stock`);
+    const [nextFile, nextReply] = await Promise.all([
+      owner.waitForEvent("download"),
+      owner.waitForResponse(response => next(new URL(response.url()))),
+      owner.click(button),
+    ]);
+    check("real: the second company's stock CSV contains no first-company rows",
+      nextReply.ok() && readFileSync(await nextFile.path(), "utf8").replace(/^\uFEFF/, "").trim() === header);
+    const previousReply = owner.waitForResponse(response => previous(new URL(response.url())));
+    release();
+    const oldResponse = await previousReply;
+    await oldResponse.finished();
+    await owner.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("real: a delayed stock report from a previously selected company does not download",
+      oldResponse.ok() && (await owner.evaluate(() => window.stockExportClicks)) === 1);
+  } catch (error) {
+    console.log("stock export flow failed:", String(error).slice(0, 400));
+    check("real: stock export flow", false);
+  } finally {
+    release?.();
+    await stockContext.close();
+    await page.click('[data-test="nav-receiving"]');
+  }
+}
+
 // Catalog flow as the fixture administrator: supplier, draft order, receive onto a shelf, return.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -105,15 +229,53 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "4");
-    await admin.click('[data-test="order-add"]');
-    await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 30000 });
-    check("real: a draft supplier order is created", true);
+    const draftBaseline = await admin.locator('[data-test="supplier-order"]').count();
+    const lostDraft = await fixturePostReply(admin, "create_supplier_order",
+      () => admin.click('[data-test="order-add"]'), { loseReply: true });
+    await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
+    await admin.reload();
+    await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
+    assert.ok(await admin.locator('[data-test="order-add"]').isDisabled());
+    const retriedDraft = await fixturePostReply(admin, "create_supplier_order",
+      () => admin.click('[data-test="supplier-draft-retry"]'));
+    await admin.locator('[data-test="supplier-draft-saved"]').waitFor();
+    await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
+      draftBaseline + 1, { timeout: 30000 });
+    assert.deepEqual(retriedDraft.body, lostDraft.body);
+    check("real: manual supplier draft replay after reload creates only one order",
+      lostDraft.data.order_id === retriedDraft.data.order_id);
     const order = admin.locator('[data-test="supplier-order"]').last();
+    const replenishment = admin.locator('[data-test="replenishment"]');
+    await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+    await replenishment.getByRole("combobox").nth(0).selectOption(lostDraft.body.lines[0].product_id);
+    await replenishment.getByRole("combobox").nth(1).selectOption(lostDraft.body.supplier_id);
+    await replenishment.getByLabel("Minimum stock").fill("500");
+    await replenishment.getByLabel("Target stock").fill("600");
+    await replenishment.getByRole("button", { name: "Save", exact: true }).click();
+    const coverage = replenishment.locator('[data-test="replenishment-coverage"]');
+    await coverage.filter({ hasText: /Incoming: 4$/ }).waitFor({ timeout: 45000 });
     await order.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
-    await order.locator('[data-test="order-receive"]').click();
+    let receiptPosts = 0;
+    const countSupplierPosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".receive_supplier_order")) receiptPosts++;
+    };
+    admin.on("request", countSupplierPosts);
+    const fullReceipt = await fixturePostReply(admin, "receive_supplier_order",
+      () => order.locator('[data-test="order-receive"]').click(), { failNextRead: "list_supplier_orders" });
+    const listError = admin.locator('[data-test="supplier-order-refresh-error"]');
+    await listError.waitFor();
     await order.locator('[data-test="order-return"]').waitFor({ timeout: 45000 });
-    check("real: the order is received onto a shelf (invoice and return controls appear)", true);
+    await coverage.filter({ hasText: /Incoming: 0$/ }).waitFor({ timeout: 45000 });
+    check("real: an open replenishment panel stops counting a received order as incoming", true);
+    check("real: the full receipt is shown as saved even if refreshing supplier orders fails",
+      fullReceipt.data.status === "received" && !!fullReceipt.data.stock_entry &&
+      await order.locator('[data-test="order-receive"]').count() === 0);
+    await admin.click('[data-test="supplier-order-refresh"]');
+    await listError.waitFor({ state: "hidden" });
+    check("real: refreshing supplier orders never resends an acknowledged full receipt", receiptPosts === 1);
+    admin.off("request", countSupplierPosts);
     await order.locator('[data-test="order-return"]').click();
+    await order.locator('[data-test="supplier-return-confirm"]').click();
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("returned"), null, { timeout: 45000 });
     check("real: the received order is returned", true);
     await stage("real-catalog-supplier-returned");
@@ -144,22 +306,295 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     await two.locator('[data-test="part-qty"]').first().fill("2");
-    await two.locator('[data-test="order-receive-part"]').click();
-    await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("partial"), null, { timeout: 45000 });
-    check("real: a part receipt makes the order partial (2/5)", (await two.innerText()).includes("2/5"));
+    const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",
+      () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), options);
+    const firstPart = await receivePart({ loseReply: true });
+    assert.ok(firstPart.data.stock_entry, "the fixture partial delivery must create a Stock Entry");
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
+    await admin.reload();
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 45000 });
+    await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    check("real: an unresolved partial delivery survives reload and blocks a new receipt", await two.locator('[data-test="order-receive"]').isDisabled());
+    const replay = await fixturePostReply(admin, "receive_supplier_order",
+      () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden", timeout: 30000 });
+    assert.deepEqual(replay.body, firstPart.body);
+    check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
-    await two.locator('[data-test="order-receive"]').click();
+    await two.locator('[data-test="order-shelf"]').selectOption({ label: "B-03" });
+    await two.locator('[data-test="part-qty"]').first().fill("2");
+    // Send the exact same delivery twice while both HTTPS requests are in flight.
+    // Each request gets a real backend response; the app handles only the first.
+    const supplierReceiptURL = url => url.pathname.endsWith(".receive_supplier_order");
+    let concurrentPart;
+    await admin.route(supplierReceiptURL, async route => {
+      try {
+        assert.equal(route.request().method(), "POST");
+        const [first, second] = await Promise.all([route.fetch({ timeout: 30000 }), route.fetch({ timeout: 30000 })]);
+        concurrentPart = { status: second.status(), data: (await second.json()).message };
+        await route.fulfill({ response: first });
+      } catch (error) {
+        console.log("concurrent supplier fixture failed:", String(error).slice(0, 250));
+        await route.abort();
+      }
+    }, { times: 1 });
+    const secondPart = await receivePart();
+    check("real: simultaneous submissions of the same supplier receipt return one stock entry",
+      concurrentPart?.status === 200 && !!secondPart.data.stock_entry &&
+      concurrentPart.data?.stock_entry === secondPart.data.stock_entry);
+    await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("4/5"), null, { timeout: 45000 });
+    check("real: a separate delivery of the same quantity creates a different stock entry", !!secondPart.data.stock_entry &&
+      secondPart.data.stock_entry !== firstPart.data.stock_entry && secondPart.body.reference !== firstPart.body.reference);
+    await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+    const fullRemainder = await fixturePostReply(admin, "receive_supplier_order",
+      () => two.locator('[data-test="order-receive"]').click(), { loseReply: true });
+    assert.ok(fullRemainder.data.stock_entry);
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
+    await admin.reload();
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 45000 });
+    const recoveredRemainder = await fixturePostReply(admin, "receive_supplier_order",
+      () => admin.locator('[data-test="supplier-receipt-retry"]').click());
+    assert.deepEqual(recoveredRemainder.body, fullRemainder.body);
+    await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden" });
     await two.locator('[data-test="invoice-amount"]').waitFor({ timeout: 45000 });
-    check("real: receiving the rest completes the order", !(await two.innerText()).includes("partial"));
+    check("real: retrying all remaining stock after a lost reply reuses the original entry",
+      recoveredRemainder.data.status === "received" && recoveredRemainder.data.stock_entry === fullRemainder.data.stock_entry);
+    await two.locator('[data-test="supplier-receipt-history"]').click();
+    const history = two.locator('[data-test="supplier-receipt-row"]');
+    await history.first().waitFor({ timeout: 30000 });
+    const stockEntries = await history.allInnerTexts();
+    check("real: supplier history distinguishes separate deliveries but does not duplicate a replay", stockEntries.length === 3 &&
+      [firstPart, secondPart, fullRemainder].every(receipt =>
+        stockEntries.filter(entry => entry.includes(receipt.data.stock_entry)).length === 1));
+    await admin.fill('[data-test="supplier-order-search"]', firstPart.data.stock_entry.toLowerCase());
+    await admin.selectOption('[data-test="supplier-order-status"]', "received");
+    check("real: the oldest receipt identifies its received supplier order after later receipts",
+      (await admin.locator('[data-test="supplier-order"]').count()) === 1 &&
+      (await admin.locator('[data-test="supplier-order"]').innerText()).includes("SMOKE-2 × 3"));
+    await admin.click('[data-test="supplier-order-clear-filters"]');
+
     await two.locator('[data-test="invoice-amount"]').fill("65");
     await two.locator('[data-test="invoice-ref"]').fill("SMOKE-INV-1");
     await two.locator('[data-test="invoice-save"]').click();
     await two.locator('[data-test="order-invoice"]').waitFor({ timeout: 45000 });
     check("real: the supplier invoice (5 x 10 + 3 x 5 = 65) is recorded", (await two.innerText()).includes("SMOKE-INV-1"));
+    let returnPosts = 0;
+    // The catalog administrator can manage receipts but has no warehouse assignments
+    // in this fixture. Read stock in the existing receiver session assigned both shelves.
+    const readReturnBalances = () => page.evaluate(async scopes => Promise.all(scopes.map(async scope => {
+      const params = new URLSearchParams(scope);
+      const response = await fetch("/api/method/smartstock.api.v1.list_balances?" + params, { cache: "no-store" });
+      if (!response.ok) throw new Error("Fixture return balance failed: HTTP " + response.status);
+      return Number((await response.json()).message.balances[0]?.total_quantity ?? 0);
+    })), [firstPart, secondPart].map(({ body }) => ({
+      company_id: body.company_id, product_id: body.lines[0].product_id, location_id: body.location_id,
+    })));
+    const beforeReturn = await readReturnBalances();
+    assert.ok(beforeReturn[0] >= 3 && beforeReturn[1] >= 2, "The assigned receiver must see the quantities to be returned");
+    const countReturnPosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".reverse_supplier_order")) returnPosts++;
+    };
+    admin.on("request", countReturnPosts);
     await two.locator('[data-test="order-return"]').click();
+    const review = two.locator('[data-test="supplier-return-review"]');
+    await review.waitFor();
+    const shelfLines = review.locator('[data-test="supplier-return-shelf-line"]');
+    await shelfLines.first().waitFor();
+    const reviewed = await shelfLines.allInnerTexts();
+    const invoiceEffect = await review.locator('[data-test="supplier-return-invoice-effect"]').innerText();
+    await review.locator('[data-test="supplier-return-dismiss"]').click();
+    await review.waitFor({ state: "hidden" });
+    check("real: reviewing and keeping a supplier order does not post a return",
+      returnPosts === 0 && reviewed.length === 3 &&
+      reviewed.some(line => line.includes("A-01") && line.includes("RAM-001 × 3")) &&
+      reviewed.some(line => line.includes("B-03") && line.includes("RAM-001 × 2")) &&
+      reviewed.some(line => line.includes("A-01") && line.includes("SMOKE-2 × 3")) &&
+      invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
+    await two.locator('[data-test="order-return"]').click();
+    const [returnResponse] = await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".reverse_supplier_order") && response.request().method() === "POST"),
+      review.locator('[data-test="supplier-return-confirm"]').click(),
+    ]);
+    assert.equal(returnResponse.status(), 200);
+    const postedReturn = (await returnResponse.json()).message;
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
+    const visibleReturn = await two.locator('[data-test="supplier-return-stock-entry"] bdi').innerText();
+    check("real: supplier return displays its posted inventory reference, not a receipt reference",
+      visibleReturn === postedReturn.return_stock_entry &&
+      postedReturn.stock_entry === fullRemainder.data.stock_entry &&
+      ![firstPart, secondPart, fullRemainder].some(receipt => receipt.data.stock_entry === visibleReturn));
+    await admin.selectOption('[data-test="supplier-order-status"]', "returned");
+    const returnsFound = [];
+    for (const reference of [firstPart.data.stock_entry, visibleReturn]) {
+      await admin.fill('[data-test="supplier-order-search"]', reference);
+      const matched = admin.locator('[data-test="supplier-order"]');
+      returnsFound.push((await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-INV-1"));
+    }
+    check("real: original receipt and return movement both identify the same returned order", returnsFound.every(Boolean));
+    await admin.click('[data-test="supplier-order-clear-filters"]');
+    admin.off("request", countReturnPosts);
+    assert.equal(returnPosts, 1);
+    const removedFromPreviewShelves = async () => {
+      const balances = await readReturnBalances();
+      return beforeReturn[0] - balances[0] === 3 && beforeReturn[1] - balances[1] === 2;
+    };
+    let exactReturn = false;
+    for (let read = 0; read < 8 && !exactReturn; read++) {
+      if (read) await admin.waitForTimeout(500);
+      exactReturn = await removedFromPreviewShelves();
+    }
+    if (!exactReturn) console.log("fixture return balances before/after:", JSON.stringify([beforeReturn, await readReturnBalances()]));
+    check("real: confirming one supplier return removes the previewed quantity from each receipt shelf", exactReturn);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
+
+    // With three units open, either delivery can receive two, but not both.
+    await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+    await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
+    await admin.fill('[data-test="order-qty"]', "3");
+    await admin.click('[data-test="order-add"]');
+    const raceOrder = admin.locator('[data-test="supplier-order"]').filter({
+      has: admin.locator('[data-test="order-cancel"]'),
+    });
+    await raceOrder.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    await raceOrder.locator('[data-test="part-line"]').filter({ hasText: "SMOKE-2" }).locator('[data-test="part-qty"]').fill("2");
+    const staleTab = await adminCtx.newPage();
+    await staleTab.goto(admin.url());
+    const staleCancel = staleTab.locator('[data-test="order-cancel"]');
+    await staleCancel.waitFor();
+    let raceResults;
+    await admin.route(supplierReceiptURL, async route => {
+      try {
+        const original = route.request().postDataJSON();
+        assert.equal(original.lines[0].quantity, 2);
+        assert.equal(original.lines.length, 1);
+        const other = { ...original, reference: `SMOKE-RACE-${randomUUID()}` };
+        const responses = await Promise.all([
+          route.fetch({ timeout: 30000 }),
+          route.fetch({ postData: other, timeout: 30000 }),
+        ]);
+        raceResults = await Promise.all(responses.map(async response => ({ status: response.status(), body: await response.json() })));
+        // Either reference can win. Show the accepted state in the UI for the history check.
+        await route.fulfill({ response: responses.find(response => response.ok()) ?? responses[0] });
+      } catch (error) {
+        console.log("competing supplier fixture failed:", String(error).slice(0, 250));
+        await route.abort();
+      }
+    }, { times: 1 });
+    const winner = await fixturePostReply(admin, "receive_supplier_order",
+      () => raceOrder.locator('[data-test="order-receive-part"]').click());
+    const rejected = raceResults?.filter(result => result.status === 409 && result.body.error?.code === "receipt_exceeds_order") ?? [];
+    // Read the persisted history for the acknowledged order. The draft-only locator
+    // no longer matches after the winning receipt moves the order to Partial.
+    const readRaceHistory = () => admin.evaluate(async scope => {
+      const params = new URLSearchParams(scope);
+      const response = await fetch("/api/method/smartstock.api.v1.list_supplier_receipts?" + params);
+      if (!response.ok) throw new Error("Fixture supplier history failed: HTTP " + response.status);
+      return (await response.json()).message.receipts;
+    }, { company_id: winner.body.company_id, order_id: winner.body.order_id });
+    const [staleResponse] = await Promise.all([
+      staleTab.waitForResponse(response => new URL(response.url()).pathname.endsWith(".reverse_supplier_order")),
+      staleCancel.click(),
+    ]);
+    const staleReply = await staleResponse.json();
+    await staleTab.locator('[data-test="catalog-error"]').waitFor();
+    await staleTab.locator('[data-test="supplier-order"]').filter({ hasText: "SMOKE-2 × 2/3" }).waitFor();
+    check("real: a stale cancel after another tab receives stock is not applied as a return",
+      staleResponse.status() === 409 && staleReply.error?.code === "supplier_order_changed" &&
+      staleResponse.request().postDataJSON()?.action === "cancel");
+    await staleTab.close();
+    const raceHistory = await readRaceHistory();
+    const contested = winner.data.lines[0];
+    check("real: competing supplier deliveries cannot exceed the open quantity",
+      rejected.length === 1 && winner.data.status === "partial" && winner.data.lines.length === 1 &&
+      contested?.received_quantity === 2 && contested.remaining_quantity === 1 &&
+      raceHistory.length === 1 && raceHistory[0].stock_entry === winner.data.stock_entry);
+    await admin.reload();
+    const oneProduct = admin.locator('[data-test="supplier-order"]').filter({ hasText: "SMOKE-2 × 2/3" });
+    await oneProduct.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    const finalSingle = await fixturePostReply(admin, "receive_supplier_order",
+      () => oneProduct.locator('[data-test="order-receive"]').click());
+    const finishedHistory = await readRaceHistory();
+    check("real: a single-product supplier order receives its final unit after a reload",
+      finalSingle.data.status === "received" && finalSingle.body.lines[0].quantity === 1 &&
+      finalSingle.data.lines[0].received_quantity === 3 && finalSingle.data.lines[0].remaining_quantity === 0 &&
+      finalSingle.data.stock_entry !== winner.data.stock_entry && finishedHistory.length === 2 &&
+      [winner, finalSingle].every(receipt => finishedHistory.some(row => row.stock_entry === receipt.data.stock_entry)));
+
+    const draftCountBeforeSuggestion = await admin.locator('[data-test="supplier-order"]').count();
+    await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+    const suggest = replenishment.getByRole("button", { name: /^Draft order for / });
+    const proposed = await fixturePostReply(admin, "create_reorder_draft", () => suggest.click(), { loseReply: true });
+    await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
+    await admin.reload();
+    await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
+    const replayed = await fixturePostReply(admin, "create_reorder_draft",
+      () => replenishment.locator('[data-test="reorder-draft-retry"]').click());
+    await replenishment.locator('[data-test="reorder-draft-saved"]').waitFor();
+    await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
+      draftCountBeforeSuggestion + 1, { timeout: 45000 });
+    await coverage.filter({ hasText: new RegExp(`Incoming: ${proposed.body.quantity}$`) }).waitFor({ timeout: 45000 });
+    assert.deepEqual(replayed.body, proposed.body);
+    check("real: a lost reorder acknowledgement survives reload and counts one incoming draft",
+      replayed.data.order_id === proposed.data.order_id && (await suggest.count()) === 0);
+    await admin.fill('[data-test="supplier-order-search"]', "  smoke-inv-1  ");
+    await admin.selectOption('[data-test="supplier-order-status"]', "draft");
+    await admin.locator('[data-test="supplier-orders-no-match"]').waitFor();
+    await admin.selectOption('[data-test="supplier-order-status"]', "returned");
+    await admin.locator('[data-test="supplier-return-stock-entry"]').waitFor();
+    check("real: supplier order filters combine status and invoice reference",
+      (await admin.locator('[data-test="supplier-order"]').count()) === 1 &&
+      (await admin.locator('[data-test="supplier-order"]').innerText()).includes("SMOKE-INV-1"));
+    await admin.click('[data-test="supplier-order-clear-filters"]');
+    await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
+      draftCountBeforeSuggestion + 1, { timeout: 30000 });
+
+    // Model the first Catalog page omitting one product while keeping the order API real.
+    const productList = url => url.pathname.endsWith(".list_products");
+    await admin.route(productList, async route => {
+      const request = new URL(route.request().url());
+      if (request.searchParams.has("search")) return route.continue();
+      const response = await route.fetch();
+      const payload = await response.json();
+      const products = payload.message.products.filter(product => product.sku !== "SMOKE-2");
+      await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+    });
+    try {
+      await admin.reload();
+      await admin.locator('[data-test="supplier-order-search"]').waitFor();
+      await admin.fill('[data-test="supplier-order-search"]', "smoke-2");
+      await admin.selectOption('[data-test="supplier-order-status"]', "returned");
+      const matched = admin.locator('[data-test="supplier-order"]');
+      await matched.waitFor();
+      check("real: supplier orders show and find a SKU outside the initial Catalog response",
+        (await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-2 × 3") &&
+        (await admin.locator('[data-test="order-product"] option').allTextContents()).every(label => !label.includes("SMOKE-2")));
+
+      await admin.click('[data-test="supplier-order-clear-filters"]');
+      await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+      const skuSearch = admin.locator('[data-test="supplier-draft-sku-search"]');
+      const searchResponse = admin.waitForResponse(response => {
+        const query = new URL(response.url());
+        return query.pathname.endsWith(".list_products") && query.searchParams.get("search") === "smoke-2" &&
+          query.searchParams.get("active") === "1";
+      });
+      await skuSearch.fill("smoke-2");
+      const found = (await (await searchResponse).json()).message.products[0];
+      assert.equal(found.sku, "SMOKE-2");
+      await admin.selectOption('[data-test="order-product"]', found.product_id);
+      await skuSearch.fill("no-matching-product");
+      await admin.locator('[data-test="supplier-draft-search-empty"]').waitFor();
+      assert.equal(await admin.locator('[data-test="order-product"]').inputValue(), found.product_id);
+      await admin.fill('[data-test="order-qty"]', "2");
+      await admin.click('[data-test="order-add-line"]');
+      await admin.locator('[data-test="order-line"]').filter({ hasText: /SMOKE-2 × 2/ }).waitFor();
+      const offPageDraft = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
+      check("real: a manual supplier draft can select an active SKU outside the first Catalog page",
+        offPageDraft.body.lines.length === 1 && offPageDraft.body.lines[0].product_id === found.product_id &&
+        offPageDraft.data.lines[0].sku === "SMOKE-2" && offPageDraft.data.lines[0].quantity === 2);
+    } finally {
+      await admin.unroute(productList);
+    }
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));
@@ -170,7 +605,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Orders flow as the fixture administrator: import, reserve, pick, dispatch and both printouts, on the real backend.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -180,13 +615,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForSelector('[data-test="nav-orders"]', { timeout: 45000 });
+    await admin.route(url => url.pathname.endsWith(".list_import_reviews"), route => route.abort("failed"), { times: 1 });
     await admin.click('[data-test="nav-orders"]');
     await admin.waitForSelector('[data-test="import-file"]', { timeout: 30000 });
+    await admin.locator('[data-test="review-error"]').waitFor();
+    check("real: a failed import review read leaves the orders screen available",
+      (await admin.locator('[data-test="import-file"]').count()) === 1 &&
+      (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
+    await admin.click('[data-test="review-refresh"]');
+    await admin.locator('[data-test="review-error"]').waitFor({ state: "hidden" });
     const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     await admin.fill('[data-test="import-seller"]', "Smoke Seller");
     await admin.fill('[data-test="import-marketplace"]', "DE");
-    await admin.fill('[data-test="import-file"]', [H, "SMOKE-100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
-    await admin.click('[data-test="import-run"]');
+    let importPosts = 0;
+    const recordImport = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".import_orders")) importPosts++;
+    };
+    admin.on("request", recordImport);
+    const [template] = await Promise.all([
+      admin.waitForEvent("download"), admin.click('[data-test="import-template"]'),
+    ]);
+    const header = readFileSync(await template.path(), "utf8").trim();
+    check("real: the order template has the required CSV headers and no data rows", header === H.replaceAll("\t", ",") && importPosts === 0);
+    const csv = header + "\nSMOKE-100-1,i1,2026-12-01,RAM-001,1";
+    await admin.locator('[data-test="import-picker"]').setInputFiles({ name: "synthetic-order.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
+    check("real: selecting a local order file fills the draft without importing", importPosts === 0);
+    admin.off("request", recordImport);
+    const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { loseReply: true });
+    const unconfirmed = admin.locator('[data-test="import-unconfirmed"]');
+    await unconfirmed.waitFor();
+    check("real: a lost import reply keeps the original draft for a read-only check",
+      saved.data.orders_new === 1 && await admin.inputValue('[data-test="import-file"]') === csv);
+    const reconciled = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
+    assert.deepEqual(reconciled.body, { ...saved.body, dry_run: "1" });
+    await unconfirmed.waitFor({ state: "hidden" });
+    check("real: preview after a lost reply recognizes the saved order without adding another",
+      reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
     // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
     const ord = admin.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
@@ -194,15 +659,67 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const found = await ord.count();
     console.log("imported orders matching:", found, "of", await admin.locator('[data-test="order"]').count());
     check("real: an order is imported", found === 1);
-    await ord.locator('[data-test="order-confirm"]').click();
-    await admin.waitForSelector('[data-status="confirmed"]', { timeout: 45000 });
-    check("real: the order is confirmed and stock reserved", true);
+    await admin.fill('[data-test="import-file"]', header);
+    const [emptyImport] = await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".import_orders") && response.status() === 400),
+      admin.click('[data-test="import-run"]'),
+    ]);
+    const emptyResult = await emptyImport.json();
+    const emptyError = admin.locator('[data-test="orders-error"]');
+    await emptyError.waitFor();
+    check("real: trying to import a header-only template asks for an order row",
+      emptyResult.error.code === "import_empty_rows" && await ord.count() === 1 &&
+      await admin.locator('[data-test="import-result"]').count() === 0);
+    await admin.fill('[data-test="import-file"]', header.replace(",sku,", ","));
+    await admin.click('[data-test="import-preview"]');
+    const importFile = admin.locator('[data-test="import-file"]');
+    const fieldError = admin.locator("#orders-import-file-error");
+    await fieldError.waitFor();
+    check("real: invalid import headers identify the missing column on the file field",
+      (await fieldError.innerText()).includes("Missing columns: sku") && await importFile.getAttribute("aria-invalid") === "true" &&
+      await importFile.getAttribute("aria-describedby") === "orders-import-file-error");
+    const previewFile = [H, ...Array.from({ length: 102 }, (_, i) =>
+      `SMOKE-BAD-PREVIEW-${i}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`)].join("\n");
+    await admin.fill('[data-test="import-file"]', previewFile);
+    const problemPreview = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
+    const limit = admin.locator('[data-test="import-problem-limit"]');
+    await limit.waitFor();
+    check("real: preview reports the full problem count even when only 100 details are shown",
+      problemPreview.data.dry_run === true && problemPreview.data.source_ref === null && problemPreview.data.problems_total === 102 &&
+      /100.*102/.test(await limit.innerText()) && await admin.locator('[data-test="import-problem"]').count() === 100);
+    const affectedRefs = await admin.locator('[data-test="import-problem-ref"]').allTextContents();
+    check("real: preview identifies each affected order alongside the faulty row",
+      affectedRefs.length === 100 &&
+      JSON.stringify(affectedRefs) === JSON.stringify(problemPreview.data.problems.map(problem => problem.order_id)));
+    await admin.fill('[data-test="import-file"]', "");
+    // Fail only the first read after the confirmed write on the isolated site.
+    const isOrdersList = (url) => url.pathname.endsWith(".list_orders");
+    const confirmButton = ord.locator('[data-test="order-confirm"]');
+    let confirmationPosts = 0;
+    const recordConfirm = (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".confirm_order")) confirmationPosts++;
+    };
+    admin.on("request", recordConfirm);
+    await admin.route(isOrdersList, route => route.abort("failed"), { times: 1 });
+    const confirmed = await fixturePostReply(admin, "confirm_order", () => confirmButton.click());
+    await admin.locator('[data-test="orders-refresh-error"]').waitFor();
+    check("real: losing the order list refresh blocks actions on the stale row without undoing confirmation",
+      confirmed.data.status === "confirmed" && await confirmButton.isDisabled() &&
+      (await ord.locator('[data-test="order-status"]').getAttribute("data-status")) === "imported");
+    await admin.locator('[data-test="orders-refresh"]').click();
+    await ord.locator('[data-test="order-status"][data-status="confirmed"]').waitFor({ timeout: 45000 });
+    check("real: refreshing shows the confirmed order without a second confirmation request",
+      confirmationPosts === 1 && (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
+    admin.off("request", recordConfirm);
     const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
     await pl.waitForLoadState();
     check("real: the pick list printout opens from the backend", (await pl.content()).includes("Kommissionierliste"));
     await pl.close();
     await ord.locator('[data-test="order-picklist"]').click();
-    await admin.waitForSelector('[data-test="pick-collected"]', { timeout: 30000 });
+    await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
+    const reserved = ord.locator('[data-test="collect-qty"]');
+    check("real: the recovered order still has exactly its one reserved unit to pick",
+      await reserved.count() === 1 && await reserved.inputValue() === "1");
     await ord.locator('[data-test="pick-collected"]').click();
     await admin.waitForSelector('[data-status="picked"]', { timeout: 45000 });
     check("real: the order is picked", true);
@@ -217,7 +734,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     // Synthetic accounting destination that loses its acknowledgement: the outcome is unclear and Finance must reconcile.
     const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
-    siteConf("set-config synthetic_mode lose_ack");
+    setAccountingMode("lose_ack");
     await ord.locator('[data-test="invoice-issue"]').click();
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
@@ -260,9 +777,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       check("real: stating the earlier posting confirms the transfer with its reference and ends the retry", (await ord.locator('[data-test="transfer-retry"]').count()) === 0);
     } finally {
       // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
-      for (const key of ["smartstock_accounting_destination", "synthetic_mode"]) {
-        try { siteConf(`set-config ${key} ''`); } catch (e) { console.log("could not clear", key, String(e).slice(0, 200)); }
-      }
+      try { setAccountingMode("accept"); } catch (e) { console.log("could not reset fixture mode", String(e).slice(0, 200)); }
+      try { siteConf("set-config smartstock_accounting_destination ''"); } catch (e) { console.log("could not clear fixture destination", String(e).slice(0, 200)); }
     }
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
@@ -276,6 +792,45 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-status="returned"]').waitFor({ timeout: 60000 });
     check("real: approving the inspected return shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
     await stage("real-orders-returned");
+
+    // The same fixture browser must reconcile a lost split-shipment reply before shipping the remainder.
+    const splitRef = "SMOKE-SPLIT-LOST-1";
+    await admin.fill('[data-test="import-file"]', [H, `${splitRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
+    await admin.click('[data-test="import-run"]');
+    const split = admin.locator('[data-test="order"]').filter({
+      has: admin.getByText(splitRef, { exact: true }),
+    });
+    await split.locator('[data-test="order-confirm"]').click();
+    await split.locator('[data-test="order-pick"]').click();
+    await split.locator('[data-test="shipment-select"]').click();
+    const splitForm = split.locator('[data-test="shipment-quantities"]');
+    await splitForm.getByRole("spinbutton").fill("1");
+    const submitSplit = () => splitForm.locator('button:not([type])').click();
+    const sent = await fixturePostReply(admin, "dispatch_order", submitSplit, { loseReply: true });
+    await split.locator('[data-status="partially_dispatched"]').waitFor();
+    await admin.locator('[data-test="shipment-pending"]').waitFor();
+    await admin.reload();
+    await admin.locator('[data-test="shipment-pending"]').waitFor();
+    const remaining = split.locator('[data-test="shipment-dispatch-remaining"]');
+    check("real: an unconfirmed split shipment survives reload and blocks dispatch of the remainder",
+      await remaining.isDisabled() && (await split.locator('[data-test="order-shipment"]').count()) === 1);
+    const replayed = await fixturePostReply(admin, "dispatch_order",
+      () => admin.locator('[data-test="shipment-retry"]').click());
+    await admin.locator('[data-test="shipment-pending"]').waitFor({ state: "hidden" });
+    const shipmentRows = split.locator('[data-test="order-shipment"]');
+    check("real: replay of the split shipment returns the same delivery note and leaves one shipment",
+      !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
+      replayed.data.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
+    assert.deepEqual(replayed.body, sent.body);
+    const final = await fixturePostReply(admin, "dispatch_order", () => remaining.click());
+    await split.locator('[data-status="dispatched"]').waitFor();
+    const [firstLine] = sent.body.lines;
+    check("real: dispatching the remainder creates a second delivery with only the remaining unit",
+      (await shipmentRows.count()) === 2 && final.data.delivery_note !== sent.data.delivery_note &&
+      final.body.operation_reference !== sent.body.operation_reference &&
+      final.body.lines.length === 1 && final.body.lines[0].item_code === firstLine.item_code &&
+      firstLine.quantity === 1 && final.body.lines[0].quantity === 1);
+    await stage("real-split-shipment-recovered");
   } catch (error) {
     console.log("orders flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
@@ -287,7 +842,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 // Accounting transfer failure paths as the fixture administrator: a rejected delivery retries until the
 // destination recovers, and a "not posted" answer reposts an unclear transfer. Synthetic destination only.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
@@ -338,9 +893,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         await ord.locator('[data-test="transfer-refresh"]').click();
         await admin.waitForTimeout(2000);
         if ((await ord.locator('[data-test="invoice-external"]').count()) === 1) return true;
-        if ((await ord.locator('[data-test="transfer-retry"]').count()) === 1) {
-          await ord.locator('[data-test="transfer-retry"]').click();
-        }
+        const retry = ord.locator('[data-test="transfer-retry"]');
+        if (await retry.count() === 1 && await retry.isEnabled()) await retry.click();
         await admin.waitForTimeout(2000);
       }
       return (await ord.locator('[data-test="invoice-external"]').count()) === 1;
@@ -348,7 +902,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // A rejecting destination: the delivery stays pending and only confirms once the destination recovers.
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
-    siteConf("set-config synthetic_mode reject");
+    setAccountingMode("reject");
     const ordA = await importOrder("SMOKE-101-1");
     await dispatch(ordA);
     await ordA.locator('[data-test="invoice-issue"]').click();
@@ -356,23 +910,44 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const offered = await refreshUntil(ordA, '[data-test="transfer-retry"]');
     check("real: a rejected accounting delivery stays pending and offers a retry", offered);
     await stage("real-transfer-rejected");
-    await ordA.locator('[data-test="transfer-retry"]').click();
-    await admin.waitForTimeout(1500);
-    check("real: retrying while the destination still rejects keeps the transfer pending", (await ordA.locator('[data-test="invoice-external"]').count()) === 0 && (await ordA.locator('[data-test="transfer-retry"]').count()) === 1);
-    siteConf("set-config synthetic_mode ''");
+    let repeatedRejection;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        repeatedRejection = await fixturePostReply(admin, "retry_transfer", () => ordA.locator('[data-test="transfer-retry"]').click());
+        break;
+      } catch (error) {
+        // On this disposable fixture, the scheduler may already be delivering the rejected
+        // transfer. The server deliberately refuses an overlapping retry without writing.
+        if (error.status !== 409 || error.code !== "transfer_not_retryable" || attempt === 3) throw error;
+        await ordA.locator('[data-test="transfer-refresh"]').click();
+        await admin.waitForTimeout(500);
+        await refreshUntil(ordA, '[data-test="transfer-retry"]');
+      }
+    }
+    // Wait for the acknowledged result and for the UI to finish its own orders refresh.
+    // A slow runner can still be processing the retry after an arbitrary sleep.
+    const retryReady = ordA.locator('[data-test="transfer-retry"]').and(admin.locator("button:enabled"));
+    const pendingAgain = repeatedRejection.data.status === "pending" ||
+      (repeatedRejection.data.status === "in_flight" && await refreshUntil(ordA, '[data-test="transfer-retry"]'));
+    if (pendingAgain) await retryReady.waitFor({ timeout: 45000 });
+    check("real: retrying while the destination still rejects keeps the transfer pending",
+      pendingAgain && !repeatedRejection.data.external_reference &&
+      await ordA.locator('[data-test="invoice-external"]').count() === 0);
+    setAccountingMode("accept");
     check("real: the retry confirms the transfer once the destination recovers", (await awaitConfirmed(ordA)) && (await ordA.locator('[data-test="transfer-retry"]').count()) === 0);
     await stage("real-transfer-retry-confirmed");
 
     // A lost acknowledgement: Finance states the earlier posting did not happen and the transfer reposts.
-    siteConf("set-config synthetic_mode lose_ack");
+    setAccountingMode("lose_ack");
     const ordB = await importOrder("SMOKE-102-1");
     await dispatch(ordB);
     await ordB.locator('[data-test="invoice-issue"]').click();
     await ordB.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     const unclear = await refreshUntil(ordB, '[data-test="transfer-earlier"]');
     check("real: a lost acknowledgement asks Finance to reconcile the second invoice", unclear);
+    check("real: a lost acknowledgement cannot be retried before Finance selects an outcome", await ordB.locator('[data-test="transfer-retry"]').isDisabled());
     // The destination recovers before Finance answers, so the repost below can confirm.
-    siteConf("set-config synthetic_mode ''");
+    setAccountingMode("accept");
     await ordB.locator('[data-test="transfer-earlier"]').selectOption("not_posted");
     await ordB.locator('[data-test="transfer-retry"]').click();
     check("real: stating no earlier posting reposts the transfer and confirms it", (await awaitConfirmed(ordB)) && (await ordB.locator('[data-test="transfer-retry"]').count()) === 0);
@@ -384,15 +959,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: transfer failure paths", false);
   } finally {
     // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
-    for (const key of ["smartstock_accounting_destination", "synthetic_mode"]) {
-      try { siteConf(`set-config ${key} ''`); } catch (e) { console.log("could not clear", key, String(e).slice(0, 200)); }
-    }
+    try { setAccountingMode("accept"); } catch (e) { console.log("could not reset fixture mode", String(e).slice(0, 200)); }
+    try { siteConf("set-config smartstock_accounting_destination ''"); } catch (e) { console.log("could not clear fixture destination", String(e).slice(0, 200)); }
   }
 }
 
 // Members screen as the fixture administrator: list, invite, revoke, company profile that survives a reload.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -485,7 +1059,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Stock count as the fixture administrator: a count posts one correction and is listed; the form refuses empty input.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -495,18 +1069,81 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForSelector('[data-test="nav-catalog"]', { timeout: 45000 });
+    // Start from the same product as the ordinary flow but omit it from the
+    // baseline list. SKU lookup, the count write and its replay stay real.
+    const productList = url => url.pathname.endsWith(".list_products");
+    let omitted;
+    await admin.route(productList, async route => {
+      if (new URL(route.request().url()).searchParams.has("search")) return route.continue();
+      const response = await route.fetch();
+      const payload = await response.json();
+      const products = payload.message.products;
+      omitted = products.find(product => product.active);
+      await route.fulfill({ response, json: { ...payload, message: { ...payload.message,
+        products: products.filter(product => product.product_id !== omitted?.product_id),
+      } } });
+    });
     await admin.click('[data-test="nav-catalog"]');
     await admin.waitForSelector('[data-test="count-form"]', { timeout: 30000 });
-    await admin.waitForFunction(() => document.querySelector('[data-test="count-product"]').options.length >= 2 && document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
+    await admin.waitForFunction(() => document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
     await admin.click('[data-test="count-save"]');
     check("real: an empty count is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
     const before = await admin.locator('[data-test="count-row"]').count();
-    await admin.selectOption('[data-test="count-product"]', { index: 1 });
+    assert.ok(omitted?.sku);
+    const picker = admin.locator('[data-test="count-product"]');
+    assert.ok(!(await picker.locator("option").allTextContents()).some(label => label.startsWith(omitted.sku + " · ")));
+    const search = admin.locator('[data-test="count-sku-search"]');
+    const searchResponse = admin.waitForResponse(response => {
+      const query = new URL(response.url());
+      return productList(query) && query.searchParams.get("search") === omitted.sku && query.searchParams.get("active") === "1";
+    });
+    await search.fill(omitted.sku);
+    assert.ok((await (await searchResponse).json()).message.products.some(product => product.product_id === omitted.product_id));
+    await picker.selectOption(omitted.product_id);
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
-    await admin.fill('[data-test="count-qty"]', "500");
-    await admin.click('[data-test="count-save"]');
+    await admin.fill('[data-test="count-qty"]', "499");
+    await search.fill("no-matching-stock-count-sku");
+    await admin.locator('[data-test="count-search-empty"]').waitFor();
+    assert.equal(await picker.inputValue(), omitted.product_id);
+    const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
+    check("real: stock count saves the selected SKU outside the first Catalog page",
+      first.body.product_id === omitted.product_id && first.count.product_id === omitted.product_id &&
+      first.count.counted_quantity === 499);
+    await admin.unroute(productList);
+    await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 30000 });
+    await admin.reload();
+    await admin.locator('[data-test="count-pending"]').filter({ hasText: omitted.sku }).waitFor({ timeout: 45000 });
+    check("real: an unconfirmed count survives a browser reload", await admin.locator('[data-test="count-save"]').isDisabled());
+    const replay = await countReply(admin, '[data-test="count-retry"]');
+    await admin.locator('[data-test="count-saved"]').waitFor({ timeout: 30000 });
+    assert.deepEqual(replay.body, first.body);
+    assert.ok(first.count.stock_entry, "the fixture count must create an ERPNext correction");
+    check("real: a lost reply reuses the same count and ERPNext stock entry", replay.count.replayed &&
+      replay.count.count_id === first.count.count_id && replay.count.stock_entry === first.count.stock_entry);
     await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
-    check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("500") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("500"));
+    check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("499") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("499"));
+    const panel = admin.locator('[data-test="replenishment"]');
+    await panel.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+    await admin.selectOption('[data-test="count-product"]', first.body.product_id);
+    await admin.selectOption('[data-test="count-shelf"]', first.body.location_id);
+    const sku = (await admin.locator('[data-test="count-product"] option:checked').textContent()).split(" · ")[0];
+    await panel.getByRole("combobox").nth(0).selectOption(first.body.product_id);
+    await panel.getByRole("combobox").nth(1).selectOption({ label: "Smoke Supplier" });
+    await panel.getByLabel("Minimum stock").fill("500");
+    await panel.getByLabel("Target stock").fill("600");
+    await panel.getByRole("button", { name: "Save", exact: true }).click();
+    const coverage = panel.getByRole("button", { name: sku, exact: true }).locator("..").locator('[data-test="replenishment-coverage"]');
+    const availableBefore = Number((await coverage.innerText()).match(/Available: (-?[\d.]+)/)?.[1]);
+    assert.ok(Number.isFinite(availableBefore));
+    await admin.fill('[data-test="count-qty"]', "500");
+    const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
+    await admin.locator('[data-test="count-history-error"]').waitFor();
+    const availableAfter = availableBefore + finalCount.count.difference;
+    await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
+    check("real: a saved count refreshes open replenishment independently of count history",
+      finalCount.count.difference === 1 && await admin.locator('[data-test="count-saved"]').isVisible());
+    await admin.click('[data-test="count-history-refresh"]');
+    await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
     await stage("real-stock-count");
   } catch (error) {
     console.log("count flow failed:", String(error).slice(0, 400));
@@ -518,7 +1155,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Reports as the fixture administrator: summary figures, period change, audit history and the stock ageing download.
 {
-  const adminCtx = await browser.newContext({ ignoreHTTPSErrors: true, acceptDownloads: true, viewport: { width: 900, height: 1300 } });
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, acceptDownloads: true, viewport: { width: 900, height: 1300 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -543,7 +1180,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.waitForEvent("download", { timeout: 30000 }),
       reports.getByRole("button", { name: /ageing/i }).click(),
     ]);
-    check("real: the stock ageing report downloads as a CSV file", /\.csv$/i.test(download.suggestedFilename()));
+    const cutoff = await reports.locator('input[type="date"]').nth(1).inputValue();
+    check("real: the stock ageing CSV filename uses the displayed cutoff", !!cutoff &&
+      download.suggestedFilename() === `stock-ageing-${cutoff}.csv`);
     await stage("real-reports");
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
@@ -553,26 +1192,133 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Build-to-order: a dedicated mapped product, one default BOM, and five fresh shelf components.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const ref = "SMOKE-BUILD-1";
+  const part = "SMOKE-BUILD-PART";
+  const device = "SMOKE-BUILD-DEVICE";
+  try {
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.seed_browser_assembly`, { stdio: "pipe", timeout: 60000 });
+    const entry = new URL("/smartstock", BASE);
+    entry.searchParams.set("company", company);
+    await admin.goto(entry.href);
+    await admin.waitForSelector('[data-test="signin"]');
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.waitForURL(`**#/${company}/receiving`);
+    await admin.click('[data-test="nav-orders"]');
+    await admin.fill('[data-test="import-seller"]', "Assembly Smoke Seller");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    await admin.fill('[data-test="import-file"]', `${header}\n${ref}\ti1\t2026-12-01\t${device}\t1`);
+    await admin.click('[data-test="import-run"]');
+    const order = admin.locator('[data-test="order"]').filter({ has: admin.getByText(ref, { exact: true }) });
+    const action = (method, selector) => fixturePostReply(admin, method, () => order.locator(selector).click());
+    const started = (await action("assemble_order", '[data-test="order-assemble"]')).data;
+    await order.locator('[data-status="assembling"]').waitFor();
+    check("real: assembly reserves a work order for the default BOM", started.status === "assembling" && !!started.work_order);
+    const [parts] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="build-print"]').click()]);
+    await parts.getByRole("heading", { name: "Kommissionierliste Montage", exact: true }).waitFor();
+    const partRow = parts.locator("tbody tr").filter({ hasText: part });
+    const partCells = await partRow.locator("td").allTextContents();
+    check("real: the assembly parts list shows the component, shelf and two pieces",
+      partCells[0]?.trim() === "A-01" && partCells[1]?.trim() === part && partCells[3]?.trim() === "2");
+    await parts.close();
+
+    const picked = (await action("pick_build", '[data-test="build-pick"]')).data;
+    const completed = (await action("complete_build", '[data-test="build-complete"]')).data;
+    await order.locator('[data-status="picked"]').waitFor();
+    check("real: picking and completion produce one finished device ready to ship",
+      picked.work_order === started.work_order && picked.status === "picked" && completed.work_order === started.work_order &&
+      completed.status === "completed" && completed.produced === 1 && !!completed.stock_entry);
+    const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
+    await order.locator('[data-status="dispatched"]').waitFor();
+    const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
+    await delivery.getByRole("heading", { name: "Lieferschein", exact: true }).waitFor();
+    const deliveryCells = await delivery.locator("tbody tr").filter({ hasText: device }).locator("td").allTextContents();
+    check("real: the assembled device dispatches with a matching delivery note",
+      sent.order_id === started.order_id && sent.status === "dispatched" && !!sent.delivery_note &&
+      (await delivery.locator("body").innerText()).includes(ref) && deliveryCells[0]?.trim() === device && deliveryCells[2]?.trim() === "1");
+    await delivery.close();
+    await admin.screenshot({ path: `${SHOTS}/real-assembly-dispatched.png`, fullPage: true });
+    // The isolated fixture has no live accounting destination. Verify the ERPNext invoice and its print.
+    const billed = (await action("issue_invoice", '[data-test="invoice-issue"]')).data;
+    const number = order.locator('[data-test="invoice-number"]');
+    await number.waitFor();
+    check("real: the assembled delivery is invoiced for one device at the selling price",
+      !!billed.invoice && billed.order_id === sent.order_id && billed.delivery_note === sent.delivery_note && billed.currency === "EUR" &&
+      Number(billed.total) === 40 && billed.lines.length === 1 && billed.lines[0].quantity === 1 &&
+      Number(billed.lines[0].rate) === 40 && (await number.innerText()).trim() === billed.invoice);
+    const [bill] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="invoice-print"]').click()]);
+    await bill.getByRole("heading", { name: "Rechnung", exact: true }).waitFor();
+    const billText = await bill.locator("body").innerText();
+    const itemCells = await bill.locator("tbody tr").filter({ hasText: "Synthetic assembled device" }).locator("td").allTextContents();
+    check("real: the assembled device invoice print matches its invoice, delivery and amount",
+      billText.includes(billed.invoice) && billText.includes(sent.delivery_note) &&
+      itemCells[1]?.trim() === "1" && Number(itemCells[2]?.trim()) === 40 && Number(itemCells[3]?.trim()) === 40);
+    await bill.close();
+
+    await admin.reload();
+    await order.locator('[data-test="invoice-show"]').click();
+    await number.waitFor();
+    check("real: reopening the assembled order shows the same invoice and no new issue action",
+      (await number.innerText()).trim() === billed.invoice && (await order.locator('[data-test="invoice-issue"]').count()) === 0);
+    await admin.screenshot({ path: `${SHOTS}/real-assembly-invoiced.png`, fullPage: true });
+  } catch (error) {
+    const details = [error.stderr, error.stdout].map((value) => value?.toString().trim()).filter(Boolean).join("\n");
+    const message = details ? details.split("\n").slice(-5).join(" ") : String(error);
+    console.log("assembly flow failed:", message.slice(0, 400));
+    try { await admin.screenshot({ path: `${SHOTS}/real-assembly-failed.png`, fullPage: true }); } catch {}
+    check("real: build-to-order browser flow", false);
+  } finally {
+    await ctx.close();
+  }
+}
+
 // Ownership transfer between two fixture accounts, then back, so later runs see the original owner. Synthetic users only.
 {
   const OWNER = "owner@smartstock.example.com";
   const NEXT = "viewer@smartstock.example.com";
+  const ownerCompany = "a0000000-0000-4000-8000-000000000001";
   const signIn = async (user) => {
-    const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+    const ctx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
     const page = await ctx.newPage();
-    // A busy fixture site can take over 45s to render the nav after sign-in; allow more time and one retry.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await page.goto(`${BASE}/smartstock`);
-      const form = await page.waitForSelector('[data-test="signin"]', { timeout: 30000 }).then(() => true).catch(() => false);
-      if (form) {
-        await page.fill('[data-test="usr"]', user);
-        await page.fill('[data-test="pwd"]', PASSWORD);
-        await page.click('[data-test="signin-submit"]');
-      }
-      const landed = await page.waitForSelector('[data-test="nav-members"]', { timeout: 90000 }).then(() => true).catch(() => false);
-      if (landed) break;
-      console.log(`sign-in for ${user} did not reach the members nav (attempt ${attempt + 1})`);
-      if (attempt === 1) throw new Error(`sign-in did not reach the members nav for ${user}`);
+    const trace = [];
+    page.on("response", (response) => {
+      const url = new URL(response.url());
+      const endpoint = url.pathname.split("/").pop();
+      if (endpoint !== "login" && endpoint !== "smartstock.api.v1.context") return;
+      const company = url.searchParams.get("company_id");
+      trace.push({ endpoint, status: response.status(), company: company ? (company === ownerCompany ? "fixture-A" : "other") : "none" });
+      if (trace.length > 15) trace.shift();
+    });
+    // Request the fixture company at the start, before the UI's first context
+    // load. The login reload preserves this link even if the account has multiple companies.
+    const entry = new URL("/smartstock", BASE);
+    entry.searchParams.set("company", ownerCompany);
+    try {
+      await page.goto(entry.href);
+      await page.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+      await page.fill('[data-test="usr"]', user);
+      await page.fill('[data-test="pwd"]', PASSWORD);
+      await page.click('[data-test="signin-submit"]');
+      await page.waitForFunction((id) =>
+        document.querySelector('[data-test="company"]')?.value === id &&
+        document.querySelector('[data-test="nav-members"]')?.hash === `#/${id}/members`, ownerCompany, { timeout: 45000 });
+      assert.ok(trace.some(({ endpoint, company, status }) =>
+        endpoint === "smartstock.api.v1.context" && company === "fixture-A" && status === 200),
+      "The fixture must load its Company A context from ERPNext");
+    } catch (error) {
+      console.log("owner fixture sign-in did not reach Company A:", JSON.stringify({
+        company: await page.locator('[data-test="company"]').evaluateAll((elements, id) =>
+          elements[0]?.value === id ? "fixture-A" : elements.length ? "other" : "none", ownerCompany),
+        trace,
+      }));
+      throw error;
     }
     await page.click('[data-test="nav-members"]');
     await page.waitForSelector('[data-test="member"]', { timeout: 60000 });
@@ -611,6 +1357,141 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: owner transfer flow", false);
   }
   if (!restored) console.log("WARNING: fixture ownership was not restored; the fixture site is disposable");
+}
+
+// Keep the bulk import last so its 101 synthetic drafts do not hide other test orders.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Bulk import requires a disposable fixture site");
+    await admin.goto(`${BASE}/smartstock`);
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-orders"]');
+    const randomPrefix = randomUUID().slice(0, 8);
+    const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
+    const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    await admin.fill('[data-test="import-seller"]', "Smoke Pagination");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    await admin.fill('[data-test="import-file"]', [header, ...refs.map(ref => `${ref}\ti1\t2026-12-01\tRAM-001\t1`)].join("\n"));
+    const { data } = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(data.orders_new, 101);
+    assert.equal(data.orders_review, 0);
+
+    const rows = admin.locator('[data-test="order-ref"]');
+    const next = admin.locator('[data-test="orders-next"]');
+    const prev = admin.locator('[data-test="orders-prev"]');
+    const waitForRows = n => admin.waitForFunction(({ n, prefix }) =>
+      [...document.querySelectorAll('[data-test="order-ref"]')].filter(el => el.textContent.startsWith(prefix)).length === n,
+      { n, prefix: `SMOKE-PAGE-${randomPrefix}-` });
+    await waitForRows(100);
+    check("real: orders page one displays the first 100 synthetic drafts", await rows.count() === 100 && await prev.isDisabled());
+
+    const pageOne = await rows.allTextContents();
+    const [pageTwoResponse] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".list_orders") && url.searchParams.get("page") === "2" && response.ok();
+      }),
+      next.click(),
+    ]);
+    const { message: listing } = await pageTwoResponse.json();
+    await waitForRows(1);
+    const pageTwo = await rows.allTextContents();
+    assert.equal(listing.page, 2);
+    assert.equal(listing.page_size, 100);
+    assert.deepEqual(pageTwo, listing.orders.map(order => order.external_order_id));
+    const number = value => new Intl.NumberFormat("en").format(value);
+    const range = admin.locator('[data-test="orders-range"]');
+    const expectedRange = pageTwo.length === 1 ? `Showing order 101 of ${number(listing.total)}` :
+      `Showing 101 to ${number(100 + pageTwo.length)} of ${number(listing.total)} orders`;
+    check("real: the result count matches the total across pages", (await range.innerText()).trim() === expectedRange);
+    const imported = new Set(refs);
+    const seen = [...pageOne, ...pageTwo].filter(ref => imported.has(ref));
+    check("real: page two shows the 101st synthetic draft with no duplicate or omission across pages",
+      seen.length === refs.length && new Set(seen).size === refs.length);
+    await prev.click();
+    await waitForRows(100);
+    check("real: Previous returns to the same first page in the same order",
+      await prev.isDisabled() && JSON.stringify(await rows.allTextContents()) === JSON.stringify(pageOne));
+
+    await next.click();
+    await waitForRows(1);
+    const newRef = `SMOKE-NEW-${randomPrefix}`;
+    await admin.fill('[data-test="import-file"]', [header, `${newRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    const extra = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(extra.data.orders_new, 1);
+    await admin.getByText(newRef, { exact: true }).waitFor();
+    check("real: adding a new order while on page two shows the new draft on page one",
+      await rows.count() === 100 && await prev.isDisabled());
+
+    const offPage = pageTwo.find(ref => imported.has(ref));
+    assert.ok(offPage);
+    assert.ok(!(await rows.allTextContents()).includes(offPage));
+    await admin.fill('[data-test="orders-search"]', offPage);
+    await admin.click('[data-test="orders-search-submit"]');
+    await admin.getByText(offPage, { exact: true }).waitFor();
+    check("real: finding a full order reference searches beyond the first page",
+      await rows.count() === 1 && await next.count() === 0);
+    check("real: the result count reflects the exact order search", (await range.innerText()).trim() === "Showing order 1 of 1");
+    await admin.selectOption('[data-test="orders-status"]', "confirmed");
+    await admin.locator('[data-test="orders-empty"]').waitFor();
+    check("real: the status filter excludes the draft even when its exact reference matches", await rows.count() === 0);
+    await admin.selectOption('[data-test="orders-status"]', "imported");
+    await admin.getByText(offPage, { exact: true }).waitFor();
+    check("real: changing the status keeps the exact reference applied", await rows.count() === 1);
+    await admin.selectOption('[data-test="orders-status"]', "");
+    await admin.fill('[data-test="orders-search"]', offPage.slice(0, -1));
+    await admin.click('[data-test="orders-search-submit"]');
+    await admin.locator('[data-test="orders-empty"]').waitFor();
+    check("real: a partial order reference does not produce an exact match", await rows.count() === 0);
+    await admin.click('[data-test="orders-search-clear"]');
+    await admin.getByText(newRef, { exact: true }).waitFor();
+    check("real: clearing an order search restores the first page", await rows.count() === 100 && await prev.isDisabled());
+
+    const reviewRefs = Array.from({ length: 102 }, (_, i) => `SMOKE-REVIEW-${randomPrefix}-${i}`);
+    const reviewPrefix = `SMOKE-REVIEW-${randomPrefix}-`;
+    const reviewRows = reviewRefs.map(ref => `${ref}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`);
+    await admin.fill('[data-test="import-file"]', [header, ...reviewRows].join("\n"));
+    const reviewImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(reviewImport.data.orders_review, 102);
+    assert.equal(reviewImport.data.orders_new, 0);
+    const shownReviews = admin.locator('[data-test="review-ref"]');
+    const waitForReviewCount = n => admin.waitForFunction(({ n, prefix }) =>
+      [...document.querySelectorAll('[data-test="review-ref"]')].filter(el => el.textContent.startsWith(prefix)).length === n,
+      { n, prefix: reviewPrefix });
+    await waitForReviewCount(100);
+    const firstReviews = await shownReviews.allTextContents();
+    await admin.click('[data-test="review-next"]');
+    await waitForReviewCount(2);
+    const lastReviews = (await shownReviews.allTextContents()).filter(ref => ref.startsWith(reviewPrefix));
+    const allReviews = [...firstReviews, ...lastReviews];
+    check("real: 102 stored import reviews are reachable across pages without duplicates",
+      allReviews.length === reviewRefs.length && new Set(allReviews).size === reviewRefs.length &&
+      allReviews.every(ref => reviewRefs.includes(ref)) && await rows.count() === 100);
+
+    let orderReads = 0;
+    const observeOrders = request => {
+      if (new URL(request.url()).pathname.endsWith(".list_orders")) orderReads++;
+    };
+    admin.on("request", observeOrders);
+    const [reloadedReviews] = await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".list_import_reviews") && response.ok()),
+      admin.click('[data-test="review-refresh"]'),
+    ]);
+    const { message: reviewPage } = await reloadedReviews.json();
+    await admin.waitForFunction(() => document.querySelector('[data-test="review-panel"]')?.getAttribute("aria-busy") === "false");
+    check("real: manually reloading import reviews stays on review page two without rereading orders",
+      reviewPage.page === 2 && orderReads === 0);
+    admin.off("request", observeOrders);
+  } catch (error) {
+    console.log("real order pagination failed:", String(error).slice(0, 350));
+    check("real: order pagination across 101 synthetic drafts", false);
+  } finally {
+    await ctx.close();
+  }
 }
 
 await browser.close();

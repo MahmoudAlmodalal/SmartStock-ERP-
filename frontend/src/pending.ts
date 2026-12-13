@@ -20,8 +20,9 @@ export function savePending(storage: Storage, key: string, request: ReceiptReque
   storage.setItem(key, JSON.stringify(request));
 }
 
-export function clearPending(storage: Storage, key: string): void {
-  storage.removeItem(key);
+export function clearPending(storage: Storage, key: string, operationRef: string): void {
+  // A later submission in another tab may have replaced this slot while awaiting a reply.
+  if (loadPending(storage, key)?.operation_ref === operationRef) storage.removeItem(key);
 }
 
 export function newOperationRef(): string {
