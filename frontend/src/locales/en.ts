@@ -567,6 +567,7 @@ export default {
     repair_state: "Check the repair status before continuing.",
     repair_parts_available: "There is not enough unreserved stock on this shelf.",
     repair_diagnosis_only: "Only diagnosis is enabled for this company. You cannot issue a new repair part or invoice.",
+    repair_approval_chronology: "Check the existing approval and record a renewal only with a later customer approval time.",
     repair_approval_required: "Check the recorded customer approval and remaining approved quantity before issuing this part.",
     repair_charge_approval_required: "The final charge or currency is not covered by the customer’s approval. Confirm the approved total before issuing the invoice.",
     repair_invoice_setup: "Configure the non-stock sales item for repairs.",

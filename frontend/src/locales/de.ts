@@ -569,6 +569,7 @@ const de: typeof en = {
     repair_state: "Prüfen Sie den Reparaturstatus.",
     repair_parts_available: "An diesem Lagerplatz ist nicht genug unreservierter Bestand verfügbar.",
     repair_diagnosis_only: "Für dieses Unternehmen ist nur die Diagnose freigeschaltet. Neue Materialentnahmen und Reparaturrechnungen sind gesperrt.",
+    repair_approval_chronology: "Prüfen Sie die vorhandene Freigabe. Erfassen Sie eine erneute Freigabe nur mit einem späteren Zeitpunkt.",
     repair_approval_required: "Prüfen Sie vor der Entnahme die Kundenfreigabe und die verbleibende freigegebene Menge.",
     repair_charge_approval_required: "Der Endbetrag oder die Währung ist nicht von der Kundenfreigabe gedeckt. Prüfen Sie die Freigabe vor der Rechnung.",
     repair_invoice_setup: "Richten Sie den Dienstleistungsartikel für Reparaturrechnungen ein.",

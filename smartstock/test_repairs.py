@@ -113,10 +113,16 @@ class TestRepairs(IntegrationTestCase):
             first = repairs.record_approval(request)
             self.assertEqual(repairs.record_approval({**request, "approved_at": "2025-01-01T08:00:00Z", "max_gross": "0"}), first)
             self.assertEqual(code(self, lambda: repairs.record_approval({**request, "max_gross": "20.00"})), "idempotency_conflict")
+            self.assertEqual(repairs.record_approval({**request, "operation_reference": str(uuid4())}), first)
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "operation_reference": str(uuid4()),
+                                                                        "max_gross": "20.00"})), "repair_approval_chronology")
             renewal = repairs.record_approval({**request, "operation_reference": str(uuid4()),
                                                "evidence_reference": "APPROVAL-002", "approved_at": "2025-01-01T10:00:00+01:00",
                                                "max_gross": "20.00"})
             self.assertNotEqual(renewal["approval_id"], first["approval_id"])
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "operation_reference": str(uuid4()),
+                                                                        "approved_at": "2025-01-01T08:30:00Z"})),
+                             "repair_approval_chronology")
             original = frappe.get_doc(repairs.APPROVAL, first["approval_id"])
             self.assertEqual(original.customer, customer["customer_id"])
             self.assertEqual(frappe.parse_json(original.request_json)["max_gross"], "0")
@@ -128,7 +134,9 @@ class TestRepairs(IntegrationTestCase):
             for status in ("in_repair", "ready", "returned"):
                 repairs.status_update({**base, "status": status, **({"diagnosis": "Fixture diagnosis"} if status == "ready" else {})})
             self.assertEqual(repairs.record_approval(request), first)
-            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "operation_reference": str(uuid4())})), "repair_state")
+            self.assertEqual(repairs.record_approval({**request, "operation_reference": str(uuid4())}), first)
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "operation_reference": str(uuid4()),
+                                                                        "evidence_reference": "AFTER-HANDOVER"})), "repair_state")
             repeat = repairs.intake({**intake, "operation_reference": str(uuid4())})
             self.assertEqual(code(self, lambda: repairs.record_approval({**request, "repair_id": repeat["repair_id"]})),
                              "idempotency_conflict")

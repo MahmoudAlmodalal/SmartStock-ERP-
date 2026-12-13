@@ -139,6 +139,13 @@ def _approval_request(payload):
     }
 
 
+def _approval_rows(scope, *, for_update):
+    return frappe.db.get_values(
+        APPROVAL, {"company": scope.company_id, "repair": scope.repair_id, "customer": scope.customer_id},
+        ["name", "request_json"], as_dict=True, for_update=for_update,
+    ) or []
+
+
 def record_approval(payload):
     """Append a customer's externally documented repair approval without posting work."""
     _fields(payload, {"repair_id", "operation_reference", "channel", "approved_at",
@@ -154,8 +161,25 @@ def record_approval(payload):
         if saved.repair != repair.name or saved.customer != repair.customer or saved.request_json != snapshot:
             raise AccessError("idempotency_conflict", 409, "This repair approval reference already has different details.")
         return {"approval_id": saved.name}
+
+    # A reloaded tab can lose its operation reference. Match a complete,
+    # canonical approval for this same visit before treating it as a renewal.
+    visit = RepairScope(access.company_id, repair.name, repair.customer)
+    approval_history = _approval_rows(visit, for_update=True)
+    existing = [row for row in approval_history if row.request_json == snapshot]
+    if len(existing) == 1:
+        return {"approval_id": existing[0].name}
+    if len(existing) > 1:
+        raise AccessError("repair_approval_chronology", 409, "Review duplicate approval records before recording a renewal.")
     if repair.status not in STEPS or repair.sales_invoice:
         raise AccessError("repair_state", 409, "Record approval for an open repair before its invoice.")
+    for row in approval_history:
+        try:
+            previous = _approval_request(json.loads(row.request_json))
+        except (AccessError, TypeError, ValueError, AttributeError):
+            raise AccessError("repair_approval_chronology", 409, "Review the existing approval before recording a renewal.") from None
+        if previous["approved_at"] >= request["approved_at"]:
+            raise AccessError("repair_approval_chronology", 409, "A renewal needs a later approval time than the existing record.")
     if request["currency"] != frappe.get_cached_value("Company", access.erpnext_company, "default_currency"):
         raise _invalid("currency", "Use the company currency.")
     for line in request["parts"]:
@@ -169,8 +193,7 @@ def record_approval(payload):
 
 def _latest_approval(access, repair, *, for_update=True):
     scope = RepairScope(access.company_id, repair.name, repair.customer)
-    rows = frappe.db.get_values(APPROVAL, {"company": scope.company_id, "repair": scope.repair_id, "customer": scope.customer_id},
-                                ["name", "request_json"], as_dict=True, for_update=for_update) or []
+    rows = _approval_rows(scope, for_update=for_update)
     latest = None
     ambiguous = False
     for row in rows:
