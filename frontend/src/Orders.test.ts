@@ -289,6 +289,31 @@ describe("order pick list selection", () => {
     expect(list).toHaveBeenLastCalledWith("fixture-company", 1);
   });
 
+  it("filters by status and returns to the last valid page when an order leaves that status", async () => {
+    const before = { ...order("LAST"), status: "imported" };
+    const list = vi.spyOn(api, "orders")
+      .mockResolvedValueOnce({ orders: [order("FIRST")], page: 1, total: 200 })
+      .mockResolvedValueOnce({ orders: [before], page: 1, total: 101 })
+      .mockResolvedValueOnce({ orders: [before], page: 2, total: 101 })
+      .mockResolvedValueOnce({ orders: [], page: 2, total: 100 })
+      .mockResolvedValueOnce({ orders: [{ ...before, order_id: "OTHER", external_order_id: "OTHER" }], page: 1, total: 100 });
+    vi.spyOn(api, "confirmOrder").mockResolvedValue({ order_id: "LAST", status: "confirmed" });
+    await mount();
+    const status = root.querySelector<HTMLSelectElement>('[data-test="orders-status"]');
+    expect(status).not.toBeNull();
+    status!.value = "imported";
+    status!.dispatchEvent(new Event("change"));
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-next"]')!.click();
+    await flush();
+    expect(list).toHaveBeenLastCalledWith("fixture-company", 2, "", "imported");
+    row("LAST").querySelector<HTMLButtonElement>('[data-test="order-confirm"]')!.click();
+    await flush();
+    expect(list).toHaveBeenLastCalledWith("fixture-company", 1, "", "imported");
+    expect(row("OTHER")).toBeDefined();
+    expect(root.querySelector('[data-test="orders-page"]')).toBeNull();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

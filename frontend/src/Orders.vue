@@ -13,8 +13,11 @@ const orderPageSize = ref(100);
 const lastOrderPage = computed(() => Math.max(1, Math.ceil(ordersTotal.value / orderPageSize.value)));
 let requestedOrderPage = 1;
 const orderQuery = ref("");
+const selectedOrderStatus = ref("");
 const appliedOrderQuery = ref("");
+const appliedOrderStatus = ref("");
 let requestedOrderQuery = "";
+let requestedOrderStatus = "";
 const error = ref<ApiError | null>(null);
 const refreshError = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -63,21 +66,30 @@ const STATUS: Record<string, string> = { imported: "statusImported", assembling:
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
 const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
 
-async function load(page = orderPage.value, query = appliedOrderQuery.value) {
+async function load(page = orderPage.value, query = appliedOrderQuery.value, status = appliedOrderStatus.value) {
   requestedOrderPage = page;
   requestedOrderQuery = query;
+  requestedOrderStatus = status;
   try {
-    const listing = query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
+    const listing = status ? api.orders(props.companyId, page, query, status) :
+      query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
     const [list, review] = await Promise.all([listing, api.importReviews(props.companyId)]);
+    const size = list.page_size ?? 100;
+    const lastPage = Math.max(1, Math.ceil(list.total / size));
+    if (page > lastPage && !list.orders.length) {
+      await load(lastPage, query, status);
+      return;
+    }
     if (list.orders.some((order) => order.status === "return_inspection" || order.shipments?.some((shipment) => shipment.status === "return_inspection")) && returnShelves.value === null) {
       returnShelves.value = (await api.returnLocations(props.companyId)).locations;
     }
     const nextPage = list.page ?? page;
-    const viewChanged = nextPage !== orderPage.value || query !== appliedOrderQuery.value;
+    const viewChanged = nextPage !== orderPage.value || query !== appliedOrderQuery.value || status !== appliedOrderStatus.value;
     if (viewChanged) closeOrderPanels();
     appliedOrderQuery.value = query;
+    appliedOrderStatus.value = status;
     orderPage.value = nextPage;
-    orderPageSize.value = list.page_size ?? 100;
+    orderPageSize.value = size;
     ordersTotal.value = list.total;
     orders.value = list.orders;
     reviews.value = review.reviews;
@@ -92,11 +104,11 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value) {
   }
 }
 
-async function retryLoad(page = requestedOrderPage, query = requestedOrderQuery) {
+async function retryLoad(page = requestedOrderPage, query = requestedOrderQuery, status = requestedOrderStatus) {
   if (busy.value) return;
   busy.value = true;
   try {
-    await load(page, query);
+    await load(page, query, status);
   } finally {
     busy.value = false;
   }
@@ -105,7 +117,13 @@ async function retryLoad(page = requestedOrderPage, query = requestedOrderQuery)
 function searchOrders(clear = false) {
   if (actionsBlocked.value) return;
   if (clear) orderQuery.value = "";
-  return retryLoad(1, orderQuery.value.trim());
+  return retryLoad(1, orderQuery.value.trim(), appliedOrderStatus.value);
+}
+
+function filterOrderStatus(event: Event) {
+  if (actionsBlocked.value) return;
+  selectedOrderStatus.value = (event.target as HTMLSelectElement).value;
+  return retryLoad(1, appliedOrderQuery.value, selectedOrderStatus.value);
 }
 
 async function run(action: () => Promise<unknown>, refreshAfterImport?: () => boolean) {
@@ -121,7 +139,8 @@ async function run(action: () => Promise<unknown>, refreshAfterImport?: () => bo
     // The actions still show the old order state until the refresh settles.
     if (refreshAfterImport?.()) {
       orderQuery.value = "";
-      await load(1, "");
+      selectedOrderStatus.value = "";
+      await load(1, "", "");
     } else {
       await load();
     }
@@ -520,10 +539,16 @@ onMounted(() => load());
           <label class="min-w-44 flex-1"><span>{{ t("ordersSearchLabel") }}</span>
             <input v-model="orderQuery" :readonly="actionsBlocked" maxlength="60" autocomplete="off" :class="input" data-test="orders-search" />
           </label>
+          <label class="min-w-44"><span>{{ t("ordersFilterStatus") }}</span>
+            <select :value="selectedOrderStatus" :disabled="actionsBlocked" :class="input" data-test="orders-status" @change="filterOrderStatus">
+              <option value="">{{ t("ordersAllStatuses") }}</option>
+              <option v-for="(label, status) in STATUS" :key="status" :value="status">{{ t(label) }}</option>
+            </select>
+          </label>
           <button type="submit" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked || !orderQuery.trim()" data-test="orders-search-submit">{{ t("ordersSearch") }}</button>
           <button v-if="orderQuery || appliedOrderQuery" type="button" :class="[button, 'border border-slate-500 px-3']" :disabled="actionsBlocked" data-test="orders-search-clear" @click="searchOrders(true)">{{ t("ordersSearchClear") }}</button>
         </form>
-        <p v-if="!orders.length" role="status" data-test="orders-empty">{{ t(appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</p>
+        <p v-if="!orders.length" role="status" data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
             <div class="flex flex-wrap items-center gap-3">

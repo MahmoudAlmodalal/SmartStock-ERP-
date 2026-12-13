@@ -382,9 +382,9 @@ export const api = {
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
   updateProduct: (body: { company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
     call<Product>("POST", "update_product", body).then((r) => r.data),
-  orders: (company_id: string, page = 1, order_reference = "") =>
+  orders: (company_id: string, page = 1, order_reference = "", status = "") =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
-      company_id, page, page_size: 100, ...(order_reference ? { order_reference } : {}),
+      company_id, page, page_size: 100, order_reference, status,
     }).then((r) => r.data),
   sales: (company_id: string) =>
     call<{ customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),

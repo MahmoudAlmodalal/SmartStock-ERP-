@@ -1006,6 +1006,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.getByText(offPage, { exact: true }).waitFor();
     check("real: finding a full order reference searches beyond the first page",
       await rows.count() === 1 && await next.count() === 0);
+    await admin.selectOption('[data-test="orders-status"]', "confirmed");
+    await admin.locator('[data-test="orders-empty"]').waitFor();
+    check("real: the status filter excludes the draft even when its exact reference matches", await rows.count() === 0);
+    await admin.selectOption('[data-test="orders-status"]', "imported");
+    await admin.getByText(offPage, { exact: true }).waitFor();
+    check("real: changing the status keeps the exact reference applied", await rows.count() === 1);
+    await admin.selectOption('[data-test="orders-status"]', "");
     await admin.fill('[data-test="orders-search"]', offPage.slice(0, -1));
     await admin.click('[data-test="orders-search-submit"]');
     await admin.locator('[data-test="orders-empty"]').waitFor();

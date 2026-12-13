@@ -888,6 +888,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="orders-search-submit"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 1);
   check("order search shows only the exact reference", await admin.locator('[data-test="order-ref"]').innerText() === "100-2");
+  await admin.selectOption('[data-test="orders-status"]', "confirmed");
+  await admin.locator('[data-test="orders-empty"]').waitFor();
+  check("status and exact order reference both apply", await admin.locator('[data-test="order-ref"]').count() === 0);
+  await admin.selectOption('[data-test="orders-status"]', "");
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 1);
   await admin.click('[data-test="orders-search-clear"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 2);
   check("clearing the order search restores all orders", await admin.inputValue('[data-test="orders-search"]') === "");

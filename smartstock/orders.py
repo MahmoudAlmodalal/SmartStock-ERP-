@@ -16,6 +16,10 @@ ORDER_LINE = "SmartStock Order Line"
 REVIEW = "SmartStock Import Review"
 PRODUCT = "SmartStock Company Product"
 REVIEW_LIMIT = 100
+ORDER_STATUSES = frozenset({
+    "imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending",
+    "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled",
+})
 
 
 def _invalid(field: str, message: str) -> AccessError:
@@ -143,7 +147,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_orders(company_id: str, page=None, page_size=None, order_reference=None) -> dict[str, Any]:
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None) -> dict[str, Any]:
     from smartstock import shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
@@ -154,6 +158,10 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
         reference = order_reference.strip()
         if reference:
             filters["external_order_id"] = reference
+    if status is not None and status != "":
+        if not isinstance(status, str) or status not in ORDER_STATUSES:
+            raise _invalid("status", "Choose a valid order status.")
+        filters["status"] = status
     total = frappe.db.count(ORDER, filters)
     rows = frappe.get_all(
         ORDER, filters,

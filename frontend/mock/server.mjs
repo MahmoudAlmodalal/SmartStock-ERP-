@@ -273,7 +273,9 @@ createServer(async (req, res) => {
       const offset = (page - 1) * page_size;
       const ref = (q.get("order_reference") ?? "").trim().toLowerCase();
       if (ref.length > 60) return fail(res, 400, "validation_error", "Invalid order reference.");
-      const orders = ref ? state.orders.filter(row => row.external_order_id.toLowerCase() === ref) : state.orders;
+      const status = q.get("status") ?? "";
+      if (status && !["imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending", "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled"].includes(status)) return fail(res, 400, "validation_error", "Invalid order status.");
+      const orders = state.orders.filter(row => (!ref || row.external_order_id.toLowerCase() === ref) && (!status || row.status === status));
       return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
     }
     case "portal_staff_access":
