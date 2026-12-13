@@ -99,7 +99,7 @@ def save_price_list(payload):
         doc = _create(PRICE_LIST, access, title=title, prices_json=frappe.as_json(prices))
     _audit(access, doc, "sales_price_list_saved", {"price_list": doc.name, "product_count": len(prices)})
     return {"price_list_id": doc.name, "title": title, "prices": prices,
-            "product_skus": {ident: products[ident].sku for ident in prices}}
+            "product_skus": {ident: products[ident].sku for ident in prices}, "archived_product_ids": []}
 
 
 def _quote_view(quote):
@@ -118,11 +118,13 @@ def list_sales(company_id):
     price_lists = [{"price_list_id": row.name, "title": row.title, "prices": frappe.parse_json(row.prices_json)} for row in lists]
     product_ids = sorted({ident for row in price_lists for ident in row["prices"]})
     # Include archived products here so the editor can identify and remove old entries.
-    product_skus = {row.name: row.sku for row in frappe.get_all(
-        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku"],
+    priced_products = {row.name: row for row in frappe.get_all(
+        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku", "active"],
     )} if product_ids else {}
     for row in price_lists:
-        row["product_skus"] = {ident: product_skus[ident] for ident in row["prices"] if ident in product_skus}
+        matches = [priced_products[ident] for ident in row["prices"] if ident in priced_products]
+        row["product_skus"] = {product.name: product.sku for product in matches}
+        row["archived_product_ids"] = [product.name for product in matches if not product.active]
     quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json"], order_by="creation desc, name asc", limit=100)
     return {
         "business_date": frappe.utils.getdate().isoformat(),

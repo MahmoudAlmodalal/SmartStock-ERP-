@@ -475,6 +475,7 @@ const ar: typeof en = {
   navQuotes: "عروض الأسعار",
   quoteAddCustomer: "إضافة عميل",
   quoteAddress: "عنوان الشحن",
+  quotePriceArchivedHelp: "قبل ما تحفظ التغييرات، شيل المنتجات المؤرشفة من قائمة الأسعار. عروض الأسعار الموجودة بتحتفظ بأسعارها المحفوظة.",
   quotePriceLists: "قوائم الأسعار",
   quoteNewPriceList: "قائمة أسعار جديدة",
   quotePriceListName: "اسم قائمة الأسعار",

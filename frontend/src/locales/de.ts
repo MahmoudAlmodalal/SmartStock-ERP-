@@ -475,6 +475,7 @@ const de: typeof en = {
   navQuotes: "Angebote",
   quoteAddCustomer: "Kunde hinzufügen",
   quoteAddress: "Lieferadresse",
+  quotePriceArchivedHelp: "Entfernen Sie die archivierten Produkte aus dieser Preisliste, bevor Sie Änderungen speichern. Bestehende Angebote behalten ihre gespeicherten Preise.",
   quotePriceLists: "Preislisten",
   quoteNewPriceList: "Neue Preisliste",
   quotePriceListName: "Name der Preisliste",

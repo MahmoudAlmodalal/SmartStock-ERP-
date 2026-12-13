@@ -5,7 +5,7 @@ from datetime import timedelta
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.catalog import update_product
+from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.invoice import issue_invoice
 from smartstock.orders import PRODUCT, confirm_order
@@ -56,16 +56,35 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(float(invoice["total"]), 31)
             self.assertEqual(frappe.db.get_value("Sales Invoice", invoice["invoice"], "customer"), customer_doc)
 
-    def test_price_list_can_identify_a_saved_product_after_it_is_archived(self):
+    def test_archived_price_is_identified_and_requires_explicit_removal(self):
         with signed_in_as(ADMINISTRATOR):
             sku = frappe.db.get_value(PRODUCT, PRODUCT_A, "sku")
-            price_list = save_price_list({"company_id": COMPANY_A, "title": "Fixture archived SKU", "prices": {PRODUCT_A: "15.50"}})
-            self.assertEqual(price_list["product_skus"], {PRODUCT_A: sku})
+            active = create_product({
+                "company_id": COMPANY_A, "sku": "QUOTE-ACTIVE", "name": "Active price fixture", "unit_code": "pcs",
+            })
+            active_id = active["product_id"]
+            prices = {PRODUCT_A: "15.50", active_id: "8.00"}
+            price_list = save_price_list({"company_id": COMPANY_A, "title": "Fixture archived SKU", "prices": prices})
+            self.assertEqual(price_list["archived_product_ids"], [])
+            self.assertEqual(price_list["product_skus"][PRODUCT_A], sku)
+            customer = self.customer()
+            quote = create_quote({
+                "company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                "valid_until": frappe.utils.getdate().isoformat(), "price_list_id": price_list["price_list_id"],
+                "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
+            })
             frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 0)
             try:
+                form = {"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": price_list["title"]}
+                self.assertEqual(code(self, lambda: save_price_list({**form, "prices": prices})), "validation_error")
                 reopened = next(row for row in list_sales(COMPANY_A)["price_lists"] if row["price_list_id"] == price_list["price_list_id"])
-                self.assertEqual(reopened["product_skus"], {PRODUCT_A: sku})
-                self.assertEqual(reopened["prices"], {PRODUCT_A: "15.50"})
+                self.assertEqual(reopened["archived_product_ids"], [PRODUCT_A])
+                self.assertEqual(reopened["product_skus"][PRODUCT_A], sku)
+                self.assertEqual(reopened["prices"], prices)
+                updated = save_price_list({**form, "prices": {active_id: "8.00"}})
+                self.assertEqual(updated["archived_product_ids"], [])
+                self.assertEqual(updated["prices"], {active_id: "8.00"})
+                self.assertEqual(get_quote(COMPANY_A, quote["quote_id"]), quote)
             finally:
                 frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 1)
 

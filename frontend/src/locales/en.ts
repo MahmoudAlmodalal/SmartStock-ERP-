@@ -473,6 +473,7 @@ export default {
   navQuotes: "Quotes",
   quoteAddCustomer: "Add customer",
   quoteAddress: "Shipping address",
+  quotePriceArchivedHelp: "Remove the archived products from this price list before saving your changes. Existing quotes keep their saved prices.",
   quotePriceLists: "Price lists",
   quoteNewPriceList: "New price list",
   quotePriceListName: "Price list name",

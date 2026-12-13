@@ -23,6 +23,10 @@ const priceListName = ref("");
 const prices = ref<Record<string, string>>({});
 const priceProduct = ref<SkuSelection | null>(null);
 const priceSkus = ref<Record<string, string>>({});
+const archivedPriceIds = ref<string[]>([]);
+const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id => id in prices.value)));
+const canSavePrices = computed(() => !busy.value && !!priceListName.value.trim()
+  && !!Object.keys(prices.value).length && !archivedPrices.value.size);
 const price = ref("");
 const quoteCustomer = ref("");
 const quoteList = ref("");
@@ -89,6 +93,7 @@ function selectPriceList(existing?: SalesPriceList) {
   priceListName.value = existing?.title ?? "";
   prices.value = { ...existing?.prices };
   priceSkus.value = { ...existing?.product_skus };
+  archivedPriceIds.value = [...(existing?.archived_product_ids ?? [])];
   priceProduct.value = null;
   price.value = "";
 }
@@ -102,12 +107,15 @@ function addPrice() {
   price.value = "";
 }
 
-const savePrices = () => run(async () => {
-  const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value, price_list_id: priceListId.value || undefined, prices: prices.value });
-  data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
-  quoteList.value = submitted.price_list_id;
-  selectPriceList(submitted);
-});
+const savePrices = () => {
+  if (!canSavePrices.value) return;
+  return run(async () => {
+    const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value, price_list_id: priceListId.value || undefined, prices: prices.value });
+    data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
+    quoteList.value = submitted.price_list_id;
+    selectPriceList(submitted);
+  });
+};
 
 function addLine() {
   const product = quoteProduct.value;
@@ -224,8 +232,15 @@ const download = (quote: SalesQuote) => run(async () => {
           <label>{{ t("productSalesRate") }}<input v-model="price" inputmode="decimal" :class="input" data-test="quote-price-value"></label>
           <button type="button" :class="button" :disabled="busy || !priceProduct || !(Number(price) > 0)" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
         </div>
-        <ul v-if="Object.keys(prices).length" class="space-y-1" data-test="quote-price-lines"><li v-for="(amount, id) in prices" :key="id">{{ skuOf(id) }} · {{ amount }} <button type="button" class="underline" @click="delete prices[id]">{{ t("quoteRemove") }}</button></li></ul>
-        <button type="button" :class="button" :disabled="busy || !priceListName.trim() || !Object.keys(prices).length" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
+        <ul v-if="Object.keys(prices).length" class="space-y-1" data-test="quote-price-lines">
+          <li v-for="(amount, id) in prices" :key="id">
+            {{ skuOf(id) }} · {{ amount }}
+            <span v-if="archivedPrices.has(id)" class="font-medium" data-test="quote-price-archived">({{ t("archived") }})</span>
+            <button type="button" class="underline" :disabled="busy" @click="delete prices[id]">{{ t("quoteRemove") }}</button>
+          </li>
+        </ul>
+        <p v-if="archivedPrices.size" role="status" data-test="quote-price-archived-help">{{ t("quotePriceArchivedHelp") }}</p>
+        <button type="button" :class="button" :disabled="!canSavePrices" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
       </div>
 
       <div :class="card">

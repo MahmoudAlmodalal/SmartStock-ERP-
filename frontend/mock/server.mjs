@@ -239,6 +239,10 @@ createServer(async (req, res) => {
       const sales = state.sales;
       if (m[1] === "list_sales") return send(res, 200, { message: {
         ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId).slice(0, 100),
+        price_lists: sales.price_lists.map(row => ({
+          ...row, archived_product_ids: Object.keys(row.prices).filter(id =>
+            (state.pOver[id]?.active ?? state.catalog.find(product => product.product_id === id)?.active) === false),
+        })),
         business_date: new Date().toISOString().slice(0, 10),
       } });
       if (m[1] === "get_sales_quote") {
@@ -255,7 +259,7 @@ createServer(async (req, res) => {
         const product_skus = Object.fromEntries(Object.keys(body.prices).map(id => [
           id, PRODUCTS[id]?.sku ?? state.catalog.find(product => product.product_id === id)?.sku,
         ]).filter(([, sku]) => sku));
-        const prices = { price_list_id: body.price_list_id ?? randomUUID(), title: body.title, prices: body.prices, product_skus };
+        const prices = { price_list_id: body.price_list_id ?? randomUUID(), title: body.title, prices: body.prices, product_skus, archived_product_ids: [] };
         sales.price_lists = [...sales.price_lists.filter(row => row.price_list_id !== prices.price_list_id), prices];
         return send(res, 200, { message: prices });
       }

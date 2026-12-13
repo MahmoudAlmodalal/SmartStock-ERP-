@@ -113,3 +113,45 @@ it("uses the site's expiry date and recovers a midnight rejection without resubm
     vi.useRealTimers();
   }
 });
+
+it("marks archived rates and saves only after the user removes the archived entry", async () => {
+  const list = {
+    price_list_id: "trade", title: "Trade", prices: { old: "15.50", active: "8.00" },
+    product_skus: { old: "SKU-ARCHIVED", active: "SKU-ACTIVE" }, archived_product_ids: ["old"],
+  };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [list], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  const save = vi.spyOn(api, "saveSalesPriceList").mockResolvedValue({
+    ...list, prices: { active: "8.00" }, product_skus: { active: "SKU-ACTIVE" }, archived_product_ids: [],
+  });
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => {
+    for (let i = 0; i < 10; ++i) await Promise.resolve();
+    await nextTick();
+  };
+  try {
+    await flush();
+    Array.from(root.querySelectorAll("button")).find(button => button.textContent?.trim() === "Trade")!.click();
+    await nextTick();
+    const button = root.querySelector<HTMLButtonElement>('[data-test="quote-price-list-save"]')!;
+    const archived = root.querySelector('[data-test="quote-price-archived"]')!.closest("li")!;
+    expect(archived.textContent).toContain("SKU-ARCHIVED · 15.50");
+    expect(root.querySelector('[data-test="quote-price-archived-help"]')).not.toBeNull();
+    expect(button.disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    archived.querySelector("button")!.click();
+    await nextTick();
+    expect(root.querySelector('[data-test="quote-price-archived-help"]')).toBeNull();
+    expect(button.disabled).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    button.click();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      company_id: "company", price_list_id: "trade", title: "Trade", prices: { active: "8.00" },
+    });
+  } finally {
+    app.unmount();
+  }
+});
