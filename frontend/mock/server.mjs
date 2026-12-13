@@ -524,7 +524,13 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const so4 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so4) return fail(res, 404, "order_not_found", "Not found.");
-      if (so4.status === "cancelled" || so4.status === "returned") return send(res, 200, { message: so4 });
+      const expected = body.action === "cancel" ? ["draft"] : body.action === "return" ? ["received", "partial"] : [];
+      if (!expected.includes(body.expected_status)) return fail(res, 422, "validation_error", "Choose an action and expected state.");
+      if (so4.status === (body.action === "cancel" ? "cancelled" : "returned")) return send(res, 200, { message: so4 });
+      if (so4.status !== body.expected_status || ["stock_entry", "invoice_reference", "payment_entry"].some(field =>
+        (body[field] || null) !== (so4[field] || null))) {
+        return fail(res, 409, "supplier_order_changed", "The order changed; review it and try again.");
+      }
       if (so4.invoice_amount) so4.invoice_voided = true;
       so4.status = so4.status === "draft" ? "cancelled" : "returned";
       return send(res, 200, { message: so4 });

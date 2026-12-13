@@ -420,14 +420,23 @@ def record_supplier_payment(payload):
 def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     """Roll a supplier order back. A draft is cancelled. A received order without an invoice is returned:
     one Material Issue takes the goods off the shelf they were received onto. A repeat changes nothing."""
-    unknown = sorted(set(payload) - {"company_id", "order_id"})
+    fields = {"stock_entry", "invoice_reference", "payment_entry"}
+    unknown = sorted(set(payload) - {"company_id", "order_id", "action", "expected_status"} - fields)
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
+    action, expected = payload.get("action"), payload.get("expected_status")
+    if action not in ("cancel", "return"):
+        raise _invalid("action", "Choose cancel or return.")
+    if expected not in (("draft",) if action == "cancel" else ("partial", "received")):
+        raise _invalid("expected_status", "Use the order state shown when choosing the action.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
-    if order.status in ("cancelled", "returned"):
-        return _order_row(order.name)
+    final = "cancelled" if action == "cancel" else "returned"
+    if order.status == final:
+        return _order_row(order.name, for_update=True)
+    if order.status != expected or any((payload.get(field) or None) != (getattr(order, field) or None) for field in fields):
+        raise AccessError("supplier_order_changed", 409, "The order changed; review its current state before trying again.")
     invoiced = bool(order.invoice_amount and float(order.invoice_amount) != 0)
     if invoiced and "manage_invoices" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Returning an invoiced order needs invoice permission.")
@@ -435,7 +444,7 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
         return _order_row(order.name)
-    receipts = _receipts(order.name)
+    receipts = _receipts(order.name, for_update=True)
     needed: dict[tuple[str, str], int] = {}
     shelves: dict[str, Any] = {}
     for receipt in receipts:

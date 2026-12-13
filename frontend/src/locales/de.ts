@@ -490,6 +490,7 @@ const de: typeof en = {
     receipt_rate_missing: "Das Produkt hat keinen freigegebenen Preis, der Wareneingang kann nicht bewertet werden.",
     review_not_found: "Die Prüfungszeile wurde in dieser Firma nicht gefunden.",
     order_not_found: "Die Bestellung wurde in diesem Unternehmen nicht gefunden.",
+    supplier_order_changed: "Die Lieferantenbestellung hat sich geändert. Prüfen Sie den aktuellen Stand, bevor Sie stornieren oder zurückgeben.",
     order_state: "Diese Bestellung kann in ihrem Zustand nicht so geändert werden.",
     shipment_not_found: "Wählen Sie eine Sendung dieses Auftrags.",
     carrier_configuration: "Prüfen Sie die Versandkonfiguration des Unternehmens.",

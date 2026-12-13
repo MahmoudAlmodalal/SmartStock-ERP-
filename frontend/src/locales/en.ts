@@ -488,6 +488,7 @@ export default {
     receipt_rate_missing: "The product has no approved rate, so the receipt cannot be valued.",
     review_not_found: "The review row was not found in this company.",
     order_not_found: "The order was not found in this company.",
+    supplier_order_changed: "The supplier order changed. Review its current state before cancelling or returning it.",
     order_state: "This order cannot take that change in its current state.",
     shipment_not_found: "Choose a shipment of this order.",
     carrier_configuration: "Check the company’s shipping carrier configuration.",

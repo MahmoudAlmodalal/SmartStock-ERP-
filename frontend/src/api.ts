@@ -8,6 +8,7 @@ export type ApiErrorCode =
   | "location_not_found"
   | "receipt_rate_missing"
   | "receipt_exceeds_order"
+  | "supplier_order_changed"
   | "unit_mismatch"
   | "idempotency_conflict"
   | "invalid_login"
@@ -117,6 +118,7 @@ const KNOWN: ApiErrorCode[] = [
   "location_not_found",
   "receipt_rate_missing",
   "receipt_exceeds_order",
+  "supplier_order_changed",
   "unit_mismatch",
   "idempotency_conflict",
   "last_owner",
@@ -426,7 +428,9 @@ export const api = {
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
   receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "receive_supplier_order", body).then((r) => r.data),
-  reverseSupplierOrder: (body: { company_id: string; order_id: string }): Promise<SupplierOrder> =>
+  reverseSupplierOrder: (body: { company_id: string; order_id: string; action: "cancel" | "return";
+    expected_status: "draft" | "partial" | "received"; stock_entry: string | null;
+    invoice_reference: string | null; payment_entry?: string | null }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "reverse_supplier_order", body).then((r) => r.data),
   recordSupplierInvoice: (body: { company_id: string; order_id: string; amount: string; reference: string }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "record_supplier_invoice", body).then((r) => r.data),

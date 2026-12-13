@@ -168,11 +168,19 @@ class TestSupplierInvoice(IntegrationTestCase):
             with acting_as(VIEWER):
                 visible = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
                 self.assertEqual((visible["outstanding_amount"], visible["payments"]), (None, []))
-            returned = reverse_supplier_order(order)
+            returned = reverse_supplier_order(reversal(order["order_id"], "return", "received"))
             self.assertEqual(
                 frappe.db.get_value("Purchase Invoice", returned["purchase_credit"], "return_against"),
                 payable["purchase_invoice"],
             )
+
+
+def reversal(order_id, action, expected_status):
+    """Build the state snapshot shown by the test operator before the action."""
+    fields = frappe.db.get_value("SmartStock Supplier Order", order_id,
+                                 ["stock_entry", "invoice_reference", "payment_entry"], as_dict=True)
+    return {"company_id": COMPANY_A, "order_id": order_id, "action": action,
+            "expected_status": expected_status, **fields}
 
 
 class TestSupplierRollback(IntegrationTestCase):
@@ -189,19 +197,32 @@ class TestSupplierRollback(IntegrationTestCase):
         return int(frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, "actual_qty") or 0)
 
     def test_a_draft_is_cancelled_once_and_cannot_be_received_after(self):
-        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        done = reverse_supplier_order(reversal(self.order, "cancel", "draft"))
         self.assertEqual(done["status"], "cancelled")
-        self.assertEqual(reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})["status"], "cancelled")
+        self.assertEqual(reverse_supplier_order(reversal(self.order, "cancel", "draft"))["status"], "cancelled")
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_cancelled"}), 1)
         self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})), "order_state")
+
+    def test_stale_cancel_does_not_return_a_concurrent_partial_receipt(self):
+        stale = reversal(self.order, "cancel", "draft")
+        before = self.shelf_stock()
+        received = receive_supplier_order({
+            "company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01,
+            "lines": [{"product_id": PRODUCT_A, "quantity": 2}], "reference": "REGISTERED-DELIVERY",
+        })
+        self.assertEqual(code(self, lambda: reverse_supplier_order(stale)), "supplier_order_changed")
+        current = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
+        self.assertEqual((current["status"], current["stock_entry"], current["purchase_credit"], self.shelf_stock()),
+                         ("partial", received["stock_entry"], None, before + 2))
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 0)
 
     def test_a_received_order_is_returned_once_and_the_shelf_goes_back(self):
         before = self.shelf_stock()
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
         self.assertEqual(self.shelf_stock(), before + 4)
-        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        done = reverse_supplier_order(reversal(self.order, "return", "received"))
         self.assertEqual((done["status"], self.shelf_stock()), ("returned", before))
-        again = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        again = reverse_supplier_order(reversal(self.order, "return", "received"))
         self.assertEqual((again["status"], self.shelf_stock()), ("returned", before))
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
 
@@ -211,9 +232,9 @@ class TestSupplierRollback(IntegrationTestCase):
         rate = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "approved_rate")
         billed = record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(float(rate) * 4), "reference": "INV-1"})
         self.assertFalse(billed["invoice_voided"])
-        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        done = reverse_supplier_order(reversal(self.order, "return", "received"))
         self.assertEqual((done["status"], done["invoice_voided"], done["invoice_reference"], self.shelf_stock()), ("returned", True, "INV-1", before))
-        again = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        again = reverse_supplier_order(reversal(self.order, "return", "received"))
         self.assertEqual((again["status"], self.shelf_stock()), ("returned", before))
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_voided"}), 1)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
@@ -224,11 +245,11 @@ class TestSupplierRollback(IntegrationTestCase):
         rate = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "approved_rate")
         record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(float(rate) * 4), "reference": "INV-1"})
         with acting_as(VIEWER):
-            self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "permission_denied")
+            self.assertEqual(code(self, lambda: reverse_supplier_order(reversal(self.order, "return", "received"))), "permission_denied")
         shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
         item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
         frappe.db.set_value("Bin", {"warehouse": shelf, "item_code": item}, "reserved_stock", self.shelf_stock() - 1)
-        self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "stock_in_use")
+        self.assertEqual(code(self, lambda: reverse_supplier_order(reversal(self.order, "return", "received"))), "stock_in_use")
         self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", self.order, "status"), "received")
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_voided"}), 0)
 
@@ -237,7 +258,7 @@ class TestSupplierRollback(IntegrationTestCase):
         shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
         item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
         frappe.db.set_value("Bin", {"warehouse": shelf, "item_code": item}, "reserved_stock", self.shelf_stock() - 1)
-        self.assertEqual(code(self, lambda: reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})), "stock_in_use")
+        self.assertEqual(code(self, lambda: reverse_supplier_order(reversal(self.order, "return", "received"))), "stock_in_use")
 
 
 class TestMultiLineSupplierOrders(IntegrationTestCase):
@@ -277,7 +298,7 @@ class TestMultiLineSupplierOrders(IntegrationTestCase):
         order = self.make([{"product_id": PRODUCT_A, "quantity": 2}, {"product_id": self.second, "quantity": 3}])
         before = (self.stock(PRODUCT_A), self.stock(self.second))
         receive_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01})
-        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": order["order_id"]})
+        done = reverse_supplier_order(reversal(order["order_id"], "return", "received"))
         self.assertEqual((done["status"], self.stock(PRODUCT_A), self.stock(self.second)), ("returned", before[0], before[1]))
 
     def test_one_line_still_works_and_bad_lines_are_refused(self):
@@ -347,7 +368,7 @@ class TestPartialReceipts(IntegrationTestCase):
         self.assertEqual(rows[0]["lines"], [{"product_id": PRODUCT_A, "sku": "RAM-001", "quantity": 2}])
         self.assertEqual((rows[0]["warehouse_name"], rows[0]["location_code"]), ("North Receiving", "A-01"))
         self.assertEqual(self.stock(PRODUCT_A), before)
-        reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        reverse_supplier_order(reversal(self.order, "return", "partial"))
         self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"], rows)
         self.assertEqual(code(self, lambda: list_supplier_receipts(COMPANY_A, "00000000-0000-4000-8000-000000000001")), "order_not_found")
 
@@ -392,7 +413,7 @@ class TestPartialReceipts(IntegrationTestCase):
         self.receive([{"product_id": PRODUCT_A, "quantity": 4}], "GRN-1")
         self.receive([{"product_id": PRODUCT_A, "quantity": 2}, {"product_id": self.second, "quantity": 3}], "GRN-2")
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "10", "reference": "INV-1"})), "order_state")
-        done = reverse_supplier_order({"company_id": COMPANY_A, "order_id": self.order})
+        done = reverse_supplier_order(reversal(self.order, "return", "partial"))
         self.assertEqual((done["status"], self.stock(PRODUCT_A), self.stock(self.second)), ("returned", before[0], before[1]))
         self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 1}], "GRN-3")), "order_state")
 

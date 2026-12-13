@@ -361,6 +361,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     });
     await raceOrder.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     await raceOrder.locator('[data-test="part-line"]').filter({ hasText: "SMOKE-2" }).locator('[data-test="part-qty"]').fill("2");
+    const staleTab = await adminCtx.newPage();
+    await staleTab.goto(admin.url());
+    const staleCancel = staleTab.locator('[data-test="order-cancel"]');
+    await staleCancel.waitFor();
     let raceResults;
     await admin.route(supplierReceiptURL, async route => {
       try {
@@ -391,6 +395,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (!response.ok) throw new Error("Fixture supplier history failed: HTTP " + response.status);
       return (await response.json()).message.receipts;
     }, { company_id: winner.body.company_id, order_id: winner.body.order_id });
+    const [staleResponse] = await Promise.all([
+      staleTab.waitForResponse(response => new URL(response.url()).pathname.endsWith(".reverse_supplier_order")),
+      staleCancel.click(),
+    ]);
+    const staleReply = await staleResponse.json();
+    await staleTab.locator('[data-test="catalog-error"]').waitFor();
+    await staleTab.locator('[data-test="supplier-order"]').filter({ hasText: "SMOKE-2 × 2/3" }).waitFor();
+    check("real: a stale cancel after another tab receives stock is not applied as a return",
+      staleResponse.status() === 409 && staleReply.error?.code === "supplier_order_changed" &&
+      staleResponse.request().postDataJSON()?.action === "cancel");
+    await staleTab.close();
     const raceHistory = await readRaceHistory();
     const contested = winner.data.lines[0];
     check("real: competing supplier deliveries cannot exceed the open quantity",
