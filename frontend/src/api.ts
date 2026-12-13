@@ -331,8 +331,8 @@ async function requestReset(user: string): Promise<void> {
 }
 
 export const api = {
-  repairs: (company_id: string, page = 1) =>
-    call<{ repairs: Repair[]; page: number; has_more: boolean }>("GET", "list_repairs", { company_id, page }).then((r) => r.data),
+  repairs: (company_id: string, page = 1, serial_number = "") =>
+    call<{ repairs: Repair[]; page: number; has_more: boolean }>("GET", "list_repairs", { company_id, page, serial_number }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>
     call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
   receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>

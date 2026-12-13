@@ -255,6 +255,8 @@ export default {
   manufacturingReleased: "Work order released",
   portalTitle: "SmartStock Customer Portal",
   navRepairs: "Repairs",
+  repairSerialSearch: "Find repairs by complete device serial",
+  repairSerialEmpty: "No repairs match this serial number.",
   repairIntake: "Receive device",
   repairDevice: "Device and model",
   repairCondition: "Condition on arrival",

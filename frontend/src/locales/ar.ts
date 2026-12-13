@@ -257,6 +257,8 @@ const ar: typeof en = {
   manufacturingReleased: "تم إصدار أمر التصنيع",
   portalTitle: "بوابة عملاء SmartStock",
   navRepairs: "الصيانة",
+  repairSerialSearch: "ابحث عن الصيانة بالرقم التسلسلي الكامل للجهاز",
+  repairSerialEmpty: "ما في سجلات صيانة مطابقة لهذا الرقم التسلسلي.",
   repairIntake: "استلام جهاز",
   repairDevice: "نوع الجهاز وموديله",
   repairCondition: "حالة الجهاز عند الاستلام",

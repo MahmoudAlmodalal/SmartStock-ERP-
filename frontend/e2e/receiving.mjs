@@ -1750,6 +1750,36 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
   await repair.getByText(/Returned · No power/).waitFor();
   check("repair tracks customer custody, labor and the service invoice through handover", true);
+  const recentRepairs = url => url.pathname.endsWith(".list_repairs") && !url.searchParams.has("serial_number");
+  await admin.route(recentRepairs, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const repairs = payload.message.repairs.filter(row => row.serial_number !== "TERMINAL-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, repairs } } });
+  });
+  try {
+    const initialList = admin.waitForResponse(response => recentRepairs(new URL(response.url())) && response.ok());
+    await admin.reload();
+    await initialList;
+    const serial = repairsPanel.locator('[data-test="repair-serial-search"]');
+    check("the returned device may be absent from the recent repair page",
+      (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+    await serial.fill("TERMINAL");
+    await repairsPanel.locator('[data-test="repair-search-submit"]').click();
+    await repairsPanel.locator('[data-test="repair-search-empty"]').waitFor();
+    check("a partial device serial does not return another repair", (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+    await serial.fill(" TERMINAL-001 ");
+    await serial.press("Enter");
+    const recovered = repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ });
+    await recovered.click();
+    await repair.getByText(/Returned · No power/).waitFor();
+    check("the full device serial retrieves a returned repair beyond the initial list",
+      (await repair.innerText()).includes("REPAIR-INV-MOCK-1"));
+    await repairsPanel.locator('[data-test="repair-search-clear"]').click();
+    await repair.waitFor({ state: "detached" });
+    check("clearing repair search returns to recent rows and closes the hidden result",
+      (await serial.inputValue()) === "" && (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+  } finally { await admin.unroute(recentRepairs); }
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
   check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);

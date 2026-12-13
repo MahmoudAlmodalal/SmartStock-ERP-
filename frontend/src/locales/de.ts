@@ -257,6 +257,8 @@ const de: typeof en = {
   manufacturingReleased: "Fertigungsauftrag freigegeben",
   portalTitle: "SmartStock Kundenportal",
   navRepairs: "Reparaturen",
+  repairSerialSearch: "Reparaturen nach vollständiger Geräte-Seriennummer suchen",
+  repairSerialEmpty: "Zu dieser Seriennummer gibt es keine Reparaturen.",
   repairIntake: "Gerät annehmen",
   repairDevice: "Gerät und Modell",
   repairCondition: "Zustand bei Annahme",

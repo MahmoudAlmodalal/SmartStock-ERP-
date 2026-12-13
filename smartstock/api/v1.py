@@ -239,8 +239,8 @@ def decide_portal_return():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_repairs(company_id: str, page=None):
-    return _guard(lambda: repairs.list_repairs(company_id, page))
+def list_repairs(company_id: str, page=None, serial_number=None):
+    return _guard(lambda: repairs.list_repairs(company_id, page, serial_number))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

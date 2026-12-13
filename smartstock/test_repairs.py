@@ -1,3 +1,4 @@
+from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -7,10 +8,11 @@ from frappe.tests import IntegrationTestCase
 from smartstock import customer_portal, repairs, test_invoice
 from smartstock.catalog import PRODUCT
 from smartstock.datev import create_batch
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, PRODUCT_A, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, PRODUCT_A, VIEWER
 from smartstock.operations_report import summary
 from smartstock.orders import _as_erpnext
 from smartstock.quotes import create_customer
+from smartstock.receipt_rules import page_window
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_picking import reserved_orders
@@ -108,3 +110,40 @@ class TestRepairs(IntegrationTestCase):
             activities = repairs.repair_detail(**base)["activities"]
             self.assertEqual({row["stock_entry"] for row in activities}, {first["stock_entry"], second["stock_entry"]})
             self.assertEqual(len(activities), 2)
+
+    def test_exact_serial_finds_repeat_visits_outside_the_first_repair_page(self):
+        with signed_in_as(ADMINISTRATOR):
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture serial history",
+                                        "shipping_address": "Werkstr. 3, Berlin", "destination_country": "DE"})
+            serial = "FIXTURE-SERIAL-42"
+            request = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "device": "Fixture repeat device",
+                       "serial_number": serial, "intake_condition": "Fixture intake", "operation_reference": str(uuid4())}
+            previous = repairs.intake(request)
+            statuses = [("in_repair", None), ("ready", "Fixture service"), ("returned", None)]
+            for status, diagnosis in statuses:
+                values = {"company_id": COMPANY_A, "repair_id": previous["repair_id"], "status": status}
+                if diagnosis:
+                    values["diagnosis"] = diagnosis
+                repairs.status_update(values)
+            repeat = repairs.intake({**request, "operation_reference": str(uuid4())})
+            for row in (previous, repeat):
+                frappe.db.set_value(repairs.REPAIR, row["repair_id"], "creation", frappe.utils.now_datetime() - timedelta(hours=2))
+            source = frappe.get_doc(repairs.REPAIR, repeat["repair_id"])
+            for index in range(page_window(1, None)[1]):
+                newer = frappe.copy_doc(source)
+                newer.serial_number = f"FIXTURE-NEWER-{index}"
+                newer.operation_reference = str(uuid4())
+                newer.insert(ignore_permissions=True)
+            first_page = repairs.list_repairs(COMPANY_A)
+            self.assertTrue(first_page["has_more"])
+            self.assertNotIn(serial, [row["serial_number"] for row in first_page["repairs"]])
+            matches = repairs.list_repairs(COMPANY_A, serial_number=f" {serial} ")
+            self.assertEqual({row["repair_id"] for row in matches["repairs"]}, {previous["repair_id"], repeat["repair_id"]})
+            self.assertEqual({row["status"] for row in matches["repairs"]}, {"received", "returned"})
+            self.assertFalse(matches["has_more"])
+            self.assertEqual(repairs.list_repairs(COMPANY_A, serial_number="FIXTURE-SERIAL")["repairs"], [])
+            frappe.get_doc({
+                "doctype": "SmartStock Company Membership", "company": COMPANY_B, "user": ADMINISTRATOR,
+                "role": "Administrator", "active": 1, "can_receive": 0,
+            }).insert(ignore_permissions=True)
+            self.assertEqual(repairs.list_repairs(COMPANY_B, serial_number=serial)["repairs"], [])

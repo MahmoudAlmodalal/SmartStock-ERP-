@@ -10,6 +10,8 @@ const button = "min-h-11 rounded border border-slate-500 px-3 disabled:opacity-5
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const company = { company_id: props.companyId };
 const rows = ref<Awaited<ReturnType<typeof api.repairs>> | null>(null);
+const serialSearch = ref("");
+const appliedSerial = ref("");
 const detail = ref<RepairDetail | null>(null);
 const customers = ref<SalesCustomer[]>([]);
 const products = ref<Product[]>([]);
@@ -104,7 +106,7 @@ async function withReference<T>(kind: string, body: object, action: (reference: 
 }
 
 async function refresh(repairId?: string) {
-  rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1);
+  rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1, appliedSerial.value);
   if (repairId) detail.value = await api.repairDetail(props.companyId, repairId);
 }
 
@@ -247,7 +249,19 @@ const print = (repairId: string) => run(async () => {
   window.open(url, "_blank", "noopener,noreferrer");
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-const page = (number: number) => run(async () => { rows.value = await api.repairs(props.companyId, number); });
+const page = (number: number) => run(async () => {
+  rows.value = await api.repairs(props.companyId, number, appliedSerial.value);
+});
+function searchRepairs(clear = false) {
+  if (busy.value) return;
+  const serial = clear ? "" : serialSearch.value.trim();
+  return run(async () => {
+    const result = await api.repairs(props.companyId, 1, serial);
+    rows.value = result;
+    appliedSerial.value = serialSearch.value = serial;
+    if (detail.value && !result.repairs.some(row => row.repair_id === detail.value?.repair_id)) detail.value = null;
+  });
+}
 </script>
 
 <template>
@@ -295,6 +309,16 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
       <label>{{ t("repairCondition") }}<textarea v-model="intake.intake_condition" :class="input" maxlength="500" required></textarea></label>
       <button :class="button" :disabled="busy">{{ t("repairIntake") }}</button>
     </form>
+    <form :class="[card, 'flex flex-wrap items-end gap-2']" @submit.prevent="searchRepairs()">
+      <label>{{ t("repairSerialSearch") }}
+        <input v-model="serialSearch" :class="input" maxlength="80" dir="ltr" autocomplete="off"
+          :disabled="busy" data-test="repair-serial-search" />
+      </label>
+      <button :class="button" :disabled="busy || !serialSearch.trim()" data-test="repair-search-submit">{{ t("ordersSearch") }}</button>
+      <button v-if="serialSearch || appliedSerial" type="button" :class="button" :disabled="busy"
+        data-test="repair-search-clear" @click="searchRepairs(true)">{{ t("ordersSearchClear") }}</button>
+    </form>
+    <p v-if="appliedSerial && !rows?.repairs.length" role="status" data-test="repair-search-empty">{{ t("repairSerialEmpty") }}</p>
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
       <li v-for="repair in rows.repairs" :key="repair.repair_id" data-test="repair-row">
         <button type="button" :class="button" :disabled="busy" :aria-pressed="detail?.repair_id === repair.repair_id" @click="openRepair(repair)">

@@ -352,7 +352,13 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Repair changes are not allowed.");
       const repairs = state.repairs ??= [];
-      if (m[1] === "list_repairs") return send(res, 200, { message: { repairs, page: 1, has_more: false } });
+      if (m[1] === "list_repairs") {
+        const serial = q.get("serial_number")?.trim().toLowerCase();
+        const matching = repairs.filter(row => row.company_id === companyId
+          && (!serial || row.serial_number.toLowerCase() === serial));
+        const found = page(matching, q);
+        return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length } });
+      }
       if (m[1] === "receive_repair") {
         let record = repairs.find((item) => item.operation_reference === body.operation_reference);
         if (!record) {
