@@ -207,6 +207,7 @@ export interface Build {
   work_order: string;
   status: "released" | "picked" | "paused" | "return_pending" | "completed" | "cancelled";
   can_cancel: boolean;
+  skus?: Record<string, string>;
   finished_serials?: string[];
   components: { item_code: string; quantity: number; serials: string[] }[];
   shortages: { item_code: string; missing: number }[];
@@ -486,7 +487,7 @@ export const api = {
   confirmBuildReturn: (body: BuildRequest & { inspected: true }) =>
     call("POST", "confirm_build_return", body),
   assembleOrder: (body: { company_id: string; order_id: string }) =>
-    call<{ order_id: string; status: string; work_order: string | null; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
+    call<{ order_id: string; status: string; work_order: string | null; skus?: Record<string, string>; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
   pickBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
     call<{ work_order: string; status: string }>("POST", "pick_build", body).then((r) => r.data),
   completeBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>

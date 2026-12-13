@@ -16,6 +16,7 @@ const inspected = ref(false);
 const cancelling = ref(false);
 const part = computed(() => props.build.components.find((c) => c.item_code === selected.value));
 const failed = computed(() => props.build.failures.at(-1));
+const sku = (item: string) => props.build.skus?.[item] ?? item;
 const request = () => ({ company_id: props.companyId, work_order: props.build.work_order });
 const quarantine = () => props.run(() => api.failBuildComponent({
   ...request(), item_code: selected.value, serial: serial.value, reason: reason.value.trim(),
@@ -37,12 +38,12 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
     </p>
     <ul v-if="build.components.length" class="flex flex-wrap gap-x-4 gap-y-1">
       <li v-for="part in build.components" :key="part.item_code" class="break-words">
-        <bdi dir="ltr">{{ part.item_code }} × {{ part.quantity }}</bdi>
+        <bdi dir="ltr">{{ sku(part.item_code) }} × {{ part.quantity }}</bdi>
         <bdi v-if="part.serials.length" dir="ltr"> · {{ part.serials.join(", ") }}</bdi>
       </li>
     </ul>
     <p v-for="(failure, index) in build.failures" :key="index" class="break-words">
-      {{ t("buildQuarantined") }} · <bdi dir="ltr">{{ failure.item_code }} {{ failure.serial }}</bdi>
+      {{ t("buildQuarantined") }} · <bdi dir="ltr">{{ sku(failure.item_code) }} {{ failure.serial }}</bdi>
       · <bdi>{{ failure.reason }}</bdi>
       <template v-if="failure.replacement_serial"> · {{ t("buildReplacement") }} <bdi dir="ltr">{{ failure.replacement_serial }}</bdi></template>
     </p>
@@ -52,7 +53,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
         <label>{{ t("buildPart") }}
           <select v-model="selected" required :class="input" data-test="build-part" dir="ltr" @change="serial = ''">
             <option disabled value="">—</option>
-            <option v-for="c in build.components" :key="c.item_code" :value="c.item_code">{{ c.item_code }} × {{ c.quantity }}</option>
+            <option v-for="c in build.components" :key="sku(c.item_code)" :value="c.item_code">{{ c.item_code }} × {{ c.quantity }}</option>
           </select>
         </label>
         <label v-if="part?.serials.length">{{ t("trackingSerialNumber") }}
@@ -68,7 +69,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
       </form>
     </details>
     <template v-if="build.status === 'paused' && failed">
-      <p role="status" class="font-semibold" data-test="build-paused">{{ t("buildPaused") }} · <bdi dir="ltr">{{ failed.item_code }} × 1</bdi></p>
+      <p role="status" class="font-semibold" data-test="build-paused">{{ t("buildPaused") }} · <bdi dir="ltr">{{ sku(failed.item_code) }} × 1</bdi></p>
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="replace">
         <label v-if="failed.serial">{{ t("buildReplacement") }}
           <input v-model="serial" required :class="input" dir="ltr" data-test="build-replacement" />

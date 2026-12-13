@@ -189,7 +189,7 @@ const buildShort = ref<Record<string, { item_code: string; missing: number }[]>>
 const assemble = (o: Order) =>
   run(async () => {
     const r = await api.assembleOrder({ company_id: props.companyId, order_id: o.order_id });
-    buildShort.value[o.order_id] = r.shortages;
+    buildShort.value[o.order_id] = r.shortages.map((s) => ({ ...s, item_code: r.skus?.[s.item_code] ?? s.item_code }));
   });
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
