@@ -1069,19 +1069,50 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForSelector('[data-test="nav-catalog"]', { timeout: 45000 });
+    // Start from the same product as the ordinary flow but omit it from the
+    // baseline list. SKU lookup, the count write and its replay stay real.
+    const productList = url => url.pathname.endsWith(".list_products");
+    let omitted;
+    await admin.route(productList, async route => {
+      if (new URL(route.request().url()).searchParams.has("search")) return route.continue();
+      const response = await route.fetch();
+      const payload = await response.json();
+      const products = payload.message.products;
+      omitted = products.find(product => product.active);
+      await route.fulfill({ response, json: { ...payload, message: { ...payload.message,
+        products: products.filter(product => product.product_id !== omitted?.product_id),
+      } } });
+    });
     await admin.click('[data-test="nav-catalog"]');
     await admin.waitForSelector('[data-test="count-form"]', { timeout: 30000 });
-    await admin.waitForFunction(() => document.querySelector('[data-test="count-product"]').options.length >= 2 && document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
+    await admin.waitForFunction(() => document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
     await admin.click('[data-test="count-save"]');
     check("real: an empty count is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
     const before = await admin.locator('[data-test="count-row"]').count();
-    await admin.selectOption('[data-test="count-product"]', { index: 1 });
+    assert.ok(omitted?.sku);
+    const picker = admin.locator('[data-test="count-product"]');
+    assert.ok(!(await picker.locator("option").allTextContents()).some(label => label.startsWith(omitted.sku + " · ")));
+    const search = admin.locator('[data-test="count-sku-search"]');
+    const searchResponse = admin.waitForResponse(response => {
+      const query = new URL(response.url());
+      return productList(query) && query.searchParams.get("search") === omitted.sku && query.searchParams.get("active") === "1";
+    });
+    await search.fill(omitted.sku);
+    assert.ok((await (await searchResponse).json()).message.products.some(product => product.product_id === omitted.product_id));
+    await picker.selectOption(omitted.product_id);
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
     await admin.fill('[data-test="count-qty"]', "499");
+    await search.fill("no-matching-stock-count-sku");
+    await admin.locator('[data-test="count-search-empty"]').waitFor();
+    assert.equal(await picker.inputValue(), omitted.product_id);
     const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
+    check("real: stock count saves the selected SKU outside the first Catalog page",
+      first.body.product_id === omitted.product_id && first.count.product_id === omitted.product_id &&
+      first.count.counted_quantity === 499);
+    await admin.unroute(productList);
     await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
-    await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 45000 });
+    await admin.locator('[data-test="count-pending"]').filter({ hasText: omitted.sku }).waitFor({ timeout: 45000 });
     check("real: an unconfirmed count survives a browser reload", await admin.locator('[data-test="count-save"]').isDisabled());
     const replay = await countReply(admin, '[data-test="count-retry"]');
     await admin.locator('[data-test="count-saved"]').waitFor({ timeout: 30000 });

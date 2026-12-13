@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import ActiveSkuPicker from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
@@ -68,7 +69,7 @@ const tracking = ref<TrackingMode>("none");
 const shelfCode = ref("");
 const shelfLabel = ref("");
 const fieldError = ref("");
-const countProduct = ref("");
+const countProduct = shallowRef<Product | null>(null);
 const countShelf = ref("");
 const countQty = ref("");
 const counts = ref<StockCount[]>([]);
@@ -103,56 +104,11 @@ async function toggleSupplierHistory(orderId: string) {
 }
 
 const orderSupplier = ref("");
-const orderProduct = ref("");
+const orderProduct = shallowRef<Product | null>(null);
 const orderQty = ref("");
 const orderInvalid = ref(false);
 type DraftLine = { product_id: string; quantity: number; sku: string };
 const pendingLines = ref<DraftLine[]>([]);
-const orderSkuSearch = ref("");
-const orderSkuQuery = computed(() => orderSkuSearch.value.trim());
-const orderSkuMatches = ref<Product[]>([]);
-const orderSkuTotal = ref(0);
-const orderSkuLoading = ref(false);
-const orderSkuFailed = ref(false);
-const pickedOrderProduct = shallowRef<Product | null>(null);
-const orderProductChoices = computed(() => {
-  const rows = orderSkuQuery.value ? orderSkuMatches.value : products.value.filter(product => product.active);
-  const picked = pickedOrderProduct.value;
-  return picked && picked.product_id === orderProduct.value && !rows.some(row => row.product_id === picked.product_id)
-    ? [picked, ...rows] : rows;
-});
-function rememberOrderProduct(event: Event) {
-  const id = (event.target as HTMLSelectElement).value;
-  pickedOrderProduct.value = orderProductChoices.value.find(product => product.product_id === id) ?? null;
-}
-let orderSkuRevision = 0;
-let orderSkuTimer: ReturnType<typeof setTimeout> | undefined;
-function searchOrderSku(debounce: boolean) {
-  const query = orderSkuQuery.value;
-  const revision = ++orderSkuRevision;
-  clearTimeout(orderSkuTimer);
-  orderSkuMatches.value = [];
-  orderSkuTotal.value = 0;
-  orderSkuFailed.value = false;
-  orderSkuLoading.value = !!query;
-  if (!query) return;
-  const run = async () => {
-    try {
-      const result = await api.catalog(props.companyId, query, 1);
-      if (revision !== orderSkuRevision) return;
-      orderSkuMatches.value = result.products.filter(product => product.active);
-      orderSkuTotal.value = result.total;
-    } catch {
-      if (revision === orderSkuRevision) orderSkuFailed.value = true;
-    } finally {
-      if (revision === orderSkuRevision) orderSkuLoading.value = false;
-    }
-  };
-  if (debounce) orderSkuTimer = setTimeout(run, 250);
-  else void run();
-}
-watch(orderSkuQuery, () => searchOrderSku(true), { flush: "sync" });
-onBeforeUnmount(() => { ++orderSkuRevision; clearTimeout(orderSkuTimer); });
 const receiveShelf = ref<Record<string, string>>({});
 const partQty = ref<Record<string, string>>({});
 const partInputError = ref<Record<string, ReceiptInputError>>({});
@@ -225,18 +181,17 @@ async function saveSupplier() {
 }
 function currentLine(): DraftLine | null {
   const q = orderQty.value.trim();
-  if (!orderProduct.value || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
-  if (pendingLines.value.some((l) => l.product_id === orderProduct.value)) return null;
-  const product = orderProductChoices.value.find(choice => choice.product_id === orderProduct.value);
-  return product ? { product_id: product.product_id, quantity: Number(q), sku: product.sku } : null;
+  const product = orderProduct.value;
+  if (!product || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
+  if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
+  return { product_id: product.product_id, quantity: Number(q), sku: product.sku };
 }
 function addLine() {
   const line = currentLine();
   orderInvalid.value = !line;
   if (!line) return;
   pendingLines.value.push(line);
-  orderProduct.value = "";
-  pickedOrderProduct.value = null;
+  orderProduct.value = null;
   orderQty.value = "";
 }
 const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
@@ -598,13 +553,17 @@ function saveCount() {
   countStorageError.value = false;
   countError.value = null;
   countSaved.value = false;
-  countInvalid.value = !/^\d{1,7}$/.test(countQty.value.trim()) || !countProduct.value || !hasShelf(countShelf.value);
-  if (countInvalid.value) return;
-  const shelf = activeShelves.value.find((row) => row.location_id === countShelf.value)!;
+  const product = countProduct.value;
+  const shelf = activeShelves.value.find((row) => row.location_id === countShelf.value);
+  if (!product || !shelf || !/^\d{1,7}$/.test(countQty.value.trim())) {
+    countInvalid.value = true;
+    return;
+  }
+  countInvalid.value = false;
   const attempt: CountAttempt = {
-    request: { company_id: props.companyId, location_id: shelf.location_id, product_id: countProduct.value,
+    request: { company_id: props.companyId, location_id: shelf.location_id, product_id: product.product_id,
       counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() },
-    sku: skuOf(countProduct.value), shelf: (warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name ?? "") + " / " + shelf.location_code,
+    sku: product.sku, shelf: (warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name ?? "") + " / " + shelf.location_code,
   };
   try {
     sessionStorage.setItem(countKey, JSON.stringify(attempt));
@@ -962,20 +921,8 @@ onMounted(load);
             <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
           </label>
           <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }}</li></ul>
-          <label class="block"><span class="font-medium">{{ t("supplierDraftSearchSku") }}</span>
-            <input v-model="orderSkuSearch" :class="input" type="search" maxlength="64" autocomplete="off"
-              data-test="supplier-draft-sku-search" @keydown.enter.prevent="searchOrderSku(false)" />
-          </label>
-          <p v-if="orderSkuLoading" class="text-sm" role="status">{{ t("loading") }}</p>
-          <div v-else-if="orderSkuFailed" class="text-sm">
-            <p role="alert">{{ t("supplierDraftSearchFailed") }}</p>
-            <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-draft-search-retry" @click="searchOrderSku(false)">{{ t("retry") }}</button>
-          </div>
-          <p v-else-if="orderSkuQuery && !orderSkuMatches.length" class="text-sm" role="status" data-test="supplier-draft-search-empty">{{ t("catalogSearchEmpty") }}</p>
-          <p v-else-if="orderSkuTotal > orderSkuMatches.length" class="text-sm">{{ t("catalogSearchRefine") }}</p>
-          <label class="block"><span class="font-medium">{{ t("product") }}</span>
-            <select v-model="orderProduct" :class="input" data-test="order-product" @change="rememberOrderProduct"><option value="">–</option><option v-for="p in orderProductChoices" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
-          </label>
+          <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
+            :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
           <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
             <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
           </label>
@@ -990,9 +937,8 @@ onMounted(load);
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
         <h2 class="text-lg font-semibold">{{ t("countTitle") }}</h2>
         <p class="text-sm">{{ t("countHelp") }}</p>
-        <label class="block"><span class="font-medium">{{ t("product") }}</span>
-          <select v-model="countProduct" :class="input" data-test="count-product"><option value="">–</option><option v-for="p in products.filter((x) => x.active)" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select>
-        </label>
+        <ActiveSkuPicker v-model="countProduct" :company-id="companyId" :products="products"
+          :input-class="input" :button-class="button" search-test="count" select-test="count-product" />
         <label class="block"><span class="font-medium">{{ t("colShelf") }} ({{ warehouses.find((w) => w.warehouse_id === warehouseId)?.name }})</span>
           <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
         </label>

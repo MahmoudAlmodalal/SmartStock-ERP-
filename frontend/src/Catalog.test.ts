@@ -195,6 +195,59 @@ describe("catalog warehouse switching", () => {
     expect(root.querySelector('[data-test="order-line"]')?.textContent).toContain("SKU-101 × 2");
   });
 
+  it("keeps a remote stock-count selection and quantity through a failed search and read-only retry", async () => {
+    const offPage = { ...products[0], product_id: "outside-page", sku: "SKU-101" };
+    const archived = { ...products[1], product_id: "archived", sku: "SKU-OLD", active: false };
+    let failures = 0;
+    const catalog = vi.spyOn(api, "catalog").mockImplementation(async (_company, query) => {
+      if (query === "101") return { products: [offPage, archived], total: 1 };
+      if (query === "next") {
+        if (failures++ === 0) throw new ApiError("network", 0, "offline");
+        return { products: [], total: 0 };
+      }
+      return { products, total: products.length };
+    });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const count = vi.spyOn(api, "countStock").mockRejectedValue(new ApiError("network", 0, "lost"));
+    sessionStorage.clear();
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const searchInput = root.querySelector<HTMLInputElement>('[data-test="count-sku-search"]')!;
+    const search = async (query: string) => {
+      searchInput.value = query;
+      searchInput.dispatchEvent(new Event("input"));
+      searchInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await flush();
+    };
+    const picker = root.querySelector<HTMLSelectElement>('[data-test="count-product"]')!;
+    expect(Array.from(picker.options, option => option.value)).not.toContain(offPage.product_id);
+    await search("101");
+    expect(catalog).toHaveBeenCalledWith("company", "101", 1);
+    expect(Array.from(picker.options, option => option.value)).toEqual(["", offPage.product_id]);
+    expect(root.querySelector<HTMLInputElement>('[data-test="supplier-draft-sku-search"]')?.value).toBe("");
+    await select("count-product", offPage.product_id);
+    await select("count-shelf", "A-01");
+    const qty = root.querySelector<HTMLInputElement>('[data-test="count-qty"]')!;
+    qty.value = "7";
+    qty.dispatchEvent(new Event("input"));
+    await search("next");
+    root.querySelector<HTMLButtonElement>('[data-test="count-search-retry"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="count-search-empty"]')).not.toBeNull();
+    expect(picker.value).toBe(offPage.product_id);
+    expect(qty.value).toBe("7");
+    expect(count).not.toHaveBeenCalled();
+    root.querySelector('[data-test="count-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(count).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "company", product_id: offPage.product_id, location_id: "A-01", counted_quantity: 7,
+    }));
+    expect(root.querySelector('[data-test="count-pending"]')?.textContent).toContain("SKU-101");
+    sessionStorage.clear();
+  });
+
   it("shows and searches an order-line product that is not on the first catalog page", async () => {
     const order: SupplierOrder = {
       order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "outside-page", quantity: 4,
