@@ -4,7 +4,7 @@
 
 ## Latest verified development build
 
-[`009ef00` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49159148818) passed 235 server tests, 140 of 140 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
+[`06bae85` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49176160516) passed 239 server tests, 145 of 145 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
 
 ### Order import and operator recovery
 
@@ -74,7 +74,18 @@ The isolated approval rules check the exact company, customer and visit; the app
 
 - [Replacement quantity checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49168551265) rejected an unapproved issue and a second issue over the allowance. Renewing the approval allowed one more part. Replaying the first issue returned its original voucher.
 - [Gross billing checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49169619679) rejected a synthetic charge of 96 against an 85 limit and left no invoice, ledger, inventory or transfer entry. A renewed limit of 96 allowed one invoice; replay returned it.
-- [The approval browser fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49173915220) returned the original warranty approval ID after a lost reply and showed unchanged shelf stock and no invoice. These two checks passed individually; the full run was 143/144 because the separate part-history locator matched both the approval and the stock movement. This is not an all-green run or an operator sign-off.
+- [The corrected ERPNext browser fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49174879400) recovered the original warranty approval ID after a lost reply without moving stock or creating an invoice. A separate authorized issue deducted exactly one part, and refreshing history did not post again. All 144 browser checks passed, and second-site restoration also passed. The earlier 143/144 run used an ambiguous stock-history assertion; it is superseded. [The remaining-quantity check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49176160516) showed zero remaining and disabled a fresh issue after that one part was deducted.
+
+Record these pilot checks on the exact candidate before enabling the corresponding work:
+
+| Check | Evidence the operator or reviewer must record |
+|---|---|
+| Intake and custody | Match the device and full serial to the customer and repair ID. Verify the scope of the customer's non-destructive diagnostic authorization outside SmartStock. Compare custody at intake and physical handover. This build does not establish that authorization by itself. |
+| Supported replacement | Verify the genuine prior approval, authorized SKU, total quantity and currency. Match the actual part and shelf to the ERPNext stock voucher. In the rehearsal, show that a free covered part moves stock once only after approval. An allowance of zero remaining requires a new approved scope before another issue. |
+| Supported charge | In the approved Finance test environment, compare the customer-approved gross amount and currency to the invoice and ledger. Show that an over-estimate attempt leaves no draft invoice, ledger or transfer, and that a documented later approval allows one invoice. |
+| Interrupted operation | Interrupt an isolated save, retrieve the original reference, and compare stock and billing before and after. Check that a retry of the same action does not create another voucher. Keep the evidence reference, not private customer messages or device contents. |
+
+A reviewer must explicitly record the operator and Finance outcomes. Automated coverage alone does not open replacements or charges to pilot users.
 
 ## Earlier fixture evidence on the development branch
 
