@@ -207,12 +207,21 @@ async function saveSupplierOrder() {
 }
 async function receiveOrder(o: SupplierOrder) {
   const shelf = receiveShelf.value[o.order_id];
-  if (busy.value || pendingOrder(o.order_id) || hasReceiptDraft(o) || !shelf || !hasShelf(shelf)) return;
-  await run(async () => {
-    await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
+  if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value ||
+      pendingOrder(o.order_id) || hasReceiptDraft(o) || !shelf || !hasShelf(shelf)) return;
+  busy.value = true;
+  error.value = null;
+  try {
+    const updated = await api.receiveSupplierOrder({ company_id: props.companyId, order_id: o.order_id, location_id: shelf });
     closeSupplierHistory(o.order_id);
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
-  });
+    supplierOrders.value = supplierOrders.value.map(order => order.order_id === updated.order_id ? updated : order);
+    // A failed read does not change the receipt the server has already acknowledged.
+    await refreshSupplierOrders();
+  } catch (failure) {
+    error.value = failure as ApiError;
+  } finally {
+    busy.value = false;
+  }
 }
 async function postPartial(attempt: PartialReceipt, retry: boolean) {
   if (busy.value || supplierOrdersRefreshing.value) return;
@@ -239,7 +248,7 @@ function retryPartial() {
   if (pendingPartial.value) return postPartial(pendingPartial.value, true);
 }
 function receivePart(o: SupplierOrder) {
-  if (busy.value || pendingPartial.value || supplierOrdersRefreshing.value) return;
+  if (busy.value || pendingPartial.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value) return;
   partialStorageError.value = false;
   const shelf = activeShelves.value.find((row) => row.location_id === receiveShelf.value[o.order_id]);
   if (!shelf) return;
@@ -609,8 +618,8 @@ onMounted(load);
               <label v-for="l in o.lines.filter((x) => o.status === 'partial' || o.lines.length > 1)" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ skuOf(l.product_id) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: skuOf(l.product_id) })" data-test="part-qty" /></label>
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || pendingOrder(o.order_id) || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingPartial || supplierOrdersRefreshing || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+              <button v-if="o.status === 'partial' || o.lines.length > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingPartial || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
               <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(partInputError[o.order_id]) }}</p>
               <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>

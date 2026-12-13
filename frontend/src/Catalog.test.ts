@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type Product } from "./api";
+import { api, ApiError, type Product, type SupplierOrder } from "./api";
 import Catalog from "./Catalog.vue";
 
 vi.mock("./InventoryTrace.vue", () => ({ default: { render: () => null } }));
@@ -115,6 +115,37 @@ describe("catalog warehouse switching", () => {
   };
   const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
   const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
+
+  it("shows a full receipt as saved even if refreshing supplier orders fails", async () => {
+    const draft: SupplierOrder = {
+      order_id: "fixture-order", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
+      lines: [{ product_id: "A", quantity: 4 }], status: "draft", location_id: null,
+      stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    const received = { ...draft, status: "received", location_id: "A-01", stock_entry: "fixture-receipt" };
+    const list = vi.spyOn(api, "supplierOrders")
+      .mockResolvedValueOnce({ orders: [draft] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValue({ orders: [received] });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    const receive = vi.spyOn(api, "receiveSupplierOrder").mockResolvedValue(received);
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await select("order-shelf", "A-01");
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive"]')!.click();
+    await flush();
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-order-refresh-error"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="order-receive"]')).toBeNull();
+    expect(root.querySelector('[data-test="catalog-error"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-order-refresh"]')!.click();
+    await flush();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-order-refresh-error"]')).toBeNull();
+  });
 
   it("clears the previous shelf choice immediately and rejects out-of-order warehouse results", async () => {
     let finishB!: (rows: ReturnType<typeof locations>) => void;

@@ -234,9 +234,23 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a draft supplier order is created", true);
     const order = admin.locator('[data-test="supplier-order"]').last();
     await order.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
-    await order.locator('[data-test="order-receive"]').click();
+    let receiptPosts = 0;
+    const countSupplierPosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".receive_supplier_order")) receiptPosts++;
+    };
+    admin.on("request", countSupplierPosts);
+    await admin.route(url => url.pathname.endsWith(".list_supplier_orders"), route => route.abort("failed"), { times: 1 });
+    const fullReceipt = await fixturePostReply(admin, "receive_supplier_order", () => order.locator('[data-test="order-receive"]').click());
+    const listError = admin.locator('[data-test="supplier-order-refresh-error"]');
+    await listError.waitFor();
     await order.locator('[data-test="order-return"]').waitFor({ timeout: 45000 });
-    check("real: the order is received onto a shelf (invoice and return controls appear)", true);
+    check("real: the full receipt is shown as saved even if refreshing supplier orders fails",
+      fullReceipt.data.status === "received" && !!fullReceipt.data.stock_entry &&
+      await order.locator('[data-test="order-receive"]').count() === 0);
+    await admin.click('[data-test="supplier-order-refresh"]');
+    await listError.waitFor({ state: "hidden" });
+    check("real: refreshing supplier orders never resends an acknowledged full receipt", receiptPosts === 1);
+    admin.off("request", countSupplierPosts);
     await order.locator('[data-test="order-return"]').click();
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("returned"), null, { timeout: 45000 });
     check("real: the received order is returned", true);
