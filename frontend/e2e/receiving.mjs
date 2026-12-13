@@ -1483,6 +1483,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await trace.getByText(/MOCK-SLE-/).waitFor();
   check("serials and batch are captured on a receipt and traced in Catalog", true);
 
+  await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
+  check("editing a serial lookup clears the previous serial and movements",
+    (await trace.locator('[data-test="trace-result"]').count()) === 0 && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
+  await trace.getByRole("button", { name: "Find movements" }).click();
+  await trace.locator('[data-test="trace-result"]').filter({ hasText: "TEST-A" }).waitFor();
+  check("a second serial lookup shows only the new identifier",
+    !(await trace.locator('[data-test="trace-result"]').innerText()).includes("TEST-B"));
+
   await admin.click('[data-test="nav-reports"]');
   const planning = admin.locator('[data-test="manufacturing-plan"]');
   await planning.getByRole("button", { name: "Schedule a build" }).click();
