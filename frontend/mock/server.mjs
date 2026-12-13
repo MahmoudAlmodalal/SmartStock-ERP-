@@ -499,6 +499,20 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Supplier changes are not allowed.");
       const so2 = state.supplierOrders.find((x) => x.order_id === body.order_id);
       if (!so2) return fail(res, 404, "order_not_found", "Not found.");
+      if ("lines" in body) {
+        if (!body.reference) return fail(res, 400, "validation_error", "A partial receipt needs a reference.", { reference: "required" });
+        if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 20) {
+          return fail(res, 400, "validation_error", "Send 1 to 20 receipt lines.");
+        }
+        const seen = new Set();
+        for (const line of body.lines) {
+          if (!line || typeof line !== "object" || Object.keys(line).some(key => !["product_id", "quantity"].includes(key)) ||
+              typeof line.product_id !== "string" || seen.has(line.product_id) || !Number.isInteger(line.quantity) || line.quantity < 1) {
+            return fail(res, 400, "validation_error", "Send valid distinct products and whole receipt quantities.");
+          }
+          seen.add(line.product_id);
+        }
+      }
       const key = `${body.company_id}:${body.order_id}:${body.reference ?? ""}`;
       const fingerprint = JSON.stringify([body.location_id, Object.entries(Object.fromEntries((body.lines ?? []).map((l) => [l.product_id, l.quantity]))).sort()]);
       const earlier = body.reference && state.supplierReceipts.get(key);
@@ -511,7 +525,6 @@ createServer(async (req, res) => {
       if (so2.status === "draft" || so2.status === "partial") {
         so2.lines = so2.lines ?? [{ product_id: so2.product_id, quantity: so2.quantity }];
         const want = body.lines ?? so2.lines.map((l) => ({ product_id: l.product_id, quantity: l.quantity - (l.received_quantity ?? 0) })).filter((l) => l.quantity > 0);
-        if (body.lines && !body.reference) return fail(res, 400, "validation_error", "A partial receipt needs a reference.", { reference: "required" });
         for (const w of want) {
           const line = so2.lines.find((l) => l.product_id === w.product_id);
           if (!line) return fail(res, 400, "validation_error", "This product is not on the order.", { product_id: "unknown" });

@@ -261,13 +261,8 @@ def _locked_order(company_id: str, order_id: str):
     return rows[0]
 
 
-def _receipt_lines(order_name: str, payload: dict[str, Any]) -> dict[str, int]:
-    """Quantities to receive now: the given `lines`, or everything still open."""
-    received = _received(order_name, for_update=True)
-    open_qty = {p: q - received.get(p, 0) for p, q in _lines(order_name, for_update=True)}
-    if "lines" not in payload:
-        return {p: q for p, q in open_qty.items() if q > 0}
-    raw = payload.get("lines")
+def _parse_receipt_lines(raw: object) -> dict[str, int]:
+    """Validate an explicit receipt before comparing it with an earlier operation."""
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_ORDER_LINES:
         raise _invalid("lines", f"Send 1 to {MAX_ORDER_LINES} lines.")
     wanted: dict[str, int] = {}
@@ -280,12 +275,22 @@ def _receipt_lines(order_name: str, payload: dict[str, Any]) -> dict[str, int]:
             raise _invalid("quantity", "Send a whole number of at least 1.")
         if product_id in wanted:
             raise _invalid("lines", "Each product can appear once.")
+        wanted[product_id] = quantity
+    return wanted
+
+
+def _receipt_lines(order_name: str, given: dict[str, int] | None) -> dict[str, int]:
+    """For a new receipt, check its quantities against the order's current open amounts."""
+    received = _received(order_name, for_update=True)
+    open_qty = {p: q - received.get(p, 0) for p, q in _lines(order_name, for_update=True)}
+    if given is None:
+        return {p: q for p, q in open_qty.items() if q > 0}
+    for product_id, quantity in given.items():
         if product_id not in open_qty:
             raise _invalid("product_id", "This product is not on the order.")
         if quantity > open_qty[product_id]:
             raise AccessError("receipt_exceeds_order", 409, "More than the open quantity of the order.")
-        wanted[product_id] = quantity
-    return wanted
+    return given
 
 
 def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
@@ -307,12 +312,12 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     if "lines" in payload and not reference:
         raise _invalid("reference", "A partial receipt needs a reference.")
     location_id = public_uuid(payload.get("location_id"), "location_id")
+    given = _parse_receipt_lines(payload["lines"]) if "lines" in payload else None
     if reference:
         # Membership checks may have opened a snapshot before another receipt committed.
         same = [r for r in _receipts(order.name, for_update=True) if r["reference"] == reference]
         if same:
-            given = {} if "lines" not in payload else {e.get("product_id"): e.get("quantity") for e in payload["lines"] if isinstance(e, dict)}
-            if same[0]["location"] != location_id or ("lines" in payload and same[0]["lines"] != given):
+            if same[0]["location"] != location_id or (given is not None and same[0]["lines"] != given):
                 raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
             return {**_order_row(order.name, for_update=True), "receipt_stock_entry": same[0]["stock_entry"]}
     if order.status == "received":
@@ -326,7 +331,7 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active", "location_code"], as_dict=True)
     if not location or not location.active or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")
-    wanted = _receipt_lines(order.name, payload)
+    wanted = _receipt_lines(order.name, given)
     items = []
     for product_id, quantity in wanted.items():
         product = frappe.db.get_value(PRODUCT, product_id, ["item", "approved_rate", "sku"], as_dict=True)

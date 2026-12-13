@@ -433,6 +433,22 @@ class TestPartialReceipts(IntegrationTestCase):
         self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 5}], "GRN-1")), "idempotency_conflict")
         self.assertEqual(self.stock(PRODUCT_A), before + 4)
 
+    def test_malformed_replays_are_rejected_without_changing_stock_or_history(self):
+        original = [{"product_id": PRODUCT_A, "quantity": 1}, {"product_id": self.second, "quantity": 2}]
+        saved = self.receive(original, "GRN-STRICT")
+        stock = self.stock(PRODUCT_A), self.stock(self.second)
+        history = list_supplier_receipts(COMPANY_A, self.order)
+        first, second = original
+        for invalid in (None, {}, [], [first, second, dict(first)], [first, second, None],
+                        [{**first, "quantity": True}, second], [{**first, "quantity": 1.0}, second],
+                        [{**first, "note": "extra"}, second]):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(code(self, lambda: self.receive(invalid, "GRN-STRICT")), "validation_error")
+        self.assertEqual(self.receive([second, first], "GRN-STRICT")["receipt_stock_entry"], saved["stock_entry"])
+        self.assertEqual((self.stock(PRODUCT_A), self.stock(self.second)), stock)
+        self.assertEqual(list_supplier_receipts(COMPANY_A, self.order), history)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_part_received"}), 1)
+
     def test_more_than_open_unknown_products_and_a_missing_reference_are_refused(self):
         import uuid
 
