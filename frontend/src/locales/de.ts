@@ -371,7 +371,7 @@ const de: typeof en = {
   supplierOrderStatusFilter: "Bestellstatus",
   supplierOrderAllStatuses: "Alle Status",
   supplierOrderClearFilters: "Filter löschen",
-  supplierOrderFilterCount: "{shown} von {total} Bestellungen angezeigt",
+  supplierOrderFilterCount: "{shown} von {total} Bestellungen passen zum Filter",
   supplierOrderNoMatches: "Keine Lieferantenbestellungen passen zu diesen Filtern.",
   supplierOrdersEmpty: "Noch keine Lieferantenbestellungen.",
   supplierOrderQty: "Menge",

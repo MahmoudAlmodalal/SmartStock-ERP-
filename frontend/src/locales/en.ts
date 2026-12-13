@@ -369,7 +369,7 @@ export default {
   supplierOrderStatusFilter: "Order status",
   supplierOrderAllStatuses: "All statuses",
   supplierOrderClearFilters: "Clear filters",
-  supplierOrderFilterCount: "Showing {shown} of {total} orders",
+  supplierOrderFilterCount: "{shown} of {total} orders match",
   supplierOrderNoMatches: "No supplier orders match these filters.",
   supplierOrdersEmpty: "No supplier orders yet.",
   supplierOrderQty: "Quantity",

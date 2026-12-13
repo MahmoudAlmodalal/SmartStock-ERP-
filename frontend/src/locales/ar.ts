@@ -371,7 +371,7 @@ const ar: typeof en = {
   supplierOrderStatusFilter: "حالة الطلب",
   supplierOrderAllStatuses: "كل الحالات",
   supplierOrderClearFilters: "مسح عوامل التصفية",
-  supplierOrderFilterCount: "عرض {shown} من أصل {total} طلبات",
+  supplierOrderFilterCount: "يطابق البحث {shown} من أصل {total} طلبات",
   supplierOrderNoMatches: "لا توجد طلبات موردين تطابق عوامل التصفية.",
   supplierOrdersEmpty: "لا توجد طلبات موردين بعد.",
   supplierOrderQty: "الكمية",

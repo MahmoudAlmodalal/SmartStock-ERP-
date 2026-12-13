@@ -203,7 +203,7 @@ const supplierOrderStatus = ref<SupplierStatus | "">("");
 const supplierOrderSearch = ref("");
 const supplierOrderNeedle = computed(() => supplierOrderSearch.value.trim().toLowerCase());
 const supplierOrderFiltersActive = computed(() => !!(supplierOrderStatus.value || supplierOrderNeedle.value));
-const visibleSupplierOrders = computed(() => supplierOrders.value.filter(order => {
+const matchingSupplierOrders = computed(() => supplierOrders.value.filter(order => {
   if (supplierOrderStatus.value && order.status !== supplierOrderStatus.value) return false;
   const needle = supplierOrderNeedle.value;
   if (!needle) return true;
@@ -211,6 +211,18 @@ const visibleSupplierOrders = computed(() => supplierOrders.value.filter(order =
   return [order.supplier, order.order_id, order.invoice_reference, order.purchase_invoice, order.purchase_credit, order.stock_entry, order.return_stock_entry,
     ...(order.receipt_stock_entries ?? []), ...products.flatMap(product => [product?.sku, product?.name])].some(value => value?.toLowerCase().includes(needle));
 }));
+const SUPPLIER_ORDER_PAGE_SIZE = 25;
+const supplierOrderPage = ref(1);
+const supplierOrderPages = computed(() => Math.max(1, Math.ceil(matchingSupplierOrders.value.length / SUPPLIER_ORDER_PAGE_SIZE)));
+const visibleSupplierOrders = computed(() => {
+  const start = (supplierOrderPage.value - 1) * SUPPLIER_ORDER_PAGE_SIZE;
+  return matchingSupplierOrders.value.slice(start, start + SUPPLIER_ORDER_PAGE_SIZE);
+});
+watch([supplierOrderNeedle, supplierOrderStatus], () => { supplierOrderPage.value = 1; }, { flush: "sync" });
+watch(supplierOrderPages, pages => { supplierOrderPage.value = Math.min(supplierOrderPage.value, pages); }, { flush: "sync" });
+function goToSupplierOrderPage(page: number) {
+  supplierOrderPage.value = Math.max(1, Math.min(page, supplierOrderPages.value));
+}
 function rememberSupplierOrder(updated: SupplierOrder & { receipt_stock_entry?: string | null }) {
   const previous = supplierOrders.value.find(order => order.order_id === updated.order_id);
   const entries = new Set([...(previous?.receipt_stock_entries ?? []), ...(updated.receipt_stock_entries ?? []),
@@ -269,6 +281,10 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
     savedSupplierDraft.value = true;
     ++replenishmentRevision.value;
     rememberSupplierOrder(saved);
+    if (!supplierOrderFiltersActive.value) {
+      const index = matchingSupplierOrders.value.findIndex(order => order.order_id === saved.order_id);
+      if (index >= 0) goToSupplierOrderPage(Math.floor(index / SUPPLIER_ORDER_PAGE_SIZE) + 1);
+    }
     orderQty.value = "";
     pendingLines.value = [];
   } catch (failure) {
@@ -798,8 +814,15 @@ onMounted(load);
           <button v-if="supplierOrderFiltersActive" type="button" :class="[button, 'border border-slate-500']" data-test="supplier-order-clear-filters" @click="clearSupplierOrderFilters">{{ t("supplierOrderClearFilters") }}</button>
         </div>
         <p v-if="supplierOrderFiltersActive" class="text-sm" role="status" data-test="supplier-order-filter-count">
-          {{ t("supplierOrderFilterCount", { shown: visibleSupplierOrders.length, total: supplierOrders.length }) }}
+          {{ t("supplierOrderFilterCount", { shown: matchingSupplierOrders.length, total: supplierOrders.length }) }}
         </p>
+        <div v-if="supplierOrderPages > 1" class="flex flex-wrap items-center gap-2" data-test="supplier-order-pagination">
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === 1"
+            data-test="supplier-order-prev" @click="goToSupplierOrderPage(supplierOrderPage - 1)">{{ t("reportPrevious") }}</button>
+          <p role="status" class="text-sm">{{ t("ordersPage", { page: supplierOrderPage, pages: supplierOrderPages }) }}</p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === supplierOrderPages"
+            data-test="supplier-order-next" @click="goToSupplierOrderPage(supplierOrderPage + 1)">{{ t("reportNext") }}</button>
+        </div>
         <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
           <li v-for="o in visibleSupplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
             <span><span class="font-medium">{{ o.supplier }}</span> · {{ (o.lines ?? [{ product_id: o.product_id, quantity: o.quantity }]).map((l) => skuOf(l.product_id) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>

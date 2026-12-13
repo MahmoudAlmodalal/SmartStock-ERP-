@@ -116,6 +116,47 @@ describe("catalog warehouse switching", () => {
   const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
   const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
 
+  it("paginates supplier orders but searches every page and resets when filters change", async () => {
+    const rows: SupplierOrder[] = Array.from({ length: 52 }, (_, index) => ({
+      order_id: "order-" + index, supplier_id: "fixture-supplier", supplier: "Supplier " + (index + 1),
+      product_id: "A", quantity: 1, lines: [{ product_id: "A", quantity: 1 }], status: index % 2 ? "draft" : "cancelled",
+      location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: "VENDOR-" + (index + 1),
+    }));
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders: rows });
+    vi.spyOn(api, "shelves").mockImplementation((_company, id) => Promise.resolve(locations(id)));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const rendered = () => root.querySelectorAll('[data-test="supplier-order"]');
+    const click = async (selector: string) => {
+      root.querySelector<HTMLButtonElement>(selector)!.click();
+      await flush();
+    };
+    expect(rendered()).toHaveLength(25);
+    expect(rendered()[0].textContent).toContain("Supplier 1");
+    await click('[data-test="supplier-order-next"]');
+    expect(rendered()).toHaveLength(25);
+    expect(rendered()[0].textContent).toContain("Supplier 26");
+    await click('[data-test="supplier-order-next"]');
+    expect(rendered()).toHaveLength(2);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="supplier-order-next"]')?.disabled).toBe(true);
+    await select("supplier-order-status", "draft");
+    expect(rendered()).toHaveLength(25);
+    expect(rendered()[0].textContent).toContain("Supplier 2");
+    const search = root.querySelector<HTMLInputElement>('[data-test="supplier-order-search"]')!;
+    search.value = "  vendor-52  ";
+    search.dispatchEvent(new Event("input"));
+    await flush();
+    expect(rendered()).toHaveLength(1);
+    expect(rendered()[0].textContent).toContain("Supplier 52");
+    expect(root.querySelector('[data-test="supplier-order-pagination"]')).toBeNull();
+    await click('[data-test="supplier-order-clear-filters"]');
+    expect(rendered()).toHaveLength(25);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="supplier-order-prev"]')?.disabled).toBe(true);
+    expect(api.supplierOrders).toHaveBeenCalledTimes(1);
+  });
+
   it("retains the same draft reference if the acknowledgement lacks an order ID", async () => {
     const key = 'smartstock:pending-supplier-draft:' + JSON.stringify(["company", "admin"]);
     const request = { company_id: "company", supplier_id: "fixture-supplier", operation_reference: "fixture-reference",

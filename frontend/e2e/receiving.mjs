@@ -967,6 +967,30 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("clearing supplier filters restores the full list without leaving Catalog",
     (await admin.locator('[data-test="supplier-order"]').count()) === 7);
 
+  const fixtureSupplierList = url => url.pathname.endsWith(".list_supplier_orders");
+  await admin.route(fixtureSupplierList, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const orders = payload.message.orders;
+    const archived = Array.from({ length: 20 }, (_, index) => ({
+      ...orders[0], order_id: "page-fixture-" + index, supplier: "Archive vendor " + (index + 1),
+      status: "cancelled", stock_entry: null, receipt_stock_entries: [], return_stock_entry: null, invoice_reference: null,
+    }));
+    await route.fulfill({ response, json: { ...payload, message: { orders: [...orders, ...archived] } } });
+  });
+  await admin.reload();
+  const supplierPage = admin.locator('[data-test="supplier-order-pagination"]');
+  await supplierPage.waitFor();
+  check("supplier order pagination renders only the first 25 rows",
+    (await admin.locator('[data-test="supplier-order"]').count()) === 25 && (await supplierPage.innerText()).includes("Page 1 of 2"));
+  await admin.locator('[data-test="supplier-order-next"]').click();
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2);
+  await supplierOrderSearch.fill("inv-100");
+  await admin.locator('[data-test="order-invoice-voided"]').waitFor();
+  check("search from page two finds the matching order in the full list and resets pagination",
+    (await admin.locator('[data-test="supplier-order"]').count()) === 1 && (await supplierPage.count()) === 0);
+  await admin.unroute(fixtureSupplierList);
+
   const viewer = await open("viewer");
   check("viewer has no catalog navigation", (await viewer.locator('[data-test="nav-catalog"]').count()) === 0);
   check("viewer has no members navigation", (await viewer.locator('[data-test="nav-members"]').count()) === 0);
