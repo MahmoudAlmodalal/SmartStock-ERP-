@@ -298,7 +298,25 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
     await two.locator('[data-test="part-qty"]').first().fill("2");
+    // Send the exact same delivery twice while both HTTPS requests are in flight.
+    // Each request gets a real backend response; the app handles only the first.
+    const supplierReceiptURL = url => url.pathname.endsWith(".receive_supplier_order");
+    let concurrentPart;
+    await admin.route(supplierReceiptURL, async route => {
+      try {
+        assert.equal(route.request().method(), "POST");
+        const [first, second] = await Promise.all([route.fetch({ timeout: 30000 }), route.fetch({ timeout: 30000 })]);
+        concurrentPart = { status: second.status(), data: (await second.json()).message };
+        await route.fulfill({ response: first });
+      } catch (error) {
+        console.log("concurrent supplier fixture failed:", String(error).slice(0, 250));
+        await route.abort();
+      }
+    }, { times: 1 });
     const secondPart = await receivePart();
+    check("real: simultaneous submissions of the same supplier receipt return one stock entry",
+      concurrentPart?.status === 200 && !!secondPart.data.stock_entry &&
+      concurrentPart.data?.stock_entry === secondPart.data.stock_entry);
     await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="supplier-order"]')].pop()?.textContent?.includes("4/5"), null, { timeout: 45000 });
     check("real: a separate delivery of the same quantity creates a different stock entry", !!secondPart.data.stock_entry &&
       secondPart.data.stock_entry !== firstPart.data.stock_entry && secondPart.body.reference !== firstPart.body.reference);
@@ -320,7 +338,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await history.first().waitFor({ timeout: 30000 });
     const stockEntries = await history.allInnerTexts();
     check("real: supplier history distinguishes separate deliveries but does not duplicate a replay", stockEntries.length === 3 &&
-      stockEntries[0].includes(firstPart.data.stock_entry) && stockEntries[1].includes(secondPart.data.stock_entry));
+      [firstPart, secondPart, fullRemainder].every(receipt =>
+        stockEntries.filter(entry => entry.includes(receipt.data.stock_entry)).length === 1));
 
     await two.locator('[data-test="invoice-amount"]').fill("65");
     await two.locator('[data-test="invoice-ref"]').fill("SMOKE-INV-1");
