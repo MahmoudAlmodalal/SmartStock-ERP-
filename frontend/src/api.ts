@@ -38,7 +38,7 @@ export type ApiErrorCode =
   | "repair_invoice_setup"
   | "repair_diagnosis_only"
   | "repair_approval_required"
-  | "repair_invoice_approval_pending"
+  | "repair_charge_approval_required"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -94,7 +94,7 @@ const KNOWN: ApiErrorCode[] = [
   "repair_invoice_setup",
   "repair_diagnosis_only",
   "repair_approval_required",
-  "repair_invoice_approval_pending",
+  "repair_charge_approval_required",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",

@@ -164,8 +164,54 @@ class TestRepairs(IntegrationTestCase):
                 self.assertNotEqual(first["stock_entry"], second["stock_entry"])
                 self.assertEqual(float(balance()[0]), initial - 2)
                 repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced approved modules."})
-                self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "1.00"})), "repair_invoice_approval_pending")
+                self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "1.00"})), "repair_charge_approval_required")
                 self.assertIsNone(repairs.repair_detail(**base)["invoice"])
+
+    def test_repair_invoice_requires_approval_for_the_total_with_tax(self):
+        with signed_in_as(ADMINISTRATOR):
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture capped service",
+                                        "shipping_address": "Werkstr. 8, Berlin", "destination_country": "DE"})
+            ticket = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                     "device": "Fixture invoice approval device", "serial_number": "FIXTURE-APPROVED-FEE",
+                                     "intake_condition": "Fixture paid service", "operation_reference": str(uuid4())})
+            base = {"company_id": COMPANY_A, "repair_id": ticket["repair_id"]}
+            repairs.status_update({**base, "status": "in_repair"})
+            repairs.status_update({**base, "status": "ready", "diagnosis": "Finished fixture service."})
+            with _as_erpnext():
+                service = frappe.get_doc({"doctype": "Item", "item_code": "SS-REPAIR-CAPPED-FEE", "item_name": "Fixture approved repair service",
+                                          "item_group": "All Item Groups", "stock_uom": "Nos",
+                                          "is_stock_item": 0, "is_sales_item": 1}).insert()
+                parent = frappe.db.get_value("Account", {"company": company, "root_type": "Liability",
+                                                         "parent_account": ["is", "not set"], "is_group": 1}, "name")
+                tax = frappe.get_doc({"doctype": "Account", "account_name": "Fixture repair charge tax", "company": company,
+                                      "parent_account": parent, "account_type": "Tax", "is_group": 0}).insert()
+            def apply_fixture_tax(invoice, _billing):
+                invoice.append("taxes", {"charge_type": "On Net Total", "account_head": tax.name,
+                                         "description": "Fixture tax", "rate": 20})
+
+            request = {**base, "fee": "80.00"}
+            approval = {**base, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T09:00:00Z",
+                        "channel": "written", "evidence_reference": "FIXTURE-FEE-ESTIMATE", "currency": "EUR",
+                        "max_gross": "85", "parts": []}
+            doctypes = ("Sales Invoice", "GL Entry", "Stock Entry", "SmartStock Accounting Transfer")
+            counts = {doctype: frappe.db.count(doctype) for doctype in doctypes}
+            profile = {"service_item": service.name, "require_approval": True}
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: profile}}), patch(
+                "smartstock.invoice.apply_billing", side_effect=apply_fixture_tax,
+            ):
+                self.assertEqual(code(self, lambda: repairs.issue_invoice(request)), "repair_charge_approval_required")
+                repairs.record_approval(approval)
+                self.assertEqual(code(self, lambda: repairs.issue_invoice(request)), "repair_charge_approval_required")
+                self.assertEqual({doctype: frappe.db.count(doctype) for doctype in doctypes}, counts)
+                self.assertIsNone(repairs.repair_detail(**base)["invoice"])
+                repairs.record_approval({**approval, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T10:00:00Z",
+                                         "max_gross": "96.00", "evidence_reference": "FIXTURE-FEE-RENEWED"})
+                invoice = repairs.issue_invoice(request)
+                self.assertEqual((float(invoice["net_total"]), float(invoice["total"])), (80, 96))
+                self.assertEqual(repairs.issue_invoice(request), invoice)
+                self.assertEqual(frappe.db.count("Sales Invoice"), counts["Sales Invoice"] + 1)
+                self.assertEqual(frappe.db.count("Stock Entry"), counts["Stock Entry"])
 
     def test_diagnosis_only_allows_custody_and_labor_without_new_stock_or_invoices(self):
         with signed_in_as(ADMINISTRATOR):

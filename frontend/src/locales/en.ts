@@ -564,7 +564,7 @@ export default {
     repair_parts_available: "There is not enough unreserved stock on this shelf.",
     repair_diagnosis_only: "Only diagnosis is enabled for this company. You cannot issue a new repair part or invoice.",
     repair_approval_required: "Check the recorded customer approval and remaining approved quantity before issuing this part.",
-    repair_invoice_approval_pending: "New repair invoices are disabled in this approval mode.",
+    repair_charge_approval_required: "The final charge or currency is not covered by the customer’s approval. Confirm the approved total before issuing the invoice.",
     repair_invoice_setup: "Configure the non-stock sales item for repairs.",
     reorder_changed: "Stock or open orders changed. Review the updated suggestion.",
     reservation_disabled: "Stock reservation is switched off on this site. An administrator must enable it.",

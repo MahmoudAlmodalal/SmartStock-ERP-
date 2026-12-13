@@ -566,7 +566,7 @@ const de: typeof en = {
     repair_parts_available: "An diesem Lagerplatz ist nicht genug unreservierter Bestand verfügbar.",
     repair_diagnosis_only: "Für dieses Unternehmen ist nur die Diagnose freigeschaltet. Neue Materialentnahmen und Reparaturrechnungen sind gesperrt.",
     repair_approval_required: "Prüfen Sie vor der Entnahme die Kundenfreigabe und die verbleibende freigegebene Menge.",
-    repair_invoice_approval_pending: "Neue Reparaturrechnungen sind in diesem Freigabemodus gesperrt.",
+    repair_charge_approval_required: "Der Endbetrag oder die Währung ist nicht von der Kundenfreigabe gedeckt. Prüfen Sie die Freigabe vor der Rechnung.",
     repair_invoice_setup: "Richten Sie den Dienstleistungsartikel für Reparaturrechnungen ein.",
     reorder_changed: "Bestand oder offene Bestellungen haben sich geändert. Prüfen Sie den neuen Vorschlag.",
     reservation_disabled: "Die Bestandsreservierung ist auf dieser Instanz ausgeschaltet. Ein Administrator muss sie aktivieren.",

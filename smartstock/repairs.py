@@ -1,7 +1,7 @@
 """Customer-owned device custody, repair labor, inventory use and service invoicing."""
 
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from re import fullmatch
 
@@ -13,7 +13,7 @@ from smartstock.catalog import PRODUCT, _rate
 from smartstock.members import _record_audit
 from smartstock.orders import _as_erpnext, _invalid, _manager, _shelves
 from smartstock.quotes import CUSTOMER
-from smartstock.repair_approval_rules import ApprovedPart, RepairApproval, RepairScope, allows_replacement
+from smartstock.repair_approval_rules import ApprovedPart, RepairApproval, RepairScope, allows_charge, allows_replacement
 from smartstock.receipt_rules import page_window, stock_identity
 
 REPAIR = "SmartStock Repair"
@@ -369,6 +369,19 @@ def _financial_view(access, repair, invoice):
     }
 
 
+def _check_charge_limit(invoice, approval, scope):
+    try:
+        gross = Decimal(str(invoice.grand_total))
+        rounded = Decimal(str(invoice.rounded_total or 0)) if not invoice.disable_rounded_total else Decimal(0)
+        allowed = allows_charge(approval, scope, invoice.currency, gross)
+        if rounded:
+            allowed = allowed and allows_charge(approval, scope, invoice.currency, rounded)
+    except (InvalidOperation, TypeError, ValueError):
+        allowed = False
+    if not allowed:
+        raise AccessError("repair_charge_approval_required", 409, "The final total or currency is not covered by customer approval.")
+
+
 def issue_invoice(payload):
     from smartstock.invoice import _finance, _queue, apply_billing, billing_profile
 
@@ -385,8 +398,13 @@ def issue_invoice(payload):
         raise AccessError("repair_state", 409, "Finish the repair before issuing its service invoice.")
     profile = _repair_profile(access.company_id)
     _require_repair_posting(profile)
+    scope = RepairScope(access.company_id, repair.name, repair.customer)
+    approval_id = None
+    approval = None
     if profile.get("require_approval") is True:
-        raise AccessError("repair_invoice_approval_pending", 409, "New invoices are disabled in this repair approval mode.")
+        approval_id, approval = _latest_approval(access, repair)
+        if approval is None or approval.max_gross <= 0:
+            raise AccessError("repair_charge_approval_required", 409, "Record the customer's approval for a positive charge first.")
     item = profile.get("service_item")
     if not isinstance(item, str) or not frappe.db.exists(
         "Item", {"name": item, "is_stock_item": 0, "is_sales_item": 1, "disabled": 0},
@@ -405,8 +423,21 @@ def issue_invoice(payload):
         invoice.run_method("set_missing_values")
         apply_billing(invoice, billing)
         invoice.items[0].rate = float(fee)
-        invoice.insert()
-        invoice.submit()
+        if approval is None:
+            invoice.insert()
+            invoice.submit()
+        else:
+            # ERPNext can recalculate amounts during insert/submit. Keep all native
+            # writes provisional until the amount actually posted is checked.
+            frappe.db.savepoint("repair_approved_invoice")
+            try:
+                invoice.insert()
+                _check_charge_limit(invoice, approval, scope)
+                invoice.submit()
+                _check_charge_limit(invoice, approval, scope)
+            except Exception:
+                frappe.db.rollback(save_point="repair_approved_invoice")
+                raise
     frappe.db.set_value(REPAIR, repair.name, {"sales_invoice": invoice.name, "invoice_rate": fee,
                                              "billing_snapshot": frappe.as_json(billing) if billing else None})
     repair.reload()
@@ -414,7 +445,10 @@ def issue_invoice(payload):
     if not uses_datev:
         _queue(access, repair, invoice, {k: v for k, v in data.items() if k not in ("synchronization", "billing")}
                | {"external_order_id": repair.name, "customer": invoice.customer, "company_id": access.company_id})
-    _audit(access, repair, "repair_invoiced", {"invoice": invoice.name})
+    evidence = {"invoice": invoice.name}
+    if approval_id:
+        evidence["approval"] = approval_id
+    _audit(access, repair, "repair_invoiced", evidence)
     return _financial_view(access, repair, invoice)
 
 
