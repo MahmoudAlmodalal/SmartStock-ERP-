@@ -16,6 +16,7 @@ ORDER_LINE = "SmartStock Order Line"
 REVIEW = "SmartStock Import Review"
 PRODUCT = "SmartStock Company Product"
 REVIEW_LIMIT = 100
+PREVIEW_KEY_BATCH = 200
 ORDER_STATUSES = frozenset({
     "imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending",
     "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled",
@@ -78,15 +79,24 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         problems.append({"row": number, "order_id": order_id, "key": key, "reason": "malformed", "detail": detail})
         if key:
             blocked.add(key)
+    order_keys = {order_id: rules.dedupe_key(access.company_id, seller, marketplace, order_id) for order_id in parsed.orders}
+    existing_preview_keys: set[str] = set()
+    if dry_run:
+        keys = list(order_keys.values())
+        for start in range(0, len(keys), PREVIEW_KEY_BATCH):
+            existing_preview_keys.update(frappe.get_all(
+                ORDER, {"company": access.company_id, "dedupe_key": ["in", keys[start:start + PREVIEW_KEY_BATCH]]},
+                pluck="dedupe_key",
+            ))
     new = duplicate = 0
     lines_new = 0
     for order_id, rows in parsed.orders.items():
-        key = rules.dedupe_key(access.company_id, seller, marketplace, order_id)
-        order_filters = {"company": access.company_id, "dedupe_key": key}
+        key = order_keys[order_id]
         # A waiter may have opened its snapshot during the permission check,
-        # before the previous importer committed. A save must read current rows.
-        existing = (frappe.db.exists(ORDER, order_filters) if dry_run else
-                    frappe.db.get_value(ORDER, order_filters, "name", for_update=True))
+        # before the previous importer committed. A save must still read current rows.
+        existing = key in existing_preview_keys if dry_run else frappe.db.get_value(
+            ORDER, {"company": access.company_id, "dedupe_key": key}, "name", for_update=True,
+        )
         if existing:
             duplicate += 1
             continue

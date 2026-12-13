@@ -78,6 +78,39 @@ class TestImportCompanyLock(unittest.TestCase):
                     audit.assert_called_once()
 
 
+    def test_preview_reads_a_thousand_order_keys_in_five_company_scoped_batches(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        refs = [f"PREVIEW-{i}" for i in range(1000)]
+        file = "\n".join([",".join(rules.REQUIRED), *(f"{ref},i1,2026-12-01,RAM-001,1" for ref in refs)])
+        payload = {"company_id": company, "seller_account": "Fixture Seller", "marketplace": "DE", "dry_run": "1", "file_text": file}
+        expected_keys = [rules.dedupe_key(company, "Fixture Seller", "DE", ref) for ref in refs]
+        existing = {expected_keys[0], expected_keys[-1]}
+        batches = []
+        database = Mock()
+        database.get_value.return_value = 5
+        database.exists.side_effect = AssertionError("read one order at a time")
+
+        def read(doctype, filters, fields=None, *, pluck=None):
+            self.assertEqual(filters["company"], company)
+            if doctype == orders.PRODUCT:
+                return [SimpleNamespace(name="p1", sku="RAM-001", active=True)]
+            self.assertEqual((doctype, pluck), (orders.ORDER, "dedupe_key"))
+            operation, batch = filters["dedupe_key"]
+            self.assertEqual(operation, "in")
+            batches.append(batch)
+            return [key for key in batch if key in existing]
+
+        with (
+            patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+            patch.object(orders.frappe, "db", database, create=True),
+            patch.object(orders.frappe, "get_all", side_effect=read, create=True),
+            patch.object(orders.frappe, "get_doc", side_effect=AssertionError("preview wrote an order"), create=True),
+        ):
+            result = orders.import_orders(payload)
+        self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (998, 2, 0))
+        self.assertEqual([len(batch) for batch in batches], [200] * 5)
+        self.assertEqual([key for batch in batches for key in batch], expected_keys)
+
     def test_concurrent_save_reads_latest_committed_order_and_review(self):
         company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
         file = ",".join(rules.REQUIRED) + "\nSAVED-1,i1,2026-12-01,RAM-001,1\nREVIEW-1,i1,2026-12-01,NOPE,1"

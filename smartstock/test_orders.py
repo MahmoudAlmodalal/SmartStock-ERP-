@@ -280,6 +280,16 @@ class TestOrders(IntegrationTestCase):
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: resolve_import_review({"company_id": COMPANY_A, "review_id": review["review_id"]})), "permission_denied")
 
+    def test_large_preview_counts_duplicates_across_query_batches_without_writing(self):
+        with signed_in_as(ADMINISTRATOR):
+            rows = [f"BATCH-PREVIEW-{i}\ti1\t2026-12-01\tRAM-001\t1" for i in range(205)]
+            self.assertEqual(run(rows[0], rows[-1])["orders_new"], 2)
+            before = frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "orders_imported"})
+            preview = run(*rows, dry_run="1")
+            self.assertEqual((preview["orders_new"], preview["orders_duplicate"], preview["orders_review"]), (203, 2, 0))
+            self.assertEqual(frappe.db.count(ORDER, {"company": COMPANY_A}), 2)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "orders_imported"}), before)
+
     def test_a_preview_writes_nothing(self):
         with signed_in_as(ADMINISTRATOR):
             def counts():
