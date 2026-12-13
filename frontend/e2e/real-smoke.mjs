@@ -352,7 +352,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     let returnPosts = 0;
     const readReturnBalances = () => admin.evaluate(async scopes => Promise.all(scopes.map(async scope => {
       const params = new URLSearchParams(scope);
-      const response = await fetch("/api/method/smartstock.api.v1.list_balances?" + params);
+      const response = await fetch("/api/method/smartstock.api.v1.list_balances?" + params, { cache: "no-store" });
       if (!response.ok) throw new Error("Fixture return balance failed: HTTP " + response.status);
       return Number((await response.json()).message.balances[0]?.total_quantity ?? 0);
     })), [firstPart, secondPart].map(({ body }) => ({
@@ -383,9 +383,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
     admin.off("request", countReturnPosts);
     assert.equal(returnPosts, 1);
-    const afterReturn = await readReturnBalances();
-    check("real: confirming one supplier return removes the previewed quantity from each receipt shelf",
-      beforeReturn[0] - afterReturn[0] === 3 && beforeReturn[1] - afterReturn[1] === 2);
+    const removedFromPreviewShelves = async () => {
+      const balances = await readReturnBalances();
+      return beforeReturn[0] - balances[0] === 3 && beforeReturn[1] - balances[1] === 2;
+    };
+    let exactReturn = false;
+    for (let read = 0; read < 8 && !exactReturn; read++) {
+      if (read) await admin.waitForTimeout(500);
+      exactReturn = await removedFromPreviewShelves();
+    }
+    if (!exactReturn) console.log("fixture return balances before/after:", JSON.stringify([beforeReturn, await readReturnBalances()]));
+    check("real: confirming one supplier return removes the previewed quantity from each receipt shelf", exactReturn);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
 
@@ -776,7 +784,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const offered = await refreshUntil(ordA, '[data-test="transfer-retry"]');
     check("real: a rejected accounting delivery stays pending and offers a retry", offered);
     await stage("real-transfer-rejected");
-    const repeatedRejection = await fixturePostReply(admin, "retry_transfer", () => ordA.locator('[data-test="transfer-retry"]').click());
+    let repeatedRejection;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        repeatedRejection = await fixturePostReply(admin, "retry_transfer", () => ordA.locator('[data-test="transfer-retry"]').click());
+        break;
+      } catch (error) {
+        // On this disposable fixture, the scheduler may already be delivering the rejected
+        // transfer. The server deliberately refuses an overlapping retry without writing.
+        if (error.status !== 409 || error.code !== "transfer_not_retryable" || attempt === 3) throw error;
+        await ordA.locator('[data-test="transfer-refresh"]').click();
+        await admin.waitForTimeout(500);
+        await refreshUntil(ordA, '[data-test="transfer-retry"]');
+      }
+    }
     // Wait for the acknowledged result and for the UI to finish its own orders refresh.
     // A slow runner can still be processing the retry after an arbitrary sleep.
     const retryReady = ordA.locator('[data-test="transfer-retry"]').and(admin.locator("button:enabled"));

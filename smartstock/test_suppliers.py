@@ -7,7 +7,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
 from smartstock.members import AUDIT
-from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
+from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A
 from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_supplier_receipts, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
 from smartstock.orders import _as_erpnext
 from smartstock.test_invitations import acting_as
@@ -215,6 +215,25 @@ class TestSupplierRollback(IntegrationTestCase):
         self.assertEqual((current["status"], current["stock_entry"], current["purchase_credit"], self.shelf_stock()),
                          ("partial", received["stock_entry"], None, before + 2))
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 0)
+
+    def test_one_return_removes_the_receipts_from_their_original_shelves(self):
+        locations = (LOCATION_A1_A01, LOCATION_A1_B03)
+        warehouses = {loc: frappe.db.get_value("SmartStock Location", loc, "erpnext_warehouse") for loc in locations}
+        item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+        def stocks():
+            return {loc: int(frappe.db.get_value("Bin", {"warehouse": wh, "item_code": item}, "actual_qty") or 0)
+                    for loc, wh in warehouses.items()}
+        before = stocks()
+        for loc, quantity in zip(locations, (3, 1)):
+            receive_supplier_order({
+                "company_id": COMPANY_A, "order_id": self.order, "location_id": loc,
+                "lines": [{"product_id": PRODUCT_A, "quantity": quantity}], "reference": loc,
+            })
+        self.assertEqual(stocks(), {loc: before[loc] + amount for loc, amount in zip(locations, (3, 1))})
+        returned = reverse_supplier_order(reversal(self.order, "return", "received"))
+        self.assertEqual(returned["status"], "returned")
+        self.assertEqual(stocks(), before)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_returned"}), 1)
 
     def test_a_received_order_is_returned_once_and_the_shelf_goes_back(self):
         before = self.shelf_stock()

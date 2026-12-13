@@ -19,7 +19,7 @@ export async function fixturePostReply(page, method, click, { loseReply = false,
         const response = await fetchNormally(url, options);
         const reply = await response.clone().json();
         window.__fixturePostReply = {
-          status: response.status, body: JSON.parse(options.body), data: reply.message,
+          status: response.status, body: JSON.parse(options.body), data: reply.message, code: reply.error?.code,
         };
         if (lose && response.ok) throw new TypeError("Fixture: acknowledgement lost after commit");
         if (nextRead && response.ok) {
@@ -45,7 +45,8 @@ export async function fixturePostReply(page, method, click, { loseReply = false,
   const handle = await page.waitForFunction(() => window.__fixturePostReply, null, { timeout: 45000 });
   const reply = await handle.jsonValue();
   if (!reply.data || reply.status < 200 || reply.status >= 300) {
-    throw new Error(`Fixture ${method} request failed: ${reply.failure ?? "HTTP " + reply.status}`);
+    throw Object.assign(new Error(`Fixture ${method} request failed: ${reply.failure ?? "HTTP " + reply.status}`),
+      { status: reply.status, code: reply.code });
   }
   return { body: reply.body, data: reply.data };
 }
