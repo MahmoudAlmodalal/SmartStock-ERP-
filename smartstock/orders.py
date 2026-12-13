@@ -82,7 +82,12 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     lines_new = 0
     for order_id, rows in parsed.orders.items():
         key = rules.dedupe_key(access.company_id, seller, marketplace, order_id)
-        if frappe.db.exists(ORDER, {"dedupe_key": key}):
+        order_filters = {"company": access.company_id, "dedupe_key": key}
+        # A waiter may have opened its snapshot during the permission check,
+        # before the previous importer committed. A save must read current rows.
+        existing = (frappe.db.exists(ORDER, order_filters) if dry_run else
+                    frappe.db.get_value(ORDER, order_filters, "name", for_update=True))
+        if existing:
             duplicate += 1
             continue
         found, bad = [], False
@@ -124,13 +129,12 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
                     "lines": [{"product": p, "seller_sku": r.sku.upper(), "quantity": r.quantity} for p, r in found],
                 }
             ).insert(ignore_permissions=True)
-            for name in frappe.get_all(REVIEW, {"company": access.company_id, "dedupe_key": key, "status": "open"}, pluck="name"):
-                frappe.db.set_value(REVIEW, name, "status", "resolved")
+            frappe.db.set_value(REVIEW, {"company": access.company_id, "dedupe_key": key, "status": "open"}, "status", "resolved")
     review_orders = len(blocked)
     if not dry_run:
         for item in problems:
             filters = {"company": access.company_id, "dedupe_key": item["key"], "row_number": item["row"], "reason": item["reason"], "detail": item["detail"], "status": "open"}
-            if frappe.db.exists(REVIEW, filters):
+            if frappe.db.get_value(REVIEW, filters, "name", for_update=True):
                 continue
             frappe.get_doc(
                 {"doctype": REVIEW, **filters, "external_order_id": item["order_id"], "source_ref": batch}

@@ -51,7 +51,7 @@ class TestImportCompanyLock(unittest.TestCase):
         for mode in ("1", "0"):
             with self.subTest(dry_run=mode):
                 database = Mock()
-                database.get_value.return_value = 5
+                database.get_value.side_effect = lambda _doctype, _key, field, **_opts: 5 if field == "max_line_quantity" else None
                 database.exists.return_value = False
                 available = SimpleNamespace(name="p1", sku="RAM-001", active=True)
                 with (
@@ -70,10 +70,46 @@ class TestImportCompanyLock(unittest.TestCase):
                     new_document.assert_not_called()
                     audit.assert_not_called()
                 else:
-                    self.assertEqual(len(locking_reads), 1)
+                    self.assertEqual(len(locking_reads), 2)
                     self.assertEqual(locking_reads[0].args, (orders.COMPANY, company, "name"))
+                    self.assertEqual(locking_reads[1].args[0], orders.ORDER)
+                    self.assertEqual(locking_reads[1].args[1]["company"], company)
                     new_document.return_value.insert.assert_called_once()
                     audit.assert_called_once()
+
+
+    def test_concurrent_save_reads_latest_committed_order_and_review(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        file = ",".join(rules.REQUIRED) + "\nSAVED-1,i1,2026-12-01,RAM-001,1\nREVIEW-1,i1,2026-12-01,NOPE,1"
+        payload = {"company_id": company, "seller_account": "Fixture Seller", "marketplace": "DE", "file_text": file}
+        saved = rules.dedupe_key(company, "Fixture Seller", "DE", "SAVED-1")
+        already_reviewed = rules.dedupe_key(company, "Fixture Seller", "DE", "REVIEW-1")
+        available = SimpleNamespace(name="p1", sku="RAM-001", active=True)
+        database = Mock()
+        database.exists.return_value = False  # An old transaction snapshot predates the concurrent save.
+
+        def read(doctype, key, field, *, for_update=False):
+            if doctype == orders.COMPANY:
+                return "fixture-company" if for_update else 5
+            if for_update and doctype == orders.ORDER and key["dedupe_key"] == saved:
+                return "just-committed-order"
+            if for_update and doctype == orders.REVIEW and key["dedupe_key"] == already_reviewed:
+                return "just-committed-review"
+            return None
+
+        database.get_value.side_effect = read
+        with (
+            patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+            patch.object(orders.frappe, "db", database, create=True),
+            patch.object(orders.frappe, "get_all", side_effect=[[available], []], create=True),
+            patch.object(orders.frappe, "get_doc", create=True) as new_document,
+            patch.object(orders, "_record_audit"),
+        ):
+            result = orders.import_orders(payload)
+
+        self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (0, 1, 1))
+        new_document.assert_not_called()
+        database.exists.assert_not_called()
 
 
 class TestParse(unittest.TestCase):
