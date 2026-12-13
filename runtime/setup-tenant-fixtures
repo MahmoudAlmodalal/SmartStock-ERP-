@@ -48,7 +48,7 @@ for site in "$@"; do
 done
 bench --site "$1" set-config -p allow_tests True
 # Leave Company A's repair workflow enabled for the existing replay scenarios.
-bench --site "$1" set-config -p smartstock_repairs '{"a0000000-0000-4000-8000-000000000002":{"diagnosis_only":true}}'
+bench --site "$1" set-config -p smartstock_repairs '{"a0000000-0000-4000-8000-000000000002":{"diagnosis_only":True}}'
 """
 
 
