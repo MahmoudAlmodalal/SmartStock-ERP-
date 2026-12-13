@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
-import { countReply, fixturePostReply } from "./count-recovery.mjs";
+import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
@@ -1694,8 +1694,35 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await panel.getByLabel("Device and model", { exact: true }).fill("Fixture part-replay device");
     await panel.getByLabel("Serial number", { exact: true }).fill(serial);
     await panel.getByLabel("Condition on arrival", { exact: true }).fill("Fixture fault");
+    let intakePosts = 0;
+    const observeIntake = request => { if (isFixturePost(request, "receive_repair")) intakePosts++; };
+    admin.on("request", observeIntake);
+    const intakeSubmit = panel.locator('[data-test="repair-intake-submit"]');
     const { body: intake, data: ticket } = await fixturePostReply(admin, "receive_repair",
-      () => panel.getByRole("button", { name: "Receive device", exact: true }).click());
+      () => intakeSubmit.click(), { loseReply: true });
+    const intakePending = panel.locator('[data-test="repair-intake-pending"]');
+    await intakePending.waitFor();
+    const stored = await admin.evaluate(() => Object.keys(sessionStorage)
+      .filter(key => key.startsWith("smartstock:pending-repair-intake:")).map(key => sessionStorage.getItem(key)));
+    assert.deepEqual(stored, [intake.operation_reference]);
+    await admin.reload();
+    await intakePending.waitFor();
+    check("real: restoring the intake tab keeps only its reference and blocks a second submission",
+      await intakeSubmit.isDisabled());
+    const detail = panel.locator('[data-test="repair-detail"]');
+    await admin.route(url => url.pathname.endsWith(".repair_detail"), route => route.abort(), { times: 1 });
+    await panel.locator('[data-test="repair-intake-check"]').click();
+    const staleIntake = panel.locator('[data-test="repair-history-stale"]');
+    await staleIntake.waitFor();
+    const confirmation = panel.locator('[data-test="repair-intake-confirmed"]');
+    assert((await confirmation.innerText()).includes(ticket.repair_id));
+    assert.equal(await detail.count(), 0);
+    await panel.locator('[data-test="repair-history-retry"]').click();
+    await detail.getByRole("button", { name: "Start repair", exact: true }).waitFor();
+    check("real: checking intake after reload opens its exact record without posting it again",
+      intakePosts === 1 && (await intakePending.count()) === 0 && (await staleIntake.count()) === 0
+        && (await confirmation.innerText()).includes(serial));
+    admin.off("request", observeIntake);
     const byReference = (reference) => admin.evaluate(async ({ company_id, operation_reference }) => {
       const query = new URLSearchParams({ company_id, operation_reference });
       const response = await fetch("/api/method/smartstock.api.v1.repair_intake_result?" + query, { cache: "no-store" });
@@ -1705,7 +1732,6 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(await byReference(intake.operation_reference), { repair_id: ticket.repair_id });
     assert.deepEqual(await byReference(randomUUID()), { repair_id: null });
     check("real: the exact intake reference resolves only its repair ID, and an unused reference resolves nothing", true);
-    const detail = panel.locator('[data-test="repair-detail"]');
     await detail.getByRole("button", { name: "Start repair", exact: true }).click();
     await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(receiptScope.location_id);
