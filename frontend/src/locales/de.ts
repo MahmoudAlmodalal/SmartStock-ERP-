@@ -274,6 +274,7 @@ const de: typeof en = {
   repairActivityCleanupError: "Der Browser konnte die Referenz nicht löschen. Erneutes Löschen bucht keine weitere Aktivität.",
   repairPartConfirmed: "Materialentnahme gespeichert:",
   repairActivityHistoryStale: "Die Aktivität wurde gespeichert, aber der Reparaturverlauf konnte nicht aktualisiert werden. Laden Sie nur den Verlauf neu.",
+  repairInvoiceConfirmed: "Reparaturrechnung ausgestellt:",
   repairLaborConfirmed: "Arbeitszeit gespeichert:",
   repairActivityHistoryRetry: "Reparaturverlauf neu laden",
   repairUsePart: "Teil entnehmen",

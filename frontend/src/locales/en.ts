@@ -272,6 +272,7 @@ export default {
   repairActivityCleanupError: "The browser could not clear the reference. Retrying cleanup will not record another activity.",
   repairPartConfirmed: "Part issue recorded:",
   repairActivityHistoryStale: "The activity was saved, but the repair history could not be refreshed. Reload the history without recording it again.",
+  repairInvoiceConfirmed: "Repair invoice issued:",
   repairLaborConfirmed: "Labor recorded:",
   repairActivityHistoryRetry: "Reload repair history",
   repairUsePart: "Use part",

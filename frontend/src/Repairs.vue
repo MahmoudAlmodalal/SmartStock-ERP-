@@ -42,6 +42,10 @@ const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null)
 const activitySettled = ref(false);
 const activityStorageIssue = ref<"blocked" | "cleanup" | null>(null);
 const historyNeedsRefresh = ref("");
+const confirmedInvoices = ref<Record<string, string>>({});
+const lastInvoice = ref("");
+const invoiceNumber = computed(() => detail.value
+  ? (detail.value.invoice || confirmedInvoices.value[detail.value.repair_id] || "") : "");
 
 function readPendingActivity(): ActivityAttempt | null {
   const value = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null") as ActivityAttempt | null;
@@ -220,14 +224,23 @@ function retryActivityHistory() {
   const repairId = historyNeedsRefresh.value;
   return run(() => refreshActivityHistory(repairId));
 }
-const invoice = () => run(async () => {
-  if (!detail.value) return;
-  const repair_id = detail.value.repair_id;
-  const { name, buyer_type, country } = billing.value;
-  const details = buyer_type === "b2b" ? billing.value : { name, buyer_type, country };
-  await api.issueRepairInvoice({ ...company, repair_id, fee: String(fee.value), billing: props.billingRequired ? details : undefined });
-  await refresh(repair_id);
-});
+function invoice() {
+  const repair = detail.value;
+  if (!repair || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
+    || pendingActivity.value?.request.repair_id === repair.repair_id || !["ready", "returned"].includes(repair.status)) return;
+  return run(async () => {
+    const { name, buyer_type, country } = billing.value;
+    const details = buyer_type === "b2b" ? billing.value : { name, buyer_type, country };
+    const posted = await api.issueRepairInvoice({
+      ...company, repair_id: repair.repair_id, fee: String(fee.value), billing: props.billingRequired ? details : undefined,
+    });
+    if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
+    confirmedInvoices.value[repair.repair_id] = posted.invoice;
+    lastInvoice.value = posted.invoice;
+    fee.value = "";
+    await refreshActivityHistory(repair.repair_id);
+  });
+}
 const print = (repairId: string) => run(async () => {
   const html = await api.printRepairInvoice(props.companyId, repairId);
   const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
@@ -261,6 +274,9 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
     </p>
     <p v-if="confirmedLabor" role="status" data-test="repair-labor-confirmed">
       {{ t("repairLaborConfirmed") }} {{ t("repairMinutes") }} {{ confirmedLabor.minutes }} · <bdi>{{ confirmedLabor.activityId }}</bdi>
+    </p>
+    <p v-if="lastInvoice" role="status" data-test="repair-invoice-confirmed">
+      {{ t("repairInvoiceConfirmed") }} <bdi>{{ lastInvoice }}</bdi>
     </p>
     <div v-if="historyNeedsRefresh && !busy" data-test="repair-history-stale" class="space-y-2">
       <p role="alert">{{ t("repairActivityHistoryStale") }}</p>
@@ -327,8 +343,10 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
           <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
-      <button v-if="detail.status === 'ready'" type="button" :class="button" :disabled="busy" @click="advance('returned')">{{ t("repairHandOver") }}</button>
-      <button v-if="detail.invoice" type="button" :class="button" :disabled="busy" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ detail.invoice }}</button>
+      <button v-if="detail.status === 'ready'" type="button" :class="button"
+        :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id"
+        @click="advance('returned')">{{ t("repairHandOver") }}</button>
+      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
       <form v-else-if="['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
         <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
         <template v-if="billingRequired">
@@ -345,7 +363,7 @@ const page = (number: number) => run(async () => { rows.value = await api.repair
             <label>{{ t("billingVerification") }}<input v-model="billing.verification_reference" maxlength="140" :class="input"></label>
           </template>
         </template>
-        <button :class="button" :disabled="busy">{{ t("invoiceIssue") }}</button>
+        <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
       </form>
     </article>
   </section>

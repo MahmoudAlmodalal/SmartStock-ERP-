@@ -1724,8 +1724,29 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Replaced failed power supply.");
   await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
   await repair.getByLabel("Service fee", { exact: true }).fill("80");
-  await repair.getByRole("button", { name: "Issue invoice", exact: true }).click();
-  await repair.getByRole("button", { name: /REPAIR-INV-MOCK-1/ }).waitFor();
+  let invoiceWrites = 0;
+  const observeRepairInvoices = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".issue_repair_invoice")) invoiceWrites++;
+  };
+  admin.on("request", observeRepairInvoices);
+  try {
+    const issued = await fixturePostReply(admin, "issue_repair_invoice",
+      () => repair.getByRole("button", { name: "Issue invoice", exact: true }).click(), { failNextRead: "repair_detail" });
+    const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    const invoiceConfirmation = repairsPanel.locator('[data-test="repair-invoice-confirmed"]');
+    check("the acknowledged repair invoice remains visible and printable when its history refresh fails",
+      (await invoiceConfirmation.innerText()).includes(issued.data.invoice)
+        && await repair.getByRole("button", { name: /REPAIR-INV-MOCK-1/ }).isEnabled()
+        && (await repair.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
+    await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".repair_detail") && response.ok()),
+      repairsPanel.locator('[data-test="repair-history-retry"]').click(),
+    ]);
+    await admin.waitForFunction(() => document.querySelector('[data-test="repair-invoice-print"]')?.disabled === false);
+    check("refreshing repair invoice history does not issue the invoice again",
+      invoiceWrites === 1 && (await stale.count()) === 0);
+  } finally { admin.off("request", observeRepairInvoices); }
   await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
   await repair.getByText(/Returned · No power/).waitFor();
   check("repair tracks customer custody, labor and the service invoice through handover", true);

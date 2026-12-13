@@ -274,6 +274,7 @@ const ar: typeof en = {
   repairActivityCleanupError: "المتصفح ما قدر يمسح المرجع. إعادة محاولة مسحه ما بتسجّل عملية ثانية.",
   repairPartConfirmed: "تم تسجيل صرف القطعة:",
   repairActivityHistoryStale: "العملية انحفظت، بس سجل الصيانة ما تحدّث. حدّث السجل من دون ما تسجّل العملية مرة ثانية.",
+  repairInvoiceConfirmed: "تم إصدار فاتورة الصيانة:",
   repairLaborConfirmed: "تم تسجيل وقت الصيانة:",
   repairActivityHistoryRetry: "حدّث سجل الصيانة",
   repairUsePart: "استخدام قطعة",
