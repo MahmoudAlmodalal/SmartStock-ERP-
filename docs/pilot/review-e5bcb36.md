@@ -2,6 +2,8 @@
 
 **Working draft, Dec 13, 2026.** Review-only. No feature changes, customer data, deployments, or approvals. The first field pilot targets a Palestinian PC retailer: one warehouse, at least 20 orders per day and 500 active SKUs. Germany is the first European launch. The retailer has not been selected or approved in this record.
 
+**Executive recommendation:** Hold customer pilot entry and paid release on this baseline. The [separate decision checklist](v1-entry-checklist.md) identifies the evidence and accountable role for each gate. Synthetic walkthroughs can continue.
+
 ## Evidence boundaries
 
 - [Decision and review rules (#15)](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/15#issuecomment-7673243190); [pilot decision (#13)](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/13#issuecomment-7673134922); [buyer validation (#23)](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/23).
