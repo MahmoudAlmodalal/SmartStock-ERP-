@@ -1797,6 +1797,79 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("clearing repair search returns to recent rows and closes the hidden result",
       (await serial.inputValue()) === "" && (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
   } finally { await admin.unroute(recentRepairs); }
+
+  const intakeSubmit = repairsPanel.locator('[data-test="repair-intake-submit"]');
+  const intakePending = repairsPanel.locator('[data-test="repair-intake-pending"]');
+  const intakeCheck = repairsPanel.locator('[data-test="repair-intake-check"]');
+  const intakeSaved = repairsPanel.locator('[data-test="repair-intake-confirmed"]');
+  const intakePrefix = "smartstock:pending-repair-intake:";
+  const readIntakeSlot = () => admin.evaluate(prefix =>
+    Object.keys(sessionStorage).filter(key => key.startsWith(prefix)).map(key => sessionStorage.getItem(key)), intakePrefix);
+  async function fillIntake(serial) {
+    await repairsPanel.getByRole("combobox").first().selectOption({ label: "Quote buyer" });
+    await repairsPanel.getByLabel("Device and model", { exact: true }).fill("Fixture recovery device");
+    await repairsPanel.getByLabel("Serial number", { exact: true }).fill(serial);
+    await repairsPanel.getByLabel("Condition on arrival", { exact: true }).fill("Fixture condition notes");
+  }
+  const intakePosts = [];
+  const trackIntake = request => { if (isFixturePost(request, "receive_repair")) intakePosts.push(request.postDataJSON()); };
+  admin.on("request", trackIntake);
+  try {
+    await fillIntake("INTAKE-ACK-LOST");
+    await admin.evaluate(prefix => {
+      const set = Storage.prototype.setItem;
+      window.restoreIntakeSet = () => { Storage.prototype.setItem = set; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith(prefix)) throw new Error("Fixture: intake reference storage blocked");
+        return set.call(this, key, value);
+      };
+    }, intakePrefix);
+    await intakeSubmit.click();
+    await repairsPanel.locator('[data-test="repair-intake-storage-error"]').waitFor();
+    check("intake sends nothing if its recovery reference cannot be saved", intakePosts.length === 0);
+    await admin.evaluate(() => window.restoreIntakeSet());
+    const lost = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click(), { loseReply: true });
+    await intakePending.waitFor();
+    check("the intake slot stores only the reference, not customer or condition details",
+      JSON.stringify(await readIntakeSlot()) === JSON.stringify([lost.body.operation_reference]));
+    await admin.reload();
+    await intakePending.waitFor();
+    check("a pending intake survives reload and blocks a new submission", await intakeSubmit.isDisabled());
+    await admin.evaluate(prefix => {
+      const remove = Storage.prototype.removeItem;
+      window.restoreIntakeRemove = () => { Storage.prototype.removeItem = remove; };
+      Storage.prototype.removeItem = function (key) {
+        if (this === sessionStorage && key.startsWith(prefix)) throw new Error("Fixture: intake cleanup blocked");
+        return remove.call(this, key);
+      };
+    }, intakePrefix);
+    await intakeCheck.click();
+    await repair.getByRole("heading", { name: /INTAKE-ACK-LOST/ }).waitFor();
+    await repairsPanel.locator('[data-test="repair-intake-storage-error"]').waitFor();
+    check("reloading and checking the original intake restores its exact ID with no second write",
+      intakePosts.length === 1 && (await intakeSaved.innerText()).includes(lost.data.repair_id)
+        && (await intakeSaved.innerText()).includes("INTAKE-ACK-LOST") && await intakeSubmit.isDisabled());
+    await admin.evaluate(() => window.restoreIntakeRemove());
+    await intakeCheck.click();
+    await intakePending.waitFor({ state: "detached" });
+    check("retrying intake cleanup does not write and removes its tab reference",
+      intakePosts.length === 1 && (await readIntakeSlot()).length === 0);
+
+    await fillIntake("INTAKE-REQUEST-LOST");
+    await admin.route(url => url.pathname.endsWith(".receive_repair"), route => route.abort(), { times: 1 });
+    await intakeSubmit.click();
+    await intakePending.waitFor();
+    await intakeCheck.click();
+    await intakePending.getByText(/No record is visible yet/).waitFor();
+    check("no intake result is not shown as success and the check does not send a write",
+      intakePosts.length === 2 && (await intakeSaved.count()) === 0);
+    const sent = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click());
+    await repair.getByRole("heading", { name: /INTAKE-REQUEST-LOST/ }).waitFor();
+    check("explicit intake retry after a missing result reuses the exact original request",
+      intakePosts.length === 3 && JSON.stringify(intakePosts[1]) === JSON.stringify(sent.body)
+        && (await intakeSaved.innerText()).includes(sent.data.repair_id));
+  } finally { admin.off("request", trackIntake); }
+
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
   check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);

@@ -26,7 +26,13 @@ const labor = ref({ minutes: 30, hourly_cost: "" });
 const diagnosis = ref("");
 const fee = ref("");
 const billing = ref<BillingDetails>({ name: "", country: "", buyer_type: "b2c" });
-const references = new Map<string, string>();
+// The tab keeps only the opaque reference, not customer, device, or condition details.
+const intakeKey = `smartstock:pending-repair-intake:${props.companyId}:${props.userLogin ?? ""}`;
+const pendingIntake = ref("");
+const intakeNotFound = ref(false);
+const intakeStorageIssue = ref<"blocked" | "cleanup" | null>(null);
+const intakeLocked = computed(() => busy.value || !!historyNeedsRefresh.value
+  || intakeStorageIssue.value === "cleanup" || (!!pendingIntake.value && !intakeNotFound.value));
 type PartRequest = Parameters<typeof api.issueRepairPart>[0];
 type PartAttempt = { request: PartRequest; sku: string };
 type LaborRequest = Parameters<typeof api.recordRepairLabor>[0];
@@ -97,13 +103,26 @@ async function run(action: () => Promise<void>) {
   }
 }
 
-async function withReference<T>(kind: string, body: object, action: (reference: string) => Promise<T>) {
-  const key = JSON.stringify([kind, body]);
-  const reference = references.get(key) ?? crypto.randomUUID();
-  references.set(key, reference);
-  const result = await action(reference);
-  references.delete(key);
-  return result;
+function readIntakeReference() {
+  const saved = sessionStorage.getItem(intakeKey) ?? "";
+  if (saved && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(saved)) {
+    throw new Error("Invalid repair intake reference.");
+  }
+  return saved;
+}
+
+function clearIntakeReference() {
+  try {
+    const saved = readIntakeReference();
+    if (saved && saved !== pendingIntake.value) {
+      pendingIntake.value = saved;
+    } else {
+      if (saved) sessionStorage.removeItem(intakeKey);
+      pendingIntake.value = "";
+    }
+    intakeNotFound.value = false;
+    intakeStorageIssue.value = null;
+  } catch { intakeStorageIssue.value = "cleanup"; }
 }
 
 async function refresh(repairId?: string) {
@@ -112,10 +131,15 @@ async function refresh(repairId?: string) {
     const loaded = await api.repairDetail(props.companyId, repairId);
     if (detail.value?.repair_id === loaded.repair_id) detail.value = loaded;
     else selectRepair(loaded);
+    if (confirmedIntake.value?.repairId === loaded.repair_id && !confirmedIntake.value.serial) {
+      confirmedIntake.value.serial = loaded.serial_number;
+    }
   }
 }
 
 onMounted(() => run(async () => {
+  try { pendingIntake.value = readIntakeReference(); }
+  catch { intakeStorageIssue.value = "blocked"; }
   try { pendingActivity.value = readPendingActivity(); }
   catch { activityStorageIssue.value = "blocked"; }
   const [sales, catalog, locations] = await Promise.all([api.sales(props.companyId), api.products(props.companyId), api.returnLocations(props.companyId)]);
@@ -125,19 +149,62 @@ onMounted(() => run(async () => {
   await refresh();
 }));
 
+async function confirmIntake(repairId: string, serial = "") {
+  confirmedIntake.value = { repairId, serial };
+  intake.value = { customer_id: "", device: "", serial_number: "", intake_condition: "" };
+  detail.value = null;
+  clearIntakeReference();
+  await refreshActivityHistory(repairId);
+}
+
+function checkIntake() {
+  if (busy.value || !pendingIntake.value) return;
+  if (intakeStorageIssue.value === "cleanup") { clearIntakeReference(); return; }
+  return run(async () => {
+    intakeNotFound.value = false;
+    const result = await api.repairIntakeResult(props.companyId, pendingIntake.value);
+    if (result?.repair_id) await confirmIntake(result.repair_id);
+    else if (result?.repair_id === null) intakeNotFound.value = true;
+    else throw new ApiError("server", 502, "Missing repair intake lookup result.");
+  });
+}
+
 function receive() {
-  if (busy.value || historyNeedsRefresh.value) return;
+  if (intakeLocked.value) return;
   return run(async () => {
     const body = { ...company, ...intake.value };
-    const result = await withReference("intake", body, async (operation_reference) => {
-      const received = await api.receiveRepair({ ...body, operation_reference });
-      if (!received?.repair_id) throw new ApiError("server", 502, "Missing repair intake confirmation.");
-      return received;
-    });
-    confirmedIntake.value = { repairId: result.repair_id, serial: result.serial_number };
-    intake.value = { customer_id: "", device: "", serial_number: "", intake_condition: "" };
-    detail.value = null;
-    await refreshActivityHistory(result.repair_id);
+    let reference: string;
+    const resumed = !!pendingIntake.value;
+    try {
+      const saved = readIntakeReference();
+      if (saved && saved !== pendingIntake.value) {
+        pendingIntake.value = saved;
+        intakeNotFound.value = false;
+        intakeStorageIssue.value = null;
+        return;
+      }
+      reference = saved || pendingIntake.value || crypto.randomUUID();
+      sessionStorage.setItem(intakeKey, reference);
+    } catch {
+      intakeStorageIssue.value = "blocked";
+      return;
+    }
+    pendingIntake.value = reference;
+    intakeNotFound.value = false;
+    intakeStorageIssue.value = null;
+    confirmedIntake.value = null;
+    let result: Repair;
+    try {
+      result = await api.receiveRepair({ ...body, operation_reference: reference });
+      if (!result?.repair_id) throw new ApiError("server", 502, "Missing repair intake confirmation.");
+    } catch (failure) {
+      if (!resumed && failure instanceof ApiError && !failure.uncertain
+        && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
+        clearIntakeReference();
+      }
+      throw failure;
+    }
+    await confirmIntake(result.repair_id, result.serial_number);
   });
 }
 
@@ -301,8 +368,19 @@ function searchRepairs(clear = false) {
         {{ t(activitySettled ? "quoteRetryCleanup" : "repairLaborRetry") }}
       </button>
     </div>
+    <p v-if="intakeStorageIssue" role="alert" data-test="repair-intake-storage-error">
+      {{ t(intakeStorageIssue === "cleanup" ? "repairIntakeCleanupError" : "repairIntakeStorageError") }}
+    </p>
+    <div v-if="pendingIntake" :class="[card, 'space-y-2']" data-test="repair-intake-pending">
+      <p v-if="intakeStorageIssue !== 'cleanup'" role="status">
+        {{ t(intakeNotFound ? "repairIntakeNotFound" : "repairIntakePending") }}
+      </p>
+      <button type="button" :class="button" :disabled="busy" data-test="repair-intake-check" @click="checkIntake">
+        {{ t(intakeStorageIssue === "cleanup" ? "quoteRetryCleanup" : "repairIntakeCheck") }}
+      </button>
+    </div>
     <p v-if="confirmedIntake" role="status" data-test="repair-intake-confirmed">
-      {{ t("repairIntakeConfirmed") }} <bdi>{{ confirmedIntake.serial }}</bdi> · <bdi>{{ confirmedIntake.repairId }}</bdi>
+      {{ t("repairIntakeConfirmed") }} <template v-if="confirmedIntake.serial"><bdi>{{ confirmedIntake.serial }}</bdi> · </template><bdi>{{ confirmedIntake.repairId }}</bdi>
     </p>
     <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
       {{ t("repairPartConfirmed") }} {{ confirmedPart.sku }} × {{ confirmedPart.quantity }} · <bdi>{{ confirmedPart.stockEntry }}</bdi>
@@ -320,15 +398,17 @@ function searchRepairs(clear = false) {
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
       <h3 class="font-medium sm:col-span-2">{{ t("repairIntake") }}</h3>
       <label>{{ t("quoteCustomer") }}
-        <select v-model="intake.customer_id" :class="input" required>
+        <select v-model="intake.customer_id" :class="input" :disabled="intakeLocked" required>
           <option value="">–</option>
           <option v-for="customer in customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }}</option>
         </select>
       </label>
-      <label>{{ t("repairDevice") }}<input v-model="intake.device" :class="input" maxlength="140" required></label>
-      <label>{{ t("trackingSerialNumber") }}<input v-model="intake.serial_number" :class="input" maxlength="80" required></label>
-      <label>{{ t("repairCondition") }}<textarea v-model="intake.intake_condition" :class="input" maxlength="500" required></textarea></label>
-      <button :class="button" :disabled="busy || !!historyNeedsRefresh">{{ t("repairIntake") }}</button>
+      <label>{{ t("repairDevice") }}<input v-model="intake.device" :class="input" :disabled="intakeLocked" maxlength="140" required></label>
+      <label>{{ t("trackingSerialNumber") }}<input v-model="intake.serial_number" :class="input" :disabled="intakeLocked" maxlength="80" required></label>
+      <label>{{ t("repairCondition") }}<textarea v-model="intake.intake_condition" :class="input" :disabled="intakeLocked" maxlength="500" required></textarea></label>
+      <button :class="button" data-test="repair-intake-submit" :disabled="intakeLocked">
+        {{ t(intakeNotFound ? "repairIntakeRetry" : "repairIntake") }}
+      </button>
     </form>
     <form :class="[card, 'flex flex-wrap items-end gap-2']" @submit.prevent="searchRepairs()">
       <label>{{ t("repairSerialSearch") }}
