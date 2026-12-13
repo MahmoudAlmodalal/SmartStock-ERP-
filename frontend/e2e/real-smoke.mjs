@@ -622,9 +622,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const offered = await refreshUntil(ordA, '[data-test="transfer-retry"]');
     check("real: a rejected accounting delivery stays pending and offers a retry", offered);
     await stage("real-transfer-rejected");
-    await ordA.locator('[data-test="transfer-retry"]').click();
-    await admin.waitForTimeout(1500);
-    check("real: retrying while the destination still rejects keeps the transfer pending", (await ordA.locator('[data-test="invoice-external"]').count()) === 0 && (await ordA.locator('[data-test="transfer-retry"]').count()) === 1);
+    const repeatedRejection = await fixturePostReply(admin, "retry_transfer", () => ordA.locator('[data-test="transfer-retry"]').click());
+    // Wait for the acknowledged result and for the UI to finish its own orders refresh.
+    // A slow runner can still be processing the retry after an arbitrary sleep.
+    const retryReady = ordA.locator('[data-test="transfer-retry"]').and(admin.locator("button:enabled"));
+    const pendingAgain = repeatedRejection.data.status === "pending" ||
+      (repeatedRejection.data.status === "in_flight" && await refreshUntil(ordA, '[data-test="transfer-retry"]'));
+    if (pendingAgain) await retryReady.waitFor({ timeout: 45000 });
+    check("real: retrying while the destination still rejects keeps the transfer pending",
+      pendingAgain && !repeatedRejection.data.external_reference &&
+      await ordA.locator('[data-test="invoice-external"]').count() === 0);
     setAccountingMode("accept");
     check("real: the retry confirms the transfer once the destination recovers", (await awaitConfirmed(ordA)) && (await ordA.locator('[data-test="transfer-retry"]').count()) === 0);
     await stage("real-transfer-retry-confirmed");
