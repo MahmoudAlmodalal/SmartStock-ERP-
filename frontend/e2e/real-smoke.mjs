@@ -350,6 +350,44 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
+
+    // With three units open, either delivery can receive two, but not both.
+    await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+    await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
+    await admin.fill('[data-test="order-qty"]', "3");
+    await admin.click('[data-test="order-add"]');
+    await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 3);
+    const raceOrder = admin.locator('[data-test="supplier-order"]').last();
+    await raceOrder.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
+    await raceOrder.locator('[data-test="part-qty"]').first().fill("2");
+    let raceResults;
+    await admin.route(supplierReceiptURL, async route => {
+      try {
+        const original = route.request().postDataJSON();
+        assert.equal(original.lines[0].quantity, 2);
+        const other = { ...original, reference: `SMOKE-RACE-${randomUUID()}` };
+        const responses = await Promise.all([
+          route.fetch({ timeout: 30000 }),
+          route.fetch({ postData: other, timeout: 30000 }),
+        ]);
+        raceResults = await Promise.all(responses.map(async response => ({ status: response.status(), body: await response.json() })));
+        // Either reference can win. Show the accepted state in the UI for the history check.
+        await route.fulfill({ response: responses.find(response => response.ok()) ?? responses[0] });
+      } catch (error) {
+        console.log("competing supplier fixture failed:", String(error).slice(0, 250));
+        await route.abort();
+      }
+    }, { times: 1 });
+    const winner = await fixturePostReply(admin, "receive_supplier_order",
+      () => raceOrder.locator('[data-test="order-receive-part"]').click());
+    const rejected = raceResults?.filter(result => result.status === 409 && result.body.error?.code === "receipt_exceeds_order") ?? [];
+    await raceOrder.locator('[data-test="supplier-receipt-history"]').click();
+    const raceHistory = raceOrder.locator('[data-test="supplier-receipt-row"]');
+    await raceHistory.first().waitFor();
+    check("real: competing supplier deliveries cannot exceed the open quantity",
+      rejected.length === 1 && winner.data.status === "partial" &&
+      winner.data.lines[0].received_quantity === 2 && winner.data.lines[0].remaining_quantity === 1 &&
+      await raceHistory.count() === 1 && (await raceHistory.first().innerText()).includes(winner.data.stock_entry));
   } catch (error) {
     console.log("catalog flow failed:", String(error).slice(0, 300));
     console.log((await admin.locator("body").innerText()).slice(0, 600));
