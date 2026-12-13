@@ -20,14 +20,17 @@ async function flush() {
 
 let root: HTMLDivElement;
 let app: App | undefined;
-async function setup() {
+async function setup(products = [product]) {
   root = document.createElement("div");
-  app = createApp(InventoryTrace, { companyId: "company", products: [product], input: "", button: "" });
+  app = createApp(InventoryTrace, { companyId: "company", products, input: "", button: "" });
   app.mount(root);
-  const select = root.querySelector("select")!;
-  select.value = product.product_id;
-  select.dispatchEvent(new Event("change"));
+  if (products.length) chooseProduct(product.product_id);
   await flush();
+}
+function chooseProduct(id: string) {
+  const select = root.querySelector<HTMLSelectElement>('[data-test="trace-product"]')!;
+  select.value = id;
+  select.dispatchEvent(new Event("change"));
 }
 async function edit(text: string) {
   const input = root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!;
@@ -43,6 +46,27 @@ const result = () => root.querySelector('[data-test="trace-result"]')?.textConte
 
 describe("inventory trace search", () => {
   afterEach(() => { app?.unmount(); vi.restoreAllMocks(); });
+
+  it("finds an archived tracked SKU when the initial catalog has no tracked products", async () => {
+    const archived = { ...product, product_id: "archived", sku: "TRACE-101", active: false, tracking: "batch" as const };
+    const untracked = { ...product, product_id: "ordinary", sku: "ORDINARY", tracking: "none" as const };
+    const catalog = vi.spyOn(api, "catalog").mockResolvedValue({ products: [untracked, archived], total: 2 });
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValue({ ...trace("LOT-101"), sku: archived.sku });
+    await setup([]);
+    const sku = root.querySelector<HTMLInputElement>('[data-test="trace-sku-search"]')!;
+    sku.value = "TRACE-101";
+    sku.dispatchEvent(new Event("input"));
+    sku.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await flush();
+    expect(catalog).toHaveBeenCalledExactlyOnceWith("company", "TRACE-101", undefined);
+    const select = root.querySelector<HTMLSelectElement>('[data-test="trace-product"]')!;
+    expect(Array.from(select.options, option => option.value)).toEqual(["", archived.product_id]);
+    chooseProduct(archived.product_id);
+    await edit("LOT-101");
+    await submit();
+    expect(search).toHaveBeenCalledExactlyOnceWith("company", archived.product_id, "batch", "LOT-101", 1);
+    expect(result()).toBe("TRACE-101 · LOT-101");
+  });
 
   it("ignores a delayed serial result after the operator changes the lookup", async () => {
     const old = pending();

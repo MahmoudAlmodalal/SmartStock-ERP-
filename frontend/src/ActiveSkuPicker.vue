@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { Product } from "./api";
 
-export type SkuSelection = Pick<Product, "product_id" | "sku"> & Partial<Pick<Product, "name">>;
+export type SkuSelection = Pick<Product, "product_id" | "sku"> & Partial<Pick<Product, "name" | "tracking">>;
 </script>
 
 <script setup lang="ts">
@@ -15,6 +15,7 @@ const props = defineProps<{
   searchTest: string;
   selectTest: string;
   required?: boolean;
+  tracked?: boolean;
   inputClass: string;
   buttonClass: string;
 }>();
@@ -22,12 +23,14 @@ const selected = defineModel<SkuSelection | null>({ required: true });
 const search = ref("");
 const query = computed(() => search.value.trim());
 const matches = ref<Product[]>([]);
-const total = ref(0);
+const truncated = ref(false);
 const loading = ref(false);
 const failed = ref(false);
 
+const eligible = (product: Product) => props.tracked
+  ? !!product.tracking && product.tracking !== "none" : product.active;
 const choices = computed(() => {
-  const rows = query.value ? matches.value : props.products.filter(product => product.active);
+  const rows = query.value ? matches.value : props.products.filter(eligible);
   const picked = selected.value;
   return picked && !rows.some(row => row.product_id === picked.product_id) ? [picked, ...rows] : rows;
 });
@@ -43,16 +46,16 @@ function searchSku(debounce: boolean) {
   const request = ++revision;
   clearTimeout(timer);
   matches.value = [];
-  total.value = 0;
+  truncated.value = false;
   failed.value = false;
   loading.value = !!currentQuery;
   if (!currentQuery) return;
   const run = async () => {
     try {
-      const result = await api.catalog(props.companyId, currentQuery, 1);
+      const result = await api.catalog(props.companyId, currentQuery, props.tracked ? undefined : 1);
       if (request !== revision) return;
-      matches.value = result.products.filter(product => product.active);
-      total.value = result.total;
+      matches.value = result.products.filter(eligible);
+      truncated.value = result.total > result.products.length;
     } catch {
       if (request === revision) failed.value = true;
     } finally {
@@ -67,23 +70,23 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
 </script>
 
 <template>
-  <label class="block"><span class="font-medium">{{ t("activeSkuSearch") }}</span>
+  <label class="block"><span class="font-medium">{{ t(tracked ? "trackingSkuSearch" : "activeSkuSearch") }}</span>
     <input v-model="search" :class="inputClass" type="search" maxlength="64" autocomplete="off"
       :data-test="searchTest + '-sku-search'" @keydown.enter.prevent="searchSku(false)" />
   </label>
   <p v-if="loading" class="text-sm" role="status">{{ t("loading") }}</p>
   <div v-else-if="failed" class="text-sm">
-    <p role="alert">{{ t("activeSkuSearchFailed") }}</p>
+    <p role="alert">{{ t(tracked ? "trackingSkuSearchFailed" : "activeSkuSearchFailed") }}</p>
     <button type="button" :class="[buttonClass, 'border border-slate-500']"
       :data-test="searchTest + '-search-retry'" @click="searchSku(false)">{{ t("retry") }}</button>
   </div>
+  <p v-else-if="truncated" class="text-sm">{{ t("catalogSearchRefine") }}</p>
   <p v-else-if="query && !matches.length" class="text-sm" role="status"
     :data-test="searchTest + '-search-empty'">{{ t("catalogSearchEmpty") }}</p>
-  <p v-else-if="total > matches.length" class="text-sm">{{ t("catalogSearchRefine") }}</p>
   <label class="block"><span class="font-medium">{{ t("product") }}</span>
     <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required">
       <option value="">–</option>
-      <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }}<template v-if="p.name"> · {{ p.name }}</template></option>
+      <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }}<template v-if="p.name && !tracked"> · {{ p.name }}</template></option>
     </select>
   </label>
 </template>

@@ -225,6 +225,8 @@ const de: typeof en = {
   receiptSerials: "Seriennummern, eine je Stück",
   receiptSerialError: "Geben Sie für jedes Stück eine eindeutige Seriennummer ein.",
   receiptBatchError: "Verwenden Sie für die Charge lateinische Buchstaben, Zahlen oder . _ / -.",
+  trackingSkuSearch: "Verfolgten Artikel nach SKU suchen",
+  trackingSkuSearchFailed: "Verfolgte Artikel konnten nicht gesucht werden.",
   trackingFind: "Bewegungen suchen",
   trackingWarranty: "Garantie bis",
   trackingEmpty: "Keine passenden Bewegungen.",

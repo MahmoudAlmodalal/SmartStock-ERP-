@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { api, type ApiError, type InventoryTrace, type Product } from "./api";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; products: Product[]; input: string; button: string }>();
-const products = computed(() => props.products.filter((item) => item.tracking && item.tracking !== "none"));
-const productId = ref("");
+const selected = shallowRef<SkuSelection | null>(null);
+const productId = computed(() => selected.value?.product_id ?? "");
 const kind = ref<"serial" | "batch">("serial");
 const identity = ref("");
 const result = ref<InventoryTrace | null>(null);
@@ -14,11 +15,9 @@ const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
 let searchRevision = 0;
-const selected = computed(() => products.value.find((product) => product.product_id === productId.value));
-
-function chooseProduct() {
+watch(productId, () => {
   kind.value = selected.value?.tracking === "batch" ? "batch" : "serial";
-}
+}, { flush: "sync" });
 
 function clearSearch() {
   ++searchRevision;
@@ -55,15 +54,13 @@ async function search(page?: number) {
 </script>
 
 <template>
-  <section v-if="products.length" class="space-y-3" data-test="inventory-trace">
+  <section class="space-y-3" data-test="inventory-trace">
     <h2 class="text-lg font-semibold">{{ t("trackingTitle") }}</h2>
     <form class="grid gap-2 sm:grid-cols-2" @submit.prevent="search()">
-      <label>{{ t("colSku") }}
-        <select v-model="productId" :class="input" required @change="chooseProduct">
-          <option value="">–</option>
-          <option v-for="product in products" :key="product.product_id" :value="product.product_id">{{ product.sku }}</option>
-        </select>
-      </label>
+      <div class="space-y-2 sm:col-span-2">
+        <ActiveSkuPicker v-model="selected" :company-id="companyId" :products="products"
+          :input-class="input" :button-class="button" search-test="trace" select-test="trace-product" required tracked />
+      </div>
       <label>{{ t("trackingMode") }}
         <select v-model="kind" :class="input">
           <option v-if="selected?.tracking !== 'batch'" value="serial">{{ t("trackingSerialNumber") }}</option>

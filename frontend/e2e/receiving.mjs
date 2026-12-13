@@ -1461,7 +1461,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.fill('[data-test="product-name"]', "Tracked device");
   await admin.locator('[data-test="product-tracking"]').selectOption("serial_batch");
   await admin.click('[data-test="product-add"]');
-  await admin.locator('[data-test="inventory-trace"]').waitFor();
+  await admin.locator('[data-test="trace-product"] option').filter({ hasText: "TRACE-001" }).waitFor({ state: "attached" });
 
   const receiver = await open("both", "en", false);
   await receiver.selectOption('[data-test="product"]', { label: "TRACE-001 · Tracked device" });
@@ -1490,6 +1490,38 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await trace.locator('[data-test="trace-result"]').filter({ hasText: "TEST-A" }).waitFor();
   check("a second serial lookup shows only the new identifier",
     !(await trace.locator('[data-test="trace-result"]').innerText()).includes("TEST-B"));
+
+  const traceProductList = url => url.pathname.endsWith(".list_products");
+  await admin.route(traceProductList, async route => {
+    const search = new URL(route.request().url()).searchParams.get("search");
+    const response = await route.fetch();
+    const payload = await response.json();
+    const rows = payload.message.products;
+    const products = search ? rows.map(product => product.sku === "TRACE-001" ? { ...product, active: false } : product)
+      : rows.filter(product => product.sku !== "TRACE-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+  });
+  try {
+    await admin.reload();
+    const picker = trace.locator('[data-test="trace-product"]');
+    await picker.waitFor();
+    check("the tracked SKU is absent from the initial picker",
+      (await picker.locator("option").allTextContents()).every(label => !label.includes("TRACE-001")));
+    const catalogSearch = admin.waitForResponse(response => {
+      const query = new URL(response.url());
+      return traceProductList(query) && query.searchParams.get("search") === "TRACE-001" && !query.searchParams.has("active");
+    });
+    await trace.locator('[data-test="trace-sku-search"]').fill("TRACE-001");
+    await catalogSearch;
+    await picker.selectOption({ label: "TRACE-001" });
+    await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
+    await trace.getByRole("button", { name: "Find movements" }).click();
+    await trace.getByText(/MOCK-SLE-/).waitFor();
+    check("trace search finds an archived SKU omitted from the first Catalog page",
+      (await trace.locator('[data-test="trace-result"]').innerText()).includes("TRACE-001 · TEST-A"));
+  } finally {
+    await admin.unroute(traceProductList);
+  }
 
   await admin.click('[data-test="nav-reports"]');
   const planning = admin.locator('[data-test="manufacturing-plan"]');

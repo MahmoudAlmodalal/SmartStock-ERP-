@@ -225,6 +225,8 @@ const ar: typeof en = {
   receiptSerials: "أرقام السيريال، رقم واحد لكل قطعة",
   receiptSerialError: "أدخل رقم سيريال مختلف لكل قطعة.",
   receiptBatchError: "أدخل رقم الدفعة بحروف لاتينية أو أرقام أو الرموز . _ / -",
+  trackingSkuSearch: "ابحث عن صنف متتبّع برمز المنتج (SKU)",
+  trackingSkuSearchFailed: "تعذّر البحث عن الأصناف المتتبّعة.",
   trackingFind: "بحث في الحركات",
   trackingWarranty: "انتهاء الضمان",
   trackingEmpty: "لا توجد حركات مطابقة.",

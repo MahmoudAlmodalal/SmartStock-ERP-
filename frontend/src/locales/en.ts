@@ -223,6 +223,8 @@ export default {
   receiptSerials: "Serial numbers, one per unit",
   receiptSerialError: "Enter one distinct serial number for each unit.",
   receiptBatchError: "Enter a batch number with letters, digits or . _ / -.",
+  trackingSkuSearch: "Find a tracked product by SKU",
+  trackingSkuSearchFailed: "Could not search tracked products.",
   trackingFind: "Find movements",
   trackingWarranty: "Warranty expiry",
   trackingEmpty: "No matching movements.",
