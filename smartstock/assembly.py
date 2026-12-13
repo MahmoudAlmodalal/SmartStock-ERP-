@@ -1,13 +1,23 @@
 """Assembly to order: release a Work Order and reserve its BOM components in one transaction."""
 
-from typing import Any
 from math import isclose
+from typing import Any
 
 import frappe
 
+from smartstock import assembly_parts, pick_serials
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
-from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves, require_marketplace_clearance
+from smartstock.orders import (
+    ORDER,
+    _allocate,
+    _as_erpnext,
+    _invalid,
+    _locked_order,
+    _manager,
+    _shelves,
+    require_marketplace_clearance,
+)
 
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
@@ -99,7 +109,7 @@ def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[s
     return {"bom_item": bom.item, "work_order": wo.name, "status": "released", "shortages": [], "reservations": reserved}
 
 
-def _reserve_for_work_order(access, wo, row, warehouse: str, quantity: int) -> None:
+def _reserve_for_work_order(access, wo, row, warehouse: str, quantity: int, serials=(), batch=None) -> None:
     sre = frappe.new_doc("Stock Reservation Entry")
     sre.flags.ignore_permissions = True
     sre.item_code = row.item_code
@@ -112,7 +122,12 @@ def _reserve_for_work_order(access, wo, row, warehouse: str, quantity: int) -> N
     sre.available_qty = frappe.db.get_value("Bin", {"item_code": row.item_code, "warehouse": warehouse}, "actual_qty")
     sre.company = access.erpnext_company
     sre.stock_uom = frappe.db.get_value("Item", row.item_code, "stock_uom")
-    sre.reservation_based_on = "Qty"
+    sre.reservation_based_on = "Serial and Batch" if serials else "Qty"
+    if serials:
+        sre.has_serial_no = 1
+        sre.has_batch_no = int(bool(batch))
+        for serial in serials:
+            sre.append("sb_entries", {"serial_no": serial, "batch_no": batch, "qty": 1, "warehouse": warehouse})
     sre.save()
     sre.submit()
 
@@ -179,7 +194,7 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     ref = _reference(payload)
     state = _state(wo)
     if state == "picked":
-        return _view(wo)
+        return assembly_parts.view(access, wo)
     if state != "released":
         raise AccessError("work_order_state", 409, f"A {state.replace('_', ' ')} build cannot be picked.")
     from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
@@ -191,6 +206,7 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     with _as_erpnext():
         draft = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty))
         template = {r.item_code: r for r in draft.items}
+        reserved_units = {e.name: pick_serials.select(e, int(e.reserved_qty), None) for e in entries}
         for e in entries:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
         draft.items = []
@@ -200,15 +216,15 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
                 base.pop(k, None)
             base.update({"qty": e.reserved_qty, "transfer_qty": e.reserved_qty, "uom": base["stock_uom"],
                          "conversion_factor": 1, "s_warehouse": e.warehouse, "t_warehouse": wip})
-            draft.append("items", base)
+            for split in pick_serials.transfer_rows(e.item_code, e.reserved_qty, e.warehouse, wip, reserved_units[e.name]):
+                draft.append("items", {**base, **split, "transfer_qty": split["qty"]})
         draft.remarks = f"SmartStock pick of {wo.name} [{ref}] by {access.actor}"
         draft.flags.ignore_permissions = True
         draft.insert()
         draft.submit()
         wo.reload()
-        for e in entries:
-            row = frappe.get_doc("Work Order Item", e.voucher_detail_no)
-            _reserve_for_work_order(access, wo, row, wip, int(e.reserved_qty))
+        lines, _ = assembly_parts.parts(wo, [])
+        assembly_parts.reserve_parts(access, wo, lines)
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_picked", {}, {"stock_entry": draft.name, "reference": ref})
     return _view(wo)
 
@@ -222,12 +238,19 @@ def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
         return {**_view(wo), "stock_entry": (_entry(wo.name, "Manufacture") or [None])[0]}
     if state != "picked":
         raise AccessError("work_order_state", 409, "Only a picked build can be completed.")
+    events = assembly_parts.history(access, wo)
+    if events and events[-1][0] == assembly_parts.FAILED:
+        raise assembly_parts.conflict("Replace the quarantined component before completing the build.")
+    lines, _ = assembly_parts.parts(wo, events)
+    reservations = _reservations(wo)
+    assembly_parts.verify_reserved(wo, lines, reservations)
     from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
     with _as_erpnext():
-        for e in _reservations(wo):
+        for e in reservations:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
         entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty))
+        assembly_parts.bind_serials(entry, lines)
         entry.remarks = f"SmartStock completion of {wo.name} [{ref}] by {access.actor}"
         entry.flags.ignore_permissions = True
         entry.insert()
@@ -241,6 +264,7 @@ def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
 def cancel_build(payload: dict[str, Any]) -> dict[str, Any]:
     """Before picking, free the reservations. After picking, the parts stay unavailable until the return is confirmed."""
     access, wo = _order_lock(payload, set())
+    _require_supervisor(access)
     state = _state(wo)
     if state in ("cancelled", "return_pending"):
         return _view(wo)
@@ -256,41 +280,47 @@ def cancel_build(payload: dict[str, Any]) -> dict[str, Any]:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
         wo.flags.ignore_permissions = True
         wo.cancel()
+    _cancel_linked_order(access, wo)
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_cancelled", {}, {})
     return _view(wo)
 
 
+def _require_supervisor(access):
+    if "manage_stock_counts" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Only an inventory supervisor may reverse a build.")
+
+
+def _cancel_linked_order(access, wo):
+    order = frappe.db.get_value(ORDER, {"company": access.company_id, "work_order": wo.name, "status": "assembling"})
+    if order:
+        frappe.db.set_value(ORDER, order, "status", "cancelled")
+        _record_audit(access.company_id, order, wo.name, access.actor, "order_cancelled",
+                      {"status": "assembling"}, {"status": "cancelled", "work_order": wo.name})
+
+
 def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     """Put the components back on their shelves, then close the Work Order."""
-    access, wo = _order_lock(payload, set())
+    access, wo = _order_lock(payload, {"inspected"})
+    _require_supervisor(access)
     state = _state(wo)
     if state == "cancelled":
         return _view(wo)
     if state != "return_pending":
         raise AccessError("work_order_state", 409, "Only a build waiting for its return can be confirmed returned.")
-    moved: dict[tuple[str, str], int] = {}
-    for name in _entry(wo.name, "Material Transfer for Manufacture"):
-        for row in frappe.get_all("Stock Entry Detail", {"parent": name}, ["item_code", "s_warehouse", "qty"]):
-            moved[(row.item_code, row.s_warehouse)] = moved.get((row.item_code, row.s_warehouse), 0) + int(row.qty)
+    if payload.get("inspected") is not True:
+        raise _invalid("inspected", "Confirm that all returning components have passed inspection.")
+    lines, _ = assembly_parts.parts(wo, assembly_parts.history(access, wo))
+    reservations = _reservations(wo)
+    assembly_parts.verify_reserved(wo, lines, reservations)
     with _as_erpnext():
-        for e in _reservations(wo):
+        for e in reservations:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
-        back = frappe.get_doc(
-            {
-                "doctype": "Stock Entry",
-                "stock_entry_type": "Material Transfer",
-                "company": access.erpnext_company,
-                "remarks": f"SmartStock return of {wo.name} by {access.actor}",
-                "items": [{"item_code": i, "qty": q, "s_warehouse": wo.wip_warehouse, "t_warehouse": shelf} for (i, shelf), q in moved.items()],
-            }
-        )
-        back.flags.ignore_permissions = True
-        back.insert()
-        back.submit()
+        back = assembly_parts.return_parts(access, wo, lines)
     # A Work Order with submitted transfers cannot be cancelled in ERPNext, so it is closed.
     frappe.db.set_value("Work Order", wo.name, {"status": "Closed", "description": RETURNED_MARK})
     wo.reload()
-    _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_returned", {}, {"stock_entry": back.name})
+    _cancel_linked_order(access, wo)
+    _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_returned", {}, {"stock_entry": back, "inspected": True})
     return _view(wo)
 
 
@@ -322,7 +352,8 @@ def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("bom_mismatch", 409, "The bill of materials builds a different product than the order line.")
     built = _release(access, bom_name, int(line.quantity))
     if built["status"] != "released":
-        return {"order_id": order.name, "status": status, "work_order": None, "shortages": built["shortages"]}
+        return {"order_id": order.name, "status": status, "work_order": None, "shortages": built["shortages"],
+                "skus": assembly_parts.skus(access, [line["item_code"] for line in built["shortages"]])}
     frappe.db.set_value(ORDER, order.name, {"status": "assembling", "work_order": built["work_order"], "shortage": None})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_assembling", {"status": status}, {"status": "assembling", "work_order": built["work_order"]})
     return {"order_id": order.name, "status": "assembling", "work_order": built["work_order"], "shortages": []}
@@ -333,9 +364,10 @@ def _allocate_finished(access, wo) -> None:
     name = frappe.db.get_value(ORDER, {"work_order": wo.name, "company": access.company_id, "status": "assembling"})
     if not name:
         return
-    from smartstock.picking import _staging
+    from smartstock.picking import _reserve, _staging
 
     order = frappe.get_doc(ORDER, name)
+    units = assembly_parts.finished_units(wo)
     staging = _staging(access.erpnext_company)
     line = order.lines[0]
     sku = frappe.db.get_value("SmartStock Company Product", line.product, "sku")
@@ -353,14 +385,16 @@ def _allocate_finished(access, wo) -> None:
             "delivery_date": frappe.utils.add_days(today, 7),
             "po_no": order.external_order_id,
             "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
-            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}],
+            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": int(not units), "delivery_date": frappe.utils.add_days(today, 7)}],
         }
     )
     with _as_erpnext():
         so.flags.ignore_permissions = True
         so.insert()
         so.submit()
-        if not frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}):
+        if units:
+            _reserve(access, so.name, wo.production_item, staging, so.items[0].name, int(line.quantity), units)
+        elif not frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}):
             so.reload()
             so._create_stock_reservation_entries(notify=False)
     record = [
@@ -372,6 +406,7 @@ def _allocate_finished(access, wo) -> None:
             "quantity": int(line.quantity),
             "item_code": wo.production_item,
             "shelf": staging,
+            "picked_serials": units,
         }
     ]
     frappe.db.set_value(ORDER, order.name, {"status": "picked", "sales_order": so.name, "pick_record": frappe.as_json(record)})

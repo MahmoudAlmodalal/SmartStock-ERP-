@@ -139,7 +139,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
-    from smartstock import shipments
+    from smartstock import assembly_parts, shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
     total = frappe.db.count(ORDER, {"company": access.company_id})
@@ -164,6 +164,7 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "shipping_address": doc.shipping_address or "",
                 "sales_order": doc.sales_order or None,
                 "work_order": doc.work_order or None,
+                "build": assembly_parts.view(access, frappe.get_doc("Work Order", doc.work_order)) if doc.work_order else None,
                 "sales_invoice": doc.sales_invoice or None,
                 "credit_note": doc.credit_note or None,
                 "delivery_return": doc.delivery_return or None,
