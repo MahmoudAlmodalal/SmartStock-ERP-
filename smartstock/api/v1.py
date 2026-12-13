@@ -3,7 +3,7 @@ import frappe
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
 from smartstock import stock_reads as reads
-from smartstock import datev, operations_report, quotes
+from smartstock import assembly_parts, datev, operations_report, quotes
 from smartstock.access import AccessError, CompanyContext, get_context
 
 
@@ -416,6 +416,16 @@ def schedule_build():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def pick_build():
     return _guard(lambda: assembly.pick_build(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def fail_build_component():
+    return _guard(lambda: assembly_parts.change_component(_body(), assembly_parts.FAILED))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def replace_build_component():
+    return _guard(lambda: assembly_parts.change_component(_body(), assembly_parts.REPLACED))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
