@@ -1401,10 +1401,48 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="quote-price-add"]');
   await admin.click('[data-test="quote-price-list-save"]');
   await admin.getByRole('button', { name: "Trade prices" }).waitFor();
-  await admin.selectOption('[data-test="quote-product"]', quotedProduct[0]);
-  await admin.fill('[data-test="quote-quantity"]', "2");
-  await admin.click('[data-test="quote-line-add"]');
-  await admin.click('[data-test="quote-create"]');
+  const quoteCatalog = url => url.pathname.endsWith(".list_products");
+  const quotePicker = admin.locator('[data-test="quote-product"]');
+  await admin.route(quoteCatalog, async route => {
+    const search = new URL(route.request().url()).searchParams.get("search");
+    if (search) return route.continue();
+    const response = await route.fetch();
+    const payload = await response.json();
+    const rows = payload.message.products.filter(product => product.product_id !== quotedProduct[0]);
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products: rows } } });
+  });
+  try {
+    await admin.reload();
+    await quotePicker.waitFor();
+    check("the priced SKU is absent from the initial quote picker",
+      await quotePicker.locator("option").evaluateAll((options, id) => options.every(option => option.value !== id), quotedProduct[0]));
+    await admin.selectOption('[data-test="quote-select-customer"]', { label: "Quote buyer · DE" });
+    await admin.selectOption('[data-test="quote-select-price-list"]', { label: "Trade prices" });
+    const searchResponse = admin.waitForResponse(response => {
+      const query = new URL(response.url());
+      return quoteCatalog(query) && query.searchParams.get("search") === "RAM-001" && query.searchParams.get("active") === "1";
+    });
+    const quoteSearch = admin.locator('[data-test="quote-sku-search"]');
+    await quoteSearch.fill("RAM-001");
+    await searchResponse;
+    await quotePicker.selectOption(quotedProduct[0]);
+    await admin.fill('[data-test="quote-quantity"]', "2");
+    await admin.click('[data-test="quote-line-add"]');
+    check("quote lookup excludes a line once staged",
+      await quotePicker.locator("option").evaluateAll((options, id) => options.every(option => option.value !== id), quotedProduct[0]));
+    await quoteSearch.fill("NO-MATCH-SMARTSTOCK");
+    await admin.locator('[data-test="quote-search-empty"]').waitFor();
+    check("an off-page quote line keeps its SKU after another search",
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2"));
+    const submitQuote = admin.waitForRequest(request => new URL(request.url()).pathname.endsWith(".create_sales_quote"));
+    await admin.click('[data-test="quote-create"]');
+    const submitted = (await submitQuote).postDataJSON();
+    check("the off-page quote submits only product identity and quantity",
+      submitted.lines.length === 1 && submitted.lines[0].product_id === quotedProduct[0]
+        && submitted.lines[0].quantity === 2 && Object.keys(submitted.lines[0]).length === 2);
+  } finally {
+    await admin.unroute(quoteCatalog);
+  }
   const quotation = admin.locator('[data-test="quote-result"]');
   await quotation.waitFor();
   check("a quote uses the selected price list", (await quotation.innerText()).includes("33.00 EUR"));

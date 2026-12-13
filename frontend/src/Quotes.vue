@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type SalesPriceList, type SalesQuote } from "./api";
 import { t } from "./i18n";
 import { formatRoute } from "./route";
@@ -25,12 +26,16 @@ const price = ref("");
 const quoteCustomer = ref("");
 const quoteList = ref("");
 const validUntil = ref(today);
-const quoteProduct = ref("");
+const quoteProduct = ref<SkuSelection | null>(null);
 const quoteQuantity = ref(1);
 const portalCustomer = ref("");
 const portalUser = ref("");
 const portalContacts = ref<PortalContact[]>([]);
-const lines = ref<{ product_id: string; quantity: number }[]>([]);
+const lines = ref<{ product_id: string; sku: string; quantity: number }[]>([]);
+const stagedIds = computed(() => lines.value.map(line => line.product_id));
+const canAddLine = computed(() => !!quoteProduct.value && lines.value.length < 20
+  && !stagedIds.value.includes(quoteProduct.value.product_id)
+  && Number.isInteger(quoteQuantity.value) && quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
 const skuOf = (id: string) => products.value.find(p => p.product_id === id)?.sku ?? id;
 const customerOf = (id: string) => data.value?.customers.find(row => row.customer_id === id)?.display_name ?? "";
 async function loadPortalContacts() {
@@ -89,14 +94,15 @@ const savePrices = () => run(async () => {
 });
 
 function addLine() {
-  if (!quoteProduct.value || !Number.isInteger(quoteQuantity.value) || quoteQuantity.value < 1 || quoteQuantity.value > 999999 || lines.value.some(line => line.product_id === quoteProduct.value)) return;
-  lines.value.push({ product_id: quoteProduct.value, quantity: quoteQuantity.value });
-  quoteProduct.value = "";
+  const product = quoteProduct.value;
+  if (busy.value || !product || !canAddLine.value) return;
+  lines.value.push({ product_id: product.product_id, sku: product.sku, quantity: quoteQuantity.value });
+  quoteProduct.value = null;
   quoteQuantity.value = 1;
 }
 
 const saveQuote = () => run(async () => {
-  const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value });
+  const quote = await api.createSalesQuote({ company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined, valid_until: validUntil.value, lines: lines.value.map(({ product_id, quantity }) => ({ product_id, quantity })) });
   data.value!.quotes.unshift(quote);
   lines.value = [];
 });
@@ -173,15 +179,17 @@ const download = (quote: SalesQuote) => run(async () => {
         <h3 class="font-semibold">{{ t("quoteNew") }}</h3>
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
-          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
+          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
           <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input"></label>
         </div>
+        <ActiveSkuPicker v-model="quoteProduct" :company-id="companyId" :products="products"
+          :excluded-ids="stagedIds" search-test="quote" select-test="quote-product"
+          :input-class="input" :button-class="button" />
         <div class="flex flex-wrap items-end gap-2">
-          <label class="grow">{{ t("product") }}<select v-model="quoteProduct" :class="input" data-test="quote-product"><option value="">–</option><option v-for="p in products.filter(p => !lines.some(line => line.product_id === p.product_id))" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option></select></label>
           <label>{{ t("quantity") }}<input v-model.number="quoteQuantity" type="number" min="1" max="999999" :class="input" data-test="quote-quantity"></label>
-          <button type="button" :class="button" :disabled="busy || !quoteProduct || lines.length === 20" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
+          <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
-        <ul v-if="lines.length" class="space-y-1"><li v-for="line in lines" :key="line.product_id">{{ skuOf(line.product_id) }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !quoteCustomer || !validUntil || !lines.length" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
       </div>
 

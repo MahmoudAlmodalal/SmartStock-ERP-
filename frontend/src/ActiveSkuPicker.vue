@@ -16,6 +16,7 @@ const props = defineProps<{
   selectTest: string;
   required?: boolean;
   tracked?: boolean;
+  excludedIds?: string[];
   inputClass: string;
   buttonClass: string;
 }>();
@@ -30,7 +31,8 @@ const failed = ref(false);
 const eligible = (product: Product) => props.tracked
   ? !!product.tracking && product.tracking !== "none" : product.active;
 const choices = computed(() => {
-  const rows = query.value ? matches.value : props.products.filter(eligible);
+  const rows = (query.value ? matches.value : props.products.filter(eligible))
+    .filter(row => !props.excludedIds?.includes(row.product_id));
   const picked = selected.value;
   return picked && !rows.some(row => row.product_id === picked.product_id) ? [picked, ...rows] : rows;
 });
