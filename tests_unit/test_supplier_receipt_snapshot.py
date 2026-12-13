@@ -1,0 +1,41 @@
+"""Supplier receipt mutations must read the ledger after taking the order lock."""
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import conftest  # noqa: F401
+
+from smartstock import suppliers
+from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01, PRODUCT_A
+
+
+class TestSupplierReceiptSnapshot(unittest.TestCase):
+    order = "11111111-1111-4111-8111-111111111111"
+
+    def test_replay_sees_a_receipt_committed_while_waiting_and_does_not_post(self):
+        attempt = {"location": LOCATION_A1_A01, "stock_entry": "saved-entry",
+                   "reference": "same-reference", "lines": {PRODUCT_A: 2}}
+        body = {"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01,
+                "reference": "same-reference", "lines": [{"product_id": PRODUCT_A, "quantity": 2}]}
+        fresh = {"status": "partial", "stock_entry": "saved-entry"}
+        with (
+            patch.object(suppliers, "_manager", return_value=SimpleNamespace(company_id=COMPANY_A)),
+            patch.object(suppliers.frappe, "db", Mock(), create=True),
+            patch.object(suppliers, "_locked_order", return_value=SimpleNamespace(name=self.order, status="partial")),
+            patch.object(suppliers, "_receipts", side_effect=lambda _order, *, for_update=False: [attempt] if for_update else []),
+            patch.object(suppliers, "_order_row", return_value=fresh) as result,
+            patch.object(suppliers, "_receipt_lines", side_effect=AssertionError("replay reached posting work")),
+            patch.object(suppliers.frappe, "get_doc", side_effect=AssertionError("replay wrote a document"), create=True),
+        ):
+            self.assertEqual(suppliers.receive_supplier_order(body), fresh)
+        result.assert_called_once_with(self.order, for_update=True)
+
+    def test_receiving_everything_open_counts_a_concurrent_partial_delivery(self):
+        with (
+            patch.object(suppliers, "_lines", return_value=[(PRODUCT_A, 5)]) as lines,
+            patch.object(suppliers, "_received", side_effect=lambda _order, *, for_update=False: {PRODUCT_A: 2} if for_update else {}) as received,
+        ):
+            self.assertEqual(suppliers._receipt_lines(self.order, {}), {PRODUCT_A: 3})
+        lines.assert_called_once_with(self.order, for_update=True)
+        received.assert_called_once_with(self.order, for_update=True)

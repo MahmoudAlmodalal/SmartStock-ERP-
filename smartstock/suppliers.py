@@ -197,11 +197,11 @@ def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
     return total
 
 
-def _order_row(name: str, *, with_payments: bool = False) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True)
+def _order_row(name: str, *, with_payments: bool = False, for_update: bool = False) -> dict[str, Any]:
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True, for_update=for_update)
     amount = float(r.invoice_amount or 0)
-    lines = _lines(name)
-    received = _received(name) if r.status in ("partial", "received") else {}
+    lines = _lines(name, for_update=for_update)
+    received = _received(name, for_update=for_update) if r.status in ("partial", "received") else {}
     invoice = None
     if with_payments and r.purchase_invoice:
         company = frappe.db.get_value("SmartStock Company", r.company, "company")
@@ -249,7 +249,8 @@ def _locked_order(company_id: str, order_id: str):
 
 def _receipt_lines(order_name: str, payload: dict[str, Any]) -> dict[str, int]:
     """Quantities to receive now: the given `lines`, or everything still open."""
-    open_qty = {p: q - r for (p, q), r in ((line, _received(order_name).get(line[0], 0)) for line in _lines(order_name))}
+    received = _received(order_name, for_update=True)
+    open_qty = {p: q - received.get(p, 0) for p, q in _lines(order_name, for_update=True)}
     if "lines" not in payload:
         return {p: q for p, q in open_qty.items() if q > 0}
     raw = payload.get("lines")
@@ -293,14 +294,15 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("reference", "A partial receipt needs a reference.")
     location_id = public_uuid(payload.get("location_id"), "location_id")
     if reference:
-        same = [r for r in _receipts(order.name) if r["reference"] == reference]
+        # Membership checks may have opened a snapshot before another receipt committed.
+        same = [r for r in _receipts(order.name, for_update=True) if r["reference"] == reference]
         if same:
             given = {} if "lines" not in payload else {e.get("product_id"): e.get("quantity") for e in payload["lines"] if isinstance(e, dict)}
             if same[0]["location"] != location_id or ("lines" in payload and same[0]["lines"] != given):
                 raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
-            return _order_row(order.name)
+            return _order_row(order.name, for_update=True)
     if order.status == "received":
-        return _order_row(order.name)
+        return _order_row(order.name, for_update=True)
     if order.status not in ("draft", "partial"):
         raise AccessError("order_state", 409, "Only a draft or partly received supplier order can be received.")
     location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active", "location_code"], as_dict=True)
@@ -331,12 +333,12 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         entry.insert()
         entry.submit()
     frappe.get_doc({"doctype": SUPPLIER_RECEIPT, "order": order.name, "reference": reference, "location": location.name, "stock_entry": entry.name, "lines_json": json.dumps(wanted)}).insert(ignore_permissions=True)
-    done = _received(order.name)
-    complete = all(done.get(p, 0) >= q for p, q in _lines(order.name))
+    done = _received(order.name, for_update=True)
+    complete = all(done.get(p, 0) >= q for p, q in _lines(order.name, for_update=True))
     status = "received" if complete else "partial"
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": status, "location": location.name, "stock_entry": entry.name})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_received" if complete else "supplier_order_part_received", {"status": order.status}, {"status": status, "quantity": sum(wanted.values()), "location": location.location_code, "stock_entry": entry.name, "reference": reference})
-    return _order_row(order.name)
+    return _order_row(order.name, for_update=True)
 
 
 def _payment_amount(value):
