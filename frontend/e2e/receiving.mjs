@@ -1657,7 +1657,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.locator('[data-test="trace-product"] option').filter({ hasText: "TRACE-001" }).waitFor({ state: "attached" });
 
   const receiver = await open("both", "en", false);
-  await receiver.selectOption('[data-test="product"]', { label: "TRACE-001 · Tracked device" });
+  const receivingProducts = url => url.pathname.endsWith(".list_products");
+  await receiver.route(receivingProducts, async route => {
+    if (new URL(route.request().url()).searchParams.get("search")) return route.continue();
+    const response = await route.fetch();
+    const payload = await response.json();
+    const products = payload.message.products.filter(product => product.sku !== "TRACE-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+  });
+  await receiver.reload();
+  const receivingPicker = receiver.locator('[data-test="product"]');
+  await receivingPicker.waitFor();
+  check("the tracked SKU is missing from the first receiving page",
+    !(await receivingPicker.locator("option").allTextContents()).some(label => label.includes("TRACE-001")));
+  const receivingSearch = receiver.locator('[data-test="receiving-sku-search"]');
+  const matchingSku = receiver.waitForResponse(response => {
+    const url = new URL(response.url());
+    return receivingProducts(url) && url.searchParams.get("search") === "TRACE-001" && url.searchParams.get("active") === "1";
+  });
+  await receivingSearch.fill("TRACE-001");
+  await matchingSku;
+  const chosen = await receivingPicker.selectOption({ label: "TRACE-001 · Tracked device" });
+  await receivingSearch.fill("");
+  check("a searched receipt SKU keeps its selection, unit and tracking after clearing the search",
+    (await receivingPicker.inputValue()) === chosen[0] && (await receiver.locator('[data-test="unit"]').innerText()) === "pcs"
+      && await receiver.locator('[data-test="receipt-serials"]').isVisible() && await receiver.locator('[data-test="receipt-batch"]').isVisible());
+  await receiver.unroute(receivingProducts);
   await receiver.fill('[data-test="shelf-search"]', "A-01");
   await receiver.getByRole("radio").first().check();
   await receiver.fill('[data-test="quantity"]', "2");

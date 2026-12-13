@@ -59,8 +59,30 @@ await page.waitForFunction(() => document.querySelectorAll('[data-test="product"
 const optionCount = await page.locator('[data-test="product"] option').count();
 check("real products are listed", optionCount >= 2);
 
-// One real receipt through the UI: qty 3 on the first A-01 shelf offered.
-await page.selectOption('[data-test="product"]', { index: 1 });
+// Hide just this fixture SKU from the initial list; the searched result still comes from ERPNext.
+const initialReceivingList = url => url.pathname.endsWith(".list_products") && !url.searchParams.has("search");
+await page.route(initialReceivingList, async route => {
+  const response = await route.fetch();
+  const payload = await response.json();
+  const products = payload.message.products.filter(product => product.sku !== "RAM-001");
+  await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+});
+try {
+  await page.reload();
+  const picker = page.locator('[data-test="product"]');
+  await picker.waitFor();
+  assert.ok(!(await picker.locator("option").allTextContents()).some(label => label.includes("RAM-001")));
+  await page.fill('[data-test="receiving-sku-search"]', "RAM-001");
+  const sku = await picker.locator("option").filter({ hasText: /^RAM-001 ·/ }).getAttribute("value");
+  assert.ok(sku);
+  await picker.selectOption(sku);
+  await page.fill('[data-test="receiving-sku-search"]', "");
+  check("real: receiving finds a SKU omitted from the first list and retains its unit",
+    (await picker.inputValue()) === sku && (await page.locator('[data-test="unit"]').innerText()) === "pcs");
+} finally {
+  await page.unroute(initialReceivingList);
+}
+// Post qty 3 on the first A-01 shelf, retaining the selected SKU from the search.
 await page.fill('[data-test="shelf-search"]', "A-01");
 const shelfCount = await page.getByRole("radio").count();
 check("a real shelf matches the search", shelfCount >= 1);

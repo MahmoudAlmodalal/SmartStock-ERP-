@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { Product } from "./api";
 
-export type SkuSelection = Pick<Product, "product_id" | "sku"> & Partial<Pick<Product, "name" | "tracking">>;
+export type SkuSelection = Pick<Product, "product_id" | "sku"> & Partial<Pick<Product, "name" | "tracking" | "unit_code">>;
 </script>
 
 <script setup lang="ts">
@@ -15,6 +15,9 @@ const props = defineProps<{
   searchTest: string;
   selectTest: string;
   required?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
+  placeholder?: string;
   tracked?: boolean;
   excludedIds?: string[];
   inputClass: string;
@@ -86,8 +89,9 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
   <p v-else-if="query && !matches.length" class="text-sm" role="status"
     :data-test="searchTest + '-search-empty'">{{ t("catalogSearchEmpty") }}</p>
   <label class="block"><span class="font-medium">{{ t("product") }}</span>
-    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required">
-      <option value="">–</option>
+    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required"
+      :aria-invalid="invalid || undefined" :aria-describedby="describedBy">
+      <option value="">{{ placeholder ?? "–" }}</option>
       <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }}<template v-if="p.name && !tracked"> · {{ p.name }}</template></option>
     </select>
   </label>
