@@ -14,6 +14,18 @@ HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased\tbuyer
 
 
 class TestImportModeValidation(unittest.TestCase):
+    def test_header_only_files_are_refused_before_looking_up_the_company(self):
+        payload = {
+            "company_id": "0c1b32d8-e466-454c-ad2b-a31f448d0ced", "seller_account": "Fixture Seller", "marketplace": "DE",
+        }
+        with patch.object(orders, "_manager", side_effect=AssertionError("empty file reached company lookup")):
+            for mode in ("0", "1"):
+                for blank_rows in ("", "\n,,,,\n"):
+                    with self.subTest(mode=mode, blank_rows=blank_rows):
+                        with self.assertRaises(AccessError) as error:
+                            orders.import_orders({**payload, "dry_run": mode, "file_text": ",".join(rules.REQUIRED) + blank_rows})
+                        self.assertEqual(error.exception.code, "import_empty_rows")
+
     def test_unknown_modes_are_rejected_before_opening_the_company_for_import(self):
         payload = {
             "company_id": "0c1b32d8-e466-454c-ad2b-a31f448d0ced",

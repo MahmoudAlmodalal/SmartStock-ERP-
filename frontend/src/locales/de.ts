@@ -501,6 +501,7 @@ const de: typeof en = {
     authentication_required: "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
     permission_denied: "Sie haben keinen Zugriff auf diese Gesellschaft, dieses Lager oder diese Aktion.",
     company_inactive: "Diese Gesellschaft ist inaktiv.",
+    import_empty_rows: "Füge mindestens eine Bestellzeile unter den Spaltenüberschriften hinzu.",
     validation_error: "Prüfen Sie die markierten Felder.",
     product_not_found: "Das Produkt wurde in dieser Gesellschaft nicht gefunden.",
     location_not_found: "Der Regalplatz wurde in diesem Lager nicht gefunden.",

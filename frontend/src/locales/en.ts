@@ -499,6 +499,7 @@ export default {
     authentication_required: "Your session ended. Sign in again.",
     permission_denied: "You do not have access to this company, warehouse or action.",
     company_inactive: "This company is inactive.",
+    import_empty_rows: "Add at least one order row below the column headers.",
     validation_error: "Check the highlighted fields.",
     product_not_found: "The product was not found in this company.",
     location_not_found: "The shelf was not found in this warehouse.",

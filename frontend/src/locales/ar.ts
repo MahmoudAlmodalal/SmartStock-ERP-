@@ -501,6 +501,7 @@ const ar: typeof en = {
     authentication_required: "انتهت جلستك. سجّل الدخول مرة أخرى.",
     permission_denied: "ليس لديك صلاحية الوصول إلى هذه الشركة أو المستودع أو الإجراء.",
     company_inactive: "هذه الشركة غير نشطة.",
+    import_empty_rows: "أضف صف طلب واحد على الأقل تحت عناوين الأعمدة.",
     validation_error: "راجع الحقول المحددة.",
     product_not_found: "لم يُعثر على المنتج في هذه الشركة.",
     location_not_found: "لم يُعثر على الرف في هذا المستودع.",

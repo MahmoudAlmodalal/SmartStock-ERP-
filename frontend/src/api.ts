@@ -2,6 +2,7 @@ export type ApiErrorCode =
   | "authentication_required"
   | "permission_denied"
   | "company_inactive"
+  | "import_empty_rows"
   | "validation_error"
   | "product_not_found"
   | "location_not_found"
@@ -110,6 +111,7 @@ const KNOWN: ApiErrorCode[] = [
   "authentication_required",
   "permission_denied",
   "company_inactive",
+  "import_empty_rows",
   "validation_error",
   "product_not_found",
   "location_not_found",

@@ -58,6 +58,9 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         parsed = rules.parse(text)
     except rules.FileError as problem:
         raise _invalid("file_text", str(problem)) from None
+    if not parsed.rows:
+        message = "Add at least one order row below the column headers."
+        raise AccessError("import_empty_rows", 400, message, {"file_text": message})
     access = _manager(company_id)
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     limit = int(frappe.db.get_value(COMPANY, access.company_id, "max_line_quantity") or 0)

@@ -855,6 +855,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the blank order template contains only the expected headers and sends no import request",
     template.suggestedFilename() === "smartstock-order-template.csv" &&
     blankCsv === "\uFEFF" + H.replaceAll("\t", ",") + "\r\n" && importPosts === 0);
+  await admin.fill('[data-test="import-file"]', blankCsv);
+  await admin.click('[data-test="import-run"]');
+  const emptyError = admin.locator('[data-test="orders-error"]');
+  await emptyError.waitFor();
+  check("importing the blank template asks for a row and saves no orders",
+    /Add at least one order row/.test(await emptyError.innerText()) && importPosts === 1 &&
+    await admin.locator('[data-test="order"]').count() === 0);
+  await admin.fill('[data-test="import-file"]', "");
+  await emptyError.waitFor({ state: "hidden" });
+  importPosts = 0;
   await picker.setInputFiles({ name: "oversized.tsv", mimeType: "text/tab-separated-values", buffer: Buffer.alloc(1_000_001) });
   await readError.waitFor();
   check("an oversized order file is refused before a request", /1 MB/.test(await readError.innerText()) &&

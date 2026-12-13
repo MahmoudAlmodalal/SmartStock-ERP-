@@ -362,6 +362,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const found = await ord.count();
     console.log("imported orders matching:", found, "of", await admin.locator('[data-test="order"]').count());
     check("real: an order is imported", found === 1);
+    await admin.fill('[data-test="import-file"]', header);
+    const [emptyImport] = await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".import_orders") && response.status() === 400),
+      admin.click('[data-test="import-run"]'),
+    ]);
+    const emptyResult = await emptyImport.json();
+    const emptyError = admin.locator('[data-test="orders-error"]');
+    await emptyError.waitFor();
+    check("real: trying to import a header-only template asks for an order row",
+      emptyResult.error.code === "import_empty_rows" && await ord.count() === 1 &&
+      await admin.locator('[data-test="import-result"]').count() === 0);
     const previewFile = [H, ...Array.from({ length: 102 }, (_, i) =>
       `SMOKE-BAD-PREVIEW-${i}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`)].join("\n");
     await admin.fill('[data-test="import-file"]', previewFile);

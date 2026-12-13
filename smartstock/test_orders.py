@@ -237,6 +237,16 @@ class TestOrders(IntegrationTestCase):
             run("333-3\ti1\t2026-12-01\tRAM-001\t1", "333-3\ti2\t2026-12-01\tNOPE-9\t1")
             self.assertEqual(frappe.db.count(REVIEW, {"company": COMPANY_A, "status": "open", "reason": "unmapped_sku"}), 1)
 
+    def test_empty_template_does_not_create_any_import_audit(self):
+        with signed_in_as(ADMINISTRATOR):
+            scope = {"company": COMPANY_A, "action": "orders_imported"}
+            before = frappe.db.count(AUDIT, scope)
+            for mode in ("0", "1"):
+                self.assertEqual(code(self, lambda: run(dry_run=mode)), "import_empty_rows")
+            self.assertEqual(frappe.db.count(AUDIT, scope), before)
+            self.assertEqual(list_orders(COMPANY_A)["orders"], [])
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+
     def test_open_review_pages_keep_exact_scope_and_totals_after_resolution(self):
         with signed_in_as(ADMINISTRATOR):
             run(*(f"REVIEW-PAGE-{i}\ti1\t2026-12-01\tNOPE-9\t1" for i in range(3)))

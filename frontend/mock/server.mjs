@@ -360,7 +360,8 @@ createServer(async (req, res) => {
     case "import_orders": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      const rows = String(body.file_text ?? "").split("\n").slice(1).filter(Boolean).map((l) => l.split("\t"));
+      const rows = String(body.file_text ?? "").split("\n").slice(1).filter(line => !/^[\s,]*$/.test(line)).map(l => l.split("\t"));
+      if (!rows.length) return fail(res, 400, "import_empty_rows", "Add at least one order row below the column headers.");
       const dry = body.dry_run === "1";
       const byOrder = new Map();
       const problems = [];

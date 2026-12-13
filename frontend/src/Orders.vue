@@ -44,7 +44,10 @@ const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
 let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
-watch([seller, marketplace, fileText], () => { result.value = null; }, { flush: "sync" });
+watch([seller, marketplace, fileText], () => {
+  result.value = null;
+  if (error.value?.code === "import_empty_rows") error.value = null;
+}, { flush: "sync" });
 const reviews = ref<ImportReview[]>([]);
 const reviewPage = ref(1);
 const reviewLastPage = ref(1);
