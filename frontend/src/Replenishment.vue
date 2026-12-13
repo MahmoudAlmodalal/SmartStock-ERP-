@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
+const props = defineProps<{ companyId: string; coverageRevision: number; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
 const emit = defineEmits<{ draft: [] }>();
 const rules = ref<ReorderRule[]>([]);
 const opened = ref(false);
 const busy = ref(false);
+const refreshing = ref(false);
+const refreshError = ref(false);
+let readRevision = 0;
 const error = ref<ApiError | null>(null);
 const product = ref("");
 const supplier = ref("");
@@ -17,8 +20,23 @@ const lead = ref(0);
 const references = new Map<string, string>();
 
 async function refresh() {
-  rules.value = (await api.reorderRules(props.companyId)).rules;
+  const revision = ++readRevision;
+  refreshing.value = true;
+  refreshError.value = false;
+  try {
+    const { rules: latest } = await api.reorderRules(props.companyId);
+    if (revision !== readRevision) return false;
+    rules.value = latest;
+    return true;
+  } catch {
+    if (revision === readRevision) refreshError.value = true;
+    return false;
+  } finally {
+    if (revision === readRevision) refreshing.value = false;
+  }
 }
+watch(() => props.coverageRevision, () => { if (opened.value) void refresh(); });
+onBeforeUnmount(() => { ++readRevision; });
 
 async function run(action: () => Promise<unknown>) {
   error.value = null;
@@ -34,7 +52,8 @@ async function run(action: () => Promise<unknown>) {
 
 function toggle() {
   opened.value = !opened.value;
-  if (opened.value) void run(refresh);
+  if (opened.value) void refresh();
+  else ++readRevision;
 }
 
 function choose(id: string) {
@@ -51,34 +70,36 @@ const save = (remove = false) => run(async () => {
   await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
     ...body, supplier_id: supplier.value, minimum: minimum.value, target: target.value, lead_days: lead.value,
   });
-  await refresh();
-  choose(product.value);
+  if (await refresh()) choose(product.value);
 });
 
-const draft = (rule: ReorderRule) => run(async () => {
-  const key = JSON.stringify([rule.product_id, rule.supplier_id, rule.suggested]);
-  const reference = references.get(key) ?? crypto.randomUUID();
-  references.set(key, reference);
-  try {
-    await api.createReorderDraft({
-      company_id: props.companyId, product_id: rule.product_id, supplier_id: rule.supplier_id,
-      quantity: rule.suggested, operation_reference: reference,
-    });
-  } catch (e) {
-    if (e instanceof ApiError && e.code === "reorder_changed") {
-      references.delete(key);
-      await refresh();
+const draft = (rule: ReorderRule) => {
+  if (busy.value || refreshing.value || refreshError.value) return;
+  return run(async () => {
+    const key = JSON.stringify([rule.product_id, rule.supplier_id, rule.suggested]);
+    const reference = references.get(key) ?? crypto.randomUUID();
+    references.set(key, reference);
+    try {
+      await api.createReorderDraft({
+        company_id: props.companyId, product_id: rule.product_id, supplier_id: rule.supplier_id,
+        quantity: rule.suggested, operation_reference: reference,
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "reorder_changed") {
+        references.delete(key);
+        await refresh();
+      }
+      throw e;
     }
-    throw e;
-  }
-  references.delete(key);
-  emit("draft");
-  await refresh();
-});
+    references.delete(key);
+    emit("draft");
+    await refresh();
+  });
+};
 </script>
 
 <template>
-  <section class="space-y-3">
+  <section class="space-y-3" data-test="replenishment" :aria-busy="refreshing">
     <button type="button" :class="[button, 'border border-slate-500']" :aria-expanded="opened" @click="toggle">{{ t("reorderTitle") }}</button>
     <template v-if="opened">
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
@@ -103,10 +124,15 @@ const draft = (rule: ReorderRule) => run(async () => {
           <button v-if="rules.some((r) => r.product_id === product)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="save(true)">{{ t("reorderRemove") }}</button>
         </div>
       </form>
-      <ul class="space-y-2">
+      <p v-if="refreshing" role="status">{{ t("loading") }}</p>
+      <div v-else-if="refreshError" class="space-y-2" data-test="replenishment-refresh-error">
+        <p role="alert">{{ t("reorderRefreshError") }}</p>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="replenishment-retry" @click="refresh">{{ t("retry") }}</button>
+      </div>
+      <ul v-else class="space-y-2">
         <li v-for="rule in rules" :key="rule.product_id" class="flex flex-wrap items-center gap-2 text-sm">
           <button type="button" :class="[button, 'border border-slate-500 code']" @click="choose(rule.product_id)">{{ rule.sku }}</button>
-          <span>{{ rule.supplier || t("reorderSupplierInactive") }} · {{ t("reorderCoverage", { available: rule.available, incoming: rule.incoming }) }}</span>
+          <span data-test="replenishment-coverage">{{ rule.supplier || t("reorderSupplierInactive") }} · {{ t("reorderCoverage", { available: rule.available, incoming: rule.incoming }) }}</span>
           <button v-if="rule.suggested" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="draft(rule)">{{ t("reorderCreate", { qty: rule.suggested }) }}</button>
         </li>
       </ul>

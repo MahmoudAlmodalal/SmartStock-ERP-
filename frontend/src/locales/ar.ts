@@ -357,6 +357,7 @@ const ar: typeof en = {
   supplierDraftSaved: "تم حفظ مسودة طلب المورد.",
   supplierDraftStorageError: "تعذّر حفظ مرجع إعادة المحاولة في المتصفح. لم تُرسل المسودة.",
   supplierOrdersTitle: "طلبات الموردين",
+  reorderRefreshError: "تعذّر تحديث المخزون والكميات الواردة.",
   reorderTitle: "إعادة طلب المخزون",
   reorderMinimum: "الحد الأدنى",
   reorderTarget: "الكمية المستهدفة",

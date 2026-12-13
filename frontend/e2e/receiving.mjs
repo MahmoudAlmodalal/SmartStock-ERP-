@@ -901,8 +901,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await replenishment.getByLabel("Supplier lead time in days").fill("5");
   await replenishment.getByRole("button", { name: "Save", exact: true }).click();
   const reorderDraft = replenishment.getByRole("button", { name: /^Draft order for / });
+  const readSuggestion = async () => Number((await reorderDraft.innerText()).match(/\d+$/)?.[0]);
+  const startSuggestion = await readSuggestion();
+  const coveredProduct = await replenishment.getByRole("combobox").nth(0).inputValue();
+  await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
+  await admin.selectOption('[data-test="order-product"]', coveredProduct);
+  await admin.fill('[data-test="order-qty"]', "2");
+  await admin.click('[data-test="order-add"]');
+  await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion - 2}`, exact: true }).waitFor();
+  await admin.locator('[data-test="supplier-order"]').last().locator('[data-test="order-cancel"]').click();
+  await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion}`, exact: true }).waitFor();
+  check("an open replenishment panel adjusts the suggestion after creating and cancelling a manual draft", true);
+
   await reorderDraft.click();
-  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 6);
+  await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 7);
   await reorderDraft.waitFor({ state: "hidden" });
   check("replenishment creates a draft and updates the suggestion", true);
 

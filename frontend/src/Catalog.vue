@@ -76,6 +76,7 @@ const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
 const supplierOrders = ref<SupplierOrder[]>([]);
+const replenishmentRevision = ref(0);
 const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
 let supplierHistoryRevision = 0;
 onBeforeUnmount(() => { ++supplierHistoryRevision; });
@@ -235,6 +236,7 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
     if (!saved?.order_id) throw new ApiError("server", 0, "The draft acknowledgement did not identify an order.");
     clearSupplierDraft(attempt);
     savedSupplierDraft.value = true;
+    ++replenishmentRevision.value;
     const known = supplierOrders.value.some(order => order.order_id === saved.order_id);
     supplierOrders.value = known ? supplierOrders.value.map(order => order.order_id === saved.order_id ? saved : order)
       : [...supplierOrders.value, saved];
@@ -298,6 +300,7 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
       savedSupplierReceipt.value = { reference: attempt.request.reference, stockEntry: updated.receipt_stock_entry };
     }
     clearSupplierReceipt(attempt);
+    ++replenishmentRevision.value;
     closeSupplierHistory(attempt.request.order_id);
     supplierOrders.value = supplierOrders.value.map((order) => order.order_id === updated.order_id ? updated : order);
     for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
@@ -403,6 +406,7 @@ async function reverseOrder(o: SupplierOrder) {
         payment_entry: o.payment_entry,
       });
       supplierOrders.value = supplierOrders.value.map(order => order.order_id === updated.order_id ? updated : order);
+      ++replenishmentRevision.value;
     } catch (failure) {
       if ((failure as ApiError).code === "supplier_order_changed") {
         closeSupplierHistory(o.order_id);
@@ -727,7 +731,7 @@ onMounted(load);
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
       </form>
 
-      <Replenishment :class="card" :company-id="companyId" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="load" />
+      <Replenishment :class="card" :company-id="companyId" :coverage-revision="replenishmentRevision" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="load" />
 
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>

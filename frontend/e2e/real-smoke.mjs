@@ -245,6 +245,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: manual supplier draft replay after reload creates only one order",
       lostDraft.data.order_id === retriedDraft.data.order_id);
     const order = admin.locator('[data-test="supplier-order"]').last();
+    const replenishment = admin.locator('[data-test="replenishment"]');
+    await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
+    await replenishment.getByRole("combobox").nth(0).selectOption(lostDraft.body.lines[0].product_id);
+    await replenishment.getByRole("combobox").nth(1).selectOption(lostDraft.body.supplier_id);
+    await replenishment.getByLabel("Minimum stock").fill("500");
+    await replenishment.getByLabel("Target stock").fill("600");
+    await replenishment.getByRole("button", { name: "Save", exact: true }).click();
+    const coverage = replenishment.locator('[data-test="replenishment-coverage"]');
+    await coverage.filter({ hasText: /Incoming: 4$/ }).waitFor({ timeout: 45000 });
     await order.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     let receiptPosts = 0;
     const countSupplierPosts = request => {
@@ -256,6 +265,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const listError = admin.locator('[data-test="supplier-order-refresh-error"]');
     await listError.waitFor();
     await order.locator('[data-test="order-return"]').waitFor({ timeout: 45000 });
+    await coverage.filter({ hasText: /Incoming: 0$/ }).waitFor({ timeout: 45000 });
+    check("real: an open replenishment panel stops counting a received order as incoming", true);
     check("real: the full receipt is shown as saved even if refreshing supplier orders fails",
       fullReceipt.data.status === "received" && !!fullReceipt.data.stock_entry &&
       await order.locator('[data-test="order-receive"]').count() === 0);

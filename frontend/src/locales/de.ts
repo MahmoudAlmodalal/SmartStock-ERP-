@@ -357,6 +357,7 @@ const de: typeof en = {
   supplierDraftSaved: "Lieferantenentwurf gespeichert.",
   supplierDraftStorageError: "Die Wiederholungsreferenz konnte im Browser nicht gespeichert werden. Es wurde kein Entwurf gesendet.",
   supplierOrdersTitle: "Lieferantenbestellungen",
+  reorderRefreshError: "Bestand und erwartete Zugänge konnten nicht aktualisiert werden.",
   reorderTitle: "Nachbestellung",
   reorderMinimum: "Mindestbestand",
   reorderTarget: "Zielbestand",
