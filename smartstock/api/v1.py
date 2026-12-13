@@ -264,6 +264,11 @@ def update_repair():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def record_repair_approval():
+    return _guard(lambda: repairs.record_approval(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_repair_labor():
     return _guard(lambda: repairs.record_labor(_body()))
 

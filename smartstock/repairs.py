@@ -1,6 +1,9 @@
 """Customer-owned device custody, repair labor, inventory use and service invoicing."""
 
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+import json
+from re import fullmatch
 
 import frappe
 from frappe.query_builder.functions import Sum
@@ -14,6 +17,7 @@ from smartstock.receipt_rules import page_window, stock_identity
 
 REPAIR = "SmartStock Repair"
 ACTIVITY = "SmartStock Repair Activity"
+APPROVAL = "SmartStock Repair Approval"
 STEPS = {"received": "in_repair", "in_repair": "ready", "ready": "returned"}
 REPAIR_FIELDS = ["name", "customer", "device", "serial_number", "intake_condition", "diagnosis", "status", "sales_invoice", "billing_snapshot"]
 
@@ -87,6 +91,79 @@ def _view(row):
     return {"repair_id": row.name, "customer_id": row.customer, "device": row.device, "serial_number": row.serial_number,
             "intake_condition": row.intake_condition, "diagnosis": row.diagnosis or None,
             "status": row.status, "invoice": row.sales_invoice or None}
+
+
+def _approval_request(payload):
+    channel = payload.get("channel")
+    if channel not in ("in_person", "phone", "email", "written"):
+        raise _invalid("channel", "Choose how the approval was received.")
+    evidence = payload.get("evidence_reference")
+    if not isinstance(evidence, str) or not fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", evidence):
+        raise _invalid("evidence_reference", "Enter an opaque reference, not contact details or a message.")
+    received_at = payload.get("approved_at")
+    if not isinstance(received_at, str) or not fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})", received_at):
+        raise _invalid("approved_at", "Enter the approval time with its UTC offset.")
+    try:
+        approved_at = datetime.fromisoformat(received_at).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise _invalid("approved_at", "Enter a valid approval time with its UTC offset.") from None
+    if approved_at > datetime.now(timezone.utc):
+        raise _invalid("approved_at", "The approval time cannot be in the future.")
+
+    gross = payload.get("max_gross")
+    if not isinstance(gross, str) or not fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,6})?", gross):
+        raise _invalid("max_gross", "Enter the approved nonnegative gross amount as a decimal.")
+    amount = Decimal(gross)
+    currency = payload.get("currency")
+    if not isinstance(currency, str) or not fullmatch(r"[A-Z]{3}", currency):
+        raise _invalid("currency", "Use the company currency.")
+    lines = payload.get("parts")
+    if not isinstance(lines, list) or len(lines) > 50:
+        raise _invalid("parts", "Supply up to 50 approved products.")
+    quantities = {}
+    for line in lines:
+        if not isinstance(line, dict) or set(line) != {"product_id", "quantity"}:
+            raise _invalid("parts", "Each part must have a product and whole quantity.")
+        product = public_uuid(line["product_id"], "product_id")
+        quantity = line["quantity"]
+        if product in quantities or type(quantity) is not int or not 1 <= quantity <= 10000:
+            raise _invalid("parts", "Each product may appear once with a positive whole quantity.")
+        quantities[product] = quantity
+    if not quantities and amount == 0:
+        raise _invalid("parts", "An approval must identify a replacement or a positive approved charge.")
+    return {
+        "channel": channel, "evidence_reference": evidence, "approved_at": approved_at.isoformat(),
+        "currency": currency, "max_gross": format(amount.normalize(), "f"),
+        "parts": [{"product_id": product, "quantity": quantity} for product, quantity in sorted(quantities.items())],
+    }
+
+
+def record_approval(payload):
+    """Append a customer's externally documented repair approval without posting work."""
+    _fields(payload, {"repair_id", "operation_reference", "channel", "approved_at",
+                      "evidence_reference", "parts", "max_gross", "currency"})
+    access = _staff(payload.get("company_id"), lock=True)
+    repair = _repair(access, payload.get("repair_id"), write=True)
+    reference = public_uuid(payload.get("operation_reference"), "operation_reference")
+    request = _approval_request(payload)
+    snapshot = json.dumps(request, sort_keys=True, separators=(",", ":"))
+    scope = {"company": access.company_id, "reference": reference}
+    saved = frappe.db.get_value(APPROVAL, scope, ["name", "repair", "customer", "request_json"], as_dict=True, for_update=True)
+    if saved:
+        if saved.repair != repair.name or saved.customer != repair.customer or saved.request_json != snapshot:
+            raise AccessError("idempotency_conflict", 409, "This repair approval reference already has different details.")
+        return {"approval_id": saved.name}
+    if repair.status not in STEPS or repair.sales_invoice:
+        raise AccessError("repair_state", 409, "Record approval for an open repair before its invoice.")
+    if request["currency"] != frappe.get_cached_value("Company", access.erpnext_company, "default_currency"):
+        raise _invalid("currency", "Use the company currency.")
+    for line in request["parts"]:
+        if not frappe.db.exists(PRODUCT, {"company": access.company_id, "name": line["product_id"], "active": 1}):
+            raise _invalid("parts", "Choose active company products.")
+    approval = frappe.get_doc({"doctype": APPROVAL, **scope, "repair": repair.name, "customer": repair.customer,
+                               "request_json": snapshot}).insert(ignore_permissions=True)
+    _audit(access, repair, "repair_approval_recorded", {"approval": approval.name})
+    return {"approval_id": approval.name}
 
 
 def status_update(payload):

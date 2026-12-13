@@ -8,7 +8,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock import customer_portal, repairs, test_invoice
 from smartstock.catalog import PRODUCT
 from smartstock.datev import create_batch
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, PRODUCT_A, SINGLE_RECEIVER, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER
 from smartstock.operations_report import summary
 from smartstock.orders import _as_erpnext
 from smartstock.quotes import create_customer
@@ -90,6 +90,44 @@ class TestRepairs(IntegrationTestCase):
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repairs.list_repairs(COMPANY_A)), "permission_denied")
                 self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"])), "portal_not_found")
+
+    def test_customer_approval_is_scoped_append_only_and_does_not_post(self):
+        with signed_in_as(ADMINISTRATOR):
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture repair approval",
+                                        "shipping_address": "Werkstr. 6, Berlin", "destination_country": "DE"})
+            intake = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "device": "Fixture approval device",
+                      "serial_number": "FIXTURE-REPAIR-APPROVAL", "intake_condition": "Fixture service request"}
+            ticket = repairs.intake({**intake, "operation_reference": str(uuid4())})
+            base = {"company_id": COMPANY_A, "repair_id": ticket["repair_id"]}
+            request = {**base, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T09:00:00+01:00",
+                       "channel": "phone", "evidence_reference": "APPROVAL-001", "currency": "EUR", "max_gross": "0.00",
+                       "parts": [{"product_id": PRODUCT_A, "quantity": 1}]}
+            before = balance()
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: repairs.record_approval(request)), "permission_denied")
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "parts": [
+                {"product_id": PRODUCT_B, "quantity": 1},
+            ]})), "validation_error")
+            first = repairs.record_approval(request)
+            self.assertEqual(repairs.record_approval({**request, "approved_at": "2025-01-01T08:00:00Z", "max_gross": "0"}), first)
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "max_gross": "20.00"})), "idempotency_conflict")
+            renewal = repairs.record_approval({**request, "operation_reference": str(uuid4()),
+                                               "evidence_reference": "APPROVAL-002", "max_gross": "20.00"})
+            self.assertNotEqual(renewal["approval_id"], first["approval_id"])
+            original = frappe.get_doc(repairs.APPROVAL, first["approval_id"])
+            self.assertEqual(original.customer, customer["customer_id"])
+            self.assertEqual(frappe.parse_json(original.request_json)["max_gross"], "0")
+            self.assertEqual(frappe.db.count(repairs.APPROVAL, {"repair": ticket["repair_id"]}), 2)
+            self.assertEqual(repairs.repair_detail(**base)["activities"], [])
+            self.assertIsNone(repairs.repair_detail(**base)["invoice"])
+            self.assertEqual(balance(), before)
+            for status in ("in_repair", "ready", "returned"):
+                repairs.status_update({**base, "status": status, **({"diagnosis": "Fixture diagnosis"} if status == "ready" else {})})
+            self.assertEqual(repairs.record_approval(request), first)
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "operation_reference": str(uuid4())})), "repair_state")
+            repeat = repairs.intake({**intake, "operation_reference": str(uuid4())})
+            self.assertEqual(code(self, lambda: repairs.record_approval({**request, "repair_id": repeat["repair_id"]})),
+                             "idempotency_conflict")
 
     def test_diagnosis_only_allows_custody_and_labor_without_new_stock_or_invoices(self):
         with signed_in_as(ADMINISTRATOR):
