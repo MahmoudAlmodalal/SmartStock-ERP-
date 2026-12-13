@@ -186,6 +186,7 @@ const de: typeof en = {
   importNew: "Neue Bestellungen",
   importDuplicate: "Schon importiert",
   importReview: "Zu prüfen",
+  importUnconfirmed: "Es ist unklar, ob der Import gespeichert wurde. Lass Verkäufer, Marktplatz und Datei unverändert und prüfe die Vorschau, bevor du erneut speicherst.",
   importProblemLimit: "{shown} von {total} Problemen werden angezeigt. Korrigiere diese Zeilen und prüfe die Datei erneut, um weitere Probleme zu sehen.",
   importRow: "Zeile",
   statusImported: "Importiert",

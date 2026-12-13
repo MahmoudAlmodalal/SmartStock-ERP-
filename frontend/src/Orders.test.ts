@@ -436,6 +436,27 @@ describe("order pick list selection", () => {
     expect(root.querySelector("#" + description)).toBeNull();
   });
 
+  it("keeps the draft and offers a read-only preview when an import reply is lost", async () => {
+    const post = vi.spyOn(api, "importOrders")
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ dry_run: true, rows: 1, orders_new: 0, orders_duplicate: 1, orders_review: 0, problems: [] });
+    await mount();
+    const file = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    file.value = "same seller file";
+    file.dispatchEvent(new Event("input"));
+    await nextTick();
+    file.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(root.querySelector('[data-test="import-unconfirmed"]')).not.toBeNull();
+    expect(file.value).toBe("same seller file");
+    expect(post).toHaveBeenCalledTimes(1);
+    root.querySelector<HTMLButtonElement>('[data-test="import-preview"]')!.click();
+    await flush();
+    expect(post.mock.calls.map(([payload]) => payload.dry_run)).toEqual(["0", "1"]);
+    expect(post.mock.calls[1][0].file_text).toBe("same seller file");
+    expect(root.querySelector('[data-test="import-unconfirmed"]')).toBeNull();
+  });
+
   it("can close a loading list without opening it again when the request finishes", async () => {
     const waiting = delayed();
     const request = vi.spyOn(api, "pickList").mockReturnValue(waiting.reply);

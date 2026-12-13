@@ -354,7 +354,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
     check("real: selecting a local order file fills the draft without importing", importPosts === 0);
     admin.off("request", recordImport);
-    await admin.click('[data-test="import-run"]');
+    const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { loseReply: true });
+    const unconfirmed = admin.locator('[data-test="import-unconfirmed"]');
+    await unconfirmed.waitFor();
+    check("real: a lost import reply keeps the original draft for a read-only check",
+      saved.data.orders_new === 1 && await admin.inputValue('[data-test="import-file"]') === csv);
+    const reconciled = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
+    assert.deepEqual(reconciled.body, { ...saved.body, dry_run: "1" });
+    await unconfirmed.waitFor({ state: "hidden" });
+    check("real: preview after a lost reply recognizes the saved order without adding another",
+      reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
     // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
     const ord = admin.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });

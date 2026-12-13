@@ -43,6 +43,7 @@ const importBlocked = computed(() => actionsBlocked.value || fileReading.value |
 const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
 let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
+const importUnconfirmed = ref(false);
 const importFieldErrors = ref<Partial<Record<"seller_account" | "marketplace" | "file_text", string>>>({});
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], ([name, market, text], [oldName, oldMarket, oldText]) => {
@@ -259,7 +260,12 @@ function send(dry: boolean) {
         createdOrders = response.orders_new > 0;
       }
       result.value = response;
+      importUnconfirmed.value = false;
     } catch (problem) {
+      if (!dry && problem instanceof ApiError && problem.uncertain) {
+        importUnconfirmed.value = true;
+        return;
+      }
       if (!(problem instanceof ApiError) || problem.code !== "validation_error" || !problem.fields) throw problem;
       const { seller_account, marketplace: market, file_text } = problem.fields;
       if (!seller_account && !market && !file_text) throw problem;
@@ -658,6 +664,7 @@ onMounted(() => {
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
           <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked" data-test="import-run">{{ t("importRun") }}</button>
         </div>
+        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t("importUnconfirmed") }}</p>
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>
           <p><span data-test="import-new">{{ t("importNew") }}: {{ result.orders_new }}</span> · <span data-test="import-dup">{{ t("importDuplicate") }}: {{ result.orders_duplicate }}</span> · <span data-test="import-review">{{ t("importReview") }}: {{ result.orders_review }}</span></p>
