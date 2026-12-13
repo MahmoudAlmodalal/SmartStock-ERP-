@@ -1870,6 +1870,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         && (await intakeSaved.innerText()).includes(sent.data.repair_id));
   } finally { admin.off("request", trackIntake); }
 
+  const repairList = url => url.pathname.endsWith(".list_repairs");
+  await admin.route(repairList, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, diagnosis_only: true } } });
+  });
+  try {
+    await admin.reload();
+    await repairsPanel.locator('[data-test="repair-diagnosis-only"]').waitFor();
+    await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ }).click();
+    await repair.locator('[data-test="repair-invoice-print"]').waitFor();
+    check("diagnosis-only mode names the restriction and keeps an existing invoice available",
+      (await repair.locator('[data-test="repair-invoice-print"]').innerText()).includes("REPAIR-INV-MOCK-1"));
+    await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /INTAKE-REQUEST-LOST/ }).click();
+    await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+    await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Checked power safely; did not replace parts.");
+    check("diagnosis-only mode leaves diagnosis and internal labor visible, without a part issue form",
+      (await repair.locator('[data-test="repair-part-product"]').count()) === 0
+        && await repair.getByLabel("Labor minutes", { exact: true }).isVisible());
+    await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
+    await repair.getByText(/Returned · Fixture condition notes/).waitFor();
+    check("diagnosis-only mode allows handover and does not offer a new invoice",
+      (await repair.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
+  } finally { await admin.unroute(repairList); }
+
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
   check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);

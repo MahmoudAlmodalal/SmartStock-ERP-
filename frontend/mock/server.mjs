@@ -358,7 +358,7 @@ createServer(async (req, res) => {
         const matching = repairs.filter(row => row.company_id === companyId
           && (!serial || row.serial_number.toLowerCase() === serial));
         const found = page(matching, q);
-        return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length } });
+        return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length, diagnosis_only: false } });
       }
       if (m[1] === "repair_intake_result") {
         const record = repairs.find(item => item.company_id === companyId && item.owner === u.login

@@ -10,6 +10,7 @@ const button = "min-h-11 rounded border border-slate-500 px-3 disabled:opacity-5
 const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
 const company = { company_id: props.companyId };
 const rows = ref<Awaited<ReturnType<typeof api.repairs>> | null>(null);
+const canPostRepair = computed(() => rows.value?.diagnosis_only === false);
 const serialSearch = ref("");
 const appliedSerial = ref("");
 const detail = ref<RepairDetail | null>(null);
@@ -283,7 +284,7 @@ function startActivity(attempt: ActivityAttempt) {
 }
 
 function addPart() {
-  if (busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+  if (!canPostRepair.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
     || !selectedPart.value || !part.value.location_id || !Number.isInteger(part.value.quantity)
     || part.value.quantity < 1 || part.value.quantity > 10000) return;
   return startActivity({
@@ -313,7 +314,7 @@ function retryActivityHistory() {
 }
 function invoice() {
   const repair = detail.value;
-  if (!repair || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
+  if (!repair || !canPostRepair.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
     || pendingActivity.value?.request.repair_id === repair.repair_id || !["ready", "returned"].includes(repair.status)) return;
   return run(async () => {
     const { name, buyer_type, country } = billing.value;
@@ -352,6 +353,7 @@ function searchRepairs(clear = false) {
 <template>
   <section class="space-y-4" data-test="repairs">
     <h2 class="text-xl font-semibold">{{ t("navRepairs") }}</h2>
+    <p v-if="rows?.diagnosis_only" :class="card" role="status" data-test="repair-diagnosis-only">{{ t("errors.repair_diagnosis_only") }}</p>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
     <p v-if="activityStorageIssue" role="alert" data-test="repair-part-storage-error">
       {{ t(activityStorageIssue === "cleanup" ? "repairActivityCleanupError" : "repairActivityStorageError") }}
@@ -444,7 +446,7 @@ function searchRepairs(clear = false) {
       </ul>
       <button v-if="detail.status === 'received'" type="button" :class="button" :disabled="busy" @click="advance('in_repair')">{{ t("repairStart") }}</button>
       <template v-if="detail.status === 'in_repair'">
-        <form class="space-y-2" @submit.prevent="addPart">
+        <form v-if="canPostRepair" class="space-y-2" @submit.prevent="addPart">
           <ActiveSkuPicker :key="detail.repair_id" v-model="selectedPart" :company-id="companyId" :products="products"
             search-test="repair-part" select-test="repair-part-product" :input-class="input" :button-class="button" required />
           <div class="flex flex-wrap items-end gap-2">
@@ -472,7 +474,7 @@ function searchRepairs(clear = false) {
         :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id"
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
       <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
-      <form v-else-if="['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
+      <form v-else-if="canPostRepair && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
         <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
         <template v-if="billingRequired">
           <label>{{ t("billingName") }}<input v-model="billing.name" :class="input" maxlength="140" required></label>

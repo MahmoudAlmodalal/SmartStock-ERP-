@@ -96,7 +96,10 @@ class TestRepairs(IntegrationTestCase):
             put_stock(3)
             customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture diagnosis only",
                                         "shipping_address": "Werkstr. 5, Berlin", "destination_country": "DE"})
+            self.assertFalse(repairs.list_repairs(COMPANY_A)["diagnosis_only"])
             with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
+                self.assertTrue(repairs.list_repairs(COMPANY_A)["diagnosis_only"])
+                self.assertTrue(repairs.list_repairs(COMPANY_A, serial_number="NOT-YET-RECEIVED")["diagnosis_only"])
                 ticket = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
                                          "device": "Fixture diagnosis device", "serial_number": "FIXTURE-DIAG-ONLY",
                                          "intake_condition": "Intermittent power", "operation_reference": str(uuid4())})

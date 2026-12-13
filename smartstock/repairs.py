@@ -194,7 +194,9 @@ def list_repairs(company_id, page=None, serial_number=None):
     if serial_number is not None and serial_number != "":
         filters["serial_number"] = stock_identity(serial_number, "serial_number")
     rows = frappe.get_all(REPAIR, filters, REPAIR_FIELDS, order_by="creation desc, name desc", limit_start=offset, limit_page_length=size)
-    return {"repairs": [_view(row) for row in rows], "page": page, "has_more": offset + size < frappe.db.count(REPAIR, filters)}
+    return {"repairs": [_view(row) for row in rows], "page": page,
+            "has_more": offset + size < frappe.db.count(REPAIR, filters),
+            "diagnosis_only": _repair_profile(access.company_id).get("diagnosis_only") is True}
 
 
 def repair_intake_result(company_id, operation_reference):
