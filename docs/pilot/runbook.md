@@ -60,6 +60,10 @@ If the tab cannot save the retry reference, nothing new was sent; leave the draf
 
 Record the candidate revision, visit and voucher references, replacement ID, before and after check IDs, and the number of stock and invoice postings before and after. Leave the technician and Finance outcomes pending until each reviewer signs off.
 
+## Blind count rehearsal
+
+Use the [blind count rehearsal checklist](blind-count-rehearsal.md) on a disposable site to verify operator independence, stale-baseline recovery and which stock routes respect a scoped count. Complete the remaining workflow and operator checks before opening customer writes.
+
 ## Release checks before customer writes open
 
 - Same versioned image in hosted and customer-installed setups: install, upgrade and isolated restore pass. Evidence: link each run here.

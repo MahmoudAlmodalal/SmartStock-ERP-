@@ -615,6 +615,13 @@ def retry_transfer():
     return _guard(lambda: accounting.retry_transfer(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def preview_blind_count_scope(company_id: str, location_id: str, product_id: str):
+    from smartstock.blind_count_workspace import preview_scope
+
+    return _guard(lambda: preview_scope(company_id, location_id, product_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def count_stock():
     return _guard(lambda: stock_count.count_stock(_body()))
