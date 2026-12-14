@@ -7,6 +7,17 @@ from smartstock.access import AccessError
 ATTEMPT = "SmartStock Blind Count Attempt"
 
 
+def rehearsal_movement_guard_enabled(company_id: str, policy: str) -> bool:
+    conf = getattr(frappe, "conf", {})
+    profiles = conf.get(policy)
+    if not isinstance(profiles, dict) or profiles.get(company_id) is not True:
+        return False
+    rehearsal = conf.get("smartstock_blind_count_rehearsal")
+    if not isinstance(rehearsal, dict) or rehearsal.get(company_id) is not True:
+        raise AccessError("count_guard_configuration", 409, "The movement guard needs an enabled count rehearsal profile.")
+    return True
+
+
 def require_no_open_discrepancy(company_id: str, location_id: str, product_id: str, *, investigation_root=None) -> None:
     """Prevent a parallel count from obscuring a submitted discrepancy.
 

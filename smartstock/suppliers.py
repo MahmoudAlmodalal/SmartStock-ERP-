@@ -369,12 +369,12 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")
     wanted = _receipt_lines(order.name, given)
     if count_rehearsal_receipts_enabled(access.company_id):
-        from smartstock.blind_count_receipt_guard import require_receipt_scope_clear
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
 
         # The company lock is already held; check every line before any ERPNext
         # write so one blocked SKU never posts an incomplete supplier delivery.
         for product_id in sorted(wanted):
-            require_receipt_scope_clear(access.company_id, location.name, product_id)
+            require_stock_scope_clear(access.company_id, location.name, product_id)
     items = []
     for product_id, quantity in wanted.items():
         product = frappe.db.get_value(PRODUCT, product_id, ["item", "approved_rate", "sku"], as_dict=True)

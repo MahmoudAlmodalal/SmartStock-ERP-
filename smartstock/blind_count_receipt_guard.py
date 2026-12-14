@@ -1,4 +1,4 @@
-"""Precisely scoped receipt guard for ordinary-stock count rehearsals."""
+"""Precisely scoped movement guard for ordinary-stock count rehearsals."""
 
 import frappe
 from frappe.utils import get_datetime
@@ -9,7 +9,7 @@ from smartstock.blind_count_baseline import baseline_has_successor
 from smartstock.blind_count_discrepancies import ATTEMPT, require_no_open_discrepancy
 
 
-def require_receipt_scope_clear(company_id: str, location_id: str, product_id: str) -> None:
+def require_stock_scope_clear(company_id: str, location_id: str, product_id: str) -> None:
     """Check the exact scope while the caller holds the rehearsal company lock."""
     require_no_open_discrepancy(company_id, location_id, product_id)
     saved = frappe.db.get_value(
@@ -23,4 +23,4 @@ def require_receipt_scope_clear(company_id: str, location_id: str, product_id: s
     if baseline_has_successor(company_id, saved.baseline):
         return
     if lease.lease_state(get_datetime(saved.last_activity), lease._utc_now()) != "expired":
-        raise AccessError("count_lease_busy", 409, "A blind count is active for this shelf and product. No receipt was posted.")
+        raise AccessError("count_lease_busy", 409, "A blind count is active for this shelf and product. No stock movement was posted.")

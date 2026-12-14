@@ -6,6 +6,7 @@ import frappe
 
 from smartstock import assembly_inspections, notifications, pick_serials, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.members import _record_audit
 from smartstock.receipt_rules import serial_numbers
 from smartstock.orders import (
@@ -20,6 +21,7 @@ from smartstock.orders import (
 )
 
 STAGING_NAME = "SmartStock Staging"
+PICK_GUARD_PROFILE = "smartstock_blind_count_pick_guard"
 
 
 def _reservations(sales_order: str) -> list:
@@ -184,6 +186,20 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("reservation_failed", 409, "The order has no reservations to pick.")
     lines = [_line(access, shelf_of, e) for e in entries]
     take = _chosen(payload, lines)
+    if rehearsal_movement_guard_enabled(access.company_id, PICK_GUARD_PROFILE):
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        scopes = set()
+        for entry, line, (quantity, _scanned) in zip(entries, lines, take, strict=True):
+            if not quantity:
+                continue
+            product_id = frappe.db.get_value("SmartStock Company Product",
+                                             {"company": access.company_id, "item": entry.item_code}, "name")
+            if not product_id:
+                raise AccessError("validation_error", 409, "The reserved product does not have a SmartStock mapping.")
+            scopes.add((line["location_id"], product_id))
+        for location_id, product_id in sorted(scopes):
+            require_stock_scope_clear(access.company_id, location_id, product_id)
     staging = _staging(access.erpnext_company)
     moved = [(e, line, qty, pick_serials.select(e, qty, scanned) if line["requires_serials"] or scanned else [])
              for e, line, (qty, scanned) in zip(entries, lines, take, strict=True) if qty > 0]
