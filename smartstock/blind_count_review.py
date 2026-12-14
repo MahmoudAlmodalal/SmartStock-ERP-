@@ -8,6 +8,7 @@ from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_attempts import ATTEMPT
 from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
+from smartstock.blind_count_profiles import REVIEWER_ROLES
 from smartstock.blind_count_rules import CountAttempt, Observation, independent_of_evidence, review_state
 
 
@@ -46,7 +47,7 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     access = _rehearsal_access(public_uuid(company_id, "company_id"))
     role = frappe.db.get_value(MEMBERSHIP, access.membership, "role")
     denied = AccessError("permission_denied", 403, "Independent review is not available to this member.")
-    if role not in {"Owner", "Administrator"}:
+    if role not in REVIEWER_ROLES:
         raise denied
     baseline_id = public_uuid(baseline_id, "baseline_id")
     baseline = frappe.db.get_value(

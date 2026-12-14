@@ -241,6 +241,7 @@ export interface Context {
   capabilities?: string[];
   sales_billing_required?: boolean;
   blind_count_workspace?: boolean;
+  blind_count_review?: boolean;
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
@@ -409,6 +410,7 @@ export type BlindCountReview =
   | { state: "independent_review" | "investigation_required"; scope: BlindCountScope;
       expected_quantity: number; first_quantity: number; recount_quantity: number; final_quantity?: number }
   | { state: "first_count_required" | "recount_required" | "matched" | "baseline_changed" };
+export type BlindCountReviewLookup = BlindCountReview | { state: "not_found" };
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -641,6 +643,8 @@ export const api = {
     call<{ state: "active" }>("POST", "resume_blind_count", body).then((r) => r.data),
   saveFirstBlindCount: (body: BlindCountSave) =>
     call<{ attempt_id: string }>("POST", "save_first_blind_count", body).then((r) => r.data),
+  findBlindCountReview: (scope: BlindCountSelection) =>
+    call<BlindCountReviewLookup>("GET", "find_blind_count_review", scope, "no-store").then((r) => r.data),
   previewBlindCountReview: (scope: BlindCountBaseline) =>
     call<BlindCountReview>("GET", "preview_blind_count_review", scope, "no-store").then((r) => r.data),
   saveBlindRecount: (body: BlindCountSave) =>

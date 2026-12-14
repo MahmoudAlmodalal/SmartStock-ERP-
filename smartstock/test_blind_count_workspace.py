@@ -12,7 +12,7 @@ from smartstock.blind_count_attempts import submit_first_count, submit_recount
 from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_discrepancies import ATTEMPT
-from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, find_recount, preview_scope, recount_status, resume_count, review_count, save_first_count, save_recount, start_count
+from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, find_recount, find_review, preview_scope, recount_status, resume_count, review_count, save_first_count, save_recount, start_count
 from smartstock.fixture_data import (
     ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, OWNER, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
 )
@@ -364,3 +364,59 @@ class TestBlindCountWorkspace(IntegrationTestCase):
             self.assertEqual(set(proof), {"state", "scope", "expected_quantity", "first_quantity", "recount_quantity"})
             put_stock(1)
             self.assertEqual(review_count(COMPANY_A, first), {"state": "baseline_changed"})
+
+    def test_review_lookup_checks_role_assignment_and_only_returns_paired_current_scope(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        scope = (COMPANY_A, LOCATION_A1_A01, PRODUCT_A)
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles), patch(CLOCK, return_value=START):
+            put_stock(5)
+            expected = int(balance()[0])
+            before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            with acting_as(OWNER):
+                self.assertTrue(get_context(COMPANY_A)["blind_count_review"])
+                self.assertEqual(find_review(*scope), {"state": "not_found"})
+                self.assertEqual(code(self, lambda: find_review(COMPANY_A, LOCATION_A2_A01, PRODUCT_A)), "permission_denied")
+            with acting_as(SINGLE_RECEIVER):
+                self.assertFalse(get_context(COMPANY_A)["blind_count_review"])
+                baseline = start_count(baseline_request())["baseline_id"]
+                save_first_count(attempt_request(baseline, expected - 1))
+                self.assertEqual(code(self, lambda: find_review(*scope)), "permission_denied")
+            with acting_as(OWNER):
+                self.assertEqual(find_review(*scope), {"state": "recount_required"})
+                with patch.dict(frappe.conf, {WORKSPACE_PROFILE: {}}):
+                    self.assertFalse(get_context(COMPANY_A)["blind_count_review"])
+                    self.assertEqual(code(self, lambda: find_review(*scope)), "permission_denied")
+            with acting_as(BOTH_RECEIVER):
+                save_recount(attempt_request(baseline, expected - 1))
+            with acting_as(OWNER):
+                self.assertEqual(find_review(*scope), review_count(COMPANY_A, baseline))
+                self.assertEqual(find_review(*scope)["recount_quantity"], expected - 1)
+            self.assertEqual(code(self, lambda: find_review(*scope)), "permission_denied")
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), before)
+
+    def test_review_lookup_follows_a_fresh_recapture_even_when_it_has_no_discrepancy(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        scope = (COMPANY_A, LOCATION_A1_A01, PRODUCT_A)
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles), patch(CLOCK, return_value=START):
+            put_stock(5)
+            with acting_as(SINGLE_RECEIVER):
+                original = start_count(baseline_request())["baseline_id"]
+                save_first_count(attempt_request(original, 3))
+            put_stock(1)
+            expected = int(balance()[0])
+            before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            with acting_as(OWNER):
+                self.assertEqual(find_review(*scope), {"state": "baseline_changed"})
+                recaptured = recapture_quantity_baseline({
+                    "company_id": COMPANY_A, "baseline_id": original,
+                    "operation_reference": str(uuid4()), "investigation_reference": "LOOKUP-RECAPTURE-01",
+                })["baseline_id"]
+                self.assertEqual(find_review(*scope), {"state": "first_count_required"})
+            with acting_as(SINGLE_RECEIVER):
+                resume_count({"company_id": COMPANY_A, "baseline_id": recaptured})
+                save_first_count(attempt_request(recaptured, expected))
+                self.assertEqual(code(self, lambda: start_count(baseline_request())), "count_discrepancy_pending")
+            with acting_as(OWNER):
+                self.assertEqual(find_review(*scope), {"state": "matched"})
+                self.assertEqual(review_count(COMPANY_A, original), {"state": "baseline_changed"})
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), before)

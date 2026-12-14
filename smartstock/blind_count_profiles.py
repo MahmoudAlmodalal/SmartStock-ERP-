@@ -4,7 +4,8 @@ import frappe
 
 REHEARSAL_PROFILE = "smartstock_blind_count_rehearsal"
 WORKSPACE_PROFILE = "smartstock_blind_count_workspace"
-COUNTER_ROLES = frozenset({"Owner", "Administrator", "Warehouse Employee"})
+REVIEWER_ROLES = frozenset({"Owner", "Administrator"})
+COUNTER_ROLES = REVIEWER_ROLES | {"Warehouse Employee"}
 
 
 def enabled_for_company(profile_key: str, company_id: str) -> bool:

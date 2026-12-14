@@ -4,7 +4,7 @@ import json
 
 import frappe
 
-from smartstock.access import AccessError, public_uuid
+from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_attempts import submit_first_count, submit_recount
 from smartstock.blind_count_baseline import (
     BASELINE, _snapshot, baseline_has_successor, open_quantity_baseline, quantity_baseline_current,
@@ -12,7 +12,7 @@ from smartstock.blind_count_baseline import (
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_discrepancies import ATTEMPT
 from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
-from smartstock.blind_count_profiles import WORKSPACE_PROFILE, enabled_for_company
+from smartstock.blind_count_profiles import REVIEWER_ROLES, WORKSPACE_PROFILE, enabled_for_company
 from smartstock.blind_count_review import preview_quantity_review
 from smartstock.orders import _invalid
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE
@@ -200,9 +200,21 @@ def find_recount(company_id: str, location_id: str, product_id: str) -> dict:
         return {**result, "baseline_id": baseline_id}
     return result
 
+
 def review_count(company_id: str, baseline_id: str) -> dict:
     """Return only the current paired observations to an assigned independent reviewer."""
+    access = _reviewer_workspace_access(company_id)
+    return _review_current_count(access, baseline_id)
+
+
+def _reviewer_workspace_access(company_id: str):
     access = _workspace_access(company_id, lock=True)
+    if frappe.db.get_value(MEMBERSHIP, access.membership, "role") not in REVIEWER_ROLES:
+        raise AccessError("permission_denied", 403, "Independent review is not available to this member.")
+    return access
+
+
+def _review_current_count(access, baseline_id: str) -> dict:
     proof = preview_quantity_review(access.company_id, baseline_id)
     state = proof["state"]
     if state not in {"independent_review", "investigation_required"}:
@@ -217,3 +229,34 @@ def review_count(company_id: str, baseline_id: str) -> dict:
     if "final" in proof:
         result["final_quantity"] = proof["final"]["quantity"]
     return result
+
+def find_review(company_id: str, location_id: str, product_id: str) -> dict:
+    """Find the current baseline in one unresolved assigned investigation."""
+    access = _reviewer_workspace_access(company_id)
+    scope = _scope_labels(access, location_id, product_id)
+    leaves = frappe.db.sql(
+        """
+        select leaf.name
+        from `tabSmartStock Blind Count Baseline` leaf
+        inner join `tabSmartStock Blind Count Baseline` root
+          on root.name = coalesce(nullif(leaf.investigation_root, ''), leaf.name)
+          and root.company = leaf.company and root.location = leaf.location and root.product = leaf.product
+        inner join `tabSmartStock Blind Count Attempt` first_evidence
+          on first_evidence.baseline = root.name and first_evidence.company = root.company
+          and first_evidence.phase = 'first' and first_evidence.review_state = 'recount_required'
+        where leaf.company = %s and leaf.location = %s and leaf.product = %s
+          and not exists (
+            select 1 from `tabSmartStock Blind Count Baseline` child
+            where child.recaptured_from = leaf.name and child.company = leaf.company
+          )
+        order by leaf.creation desc, leaf.name desc
+        limit 2 for update
+        """,
+        (access.company_id, scope["location_id"], scope["product_id"]),
+        as_dict=True,
+    )
+    if not leaves:
+        return {"state": "not_found"}
+    if len(leaves) > 1:
+        raise AccessError("count_evidence_invalid", 409, "More than one current count exists. The investigation needs review.")
+    return _review_current_count(access, leaves[0].name)

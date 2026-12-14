@@ -665,6 +665,13 @@ def save_first_blind_count():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def find_blind_count_review(company_id: str, location_id: str, product_id: str):
+    from smartstock.blind_count_workspace import find_review
+
+    return _guard(lambda: find_review(company_id, location_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def preview_blind_count_review(company_id: str, baseline_id: str):
     from smartstock.blind_count_workspace import review_count
 
