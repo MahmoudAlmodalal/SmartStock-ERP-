@@ -428,6 +428,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.catalog import create_product
         from smartstock.fixture_data import LOCATION_A2_A01, WAREHOUSE_A1, WAREHOUSE_A2
         from smartstock.orders import _allocate, _shelves
+        from smartstock.putaway_movement import PutAwayMovement, verified_putaway_movement
         from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
         from smartstock.putaway_route import ROUTE_PROFILE, resolve_putaway_route
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -524,7 +525,12 @@ class TestSupplierInvoice(IntegrationTestCase):
         ledger = frappe.get_all("Stock Ledger Entry", ledger_scope, ["warehouse", "actual_qty"])
         self.assertCountEqual([(row.warehouse, Decimal(str(row.actual_qty))) for row in ledger],
                               [(hold.name, Decimal(-2)), (shelf, Decimal(2))])
-        retry = review_putaway(request, (PutAwayHistory(request, move.name),), accepted_quantity=4,
+        checked = verified_putaway_movement(route, move.name, 2)
+        self.assertEqual(checked, PutAwayMovement(move.name, move.items[0].name, 2))
+        for voucher, requested in ((move.name, 1), (receipt.name, 2)):
+            self.assertEqual(code(self, lambda: verified_putaway_movement(route, voucher, requested)),
+                             "putaway_movement_unverified")
+        retry = review_putaway(request, (PutAwayHistory(request, checked.voucher),), accepted_quantity=4,
                                verified_history=True, verified_route=True)
         self.assertEqual(retry, PutAwayReview("already_posted", move.name))
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
