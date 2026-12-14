@@ -7,7 +7,7 @@ import frappe
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_attempts import submit_first_count, submit_recount
 from smartstock.blind_count_baseline import (
-    BASELINE, _snapshot, baseline_has_successor, open_quantity_baseline, quantity_baseline_current,
+    BASELINE, _snapshot, baseline_has_successor, linked_discrepancy_root, open_quantity_baseline, quantity_baseline_current,
 )
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_discrepancies import ATTEMPT
@@ -86,7 +86,7 @@ def _workspace_baseline(company_id: str, baseline_id: str, *, owned: bool = Fals
         filters["opened_by"] = access.actor
     fields = ["location", "product"]
     if with_snapshot:
-        fields.append("snapshot_json")
+        fields.extend(["snapshot_json", "recaptured_from", "investigation_root"])
     baseline = frappe.db.get_value(BASELINE, filters, fields, as_dict=True, for_update=True)
     if not baseline:
         raise AccessError("permission_denied", 403, "This count is not available to the signed-in counter.")
@@ -149,7 +149,8 @@ def _recount_status(access, baseline_id, baseline, scope):
     first_state = frappe.db.get_value(
         ATTEMPT, {"company": access.company_id, "baseline": baseline_id, "phase": "first"}, "review_state", for_update=True,
     )
-    if first_state != "recount_required":
+    linked = linked_discrepancy_root(access, baseline_id, baseline)
+    if first_state != "recount_required" and not (linked and first_state == "matched"):
         return {"state": "not_required"}
     if frappe.db.get_value(
         ATTEMPT, {"company": access.company_id, "baseline": baseline_id, "phase": "recount"}, "name", for_update=True,
@@ -176,7 +177,11 @@ def find_recount(company_id: str, location_id: str, product_id: str) -> dict:
         left join `tabSmartStock Blind Count Baseline` successor
           on successor.recaptured_from = b.name and successor.company = b.company
         where b.company = %s and b.location = %s and b.product = %s
-          and a.phase = 'first' and a.review_state = 'recount_required'
+          and a.phase = 'first'
+          and (a.review_state = 'recount_required' or (
+            a.review_state = 'matched' and nullif(b.investigation_root, '') is not null
+            and nullif(b.recaptured_from, '') is not null
+          ))
         order by (successor.name is not null), b.creation desc, b.name desc
         limit 2 for update
         """,
@@ -193,7 +198,8 @@ def find_recount(company_id: str, location_id: str, product_id: str) -> dict:
     baseline_id = cases[0].name
     baseline = frappe.db.get_value(
         BASELINE, {"name": baseline_id, "company": access.company_id},
-        ["location", "product", "snapshot_json"], as_dict=True, for_update=True,
+        ["location", "product", "snapshot_json", "recaptured_from", "investigation_root"],
+        as_dict=True, for_update=True,
     )
     result = _recount_status(access, baseline_id, baseline, scope)
     if result["state"] == "required":

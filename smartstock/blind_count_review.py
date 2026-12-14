@@ -6,23 +6,16 @@ import frappe
 
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_attempts import ATTEMPT
-from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor
+from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor, linked_discrepancy_root
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_profiles import REVIEWER_ROLES
 from smartstock.blind_count_rules import CountAttempt, Observation, independent_of_evidence, review_state
 
 
-def _exclude_investigation_participants(access, baseline_id: str, baseline, denied: AccessError) -> None:
+def _exclude_investigation_participants(access, baseline_id: str, baseline, denied: AccessError) -> bool:
     """Exclude actual counters across the investigation; recapture metadata is not evidence."""
-    root = baseline.investigation_root or baseline_id
-    if baseline.recaptured_from or baseline.investigation_root:
-        root_record = frappe.db.get_value(
-            BASELINE, {"name": root, "company": access.company_id, "location": baseline.location, "product": baseline.product},
-            ["recaptured_from", "investigation_root"], as_dict=True, for_update=True,
-        )
-        if (not baseline.recaptured_from or not baseline.investigation_root or not root_record
-            or root == baseline_id or root_record.recaptured_from or root_record.investigation_root):
-            raise AccessError("count_evidence_invalid", 409, "The investigation history could not be verified.")
+    linked_root = linked_discrepancy_root(access, baseline_id, baseline)
+    root = linked_root or baseline_id
 
     participants = frappe.db.sql(
         """
@@ -40,6 +33,7 @@ def _exclude_investigation_participants(access, baseline_id: str, baseline, deni
         raise AccessError("count_evidence_invalid", 409, "The investigation participants could not be verified.")
     if any(name.strip().casefold() == actor for name in participants):
         raise denied
+    return bool(linked_root)
 
 
 def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
@@ -58,7 +52,7 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     if not baseline or baseline.opened_by.casefold() == access.actor.casefold():
         raise denied
     shelf = _assigned_shelf(access, baseline.location)
-    _exclude_investigation_participants(access, baseline_id, baseline, denied)
+    linked = _exclude_investigation_participants(access, baseline_id, baseline, denied)
     rows = frappe.get_all(
         ATTEMPT, {"company": access.company_id, "baseline": baseline_id},
         ["name", "phase", "counted_by", "observed_quantity", "investigation_reference"], limit_page_length=4,
@@ -87,7 +81,7 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     expected = Observation(snapshot["quantity"])
     try:
         state = review_state(expected, first, recount=recount, final=final,
-                             investigation_reference=final_row.investigation_reference if final_row else None)
+                             investigation_reference=final_row.investigation_reference if final_row else None, linked_discrepancy=linked)
     except ValueError as error:
         raise AccessError("count_evidence_invalid", 409, "The count stages could not be verified.") from error
     if not recount or state not in {"independent_review", "investigation_required"}:

@@ -77,6 +77,29 @@ def baseline_has_successor(company_id: str, baseline_id: str) -> bool:
     return bool(frappe.db.exists(BASELINE, {"company": company_id, "recaptured_from": baseline_id}))
 
 
+def linked_discrepancy_root(access, baseline_id: str, baseline) -> str | None:
+    """Validate an open parent investigation before counting or reviewing its replacement."""
+    root = baseline.investigation_root
+    if not root and not baseline.recaptured_from:
+        return None
+    if not root or not baseline.recaptured_from or root == baseline_id:
+        raise AccessError("count_evidence_invalid", 409, "The investigation history could not be verified.")
+    records = frappe.db.sql(
+        """
+        select b.name from `tabSmartStock Blind Count Baseline` b
+        inner join `tabSmartStock Blind Count Attempt` a on a.baseline = b.name and a.company = b.company
+        where b.name = %s and b.company = %s and b.location = %s and b.product = %s
+          and nullif(b.recaptured_from, '') is null and nullif(b.investigation_root, '') is null
+          and a.phase = 'first' and a.review_state = 'recount_required'
+        limit 1 for update
+        """,
+        (root, access.company_id, baseline.location, baseline.product),
+    )
+    if not records:
+        raise AccessError("count_evidence_invalid", 409, "The open investigation could not be verified.")
+    return root
+
+
 def recapture_quantity_baseline(payload: dict) -> dict:
     """Start a fresh, still-blind baseline in the same unresolved investigation."""
     fields = {"company_id", "baseline_id", "operation_reference", "investigation_reference"}
