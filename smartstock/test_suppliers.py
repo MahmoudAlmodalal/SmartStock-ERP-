@@ -104,6 +104,12 @@ class TestSupplierOrders(IntegrationTestCase):
         with patch.dict(frappe.conf):
             frappe.conf.pop(SUPPLIER_PRICE_AGREEMENT_PROFILE, None)
             self.assertEqual(create_supplier_order(canonical_retry)["order_id"], order)
+            original = list_supplier_orders(COMPANY_A)["orders"][0]
+            self.assertEqual((original["agreed_currency"], original["lines"][0]["agreed_unit_rate"]), ("EUR", "100"))
+            with acting_as(SINGLE_RECEIVER):
+                restricted = list_supplier_orders(COMPANY_A)["orders"][0]
+                self.assertNotIn("agreed_currency", restricted)
+                self.assertNotIn("agreed_unit_rate", restricted["lines"][0])
             receipt1 = receive_supplier_order(first)
             self.assertEqual(receipt1["status"], "partial")
             self.assertEqual(receive_supplier_order(first)["receipt_stock_entry"], receipt1["receipt_stock_entry"])
@@ -249,6 +255,8 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "permission_denied")
 
     def test_native_purchase_invoice_payment_and_return_link_to_a_fully_received_order(self):
+        from smartstock.payables import LOT_EVIDENCE_PROFILE, SUPPLIER_BILL_LOT
+
         company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
         accounts = frappe.get_doc("Company", company)
         with _as_erpnext():
@@ -264,10 +272,25 @@ class TestSupplierInvoice(IntegrationTestCase):
             "payment_account": accounts.default_cash_account,
         }
         order = {"company_id": COMPANY_A, "order_id": self.order}
-        with patch.dict(frappe.conf, {"smartstock_supplier_payables": {COMPANY_A: settings}}):
-            receive_supplier_order({**order, "location_id": LOCATION_A1_A01})
+        with patch.dict(frappe.conf, {"smartstock_supplier_payables": {COMPANY_A: settings},
+                                      LOT_EVIDENCE_PROFILE: {COMPANY_A: True}}):
+            receipts = [receive_supplier_order({**order, "location_id": LOCATION_A1_A01, "reference": reference,
+                                               "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
+                        for reference in ("BILL-LOT-1", "BILL-LOT-2")]
+            stock_before = [frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")]
             payable = record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})
+            self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
             self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "update_stock"), 0)
+            invoice = frappe.get_doc("Purchase Invoice", payable["purchase_invoice"])
+            seen = frappe.get_all(SUPPLIER_BILL_LOT, filters={"supplier_order": self.order}, fields=["company", "purchase_invoice", "invoice_line_id", "stock_entry", "receipt_line_id", "billed_quantity", "unit_rate"])
+            original = [(r["receipt_stock_entry"], frappe.get_doc("Stock Entry", r["receipt_stock_entry"]).items[0].name) for r in receipts]
+            self.assertEqual({(r.stock_entry, r.receipt_line_id) for r in seen}, set(original))
+            by_entry = {r.stock_entry: r.invoice_line_id for r in seen}
+            self.assertEqual([by_entry[entry] for entry, _ in original], [line.name for line in invoice.items])
+            self.assertEqual({(r.company, r.purchase_invoice, r.billed_quantity, Decimal(r.unit_rate)) for r in seen},
+                             {(COMPANY_A, invoice.name, 2, Decimal(10))})
+            self.assertEqual(record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})["purchase_invoice"], invoice.name)
+            self.assertEqual(frappe.db.count(SUPPLIER_BILL_LOT, {"supplier_order": self.order}), 2)
             payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
             paid = record_supplier_payment(payment)
             self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])

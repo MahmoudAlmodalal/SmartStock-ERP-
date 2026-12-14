@@ -1,0 +1,20 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "supplier_order", "purchase_invoice", "invoice_line_id", "stock_entry", "receipt_line_id", "billed_quantity", "unit_rate", "currency"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "read_only": 1},
+    {"fieldname": "supplier_order", "fieldtype": "Link", "label": "Supplier order", "options": "SmartStock Supplier Order", "reqd": 1, "search_index": 1, "read_only": 1},
+    {"fieldname": "purchase_invoice", "fieldtype": "Link", "label": "Purchase invoice", "options": "Purchase Invoice", "reqd": 1, "search_index": 1, "read_only": 1},
+    {"fieldname": "invoice_line_id", "fieldtype": "Data", "label": "Invoice line reference", "reqd": 1, "unique": 1, "read_only": 1},
+    {"fieldname": "stock_entry", "fieldtype": "Link", "label": "Stock entry", "options": "Stock Entry", "reqd": 1, "read_only": 1},
+    {"fieldname": "receipt_line_id", "fieldtype": "Data", "label": "Receipt line reference", "reqd": 1, "search_index": 1, "read_only": 1},
+    {"fieldname": "billed_quantity", "fieldtype": "Int", "label": "Billed whole units", "reqd": 1, "read_only": 1},
+    {"fieldname": "unit_rate", "fieldtype": "Data", "label": "Original unit rate", "reqd": 1, "read_only": 1},
+    {"fieldname": "currency", "fieldtype": "Link", "label": "Currency", "options": "Currency", "reqd": 1, "read_only": 1}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Supplier Bill Lot",
+  "permissions": [{"role": "System Manager", "read": 1}]
+}

@@ -9,6 +9,8 @@ from smartstock.access import AccessError
 from smartstock.orders import _as_erpnext, _invalid
 
 CENT = Decimal("0.01")
+SUPPLIER_BILL_LOT = "SmartStock Supplier Bill Lot"
+LOT_EVIDENCE_PROFILE = "smartstock_supplier_bill_lot_evidence"
 
 
 def profile(company_id):
@@ -71,6 +73,36 @@ def posted_receipt_total(access, receipts, *, for_update=True):
     return sum((row["qty"] * row["rate"] for row in posted_receipt_bill_lines(access, receipts, for_update=for_update)), Decimal(0)).quantize(CENT)
 
 
+def _bill_lot_records(access, order, bill, paired, currency):
+    """Check each exact submitted child before any immutable link is inserted."""
+    def invalid():
+        return AccessError("invoice_reconciliation_pending", 409, "Could not verify the native invoice allocations against their receipts.")
+
+    if (not currency or bill.company != access.erpnext_company or bill.currency != currency
+        or bill.docstatus != 1 or bill.update_stock or bill.is_return or not bill.name
+        or len(paired) != len(bill.items) or not paired):
+        raise invalid()
+    current = {id(item) for item in bill.items}
+    invoice_lines, receipt_lines, records = set(), set(), []
+    for item, source in paired:
+        if (id(item) not in current or not item.name or item.parent != bill.name or item.name in invoice_lines
+            or not source["receipt_line_id"] or not source["stock_entry"] or source["receipt_line_id"] in receipt_lines
+            or item.item_code != source["item_code"]):
+            raise invalid()
+        try:
+            if Decimal(str(item.qty)) != source["qty"] or Decimal(str(item.rate)) != source["rate"]:
+                raise invalid()
+        except InvalidOperation:
+            raise invalid() from None
+        invoice_lines.add(item.name)
+        receipt_lines.add(source["receipt_line_id"])
+        records.append({"doctype": SUPPLIER_BILL_LOT, "company": access.company_id, "supplier_order": order.name,
+                        "purchase_invoice": bill.name, "invoice_line_id": item.name,
+                        "stock_entry": source["stock_entry"], "receipt_line_id": source["receipt_line_id"],
+                        "billed_quantity": int(source["qty"]), "unit_rate": format(source["rate"], "f"), "currency": currency})
+    return records
+
+
 def post_bill(access, order, receipts, amount, reference):
     settings = profile(access.company_id)
     company = access.erpnext_company
@@ -82,14 +114,19 @@ def post_bill(access, order, receipts, amount, reference):
     template_name = settings.get("purchase_tax_template")
     if template_name and not frappe.db.exists("Purchase Taxes and Charges Template", {"name": template_name, "company": company, "disabled": 0}):
         raise AccessError("payables_configuration", 409, "Configure an active purchase tax template of this company.")
+    receipt_rows = posted_receipt_bill_lines(access, receipts)
     items = [{"item_code": row["item_code"], "qty": float(row["qty"]), "rate": float(row["rate"]),
-              "expense_account": clearing} for row in posted_receipt_bill_lines(access, receipts)]
+              "expense_account": clearing} for row in receipt_rows]
+    profile_value = frappe.conf.get(LOT_EVIDENCE_PROFILE)
+    record_lots = isinstance(profile_value, dict) and profile_value.get(access.company_id) is True
     with _as_erpnext():
         bill = frappe.get_doc({
             "doctype": "Purchase Invoice", "company": company, "supplier": supplier, "bill_no": reference,
             "bill_date": frappe.utils.nowdate(), "update_stock": 0, "credit_to": payable,
             "remarks": f"SmartStock supplier order {order.name}", "items": items,
         })
+        # Preserve the exact children created from each receipt before ERPNext processing.
+        paired = tuple(zip(bill.items, receipt_rows, strict=True)) if record_lots else ()
         if template_name:
             from erpnext.controllers.accounts_controller import get_taxes_and_charges
 
@@ -100,6 +137,10 @@ def post_bill(access, order, receipts, amount, reference):
         if Decimal(str(bill.grand_total)).quantize(CENT) != amount:
             raise _invalid("amount", f"Review the receipt values and purchase taxes. ERPNext calculated {bill.grand_total}.")
         bill.submit()
+        if record_lots:
+            currency = frappe.db.get_value("Company", company, "default_currency")
+            for row in _bill_lot_records(access, order, bill, paired, currency):
+                frappe.get_doc(row).insert(ignore_permissions=True)
     return bill.name
 
 
