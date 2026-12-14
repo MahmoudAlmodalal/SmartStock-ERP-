@@ -2069,6 +2069,46 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
     check("real: repair preview shows the exact paired observations without saving a replacement or moving stock", true);
 
+    await previewResult.locator('[data-test="repair-replacement-select"]').click();
+    const replacementForm = preview.locator('[data-test="repair-replacement-form"]');
+    const saveReplacement = replacementForm.locator('[data-test="repair-replacement-save"]');
+    const rescan = replacementForm.locator('[data-test="repair-replacement-rescan"]');
+    await replacementForm.locator('[data-test="repair-replacement-evidence"]').fill("FIXTURE-REPLACEMENT-ATTESTED");
+    await rescan.fill(oldSerial);
+    assert(await saveReplacement.isDisabled(), "Correct serial alone does not attest physical replacement");
+    await replacementForm.locator('[data-test="repair-replacement-attest"]').check();
+    await rescan.fill("WRONG-SCANNED-LABEL");
+    assert(await saveReplacement.isDisabled(), "A different scanned serial cannot be submitted");
+    await rescan.fill(oldSerial);
+    let replacementPosts = 0;
+    const observeReplacement = request => {
+      if (isFixturePost(request, "record_repair_replacement")) replacementPosts++;
+    };
+    admin.on("request", observeReplacement);
+    try {
+      const savedReplacement = await fixturePostReply(admin, "record_repair_replacement", () => saveReplacement.click(), { loseReply: true });
+      assert.equal(savedReplacement.body.removed_serial, oldSerial);
+      assert.equal(savedReplacement.body.before_check_id, beforeSlots.data.component_check_id);
+      assert.equal(savedReplacement.body.after_check_id, savedSlots.data.component_check_id);
+      assert.equal(savedReplacement.body.physical_replacement_confirmed, true);
+      const replacementPending = panel.locator('[data-test="repair-replacement-pending"]');
+      await replacementPending.getByText(oldSerial, { exact: true }).waitFor();
+      await admin.reload();
+      await replacementPending.getByText(oldSerial, { exact: true }).waitFor();
+      assert.equal(replacementPosts, 1, "Reload must not automatically resend the recorded operation");
+      const replay = await fixturePostReply(admin, "record_repair_replacement",
+        () => replacementPending.locator('[data-test="repair-replacement-retry"]').click());
+      assert.deepEqual(replay, savedReplacement);
+      const replacementRow = detail.locator('[data-test="repair-replacement-row"]');
+      await replacementRow.getByText(oldSerial, { exact: true }).waitFor();
+      assert.equal(await replacementRow.count(), 1);
+      assert.equal(await preview.count(), 0, "Once recorded, the installation is no longer eligible");
+      assert.equal(replacementPosts, 2);
+      assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+      check("real: physical replacement requires the matching rescan and retries as one record without moving stock", true);
+    } finally { admin.off("request", observeReplacement); }
+
+
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
     await catalogTrace.locator('[data-test="trace-sku-search"]').fill(hostSku);

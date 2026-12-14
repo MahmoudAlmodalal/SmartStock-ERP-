@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
 import RepairReplacementPreview from "./RepairReplacementPreview.vue";
-import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type SalesCustomer } from "./api";
+import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type RepairReplacementRequest, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin?: string; billingRequired?: boolean }>();
@@ -191,6 +191,84 @@ function retryInstallation() {
   return sendInstallation(pendingInstallation.value);
 }
 
+const replacementKey = "smartstock:pending-repair-replacement:" + JSON.stringify([props.companyId, props.userLogin ?? ""]);
+const pendingReplacement = ref<RepairReplacementRequest | null>(null);
+const replacementSettled = ref(false);
+const replacementStorageError = ref(false);
+const replacementConfirmed = ref("");
+const replacementIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const replacementSlotPattern = /^[A-Z0-9][A-Z0-9_-]{0,31}$/;
+function readPendingReplacement(): RepairReplacementRequest | null {
+  const value = JSON.parse(sessionStorage.getItem(replacementKey) ?? "null");
+  if (!value) return null;
+  if (value.company_id !== props.companyId || value.physical_replacement_confirmed !== true
+    || ![value.repair_id, value.installation_id, value.before_check_id, value.after_check_id, value.operation_reference]
+      .every(id => typeof id === "string" && replacementIdPattern.test(id))
+    || value.before_check_id === value.after_check_id || typeof value.slot !== "string" || !replacementSlotPattern.test(value.slot)
+    || typeof value.removed_serial !== "string" || !partSerialPattern.test(value.removed_serial)
+    || typeof value.evidence_reference !== "string" || !evidencePattern.test(value.evidence_reference)) {
+    throw new Error("Invalid replacement recovery.");
+  }
+  const { company_id, repair_id, installation_id, before_check_id, after_check_id, operation_reference,
+    slot, removed_serial, evidence_reference } = value;
+  return { company_id, repair_id, installation_id, before_check_id, after_check_id, operation_reference,
+    slot, removed_serial, evidence_reference, physical_replacement_confirmed: true };
+}
+function clearPendingReplacement(attempt: RepairReplacementRequest) {
+  try {
+    const saved = readPendingReplacement();
+    if (saved?.operation_reference === attempt.operation_reference) sessionStorage.removeItem(replacementKey);
+    pendingReplacement.value = saved && saved.operation_reference !== attempt.operation_reference ? saved : null;
+    replacementStorageError.value = false;
+    replacementSettled.value = false;
+  } catch { replacementStorageError.value = true; }
+}
+const replacementBlocked = computed(() => busy.value || !!pendingReplacement.value || !!historyNeedsRefresh.value
+  || !!pendingInstallation.value || !!pendingActivity.value || !!pendingComponentCheckRepair.value);
+type ReplacementEvidence = Pick<RepairReplacementRequest, "slot" | "before_check_id" | "after_check_id" | "removed_serial" | "evidence_reference">;
+function recordReplacement(installationId: string, evidence: ReplacementEvidence) {
+  const repair = detail.value;
+  if (replacementBlocked.value || !repair || !canPostRepair.value || repair.status !== "in_repair"
+    || !repair.installations?.some(record => record.installation_id === installationId
+      && record.stock_issue_state === "posted" && record.part_serial.toLowerCase() !== evidence.removed_serial.toLowerCase())
+    || repair.replacements?.some(record => record.installation_id === installationId)
+    || !replacementIdPattern.test(evidence.before_check_id) || !replacementIdPattern.test(evidence.after_check_id)
+    || evidence.before_check_id === evidence.after_check_id || !replacementSlotPattern.test(evidence.slot)
+    || !partSerialPattern.test(evidence.removed_serial) || !evidencePattern.test(evidence.evidence_reference)) return;
+  const attempt: RepairReplacementRequest = { ...evidence, ...company, repair_id: repair.repair_id,
+    installation_id: installationId, operation_reference: crypto.randomUUID(), physical_replacement_confirmed: true };
+  try {
+    const saved = readPendingReplacement();
+    if (saved) { pendingReplacement.value = saved; return; }
+    sessionStorage.setItem(replacementKey, JSON.stringify(attempt));
+  } catch { replacementStorageError.value = true; return; }
+  replacementStorageError.value = false;
+  replacementConfirmed.value = "";
+  pendingReplacement.value = attempt;
+  return sendReplacement(attempt);
+}
+const sendReplacement = (attempt: RepairReplacementRequest) => run(async () => {
+  try {
+    const result = await api.recordRepairReplacement(attempt);
+    if (!result?.replacement_id) throw new ApiError("server", 502, "Missing replacement confirmation.");
+    replacementConfirmed.value = result.replacement_id;
+  } catch (failure) {
+    if (failure instanceof ApiError && ["validation_error", "repair_state", "idempotency_conflict"].includes(failure.code)) {
+      replacementSettled.value = true;
+      clearPendingReplacement(attempt);
+    }
+    throw failure;
+  }
+  replacementSettled.value = true;
+  clearPendingReplacement(attempt);
+  await refreshActivityHistory(attempt.repair_id);
+});
+function retryReplacement() {
+  if (busy.value || !pendingReplacement.value) return;
+  if (replacementSettled.value) return clearPendingReplacement(pendingReplacement.value);
+  return sendReplacement(pendingReplacement.value);
+}
+
 const confirmedInvoices = ref<Record<string, string>>({});
 const lastInvoice = ref("");
 const invoiceNumber = computed(() => detail.value
@@ -286,6 +364,8 @@ onMounted(() => run(async () => {
   catch { activityStorageIssue.value = "blocked"; }
   try { pendingInstallation.value = readPendingInstallation(); }
   catch { installationStorageError.value = true; }
+  try { pendingReplacement.value = readPendingReplacement(); }
+  catch { replacementStorageError.value = true; }
   const [sales, catalog, locations] = await Promise.all([api.sales(props.companyId), api.products(props.companyId), api.returnLocations(props.companyId)]);
   customers.value = sales.customers;
   products.value = catalog.products;
@@ -421,7 +501,8 @@ const openRepair = (repair: Repair) => run(async () => {
 const advance = (status: Repair["status"]) => run(async () => {
   if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id ||
     pendingActivity.value?.request.repair_id === detail.value.repair_id || pendingInstallation.value?.repair_id === detail.value.repair_id
-    || pendingComponentCheckRepair.value === detail.value.repair_id) return;
+    || pendingComponentCheckRepair.value === detail.value.repair_id
+    || pendingReplacement.value?.repair_id === detail.value.repair_id) return;
   const repair_id = detail.value.repair_id;
   await api.updateRepair({ ...company, repair_id, status, diagnosis: status === "ready" ? diagnosis.value.trim() : undefined });
   await refresh(repair_id);
@@ -584,6 +665,16 @@ function searchRepairs(clear = false) {
     </div>
     <p v-if="confirmedIntake" role="status" data-test="repair-intake-confirmed">
       {{ t("repairIntakeConfirmed") }} <template v-if="confirmedIntake.serial"><bdi>{{ confirmedIntake.serial }}</bdi> · </template><bdi>{{ confirmedIntake.repairId }}</bdi>
+    </p>
+    <p v-if="replacementStorageError" role="alert">{{ t(replacementSettled ? "repairActivityCleanupError" : "repairReplacementStorage") }}</p>
+    <div v-if="pendingReplacement" :class="[card, 'space-y-2']" data-test="repair-replacement-pending">
+      <p v-if="!replacementSettled" role="status">{{ t("repairReplacementPending") }} <bdi>{{ pendingReplacement.removed_serial }}</bdi></p>
+      <button type="button" :class="button" :disabled="busy" @click="retryReplacement" data-test="repair-replacement-retry">
+        {{ t(replacementSettled ? "quoteRetryCleanup" : "repairReplacementRetry") }}
+      </button>
+    </div>
+    <p v-if="replacementConfirmed" role="status" data-test="repair-replacement-confirmed">
+      {{ t("repairReplacementSaved") }} <bdi>{{ replacementConfirmed }}</bdi>
     </p>
     <p v-if="installationStorageError" role="alert">{{ t(installationSettled ? "repairActivityCleanupError" : "repairInstallationStorage") }}</p>
     <div v-if="pendingInstallation" :class="[card, 'space-y-2']" data-test="repair-installation-pending">
@@ -753,7 +844,8 @@ function searchRepairs(clear = false) {
               && !detail.replacements?.some(item => item.installation_id === record.installation_id)"
               :key="detail.repair_id + ':' + record.installation_id"
               :company-id="companyId" :repair-id="detail.repair_id" :installation-id="record.installation_id"
-              :button="button" />
+              :button="button" :input="input" :disabled="replacementBlocked"
+              @confirm="recordReplacement(record.installation_id, $event)" />
           </li>
         </ul>
       </section>
@@ -809,7 +901,7 @@ function searchRepairs(clear = false) {
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
-          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id || pendingInstallation?.repair_id === detail.repair_id || pendingComponentCheckRepair === detail.repair_id">{{ t("repairFinish") }}</button>
+          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id || pendingInstallation?.repair_id === detail.repair_id || pendingComponentCheckRepair === detail.repair_id || pendingReplacement?.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
       <button v-if="detail.status === 'ready'" type="button" :class="button"
@@ -836,7 +928,7 @@ function searchRepairs(clear = false) {
       </form>
     </article>
     <RepairComponentCheck :company-id="companyId" :user-login="userLogin" :repair="detail" :products="products"
-      :enabled="canPostRepair" :disabled="busy || !!pendingInstallation || !!pendingActivity || !!historyNeedsRefresh"
+      :enabled="canPostRepair" :disabled="busy || !!pendingInstallation || !!pendingActivity || !!historyNeedsRefresh || !!pendingReplacement"
       :input="input" :button="button" :card="card" @pending="pendingComponentCheckRepair = $event" />
   </section>
 </template>
