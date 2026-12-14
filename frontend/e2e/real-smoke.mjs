@@ -2639,14 +2639,6 @@ if (results.every(([, ok]) => ok)) {
     await finance.click('[data-test="nav-catalog"]');
     await finance.fill('[data-test="supplier-name"]', "Restore Check Supplier");
     const added = await fixturePostReply(finance, "add_supplier", () => finance.click('[data-test="supplier-add"]'));
-    const bench = (...args) => execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, ...args],
-      { timeout: 60000, encoding: "utf8", stdio: "pipe" });
-    const output = bench("execute", "smartstock.restore_fixture.native_payables_profile", "--kwargs", JSON.stringify({ supplier_id: added.data.supplier_id }));
-    const config = JSON.parse(output.trim().split(/\r?\n/).at(-1));
-    assert.ok(config[fixtureCompany]?.suppliers?.[added.data.supplier_id]);
-    bench("set-config", "-p", "--", "smartstock_supplier_payables", JSON.stringify(config));
-    bench("set-config", "-p", "--", "smartstock_supplier_bill_lot_evidence", `{"${fixtureCompany}":True}`);
-    bench("clear-cache");
     // Use a dedicated SKU so earlier receipts, quarantines, or blind-count holds cannot affect this rehearsal.
     const restoreSku = "RESTORE-BILL-LOT";
     await finance.fill('[data-test="product-sku"]', restoreSku);
@@ -2666,16 +2658,46 @@ if (results.every(([, ok]) => ok)) {
     const part = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive-part"]').click());
     await row.locator('[data-test="order-receive"]:enabled').waitFor();
     const remainder = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive"]').click());
+
+    // Apply the fixture-only profile after the other scenarios and refresh every
+    // live web worker. Frappe v16 caches site configuration per process; a
+    // separate bench clear-cache process does not refresh the web workers.
+    const compose = (...args) => execFileSync("../runtime/compose", args,
+      { timeout: 60000, encoding: "utf8", stdio: "pipe" });
+    const bench = (...args) => compose("exec", "-T", "backend", "bench", "--site", SITE, ...args);
+    const output = bench("execute", "smartstock.restore_fixture.native_payables_profile", "--kwargs", JSON.stringify({ supplier_id: added.data.supplier_id }));
+    const config = JSON.parse(output.trim().split(/\r?\n/).at(-1));
+    assert.ok(config[fixtureCompany]?.suppliers?.[added.data.supplier_id]);
+    bench("set-config", "-p", "--", "smartstock_supplier_payables", JSON.stringify(config));
+    bench("set-config", "-p", "--", "smartstock_supplier_bill_lot_evidence", `{"${fixtureCompany}":True}`);
+    compose("restart", "backend");
+    const deadline = Date.now() + 45000;
+    let live = false;
+    do {
+      try {
+        live = await finance.evaluate(async () => {
+          const reply = await fetch("/api/method/ping", { cache: "no-store", signal: AbortSignal.timeout(2500) });
+          return reply.ok && (await reply.json()).message === "pong";
+        });
+      } catch {
+        // The gateway may temporarily return 502 while workers start.
+      }
+      if (!live) await new Promise(resolve => setTimeout(resolve, 500));
+    } while (!live && Date.now() < deadline);
+    assert.ok(live, "The disposable ERPNext web workers did not restart over HTTPS");
+
     await row.locator('[data-test="invoice-amount"]').fill("10");
     await row.locator('[data-test="invoice-ref"]').fill("RESTORE-NATIVE-LOT-1");
     const bill = await fixturePostReply(finance, "record_supplier_invoice", () => row.locator('[data-test="invoice-save"]').click());
+    assert.equal(bill.data.order_id, drafted.data.order_id, "The invoice acknowledgement must identify this fixture order");
+    assert.ok(bill.data.purchase_invoice, "The live request recorded a reference only; expected a native ERPNext purchase invoice");
+    assert.ok(!bill.data.payment_entry, "The fixture must not record a supplier payment");
     await row.locator('[data-test="supplier-invoice-lot-open"]').click();
     const evidence = row.locator('[data-test="supplier-invoice-lot-row"]');
     await evidence.first().waitFor();
     const linked = await evidence.allInnerTexts();
     const deliveries = [part.data.receipt_stock_entry, remainder.data.receipt_stock_entry];
     check("real: the backup source contains two verified native invoice-to-receipt links, with no payment",
-      !!bill.data.purchase_invoice && !bill.data.payment_entry && bill.data.order_id === drafted.data.order_id &&
       linked.length === 2 && new Set(deliveries).size === 2 &&
       deliveries.every(entry => entry && linked.some(line => line.includes(entry) && line.includes("1 × 5 EUR"))));
   } catch (error) {
