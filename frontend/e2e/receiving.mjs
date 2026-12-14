@@ -1210,8 +1210,30 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await parts.close();
   await shot(admin, "erp-orders-assembling");
   await build.locator('[data-test="build-pick"]').click();
-  await build.locator('[data-test="build-complete"]').click();
-  await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
+  const buildPostBodies = [];
+  const watchBuildPost = request => { if (isFixturePost(request, "complete_build")) buildPostBodies.push(request.postDataJSON()); };
+  admin.on("request", watchBuildPost);
+  try {
+    await admin.route(url => url.pathname.endsWith(".build_completion_options"),
+      route => route.fulfill({ json: { message: { serial_mode: "serial" } } }), { times: 1 });
+    await build.locator('[data-test="build-complete"]').click();
+    const serialForm = build.locator('[data-test="build-serial-form"]');
+    const scan = serialForm.locator('[data-test="build-serial-value"]');
+    const confirmSerial = serialForm.locator('[data-test="build-serial-confirm"]');
+    await scan.fill("invalid serial");
+    check("serial-tracked assembly asks for a valid label before sending completion",
+      await confirmSerial.isDisabled() && buildPostBodies.length === 0);
+    await scan.fill("FINISHED-FIXTURE-001");
+    const lostCompletion = await fixturePostReply(admin, "complete_build", () => confirmSerial.click(), { loseReply: true });
+    await admin.locator('[data-test="build-serial-pending"]').waitFor();
+    const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click());
+    const acknowledged = build.locator('[data-test="build-serial-confirmed"]');
+    await acknowledged.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
+    check("an interrupted assembly completion reuses the scanned serial and original request",
+      JSON.stringify(replay.body) === JSON.stringify(lostCompletion.body) && buildPostBodies.length === 2
+        && replay.data.device_serial === "FINISHED-FIXTURE-001");
+  } finally { admin.off("request", watchBuildPost); }
+  await build.locator('[data-status="picked"]').waitFor();
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
   const inspectionButton = build.locator('[data-test="assembly-inspection-open"]');
   const inspectionPanel = build.locator('[data-test="assembly-inspection-status"]');

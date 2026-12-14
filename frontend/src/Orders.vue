@@ -434,7 +434,49 @@ const assemble = (o: Order) =>
     buildShort.value = r.shortages.length ? { order_id: o.order_id, count: r.shortages.reduce((n, s) => n + s.missing, 0) } : null;
   });
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
-const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
+type TrackedCompletion = { orderId: string; request: Parameters<typeof api.completeBuild>[0] };
+const buildSerialForm = ref<{ orderId: string; workOrder: string; serial: string } | null>(null);
+const pendingTrackedCompletion = ref<TrackedCompletion | null>(null);
+const finishedSerial = ref<{ orderId: string; serial: string } | null>(null);
+const validBuildSerial = computed(() => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(buildSerialForm.value?.serial ?? ""));
+const completeBuild = (o: Order) => run(async () => {
+  if (!o.work_order || pendingTrackedCompletion.value) return;
+  const scope = { company_id: props.companyId, work_order: o.work_order };
+  const options = await api.buildCompletionOptions(scope.company_id, scope.work_order);
+  if (options?.serial_mode === "serial") {
+    buildSerialForm.value = { orderId: o.order_id, workOrder: o.work_order, serial: "" };
+    return;
+  }
+  if (options?.serial_mode !== "none") throw new ApiError("build_serial_unsupported", 409, "This serial tracking setup is not supported.");
+  buildSerialForm.value = null;
+  await api.completeBuild({ ...scope, operation_reference: crypto.randomUUID() });
+});
+async function sendTrackedCompletion(attempt: TrackedCompletion) {
+  try {
+    const result = await api.completeBuild(attempt.request);
+    if (result?.device_serial !== attempt.request.device_serial || !result.device_serial) {
+      throw new ApiError("server", 502, "Missing native serial confirmation.");
+    }
+    finishedSerial.value = { orderId: attempt.orderId, serial: result.device_serial };
+    pendingTrackedCompletion.value = null;
+    buildSerialForm.value = null;
+  } catch (error) {
+    if (error instanceof ApiError && !error.uncertain
+      && !["authentication_required", "permission_denied"].includes(error.code)) pendingTrackedCompletion.value = null;
+    throw error;
+  }
+}
+const retryTrackedCompletion = () => run(async () => {
+  if (pendingTrackedCompletion.value) await sendTrackedCompletion(pendingTrackedCompletion.value);
+});
+const confirmBuildSerial = (o: Order) => run(async () => {
+  if (!buildSerialForm.value || buildSerialForm.value.orderId !== o.order_id || buildSerialForm.value.workOrder !== o.work_order
+    || !validBuildSerial.value || !o.work_order || pendingTrackedCompletion.value) return;
+  const attempt = { orderId: o.order_id, request: { company_id: props.companyId, work_order: o.work_order,
+    operation_reference: crypto.randomUUID(), device_serial: buildSerialForm.value.serial } };
+  pendingTrackedCompletion.value = attempt;
+  await sendTrackedCompletion(attempt);
+});
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
 const cancel = (o: Order) => run(() => {
   if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
@@ -724,6 +766,11 @@ onMounted(() => {
           <span v-if="orders.length">{{ orderRange }}</span>
           <span v-else data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
         </p>
+        <div v-if="pendingTrackedCompletion && !busy" class="mt-2 space-y-2" data-test="build-serial-pending">
+          <p role="status">{{ t("buildSerialPending") }} <bdi>{{ pendingTrackedCompletion.request.device_serial }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+            @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
+        </div>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
             <div class="flex flex-wrap items-center gap-3">
@@ -735,7 +782,7 @@ onMounted(() => {
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingTrackedCompletion || buildSerialForm?.orderId === o.order_id" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
                 <button v-if="o.work_order" type="button" :class="[button, 'me-1 border border-slate-500']"
                   :aria-expanded="inspectionTarget === o.order_id" data-test="assembly-inspection-open"
                   @click="inspectionTarget = inspectionTarget === o.order_id ? '' : o.order_id">{{ t("buildInspectionTitle") }}</button>
@@ -773,6 +820,19 @@ onMounted(() => {
                 </template>
               </div>
             </section>
+            <p v-if="finishedSerial?.orderId === o.order_id" role="status" class="mt-2" data-test="build-serial-confirmed">
+              {{ t("buildSerialConfirmed") }} <bdi>{{ finishedSerial.serial }}</bdi>
+            </p>
+            <form v-if="buildSerialForm?.orderId === o.order_id && o.status === 'assembling'" class="mt-2 space-y-2"
+              @submit.prevent="confirmBuildSerial(o)" data-test="build-serial-form">
+              <fieldset :disabled="actionsBlocked || !!pendingTrackedCompletion">
+                <label>{{ t("buildSerialScan") }}
+                  <input v-model.trim="buildSerialForm.serial" :class="input" dir="ltr" autocomplete="off" maxlength="80" required data-test="build-serial-value">
+                </label>
+                <button :class="[button, 'me-2 border border-slate-500']" :disabled="!validBuildSerial" data-test="build-serial-confirm">{{ t("buildComplete") }}</button>
+                <button type="button" :class="[button, 'border border-slate-500']" @click="buildSerialForm = null">{{ t("cancel") }}</button>
+              </fieldset>
+            </form>
             <AssemblyInspectionStatus v-if="o.work_order && inspectionTarget === o.order_id"
               :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />

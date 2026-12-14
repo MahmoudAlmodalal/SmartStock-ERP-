@@ -215,6 +215,19 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     return _view(wo)
 
 
+def completion_options(company_id, work_order):
+    access = _manager(public_uuid(company_id, "company_id"))
+    wo = frappe.db.get_value("Work Order", {"name": work_order, "company": access.erpnext_company},
+                            ["name", "qty", "production_item"], as_dict=True)
+    if not wo:
+        raise AccessError("work_order_not_found", 404, "The Work Order was not found in this company.")
+    item = frappe.db.get_value("Item", wo.production_item, ["has_serial_no", "has_batch_no"], as_dict=True)
+    if not item:
+        raise AccessError("work_order_state", 409, "The finished item is unavailable.")
+    return {"serial_mode": "none" if not item.has_serial_no else
+            ("serial" if wo.qty == 1 and not item.has_batch_no else "unsupported")}
+
+
 def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
     """Consume the staged components once and record the finished unit."""
     from smartstock.assembly_inspections import _manufactured_serials

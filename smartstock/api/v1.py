@@ -428,6 +428,11 @@ def pick_build():
     return _guard(lambda: assembly.pick_build(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def build_completion_options(company_id: str, work_order: str):
+    return _guard(lambda: assembly.completion_options(company_id, work_order))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def complete_build():
     return _guard(lambda: assembly.complete_build(_body()))

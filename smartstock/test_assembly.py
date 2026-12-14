@@ -8,7 +8,7 @@ from frappe.tests import IntegrationTestCase
 from smartstock import assembly_inspections
 from smartstock.assembly_quality_rules import REQUIRED_PC_CHECKS
 from smartstock.test_invitations import acting_as
-from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, confirm_build_return, pick_build, release_build
+from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, completion_options, confirm_build_return, pick_build, release_build
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
 from smartstock.catalog import create_product
 from smartstock.orders import cancel_order, list_orders
@@ -242,6 +242,7 @@ class TestAssemblyToOrder(IntegrationTestCase):
             work = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
             pick_build({"company_id": COMPANY_A, "work_order": work, "operation_reference": "tracked-pick"})
             request = {"company_id": COMPANY_A, "work_order": work, "operation_reference": "tracked-completion"}
+            self.assertEqual(completion_options(COMPANY_A, work), {"serial_mode": "serial"})
             before = frappe.db.count("Stock Entry")
             self.assertEqual(code(self, lambda: complete_build(request)), "validation_error")
             self.assertEqual(frappe.db.count("Stock Entry"), before)

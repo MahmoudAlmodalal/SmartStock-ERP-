@@ -54,6 +54,7 @@ export type ApiErrorCode =
   | "bom_mismatch"
   | "bom_not_approved"
   | "work_order_state"
+  | "build_serial_unsupported"
   | "assembly_inspection_state"
   | "assembly_inspection_serial"
   | "work_order_not_found"
@@ -113,6 +114,7 @@ const KNOWN: ApiErrorCode[] = [
   "bom_mismatch",
   "bom_not_approved",
   "work_order_state",
+  "build_serial_unsupported",
   "assembly_inspection_state",
   "assembly_inspection_serial",
   "work_order_not_found",
@@ -553,8 +555,10 @@ export const api = {
     call<{ order_id: string; status: string; work_order: string | null; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
   pickBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
     call<{ work_order: string; status: string }>("POST", "pick_build", body).then((r) => r.data),
-  completeBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
-    call<{ work_order: string; status: string }>("POST", "complete_build", body).then((r) => r.data),
+  buildCompletionOptions: (company_id: string, work_order: string) =>
+    call<{ serial_mode: "none" | "serial" | "unsupported" }>("GET", "build_completion_options", { company_id, work_order }).then((r) => r.data),
+  completeBuild: (body: { company_id: string; work_order: string; operation_reference: string; device_serial?: string }) =>
+    call<{ work_order: string; status: string; device_serial?: string }>("POST", "complete_build", body).then((r) => r.data),
   confirmOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string }>("POST", "confirm_order", body).then((r) => r.data),
   cancelOrder: (body: { company_id: string; order_id: string }) =>

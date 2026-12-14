@@ -704,6 +704,12 @@ createServer(async (req, res) => {
       records.push(row);
       return send(res, 200, { message: { inspection_id: row.inspection_id, passed: row.passed } });
     }
+    case "build_completion_options": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      if (!state.orders.some(order => order.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
+      return send(res, 200, { message: { serial_mode: "none" } });
+    }
     case "assemble_order":
     case "pick_build":
     case "complete_build": {
@@ -718,11 +724,16 @@ createServer(async (req, res) => {
         o.status = "assembling"; o.work_order = "MFG-WO-MOCK-" + (state.orders.indexOf(o) + 1);
         return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: o.work_order, shortages: [] } });
       }
+      if (m[1] === "complete_build" && o.build_completion) {
+        if (body.device_serial !== o.build_completion.device_serial) return fail(res, 409, "idempotency_conflict", "Different finished serial.");
+        return send(res, 200, { message: o.build_completion });
+      }
       if (o.status !== "assembling") return fail(res, 409, "work_order_state", "Not allowed in this state.");
       if (m[1] === "pick_build") { o.parts = true; return send(res, 200, { message: { work_order: o.work_order, status: "picked" } }); }
       if (!o.parts) return fail(res, 409, "work_order_state", "Not allowed in this state.");
       o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
-      return send(res, 200, { message: { work_order: o.work_order, status: "completed" } });
+      o.build_completion = { work_order: o.work_order, status: "completed", device_serial: body.device_serial };
+      return send(res, 200, { message: o.build_completion });
     }
     case "print_build_pick_list": {
       if (company(companyId) !== true) return;
