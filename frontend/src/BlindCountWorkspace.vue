@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import BlindCountStart from "./BlindCountStart.vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type BlindCountScope, type Location, type Product } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; login: string }>();
+const emit = defineEmits<{ "session-changed": [] }>();
+const hasDraft = ref(false);
 const products = ref<Product[]>([]);
 const selected = ref<SkuSelection | null>(null);
 const locations = ref<Location[]>([]);
@@ -127,7 +130,7 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
   <section class="space-y-4 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="blind-count-workspace">
     <h2 class="text-xl font-semibold">{{ t("navBlindCount") }}</h2>
     <p>{{ t("blindCountPreviewHelp") }}</p>
-    <form class="space-y-3" @submit.prevent="inspectScope">
+    <form v-if="!hasDraft" class="space-y-3" @submit.prevent="inspectScope">
       <label class="block">{{ t("blindCountShelfSearch") }}
         <input :value="search" type="search" :class="input" maxlength="64" autocomplete="off"
           data-test="blind-count-shelf-search" @input="searchShelves">
@@ -158,8 +161,10 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
       <button type="submit" :class="button" :disabled="!scope || previewBusy" data-test="blind-count-preview">{{ t("blindCountPreview") }}</button>
     </form>
     <p v-if="previewError" role="alert" data-test="blind-count-preview-error">{{ t("errors." + previewError) }}</p>
-    <p v-if="preview" role="status" data-test="blind-count-scope">
+    <p v-if="preview && !hasDraft" role="status" data-test="blind-count-scope">
       {{ preview.location_code }}<template v-if="preview.location_label"> · {{ preview.location_label }}</template> · {{ preview.sku }}
     </p>
+    <BlindCountStart :company-id="companyId" :login="login" :scope="preview" :button-class="button"
+      @has-draft="hasDraft = $event" @session-changed="emit('session-changed')" />
   </section>
 </template>

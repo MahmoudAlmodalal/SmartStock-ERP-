@@ -398,8 +398,14 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", checkSession);
 });
 async function checkSession() {
-  if (!ctx.value || expired.value) return;
+  if (!ctx.value || expired.value || view.value === "blindCount") return;
   try { await api.context(); } catch (e) { noteSession(e); }
+}
+async function reloadBlindCountSession() {
+  if (view.value !== "blindCount") return;
+  ctx.value = null;
+  booting.value = true;
+  await boot();
 }
 const setTheme = (e: Event) =>
   applyTheme((e.target as HTMLSelectElement).value as Theme, document, localStorage, matchMedia("(prefers-color-scheme: dark)").matches);
@@ -471,7 +477,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
       <template v-else-if="ctx && companyReady">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <template v-if="view === 'blindCount' && !expired">
-          <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId" />
+          <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
+            :login="ctx.user.login" @session-changed="reloadBlindCountSession" />
           <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
         </template>
         <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"
