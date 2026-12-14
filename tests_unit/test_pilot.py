@@ -8,13 +8,22 @@ class PilotTests(unittest.TestCase):
     def setUp(self):
         self.data = example()
 
+    def passing_speed(self, data=None):
+        data = self.data if data is None else data
+        for row in data["pilot"]["orders"]:
+            if row["workflow"] == "build":
+                row["seconds"] = 588
+        return data
+
     def test_synthetic_stocked_and_pc_orders(self):
         result = evaluate(self.data)
         self.assertEqual(result["pilot"]["orders"], {"stocked": 100, "build": 10, "all": 110})
-        self.assertEqual(result["pilot"]["median_seconds"], {"stocked": 420, "build": 660, "all": 420})
-        self.assertEqual(result["pilot"]["errors_per_100"], Fraction(200, 580))
-        self.assertEqual(result["reduction_percent"], {"picking": 30, "errors": 50, "variance": 50})
-        self.assertEqual(result["recommendation"], "eligible")
+        self.assertEqual(result["pilot"]["median_seconds"], {"stocked": 420, "build": 660})
+        self.assertEqual(result["pilot"]["accuracy_by_workflow"]["stocked"]["errors_per_100"], Fraction(100, 500))
+        self.assertEqual(result["pilot"]["accuracy_by_workflow"]["build"]["errors_per_100"], Fraction(100, 80))
+        self.assertEqual(result["reduction_percent"]["picking"], Fraction(150, 7))
+        self.assertEqual(result["reduction_percent"]["picking_by_workflow"], {"stocked": 30, "build": Fraction(150, 7)})
+        self.assertEqual(result["recommendation"], "reject")
         self.assertEqual(result["commercial_outcome"], "rehearsal_only")
 
     def test_exact_speed_bounds_and_single_extension(self):
@@ -25,7 +34,7 @@ class PilotTests(unittest.TestCase):
             (451, "reject", "reject"),
         ):
             with self.subTest(seconds=seconds):
-                data = example()
+                data = self.passing_speed(example())
                 for row in data["pilot"]["orders"]:
                     if row["workflow"] == "stocked":
                         row["seconds"] = seconds
@@ -40,7 +49,7 @@ class PilotTests(unittest.TestCase):
             data = example()
             data[name]["weeks"] = value
             self.assertEqual(evaluate(data)["recommendation"], "collect_evidence")
-        for phase, index in (("baseline", None), ("pilot", 0), ("pilot", -1)):
+        for phase, index in (("baseline", None), ("baseline", 0), ("baseline", -1), ("pilot", 0), ("pilot", -1)):
             data = example()
             orders = data[phase]["orders"]
             if index is None:
@@ -56,11 +65,36 @@ class PilotTests(unittest.TestCase):
         for check in self.data["checks"]:
             data = example()
             for row in data["pilot"]["orders"]:
-                row["seconds"] = 450
+                row["seconds"] = 450 if row["workflow"] == "stocked" else 613
             data["checks"][check] = False
             self.assertEqual(evaluate(data)["recommendation"], "reject")
 
+    def test_conservative_workflow_improvement_and_known_regression(self):
+        for row in self.data["baseline"]["orders"]:
+            row["seconds"] = 1000
+        for row in self.data["pilot"]["orders"]:
+            row["seconds"] = 660 if row["workflow"] == "stocked" else 730
+        result = evaluate(self.data)
+        self.assertEqual(result["reduction_percent"]["picking_by_workflow"], {"stocked": 34, "build": 27})
+        self.assertEqual(result["recommendation"], "extend_two_weeks")
+        self.data["counts"] = []
+        self.assertEqual(evaluate(self.data)["recommendation"], "collect_evidence")
+        first_build = next(row for row in self.data["pilot"]["orders"] if row["workflow"] == "build")
+        first_build["corrected"] = 3
+        self.data["pilot"]["orders"][0]["corrected"] = 0
+        self.data["checks"]["finance_reconciled"] = None
+        result = evaluate(self.data)
+        def pooled_rate(phase):
+            metrics = result[phase]["accuracy_by_workflow"].values()
+            return Fraction(sum(row["corrected_lines"] for row in metrics),
+                            sum(row["confirmed_lines"] for row in metrics))
+        self.assertLess(pooled_rate("pilot"), pooled_rate("baseline"))
+        self.assertEqual(result["accuracy_regressions_by_workflow"], ["build"])
+        self.assertIn("picking_accuracy", result["failed_checks"])
+        self.assertEqual(result["recommendation"], "reject")
+
     def test_zero_baseline_and_deterioration(self):
+        self.passing_speed()
         for phase in ("baseline", "pilot"):
             for row in self.data[phase]["orders"]:
                 row["corrected"] = 0
@@ -75,15 +109,17 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(result["recommendation"], "reject")
 
     def test_target_shortfall_allowed_and_count_signs_do_not_cancel(self):
+        self.passing_speed()
         self.data["counts"].append({**self.data["counts"][0], "location": "A2",
                                     "baseline_difference": 1, "pilot_difference": -2})
-        self.data["pilot"]["orders"][0]["corrected"] = 3
+        self.data["pilot"]["orders"][0]["corrected"] = 2
         result = evaluate(self.data)
         self.assertEqual(result["variance_cents"], {"baseline": 18000, "pilot": 18000})
         self.assertEqual(result["targets_met"], {"errors": False, "variance": False})
         self.assertEqual(result["recommendation"], "eligible")
 
     def test_seats_credit_and_payback_limit(self):
+        self.passing_speed()
         costs = self.data["costs"]
         costs["extra_seats_cents"] = 500
         self.assertIn("monthly_savings", evaluate(self.data)["failed_checks"])
@@ -99,6 +135,7 @@ class PilotTests(unittest.TestCase):
         self.assertIsNone(evaluate(self.data)["financials"]["payback_months"])
 
     def test_paid_retention_is_distinct_from_pilot_payment(self):
+        self.passing_speed()
         owner = self.data["owner"]
         owner.update(decision="purchase", continued_days=30, subscription_paid=True)
         self.assertEqual(evaluate(self.data)["commercial_outcome"], "rehearsal_only")

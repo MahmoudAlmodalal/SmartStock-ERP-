@@ -62,7 +62,8 @@ def identifier(row, key):
 def sample_metrics(sample):
     seconds = {kind: [] for kind in WORKFLOWS}
     seen = set()
-    lines = corrections = 0
+    lines = dict.fromkeys(WORKFLOWS, 0)
+    corrections = dict.fromkeys(WORKFLOWS, 0)
     for order in sample["orders"]:
         ref = identifier(order, "ref")
         kind = order["workflow"]
@@ -74,16 +75,18 @@ def sample_metrics(sample):
         errors = integer(order, "corrected")
         if errors > count:
             raise ValueError(f"Too many corrected lines at {ref}")
-        lines += count
-        corrections += errors
+        lines[kind] += count
+        corrections[kind] += errors
 
-    seconds["all"] = seconds["stocked"] + seconds["build"]
     return {
         "weeks": integer(sample, "weeks"),
-        "orders": {k: len(times) for k, times in seconds.items()},
+        "orders": {**{k: len(times) for k, times in seconds.items()}, "all": sum(map(len, seconds.values()))},
         "median_seconds": {k: median(times) if times else None for k, times in seconds.items()},
-        "confirmed_lines": lines,
-        "errors_per_100": Fraction(100 * corrections, lines) if lines else None,
+        "accuracy_by_workflow": {
+            kind: {"confirmed_lines": lines[kind], "corrected_lines": corrections[kind],
+                   "errors_per_100": Fraction(100 * corrections[kind], lines[kind]) if lines[kind] else None}
+            for kind in WORKFLOWS
+        },
     }
 
 
@@ -138,9 +141,12 @@ def evaluate(data):
     extension = flag(data, "extension_used")
     comparable = flag(data, "comparable_evidence")
     missing = []
-    if baseline["weeks"] < 2 or pilot["weeks"] < (6 if extension else 4):
+    timing_period = baseline["weeks"] >= 2 and pilot["weeks"] >= (6 if extension else 4)
+    timing_sample = all(baseline["orders"][k] >= n and pilot["orders"][k] >= 2 * n
+                        for k, n in (("stocked", 50), ("build", 5)))
+    if not timing_period:
         missing.append("observation_period")
-    if not all(baseline["orders"].values()) or pilot["orders"]["stocked"] < 100 or pilot["orders"]["build"] < 10:
+    if not timing_sample:
         missing.append("order_sample")
     if not data["counts"] or not comparable:
         missing.append("comparable_counts_and_workload")
@@ -156,19 +162,31 @@ def evaluate(data):
     if money["payback_months"] is None or money["payback_months"] > 6:
         failures.append("setup_payback")
 
-    speed = reduction(baseline["median_seconds"]["all"], pilot["median_seconds"]["all"])
-    errors = reduction(baseline["errors_per_100"], pilot["errors_per_100"])
+    speed_by_workflow = {
+        k: reduction(baseline["median_seconds"][k], pilot["median_seconds"][k]) for k in WORKFLOWS
+    }
+    speed = min(speed_by_workflow.values()) if None not in speed_by_workflow.values() else None
     stock = reduction(variance["baseline"], variance["pilot"])
-    if (None not in (baseline["errors_per_100"], pilot["errors_per_100"])
-            and pilot["errors_per_100"] > baseline["errors_per_100"]):
-        failures.append("picking_accuracy")
-    if variance["pilot"] > variance["baseline"]:
-        failures.append("inventory_accuracy")
+    accuracy_regressions = []
+    error_reductions = {}
+    for kind in WORKFLOWS:
+        before, after = (period["accuracy_by_workflow"][kind]["errors_per_100"] for period in (baseline, pilot))
+        error_reductions[kind] = reduction(before, after)
+        if before is not None and after is not None and after > before:
+            accuracy_regressions.append(kind)
 
-    if missing:
-        recommendation = "collect_evidence"
-    elif failures or speed < 25 or (extension and speed < 30):
+    measurements_ready = timing_period and timing_sample and comparable
+    if measurements_ready and accuracy_regressions:
+        failures.append("picking_accuracy")
+    if data["counts"] and comparable and variance["pilot"] > variance["baseline"]:
+        failures.append("inventory_accuracy")
+    if measurements_ready and speed is not None and speed < (30 if extension else 25):
+        failures.append("picking_speed")
+
+    if failures:
         recommendation = "reject"
+    elif missing:
+        recommendation = "collect_evidence"
     elif speed < 30:
         recommendation = "extend_two_weeks"
     else:
@@ -191,8 +209,11 @@ def evaluate(data):
     return {
         "source": data["source"], "baseline": baseline, "pilot": pilot,
         "variance_cents": variance, "financials": money,
-        "reduction_percent": {"picking": speed, "errors": errors, "variance": stock},
-        "targets_met": {"errors": errors >= 50 if errors is not None else None,
+        "reduction_percent": {"picking": speed, "picking_by_workflow": speed_by_workflow,
+                              "errors_by_workflow": error_reductions, "variance": stock},
+        "accuracy_regressions_by_workflow": accuracy_regressions if measurements_ready else None,
+        "targets_met": {"errors": (all(value >= 50 for value in error_reductions.values())
+                                    if None not in error_reductions.values() else None),
                         "variance": stock >= 40 if stock is not None else None},
         "missing_evidence": missing, "failed_checks": failures,
         "recommendation": recommendation, "commercial_outcome": outcome,

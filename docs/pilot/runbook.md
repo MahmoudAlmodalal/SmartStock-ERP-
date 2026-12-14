@@ -4,12 +4,12 @@ The buying criteria are agreed. Live results and sign-off are pending. Use the [
 
 ## Buying criteria
 
-The [first warehouse decision](../product/requirements.md#first-paid-offer) sets the hypotheses to test in [#23](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/23). Measure two weeks of existing operations and four weeks using SmartStock. Match staff, workloads, order types and line counts. Evaluate at least 100 stocked orders and 10 builds with SmartStock. Extend observation if evidence is insufficient, especially for rare errors or comparable counts. The two examples below verify workflows only.
+The [first warehouse decision](../product/requirements.md#first-paid-offer) sets the hypotheses to test in [#23](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/23). Measure two weeks of existing operations and four weeks using SmartStock. Follow the [accepted matching and coverage protocol](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/30#issuecomment-7692186399). Record at least 50 stocked orders and five builds at baseline, then at least 100 matched stocked orders and ten builds with SmartStock. Extend observation if evidence is insufficient, especially for rare errors or comparable counts. The two examples below verify workflows only.
 
 | Measure | Comparison | Required for purchase | Target |
 |---|---|---|---|
-| Physical picking | Median time from starting collection to staging the last item or part. Report stocked and build picks separately. Exclude list preparation and assembly. | At least 30% faster | 30% |
-| Picking errors | Confirmed lines requiring correction per 100 confirmed lines, counting each affected line once | No increase | 50% reduction |
+| Physical picking | Median time from starting collection to staging the last item or part. Report stocked and build picks separately. Exclude list preparation and assembly. | At least 30% faster in both workflows | 30% each |
+| Picking errors | Confirmed lines requiring correction per 100 confirmed lines, counting each affected line once | No increase in either workflow | 50% reduction each |
 | Inventory variance | Sum absolute recorded versus counted differences per SKU and location multiplied by fixed approved rates. Match count scope and frequency. | No increase | 40% reduction |
 
 Relative reduction = (baseline − pilot) / baseline. For zero baseline errors or variance require zero and report actual values. Resolve missing or invalid timing evidence before deciding.
@@ -17,7 +17,7 @@ Relative reduction = (baseline − pilot) / baseline. For zero baseline errors o
 - Require no unresolved stock corruption, duplicate deductions or unexplained movements. Finance must verify transfer without duplicates or manual re-entry.
 - With clean data, configure products, locations, opening quantities and employee accounts within one business day. Verify balances before go-live. After at most two hours of training a new employee must complete three consecutive representative picks independently without errors.
 - Use [Starter terms](../product/subscription-packaging.md#starter-price-test) including extra seats. Document labor savings and avoided error costs without double counting. Require monthly savings ≥3× monthly subscription. Recover onboarding and required hardware within six months from savings after subscription costs. Include actual waivers, credits, hardware and all subscription payments in first-year ROI.
-- Record the owner's purchase or rejection and reasons. Only a speed improvement of at least 25% but below 30% with all other gates passed permits one two-week corrective extension. Record actions and reassess against the original criteria. Below 25%, reject and reassess the approach.
+- Record the owner's purchase or rejection and reasons. Use the lower unrounded speed improvement. Only a result of at least 25% but below 30% with all other gates passed permits one two-week corrective extension. Record actions and reassess against the original criteria. Below 25%, reject and reassess the approach.
 - Commercial success requires a completed pilot, a paid subscription and 30 days of continued use after conversion. The pilot fee alone is insufficient. Record refusal even after operational success as commercial failure and document why.
 
 | Owner decision and date | Evidence or rejection reason | Corrective actions and retest | Subscription payment and credit | Day 30 usage |
@@ -25,28 +25,6 @@ Relative reduction = (baseline − pilot) / baseline. For zero baseline errors o
 | | | | | |
 
 Start with the [verified fixture results and offline file checks](acceptance-evidence.md#latest-verified-development-build). Use a copy of the [pilot acceptance record](acceptance-evidence.md#run-record) to record the actual candidate, inputs and sign-offs. The fixture build is not yet approved for the pilot.
-
-## Buying criteria
-
-The [first warehouse decision](../product/requirements.md#first-paid-offer) sets the hypotheses to test in [#23](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/23). Measure two weeks of existing operations and four weeks using SmartStock. Match staff, workloads, order types and line counts. Evaluate at least 100 stocked orders and 10 builds with SmartStock. Extend observation if evidence is insufficient, especially for rare errors or comparable counts. The two examples below verify workflows only.
-
-| Measure | Comparison | Required for purchase | Target |
-|---|---|---|---|
-| Physical picking | Median time from starting collection to staging the last item or part. Report stocked and build picks separately. Exclude list preparation and assembly. | At least 30% faster | 30% |
-| Picking errors | Confirmed lines requiring correction per 100 confirmed lines, counting each affected line once | No increase | 50% reduction |
-| Inventory variance | Sum absolute recorded versus counted differences per SKU and location multiplied by fixed approved rates. Match count scope and frequency. | No increase | 40% reduction |
-
-Relative reduction = (baseline − pilot) / baseline. For zero baseline errors or variance require zero and report actual values. Resolve missing or invalid timing evidence before deciding.
-
-- Require no unresolved stock corruption, duplicate deductions or unexplained movements. Finance must verify transfer without duplicates or manual re-entry.
-- With clean data, configure products, locations, opening quantities and employee accounts within one business day. Verify balances before go-live. After at most two hours of training a new employee must complete three consecutive representative picks independently without errors.
-- Use [Starter terms](../product/subscription-packaging.md#starter-price-test) including extra seats. Document labor savings and avoided error costs without double counting. Require monthly savings ≥3× monthly subscription. Recover onboarding and required hardware within six months from savings after subscription costs. Include actual waivers, credits, hardware and all subscription payments in first-year ROI.
-- Record the owner's purchase or rejection and reasons. Only a speed improvement of at least 25% but below 30% with all other gates passed permits one two-week corrective extension. Record actions and reassess against the original criteria. Below 25%, reject and reassess the approach.
-- Commercial success requires a completed pilot, a paid subscription and 30 days of continued use after conversion. The pilot fee alone is insufficient. Record refusal even after operational success as commercial failure and document why.
-
-| Owner decision and date | Evidence or rejection reason | Corrective actions and retest | Subscription payment and credit | Day 30 usage |
-|---|---|---|---|---|
-| | | | | |
 
 ## Warehouse acceptance
 
