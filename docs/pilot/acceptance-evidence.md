@@ -19,7 +19,7 @@ The run verified identifiers in 18 synthetic ERPNext PDFs across Arabic, English
 
 The accepted-only native receipt check compares the full received count with the accepted stock quantity and requires the original receipt child's exact posted stock movement. It stops on missing or conflicting evidence. This is read-only and does not tell Finance how many units remain available to bill.
 
-These are engineering checks, not pilot sign-offs. The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
+These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
 ### Order import and operator recovery
 
