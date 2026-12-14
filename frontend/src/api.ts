@@ -280,6 +280,10 @@ export interface RepairInstallationRequest {
   company_id: string; repair_id: string; issue_activity_id: string; operation_reference: string;
   part_serial: string; evidence_reference: string; physical_check_confirmed: true;
 }
+export interface RepairReplacementCandidate {
+  slot: string; observed_before_serial: string; installed_serial: string;
+  before_check_id: string; after_check_id: string;
+}
 export interface RepairReplacement {
   replacement_id: string; installation_id: string; before_check_id: string; after_check_id: string;
   slot: string; removed_serial: string; installed_serial: string; evidence_reference: string;
@@ -446,6 +450,9 @@ export const api = {
     call<{ component_check_id: string }>("POST", "record_repair_component_check", { ...body }).then((r) => r.data),
   recordRepairInstallation: (body: RepairInstallationRequest) =>
     call<{ installation_id: string }>("POST", "record_repair_installation", { ...body }).then((r) => r.data),
+  repairReplacementCandidates: (company_id: string, repair_id: string, installation_id: string) =>
+    call<{ candidates: RepairReplacementCandidate[] }>("GET", "repair_replacement_candidates",
+      { company_id, repair_id, installation_id }).then((r) => r.data),
   issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string; part_serial?: string }) =>
     call<{ activity_id: string; stock_entry: string; part_serial?: string }>("POST", "issue_repair_part", body).then((r) => r.data),
   recordRepairLabor: (body: { company_id: string; repair_id: string; minutes: number; hourly_cost: string; operation_reference: string }) =>

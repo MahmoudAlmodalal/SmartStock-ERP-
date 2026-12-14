@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
+import RepairReplacementPreview from "./RepairReplacementPreview.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
@@ -748,6 +749,11 @@ function searchRepairs(clear = false) {
             <p><bdi>{{ record.part_serial }}</bdi> · <bdi>{{ record.stock_entry }}</bdi> · <bdi>{{ record.evidence_reference }}</bdi></p>
             <p><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ record.recorded_at }}</bdi></p>
             <p v-if="record.stock_issue_state !== 'posted'">{{ t("repairStockIssue." + record.stock_issue_state) }}</p>
+            <RepairReplacementPreview v-else-if="canPostRepair && detail.status === 'in_repair'
+              && !detail.replacements?.some(item => item.installation_id === record.installation_id)"
+              :key="detail.repair_id + ':' + record.installation_id"
+              :company-id="companyId" :repair-id="detail.repair_id" :installation-id="record.installation_id"
+              :button="button" />
           </li>
         </ul>
       </section>

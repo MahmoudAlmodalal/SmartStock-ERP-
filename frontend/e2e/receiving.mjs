@@ -2184,6 +2184,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       check("repair history distinguishes removed and installed serials and flags a cancelled stock issue",
         ["MEMORY-2", "Removed serial", "Installed serial", "FIXTURE-REPAIR-SCAN",
           "FIXTURE-BEFORE", "FIXTURE-AFTER", "Stock issue cancelled."].every(value => replacementText.includes(value)));
+      const previewRoute = url => url.pathname.endsWith(".repair_replacement_candidates");
+      let previewCalls = 0;
+      await admin.route(previewRoute, route => {
+        const url = new URL(route.request().url());
+        assert.equal(route.request().method(), "GET");
+        assert.equal(url.searchParams.get("repair_id"), savedInstall.body.repair_id);
+        assert.equal(url.searchParams.get("company_id"), savedInstall.body.company_id);
+        assert.equal(url.searchParams.get("installation_id"), savedInstall.data.installation_id);
+        return route.fulfill({ json: { message: { candidates: ++previewCalls === 1 ? [] : [{
+          slot: "MEMORY-1", observed_before_serial: "FIXTURE-OBSERVED-ONLY", installed_serial: "FIXTURE-REPAIR-SCAN",
+          before_check_id: "PREVIEW-BEFORE", after_check_id: "PREVIEW-AFTER",
+        }] } } });
+      });
+      try {
+        const preview = installed.locator('[data-test="repair-replacement-preview"]');
+        const openPreview = preview.locator('[data-test="repair-replacement-preview-open"]');
+        const result = preview.locator('[data-test="repair-replacement-preview-result"]');
+        assert.equal(previewCalls, 0);
+        await openPreview.click();
+        await result.getByText(/No matching before and after checks/).waitFor();
+        await preview.locator('[data-test="repair-replacement-preview-close"]').click();
+        await openPreview.click();
+        await result.getByText("FIXTURE-OBSERVED-ONLY", { exact: true }).waitFor();
+        const previewText = await result.innerText();
+        check("installation preview reads exact evidence on demand without claiming the old serial was removed",
+          previewCalls === 2 && ["MEMORY-1", "Observed serial before installation", "PREVIEW-BEFORE",
+            "PREVIEW-AFTER", "does not confirm"].every(value => previewText.includes(value))
+            && !previewText.includes("Removed serial") && (await replacement.count()) === 1);
+      } finally { await admin.unroute(previewRoute); }
       const physical = repairsPanel.locator('[data-test="repair-component-check"]');
       const host = physical.locator('[data-test="repair-component-host-product"]');
       await host.selectOption(ramId);
