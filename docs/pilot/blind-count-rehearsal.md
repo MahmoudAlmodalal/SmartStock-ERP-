@@ -36,6 +36,8 @@ The internal zero-adjustment rehearsal is separately opted in and has no browser
 
 A separate default-off reservation-context rehearsal lets an eligible reviewer see the native reserved quantity on the exact SKU and shelf. It shows the potential uncovered units only when paired counts agree or a final verified observation is recorded. Disagreeing counts without final evidence do not produce a shortfall estimate. No reservation identities are exposed, and no stock or allocation is changed.
 
+The [isolated ERPNext run on `32467e9`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49296101137) verified that an authorized reviewer can see only the current recorded rehearsal and that an actual native reservation of four units against a verified count of two shows two uncovered units without moving stock. All 319 server tests, 180 real-browser checks and second-site restore passed. The browser suite in that run verified the existing paired-evidence screen with the extra context disabled. This is not operator or Finance acceptance.
+
 ## Before a live pilot
 
 - Rehearse the SmartStock count, recount and reviewer screens with the actual operator roles and warehouse assignments. Confirm a new employee can complete the exercises without help, including manual entry.

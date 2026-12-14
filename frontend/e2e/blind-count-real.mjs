@@ -237,7 +237,7 @@ export async function runBlindRecountHandoff({ original, assigned, stockObserver
   }
 }
 
-export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, base, check, shots }) {
+export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, base, check, shots, prepareZeroRehearsal }) {
   const before = await inventory(stockObserver, HANDOFF_LOCATION);
   const expected = Number(before.balances[0]?.total_quantity ?? 0);
   assert.ok(Number.isInteger(expected) && expected >= 5);
@@ -314,6 +314,27 @@ export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, 
       || /^(list_balances|list_movements|list_counts|list_shelf_contents)$/.test(method)), []);
     assert.deepEqual(await inventory(stockObserver, HANDOFF_LOCATION), before);
     check("real: switching shelves hides prior reviewer evidence without loading stock totals or changing inventory", true);
+
+    prepareZeroRehearsal();
+    const beforeZeroRead = await inventory(stockObserver, HANDOFF_LOCATION);
+    await select(page);
+    assert.equal(await review(page, "rehearsal").count(), 0);
+    const zeroRead = page.waitForResponse(r => new URL(r.url()).pathname === methodPath + "find_blind_count_review");
+    await review(page, "open").click();
+    const zeroResponse = await zeroRead;
+    assert.equal(zeroResponse.status(), 200);
+    const zero = (await zeroResponse.json()).message;
+    assert.deepEqual(Object.keys(zero).sort(),
+      ["expected_quantity", "first_quantity", "recount_quantity", "reservation_context", "scope", "state", "zero_adjustment_rehearsed"]);
+    assert.equal(zero.state, "independent_review");
+    assert.equal(zero.zero_adjustment_rehearsed, true);
+    const expectedFresh = Number(beforeZeroRead.balances[0].total_quantity);
+    assert.equal(expectedFresh, expected + 1);
+    assert.deepEqual([zero.expected_quantity, zero.first_quantity, zero.recount_quantity], [expectedFresh, expectedFresh, expectedFresh]);
+    await review(page, "rehearsal").getByText("Zero-adjustment rehearsal recorded. No stock was posted and the case was not released.", { exact: true }).waitFor();
+    assert.deepEqual(await inventory(stockObserver, HANDOFF_LOCATION), beforeZeroRead);
+    assert.ok(!calls.some(([verb]) => verb === "POST"));
+    check("real: the exact current zero rehearsal is visible read-only and does not release or change stock", true);
   } catch (error) {
     try { await page.screenshot({ path: shots + "/real-blind-count-review-failed.png", fullPage: true }); } catch {}
     throw error;

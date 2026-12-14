@@ -2494,16 +2494,26 @@ try {
     if (primary !== context) await loginCounter(primary, defaultCounter);
     await loginCounter(secondary, "single-receiver@smartstock.example.com");
     blindFixture("seed_browser_recount_stock", { scope: "handoff" });
+    let handoffBaseline;
     await runBlindRecountHandoff({
       original: primary, assigned: secondary, stockObserver: page, base: BASE, check, shots: SHOTS,
-      verifyEvidence: (baseline, attempt, recount) => blindFixture("verify_browser_blind_count_evidence", {
-        baseline_id: baseline, attempt_id: attempt, recount_id: recount, scope: "handoff",
-      }),
+      verifyEvidence: (baseline, attempt, recount) => {
+        blindFixture("verify_browser_blind_count_evidence", {
+          baseline_id: baseline, attempt_id: attempt, recount_id: recount, scope: "handoff",
+        });
+        handoffBaseline = baseline;
+      },
     });
     const supervisor = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 390, height: 844 } });
     try {
       await loginCounter(supervisor, "owner@smartstock.example.com");
-      await runBlindReviewSmoke({ supervisor, counter: secondary, stockObserver: page, base: BASE, check, shots: SHOTS });
+      await runBlindReviewSmoke({
+        supervisor, counter: secondary, stockObserver: page, base: BASE, check, shots: SHOTS,
+        prepareZeroRehearsal: () => {
+          assert.ok(handoffBaseline, "The synthetic recount must be verified before rehearsal");
+          blindFixture("record_browser_zero_count_rehearsal", { baseline_id: handoffBaseline });
+        },
+      });
     } finally {
       await supervisor.close();
     }
