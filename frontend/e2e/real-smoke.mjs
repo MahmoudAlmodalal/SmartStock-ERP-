@@ -2086,6 +2086,25 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     };
     admin.on("request", observeReplacement);
     try {
+      await admin.evaluate(() => {
+        const set = Storage.prototype.setItem;
+        window.restoreReplacementStorage = () => { Storage.prototype.setItem = set; };
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith("smartstock:pending-repair-replacement:")) {
+            throw new DOMException("Fixture storage full", "QuotaExceededError");
+          }
+          return set.call(this, key, value);
+        };
+      });
+      try {
+        await saveReplacement.click();
+        await panel.getByRole("alert").filter({ hasText: "Cannot store the retry reference in this tab" }).waitFor();
+        assert.equal(replacementPosts, 0);
+        assert.equal(await rescan.inputValue(), oldSerial);
+        assert.equal(await panel.locator('[data-test="repair-replacement-pending"]').count(), 0);
+        check("real: blocked tab storage preserves the replacement draft without sending any write", true);
+      } finally { await admin.evaluate(() => window.restoreReplacementStorage()); }
+
       const savedReplacement = await fixturePostReply(admin, "record_repair_replacement", () => saveReplacement.click(), { loseReply: true });
       assert.equal(savedReplacement.body.removed_serial, oldSerial);
       assert.equal(savedReplacement.body.before_check_id, beforeSlots.data.component_check_id);
@@ -2097,8 +2116,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await replacementPending.getByText(oldSerial, { exact: true }).waitFor();
       assert.equal(replacementPosts, 1, "Reload must not automatically resend the recorded operation");
       const replay = await fixturePostReply(admin, "record_repair_replacement",
-        () => replacementPending.locator('[data-test="repair-replacement-retry"]').click());
+        () => replacementPending.locator('[data-test="repair-replacement-retry"]').click(), { failNextRead: "repair_detail" });
       assert.deepEqual(replay, savedReplacement);
+      await panel.locator('[data-test="repair-replacement-confirmed"]')
+        .getByText(savedReplacement.data.replacement_id, { exact: true }).waitFor();
+      await panel.locator('[data-test="repair-history-stale"]').waitFor();
+      assert.equal(await replacementPending.count(), 0);
+      await panel.locator('[data-test="repair-history-retry"]').click();
       const replacementRow = detail.locator('[data-test="repair-replacement-row"]');
       await replacementRow.getByText(oldSerial, { exact: true }).waitFor();
       assert.equal(await replacementRow.count(), 1);
@@ -2106,8 +2130,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(replacementPosts, 2);
       assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
       check("real: physical replacement requires the matching rescan and retries as one record without moving stock", true);
+      check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === 2);
     } finally { admin.off("request", observeReplacement); }
-
 
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
