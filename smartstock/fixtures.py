@@ -346,6 +346,23 @@ def enable_browser_blind_count():
             temporary.unlink(missing_ok=True)
 
 
+def set_browser_blind_count_labels(language: str):
+    """Swap only the two synthetic warehouse display names, not their identities."""
+    _require_browser_fixture()
+    if language not in {"en", "ar"}:
+        raise ValueError("Choose the synthetic English or Arabic labels.")
+    labels = (
+        (data.WAREHOUSE_A1, "North Receiving", "المستودع الشمالي"),
+        (data.WAREHOUSE_A2, "South Receiving", "المستودع الجنوبي"),
+    )
+    for warehouse, english, arabic in labels:
+        name = frappe.db.get_value("SmartStock Warehouse", {"name": warehouse, "company": data.COMPANY_A}, "warehouse")
+        if not name or frappe.db.get_value("Warehouse", name, "warehouse_name") not in {english, arabic}:
+            raise ValueError("Expected the synthetic browser warehouse.")
+        frappe.db.set_value("Warehouse", name, "warehouse_name", arabic if language == "ar" else english)
+    frappe.db.commit()
+
+
 def age_browser_blind_count_lease(baseline_id: str, stage: str):
     """Age the one synthetic lease so the browser can check real idle boundaries."""
     from datetime import timedelta

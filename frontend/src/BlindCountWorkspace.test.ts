@@ -52,7 +52,7 @@ describe("blind count deep link", () => {
     const { balances, movements } = setup(true);
     let complete!: (result: BlindCountScope) => void;
     const preview = vi.spyOn(api, "previewBlindCount").mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
-      .mockResolvedValueOnce({ location_id: "l2", product_id: "p", warehouse_id: "w", location_code: "B-01", location_label: "", sku: "RAM", unit_code: "pcs" });
+      .mockResolvedValueOnce({ location_id: "l2", product_id: "p", warehouse_id: "w", warehouse_name: "Warehouse", location_code: "B-01", location_label: "", sku: "RAM", unit_code: "pcs" });
     mount();
     await settle();
     expect(root.querySelector('[data-test="nav-blindCount"]')).not.toBeNull();
@@ -66,7 +66,7 @@ describe("blind count deep link", () => {
     await settle();
     root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await settle();
-    complete({ location_id: "l1", product_id: "p", warehouse_id: "w", location_code: "A-01", location_label: "", sku: "RAM", unit_code: "pcs" });
+    complete({ location_id: "l1", product_id: "p", warehouse_id: "w", warehouse_name: "Warehouse", location_code: "A-01", location_label: "", sku: "RAM", unit_code: "pcs" });
     await settle();
     expect(root.querySelector('[data-test="blind-count-scope"]')?.textContent).toContain("B-01");
     expect(balances).not.toHaveBeenCalled();

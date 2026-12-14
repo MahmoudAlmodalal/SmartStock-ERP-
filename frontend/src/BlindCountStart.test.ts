@@ -9,7 +9,7 @@ const l = "a0000000-0000-4000-8003-000000000001";
 const p = "a0000000-0000-4000-8002-000000000001";
 const baseline = "a0000000-0000-4000-8002-000000000003";
 const token = "a0000000-0000-4000-8002-000000000004";
-const scope = { location_id: l, product_id: p, location_code: "A-01", warehouse_id: "w", location_label: "", sku: "RAM", unit_code: "pcs" as const };
+const scope = { location_id: l, product_id: p, location_code: "A-01", warehouse_id: "w", warehouse_name: "Warehouse", location_label: "", sku: "RAM", unit_code: "pcs" as const };
 const attempt = "a0000000-0000-4000-8002-000000000005";
 const saveToken = "a0000000-0000-4000-8002-000000000006";
 const request = { company_id: company, location_id: l, product_id: p, operation_reference: token };
@@ -175,4 +175,21 @@ describe("blind first count save", () => {
     expect(button("blind-count-save")).toBeNull();
     expect(button("blind-count-clear")).not.toBeNull();
   });
+});
+
+
+it("renders the authorized warehouse and isolates the exact SKU when a same-code shelf draft returns", async () => {
+  const preview = vi.spyOn(api, "previewBlindCount").mockResolvedValue({ ...scope, warehouse_name: "المستودع الشمالي", sku: "RAM-001" });
+  storeBlindCountDraft(sessionStorage, "counter", { request });
+  host = document.createElement("div");
+  document.body.append(host);
+  app = createApp(BlindCountStart, { companyId: company, login: "counter", buttonClass: "",
+    scope: { ...scope, warehouse_name: "المستودع الجنوبي", sku: "RAM-001" } });
+  app.mount(host);
+  await settle();
+  const recovery = host.querySelector('[data-test="blind-count-recovery-scope"]')!;
+  expect(preview).toHaveBeenCalledWith({ company_id: company, location_id: l, product_id: p });
+  expect(recovery.querySelector('[data-test="blind-count-scope-warehouse"] bdi')?.textContent).toBe("المستودع الشمالي");
+  expect(recovery.querySelector('[data-test="blind-count-scope-shelf"] bdi')?.textContent).toBe("A-01");
+  expect(recovery.querySelector('[data-test="blind-count-scope-sku"] bdi.code')?.textContent).toBe("RAM-001");
 });

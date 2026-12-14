@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import BlindCountScopeCard from "./BlindCountScopeCard.vue";
 import { api, ApiError, type BlindCountScope, type BlindCountState } from "./api";
 import { blindCountDraftKey, isBlindCountId, loadBlindCountDraft, observedUnits, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
 import { t } from "./i18n";
@@ -151,7 +152,7 @@ async function restoreScope() {
   if (!scope || !sessionVerified.value || !current) return;
   try {
     const shown = await api.previewBlindCount({ company_id: scope.company_id, location_id: scope.location_id, product_id: scope.product_id });
-    if (current && recoveryScope.value === scope && shown.location_id === scope.location_id && shown.product_id === scope.product_id) {
+    if (current && recoveryScope.value === scope && shown.location_id === scope.location_id && shown.product_id === scope.product_id && shown.unit_code === "pcs" && shown.warehouse_name) {
       savedScope.value = shown;
     }
   } catch (e) {
@@ -287,7 +288,7 @@ onBeforeUnmount(() => {
       <button type="button" :class="buttonClass" @click="checkSession">{{ t("blindCountVerifySession") }}</button>
     </template>
     <template v-else-if="draft">
-      <p v-if="savedScope" data-test="blind-count-recovery-scope">{{ savedScope.location_code }} · {{ savedScope.sku }}</p>
+      <BlindCountScopeCard v-if="savedScope" :scope="savedScope" data-test="blind-count-recovery-scope" />
       <template v-if="receipt">
         <button type="button" :class="buttonClass" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
       </template>

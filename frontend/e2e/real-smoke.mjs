@@ -2413,11 +2413,16 @@ try {
     execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.${method} --kwargs '${JSON.stringify(args)}'`,
       { stdio: "pipe", timeout: 60000 });
   };
-  await runBlindCountSmoke({
-    context, stockObserver: page, base: BASE, check, shots: SHOTS,
-    ageLease: (baseline, stage) => blindFixture("age_browser_blind_count_lease", { baseline_id: baseline, stage }),
-    verifyEvidence: (baseline, attempt) => blindFixture("verify_browser_blind_count_evidence", { baseline_id: baseline, attempt_id: attempt }),
-  });
+  blindFixture("set_browser_blind_count_labels", { language: "ar" });
+  try {
+    await runBlindCountSmoke({
+      context, stockObserver: page, base: BASE, check, shots: SHOTS,
+      ageLease: (baseline, stage) => blindFixture("age_browser_blind_count_lease", { baseline_id: baseline, stage }),
+      verifyEvidence: (baseline, attempt) => blindFixture("verify_browser_blind_count_evidence", { baseline_id: baseline, attempt_id: attempt }),
+    });
+  } finally {
+    blindFixture("set_browser_blind_count_labels", { language: "en" });
+  }
 } catch (error) {
   console.log("real blind count failed:", String(error).slice(0, 500));
   check("real: blind count start and save recovery", false);

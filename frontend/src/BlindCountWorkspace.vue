@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import BlindCountScopeCard from "./BlindCountScopeCard.vue";
 import BlindCountStart from "./BlindCountStart.vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type BlindCountScope, type Location, type Product } from "./api";
@@ -104,7 +105,7 @@ async function inspectScope() {
   try {
     const result = await api.previewBlindCount(chosen);
     if (revision !== previewRevision) return;
-    if (result.location_id !== chosen.location_id || result.product_id !== chosen.product_id || result.unit_code !== "pcs") {
+    if (result.location_id !== chosen.location_id || result.product_id !== chosen.product_id || result.unit_code !== "pcs" || !result.warehouse_name) {
       throw new ApiError("unknown", 0, "The preview did not match the selected count.");
     }
     preview.value = result;
@@ -161,9 +162,7 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
       <button type="submit" :class="button" :disabled="!scope || previewBusy" data-test="blind-count-preview">{{ t("blindCountPreview") }}</button>
     </form>
     <p v-if="previewError" role="alert" data-test="blind-count-preview-error">{{ t("errors." + previewError) }}</p>
-    <p v-if="preview && !hasDraft" role="status" data-test="blind-count-scope">
-      {{ preview.location_code }}<template v-if="preview.location_label"> · {{ preview.location_label }}</template> · {{ preview.sku }}
-    </p>
+    <BlindCountScopeCard v-if="preview && !hasDraft" :scope="preview" data-test="blind-count-scope" />
     <BlindCountStart :company-id="companyId" :login="login" :scope="preview" :button-class="button"
       @has-draft="hasDraft = $event" @session-changed="emit('session-changed')" />
   </section>

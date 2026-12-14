@@ -24,7 +24,11 @@ def _scope_labels(access, location_id: str, product_id: str) -> dict:
     location_id = public_uuid(location_id, "location_id")
     product_id = public_uuid(product_id, "product_id")
     shelf = _assigned_shelf(access, location_id)
-    if not frappe.db.exists(WAREHOUSE, {"name": shelf.warehouse, "company": company_id, "active": 1}):
+    erp_warehouse = frappe.db.get_value(WAREHOUSE, {"name": shelf.warehouse, "company": company_id, "active": 1}, "warehouse")
+    warehouse_name = frappe.db.get_value("Warehouse", {
+        "name": erp_warehouse, "company": access.erpnext_company, "disabled": 0,
+    }, "warehouse_name") if erp_warehouse else None
+    if not warehouse_name:
         raise AccessError("permission_denied", 403, "The assigned warehouse is unavailable.")
     _item_code, item = _active_stock_scope(access, shelf, product_id)
     if item.has_serial_no or item.stock_uom != "Nos":
@@ -36,7 +40,7 @@ def _scope_labels(access, location_id: str, product_id: str) -> dict:
     if not shelf_details or not product or product.unit_code != "pcs":
         raise _invalid("scope", "Choose an active shelf and product counted in pieces.")
     return {
-        "location_id": location_id, "warehouse_id": shelf.warehouse,
+        "location_id": location_id, "warehouse_id": shelf.warehouse, "warehouse_name": warehouse_name,
         "location_code": shelf_details.location_code, "location_label": shelf_details.label or "",
         "product_id": product_id, "sku": product.sku, "unit_code": product.unit_code,
     }

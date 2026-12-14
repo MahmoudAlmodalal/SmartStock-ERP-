@@ -3,6 +3,9 @@ import { fixturePostReply } from "./count-recovery.mjs";
 
 const COMPANY = "a0000000-0000-4000-8000-000000000001";
 const LOCATION = "a0000000-0000-4000-8003-000000000001";
+const OTHER_LOCATION = "a0000000-0000-4000-8003-000000000003";
+const NORTH = "المستودع الشمالي";
+const SOUTH = "المستودع الجنوبي";
 const PRODUCT = "a0000000-0000-4000-8002-000000000001";
 const field = (name) => '[data-test="blind-count-' + name + '"]';
 const methodPath = "/api/method/smartstock.api.v1.";
@@ -31,21 +34,30 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
     if (request.method() === "POST") posts.push(path.slice(methodPath.length));
   });
   try {
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + "/smartstock#/" + COMPANY + "/blindCount");
     await page.locator(field("workspace")).waitFor();
-    await page.locator(field("shelf")).selectOption(LOCATION);
+    await page.locator('[data-test="locale"]').selectOption("ar");
+    await page.locator('html[lang="ar"][dir="rtl"]').waitFor({ state: "attached" });
+    const shelf = page.locator(field("shelf"));
+    await shelf.selectOption(LOCATION);
+    const shownShelves = await shelf.locator("option").evaluateAll(options => options.map(option => [option.value, option.textContent]));
+    assert.match(shownShelves.find(([id]) => id === LOCATION)?.[1] ?? "", new RegExp(NORTH + ".*A-01"));
+    assert.match(shownShelves.find(([id]) => id === OTHER_LOCATION)?.[1] ?? "", new RegExp(SOUTH + ".*A-01"));
     await page.locator(field("product")).selectOption(PRODUCT);
     const previewReply = page.waitForResponse(r => new URL(r.url()).pathname === methodPath + "preview_blind_count_scope");
     await page.locator(field("preview")).click();
     const preview = await previewReply;
     assert.equal(preview.status(), 200);
     const scope = (await preview.json()).message;
-    assert.deepEqual(Object.keys(scope).sort(), ["location_code", "location_id", "location_label", "product_id", "sku", "unit_code", "warehouse_id"]);
+    assert.deepEqual(Object.keys(scope).sort(), ["location_code", "location_id", "location_label", "product_id", "sku", "unit_code", "warehouse_id", "warehouse_name"]);
     assert.equal(scope.location_id, LOCATION);
     assert.equal(scope.product_id, PRODUCT);
     assert.equal(scope.sku, "RAM-001");
+    assert.equal(scope.warehouse_name, NORTH);
     await page.locator(field("scope")).waitFor();
-    assert.match(await page.locator(field("scope")).innerText(), /RAM-001/);
+    assert.equal(await page.locator(field("scope-warehouse") + " bdi").innerText(), NORTH);
+    assert.equal(await page.locator(field("scope-sku") + " bdi").innerText(), "RAM-001");
     check("real: the blind route opens the exact shelf and SKU without returning the stock balance", true);
 
     const opened = await fixturePostReply(page, "start_blind_count", () => page.click(field("start")), { loseReply: true });
@@ -56,6 +68,15 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
     const reopened = await fixturePostReply(page, "start_blind_count", () => page.click(field("retry-start")));
     assert.deepEqual(reopened.body, opened.body);
     assert.equal(reopened.data.baseline_id, opened.data.baseline_id);
+    await page.locator('html[lang="ar"][dir="rtl"]').waitFor({ state: "attached" });
+    const recovery = page.locator(field("recovery-scope"));
+    const code = recovery.locator(field("scope-sku") + " bdi");
+    await recovery.waitFor();
+    assert.equal(await recovery.locator(field("scope-warehouse") + " bdi").innerText(), NORTH);
+    assert.equal(await code.innerText(), "RAM-001");
+    assert.equal(await code.evaluate(element => getComputedStyle(element).direction), "ltr");
+    assert.ok(await recovery.evaluate(element => element.scrollWidth <= element.clientWidth));
+    check("real: the Arabic mobile workspace distinguishes same-code warehouses and preserves the isolated SKU after reload", true);
     check("real: reload recovers the exact blind-count start after the browser loses its response", true);
 
     const count = page.locator(field("observed"));

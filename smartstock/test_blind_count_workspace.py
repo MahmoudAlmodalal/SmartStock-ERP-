@@ -38,8 +38,9 @@ class TestBlindCountWorkspace(IntegrationTestCase):
 
                 with patch.dict(frappe.conf, {WORKSPACE_PROFILE: {COMPANY_A: True}}), patch.object(frappe.db, "get_value", reject_stock_read):
                     scope = preview_scope(COMPANY_A, LOCATION_A1_A01, PRODUCT_A)
-                    self.assertEqual(set(scope), {"location_id", "warehouse_id", "location_code", "location_label",
+                    self.assertEqual(set(scope), {"location_id", "warehouse_id", "warehouse_name", "location_code", "location_label",
                                                  "product_id", "sku", "unit_code"})
+                    self.assertTrue(scope["warehouse_name"])
                     self.assertEqual((scope["location_id"], scope["product_id"], scope["sku"], scope["unit_code"]),
                                      (LOCATION_A1_A01, PRODUCT_A, "RAM-001", "pcs"))
 
