@@ -623,6 +623,13 @@ def preview_blind_count_scope(company_id: str, location_id: str, product_id: str
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def start_blind_count():
+    from smartstock.blind_count_workspace import start_count
+
+    return _guard(lambda: start_count(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def count_stock():
     return _guard(lambda: stock_count.count_stock(_body()))
 

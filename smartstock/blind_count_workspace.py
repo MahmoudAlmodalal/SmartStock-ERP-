@@ -1,23 +1,28 @@
-"""Read-only workspace entry for the opted-in blind count rehearsal."""
+"""Workspace entry for the opted-in blind count rehearsal."""
 
 import frappe
 
 from smartstock.access import AccessError, public_uuid
+from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
+from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
 from smartstock.orders import _invalid
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE
 
 WORKSPACE_PROFILE = "smartstock_blind_count_workspace"
 
 
-def preview_scope(company_id: str, location_id: str, product_id: str) -> dict:
-    """Return labels for an exact assigned scope, never balances or expected serials."""
+def _workspace_access(company_id: str, *, lock: bool):
     company_id = public_uuid(company_id, "company_id")
-    access = _rehearsal_access(company_id, lock=False)
+    access = _rehearsal_access(company_id, lock=lock)
     profile = frappe.conf.get(WORKSPACE_PROFILE)
     if not isinstance(profile, dict) or profile.get(company_id) is not True:
         raise AccessError("permission_denied", 403, "The blind count workspace is not enabled for this company.")
+    return access
 
+
+def _scope_labels(access, location_id: str, product_id: str) -> dict:
+    company_id = access.company_id
     location_id = public_uuid(location_id, "location_id")
     product_id = public_uuid(product_id, "product_id")
     shelf = _assigned_shelf(access, location_id)
@@ -37,3 +42,28 @@ def preview_scope(company_id: str, location_id: str, product_id: str) -> dict:
         "location_code": shelf_details.location_code, "location_label": shelf_details.label or "",
         "product_id": product_id, "sku": product.sku, "unit_code": product.unit_code,
     }
+
+
+def preview_scope(company_id: str, location_id: str, product_id: str) -> dict:
+    """Return labels for an exact assigned scope, never balances or expected serials."""
+    return _scope_labels(_workspace_access(company_id, lock=False), location_id, product_id)
+
+
+def start_count(payload: dict) -> dict:
+    """Open the private baseline and lease in one request transaction."""
+    fields = {"company_id", "location_id", "product_id", "operation_reference"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise _invalid("baseline", "Choose one company, shelf and product with an operation reference.")
+    access = _workspace_access(payload["company_id"], lock=True)
+    _scope_labels(access, payload["location_id"], payload["product_id"])
+    reference = public_uuid(payload["operation_reference"], "operation_reference")
+    already_opened = frappe.db.get_value(
+        BASELINE, {"operation_key": f"{access.company_id}:{reference}"}, "name", for_update=True,
+    )
+    opened = open_quantity_baseline(payload)
+    baseline_id = opened["baseline_id"]
+    # A start retry never renews an existing lease or reopens submitted evidence.
+    lease = (quantity_count_lease_status if already_opened else refresh_quantity_count_lease)(
+        access.company_id, baseline_id,
+    )
+    return {**opened, **lease}
