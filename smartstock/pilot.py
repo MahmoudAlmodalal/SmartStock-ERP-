@@ -340,8 +340,11 @@ def evaluate(data):
         raise ValueError("Unknown owner decision")
     from smartstock.pilot_retention import evaluate_retention
 
-    flag(owner, "subscription_paid")  # Legacy inputs cannot certify observed retention.
-    integer(owner, "continued_days")
+    # Old scorecards may still carry these, but new evidence does not require or trust them.
+    if "subscription_paid" in owner:
+        flag(owner, "subscription_paid")
+    if "continued_days" in owner:
+        integer(owner, "continued_days")
     retention = evaluate_retention(data.get("retention_evidence"))
     if data["source"] == "synthetic":
         outcome = "rehearsal_only"

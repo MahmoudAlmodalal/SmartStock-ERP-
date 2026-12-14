@@ -206,6 +206,7 @@ class PilotTests(unittest.TestCase):
 
         measured["retention_evidence"] = qualifying_retention()
         self.assertEqual(evaluate(measured)["commercial_outcome"], "retained")
+        self.assertEqual(evaluate({**measured, "owner": {"decision": "purchase"}})["commercial_outcome"], "retained")
         del measured["retention_evidence"]
         owner["subscription_paid"] = False
         self.assertEqual(evaluate(measured)["commercial_outcome"], "pending")
