@@ -393,8 +393,13 @@ def record_browser_zero_count_rehearsal(baseline_id: str):
     }:
         raise ValueError("Expected the exact unverified handoff observations.")
 
-    warehouse = frappe.db.get_value("SmartStock Location", {"name": scope["location"], "company": scope["company"]},
-                                    "erpnext_warehouse")
+    location = frappe.db.get_value("SmartStock Location", {"name": scope["location"], "active": 1},
+                                   ["warehouse", "erpnext_warehouse"], as_dict=True)
+    if not location or not frappe.db.exists("SmartStock Warehouse", {
+        "name": location.warehouse, "company": scope["company"], "active": 1,
+    }):
+        raise ValueError("The synthetic handoff shelf is unavailable.")
+    warehouse = location.erpnext_warehouse
     item = frappe.db.get_value("SmartStock Company Product", {"name": scope["product"], "company": scope["company"]}, "item")
     company = frappe.db.get_value("SmartStock Company", scope["company"], "company")
     if not (warehouse and item and company) or frappe.db.get_value("Warehouse", warehouse, "company") != company:
