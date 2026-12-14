@@ -935,6 +935,10 @@ const catalogColumns=computed(()=>[
                   <bdi>{{ receipt.stock_entry }}</bdi><template v-if="receipt.reference"> · <bdi>{{ receipt.reference }}</bdi></template>
                   <template v-if="receipt.location_code"> · {{ receipt.warehouse_name }} / <bdi>{{ receipt.location_code }}</bdi></template>
                   · {{ receipt.lines.map((line) => (line.sku || skuOf(line.product_id) || "–") + " × " + line.quantity).join(", ") }}
+                  <span v-if="receipt.posted_cost" class="block" data-test="supplier-receipt-posted-cost">
+                    {{ t("supplierReceiptPostedCost") }}: <bdi dir="ltr">{{ receipt.posted_cost.amount }} {{ receipt.posted_cost.currency }}</bdi>
+                  </span>
+                  <span v-else-if="receipt.posted_cost_unavailable" class="block">{{ t("supplierReceiptCostUnavailable") }}</span>
                 </li>
               </ol>
             </div>

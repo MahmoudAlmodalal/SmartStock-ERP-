@@ -21,8 +21,8 @@ def _account(account, company, **filters):
     return account
 
 
-def posted_receipt_bill_lines(access, receipts):
-    """Read exact posted receipt lots after the caller has locked the supplier order."""
+def posted_receipt_bill_lines(access, receipts, *, for_update=True):
+    """Read posted lots at current state for a locked bill, or in a read-only snapshot."""
     if not receipts:
         raise AccessError("order_state", 409, "The supplier order has no posted receipts.")
 
@@ -37,19 +37,19 @@ def posted_receipt_bill_lines(access, receipts):
         seen.add(reference)
         entry = frappe.db.get_value("Stock Entry", {"name": reference, "company": access.erpnext_company,
                                      "docstatus": 1, "stock_entry_type": "Material Receipt"},
-                                    "name", for_update=True)
+                                    "name", for_update=for_update)
         if not entry:
             raise invalid_receipt()
         expected = {}
         for product_id, quantity in receipt["lines"].items():
             item = frappe.db.get_value("SmartStock Company Product", {"name": product_id, "company": access.company_id},
-                                       "item", for_update=True)
+                                       "item", for_update=for_update)
             if not item or item in expected:
                 raise invalid_receipt()
             expected[item] = quantity
         received = defaultdict(Decimal)
         rows = frappe.db.get_values("Stock Entry Detail", {"parent": entry, "parenttype": "Stock Entry", "parentfield": "items"},
-                                    ["item_code", "qty", "basic_rate"], as_dict=True, order_by="idx asc", for_update=True)
+                                    ["item_code", "qty", "basic_rate"], as_dict=True, order_by="idx asc", for_update=for_update)
         for row in rows:
             try:
                 quantity, rate = Decimal(str(row.qty)), Decimal(str(row.basic_rate))
@@ -66,8 +66,8 @@ def posted_receipt_bill_lines(access, receipts):
     return items
 
 
-def posted_receipt_total(access, receipts):
-    return sum((row["qty"] * row["rate"] for row in posted_receipt_bill_lines(access, receipts)), Decimal(0)).quantize(CENT)
+def posted_receipt_total(access, receipts, *, for_update=True):
+    return sum((row["qty"] * row["rate"] for row in posted_receipt_bill_lines(access, receipts, for_update=for_update)), Decimal(0)).quantize(CENT)
 
 
 def post_bill(access, order, receipts, amount, reference):

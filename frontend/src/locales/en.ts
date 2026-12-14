@@ -653,6 +653,8 @@ export default {
   supplierPartDraftHelp: "Use partial receipt for these quantities, or clear them to receive everything still open.",
   supplierReceiptHistory: "Receipt history",
   supplierReceiptHistoryEmpty: "No receipts for this order.",
+  supplierReceiptPostedCost: "Posted receipt cost (before tax and added charges)",
+  supplierReceiptCostUnavailable: "Original receipt cost could not be verified.",
   supplierReceiptSaved: "Supplier receipt confirmed:",
   supplierReceiptPending: "This supplier receipt is not confirmed. Retry the original receipt.",
   receiptStorageError: "The receipt was not sent because the browser could not store its reference.",

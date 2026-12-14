@@ -655,6 +655,8 @@ const de: typeof en = {
   supplierPartDraftHelp: "Nutzen Sie den Teilwareneingang oder löschen Sie die Eingaben, um alles Offene zu empfangen.",
   supplierReceiptHistory: "Wareneingangshistorie",
   supplierReceiptHistoryEmpty: "Keine Wareneingänge für diese Bestellung.",
+  supplierReceiptPostedCost: "Gebuchter Eingangswert ohne Steuern und Nebenkosten",
+  supplierReceiptCostUnavailable: "Der ursprüngliche Eingangswert konnte nicht geprüft werden.",
   supplierReceiptSaved: "Lieferanteneingang bestätigt:",
   supplierReceiptPending: "Dieser Wareneingang ist nicht bestätigt. Wiederholen Sie den ursprünglichen Eingang.",
   receiptStorageError: "Der Wareneingang wurde nicht gesendet, weil der Browser die Referenz nicht speichern konnte.",

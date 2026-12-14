@@ -49,6 +49,31 @@ describe("catalog product editor", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows historical receipt value only when the response includes a verified posted cost", async () => {
+    const listed: SupplierOrder = {
+      order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 4,
+      status: "received", lines: [{ product_id: "A", quantity: 4 }],
+      location_id: null, stock_entry: "receipt-1", invoice_reference: null, invoice_amount: null,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [listed] });
+    const history = vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [
+      { stock_entry: "receipt-1", reference: null, warehouse_name: null, location_code: null,
+        lines: [{ product_id: "A", sku: "A", quantity: 2 }], posted_cost: { amount: "20.00", currency: "EUR" } },
+      { stock_entry: "receipt-2", reference: null, warehouse_name: null, location_code: null,
+        lines: [{ product_id: "A", sku: "A", quantity: 2 }] },
+    ] });
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-history"]')!.click();
+    await flush();
+    expect(history).toHaveBeenCalledExactlyOnceWith("company", "purchase-1");
+    const rows = [...root.querySelectorAll('[data-test="supplier-receipt-row"]')];
+    expect(rows[0].querySelector('[data-test="supplier-receipt-posted-cost"] bdi')?.textContent).toBe("20.00 EUR");
+    expect(rows[1].querySelector('[data-test="supplier-receipt-posted-cost"]')).toBeNull();
+  });
+
   it("does not reopen an earlier product when its reply finishes last", async () => {
     const earlier = pending();
     vi.spyOn(api, "product").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(detail(1));

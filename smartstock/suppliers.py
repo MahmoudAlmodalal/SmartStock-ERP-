@@ -216,6 +216,8 @@ def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
 
     locations: dict[str, dict[str, Any]] = {}
     products: dict[str, str | None] = {}
+    currency = (frappe.db.get_value("Company", access.erpnext_company, "default_currency")
+                if "manage_invoices" in access.capabilities else None)
     rows = []
     for receipt in _receipts(order_id):
         location_id = receipt["location"]
@@ -231,8 +233,18 @@ def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
             if product_id not in products:
                 products[product_id] = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, "sku")
             lines.append({"product_id": product_id, "sku": products[product_id], "quantity": quantity})
-        rows.append({"stock_entry": receipt["stock_entry"], "reference": receipt["reference"], "location_id": location_id,
-                     **locations[location_id], "lines": lines})
+        row = {"stock_entry": receipt["stock_entry"], "reference": receipt["reference"], "location_id": location_id,
+               **locations[location_id], "lines": lines}
+        if currency:
+            try:
+                amount = payables.posted_receipt_total(access, [receipt], for_update=False)
+            except AccessError as error:
+                if error.code != "payables_configuration":
+                    raise
+                row["posted_cost_unavailable"] = True
+            else:
+                row["posted_cost"] = {"amount": str(amount), "currency": currency}
+        rows.append(row)
     return {"receipts": rows}
 
 

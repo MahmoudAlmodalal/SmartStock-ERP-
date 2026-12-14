@@ -405,7 +405,9 @@ export interface ImportResult { dry_run: boolean; rows: number; orders_new: numb
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
-export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null; lines: { product_id: string; sku: string | null; quantity: number }[] }
+export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null;
+  posted_cost?: { amount: string; currency: string }; posted_cost_unavailable?: true;
+  lines: { product_id: string; sku: string | null; quantity: number }[] }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null }[]; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };

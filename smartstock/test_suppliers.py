@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, SINGLE_RECEIVER, VIEWER
 from smartstock.members import AUDIT
 from smartstock.access import AccessError
 from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A
@@ -148,6 +148,13 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(last["status"], "received")
         self.assertNotEqual(last["receipt_stock_entry"], part["receipt_stock_entry"])
         update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "20.00"})
+        receipts = list_supplier_receipts(COMPANY_A, self.order)["receipts"]
+        self.assertEqual([row["posted_cost"] for row in receipts],
+                         [{"amount": "20.00", "currency": "EUR"}, {"amount": "24.00", "currency": "EUR"}])
+        with acting_as(SINGLE_RECEIVER):
+            staff = list_supplier_receipts(COMPANY_A, self.order)["receipts"]
+            self.assertEqual([row["stock_entry"] for row in staff], [row["stock_entry"] for row in receipts])
+            self.assertTrue(all("posted_cost" not in row and "posted_cost_unavailable" not in row for row in staff))
         before = (frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Entry"))
         bill = {**order, "amount": "44.00", "reference": "LOT-BILL"}
         self.assertEqual(code(self, lambda: record_supplier_invoice({**bill, "amount": "80.00"})), "validation_error")
