@@ -742,6 +742,51 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="order-invoice"]');
   check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
   await shot(admin, "erp-catalog-supplier-invoiced");
+  const billList = url => url.pathname.endsWith(".list_supplier_orders");
+  const billEvidence = url => url.pathname.endsWith(".supplier_invoice_lot_evidence");
+  const billReads = [];
+  const billPosts = [];
+  const invoiceId = "PINV-SYNTHETIC-100";
+  const orderId = firstDraft.data.order_id;
+  const captureBillPosts = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.includes("/api/method/smartstock.api.v1.")) billPosts.push(request.url());
+  };
+  await admin.route(billList, async route => {
+    const reply = await route.fetch();
+    const payload = await reply.json();
+    for (const row of payload.message.orders) if (row.order_id === orderId) row.purchase_invoice = invoiceId;
+    await route.fulfill({ response: reply, json: payload });
+  });
+  await admin.route(billEvidence, route => {
+    const request = route.request();
+    billReads.push([request.method(), new URL(request.url()).searchParams.get("order_id")]);
+    const base = { order_id: orderId, scope: "linked_invoice_only" };
+    return route.fulfill({ json: { message: billReads.length === 1 ? { ...base, status: "unverified" } : {
+      ...base, status: "verified", purchase_invoice: invoiceId, currency: "EUR",
+      lines: [{ receipt_line_id: "SYNTHETIC-LOT-1", stock_entry: acknowledged.data.stock_entry,
+        item_code: "RAM-002", quantity: 40, unit_rate: "10" }],
+    } } });
+  });
+  try {
+    await admin.reload();
+    const links = admin.locator('[data-test="supplier-invoice-lot-open"]');
+    await links.waitFor();
+    admin.on("request", captureBillPosts);
+    await links.click();
+    await admin.locator('[data-test="supplier-invoice-lots-unverified"]').waitFor();
+    await links.click();
+    await links.click();
+    const verified = await admin.locator('[data-test="supplier-invoice-lot-row"]').innerText();
+    check("supplier invoice receipt evidence is scoped, read-only and does not guess an unverified lot",
+      verified.includes(acknowledged.data.stock_entry) && verified.includes("40 × 10 EUR") &&
+      JSON.stringify(billReads) === JSON.stringify([["GET", orderId], ["GET", orderId]]) && billPosts.length === 0);
+  } finally {
+    admin.off("request", captureBillPosts);
+    await admin.unroute(billList);
+    await admin.unroute(billEvidence);
+    await admin.reload();
+    await admin.locator('[data-test="order-invoice"]').waitFor();
+  }
   check("an invoiced order has a return button but no cancel", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"]').count()) === 0);
   const invoicedOrder = admin.locator('[data-test="supplier-order"]').first();
   let supplierReturns = 0;
