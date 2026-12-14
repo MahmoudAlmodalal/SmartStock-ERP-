@@ -709,6 +709,8 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
         return _order_row(order.name)
+    if order.purchase_invoice:
+        payables.require_clear_supplier_return_credit(access, order.purchase_invoice)
     receipts = _receipts(order.name, for_update=True)
     if rehearsal_movement_guard_enabled(access.company_id, RETURN_COUNT_GUARD_PROFILE):
         from smartstock.blind_count_receipt_guard import require_stock_scope_clear

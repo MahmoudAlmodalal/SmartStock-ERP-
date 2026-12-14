@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type Product, type SupplierOrder } from "./api";
 import Catalog from "./Catalog.vue";
+import { applyLocale, locale, translate } from "./i18n";
 
 vi.mock("./InventoryTrace.vue", () => ({ default: { render: () => null } }));
 vi.mock("./Replenishment.vue", () => ({ default: { render: () => null } }));
@@ -200,6 +201,43 @@ describe("catalog product editor", () => {
     expect(root.querySelector('[data-test="supplier-invoice-lot-date"]')).toBeNull();
     expect(root.querySelector('[data-test="supplier-invoice-lot-shelf"]')).toBeNull();
     expect(posting).not.toHaveBeenCalled();
+  });
+
+  it("shows the Finance hold without marking an already credited supplier order returned", async () => {
+    const order: SupplierOrder = {
+      order_id: "credited-receipt", supplier_id: "s", supplier: "Synthetic Supplier", product_id: "A",
+      quantity: 6, status: "received", lines: [{ product_id: "A", quantity: 6 }], location_id: null,
+      stock_entry: "RECEIPT-6", purchase_invoice: "BILL-6", invoice_reference: "BILL-REF", invoice_amount: "600",
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "RECEIPT-6", reference: null, warehouse_name: "Stores", location_code: "A-01",
+      lines: [{ product_id: "A", sku: "RAM-07", quantity: 6 }],
+    }] });
+    const reverse = vi.spyOn(api, "reverseSupplierOrder").mockRejectedValue(new ApiError("supplier_credit_review_required", 409, "Fixture credit hold."));
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="order-return"]')!.click();
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-return-confirm"]')!.click();
+    await flush();
+    expect(reverse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ order_id: "credited-receipt", action: "return" }));
+    const previous = locale.value;
+    try {
+      for (const language of ["en", "ar", "de"] as const) {
+        applyLocale(language);
+        await nextTick();
+        const expected = translate(language, "errors.supplier_credit_review_required");
+        expect(expected).not.toBe("errors.supplier_credit_review_required");
+        expect(root.querySelector('[data-test="catalog-error"]')?.textContent).toContain(expected);
+      }
+    } finally {
+      applyLocale(previous);
+    }
+    expect(root.querySelector('[data-test="supplier-return-stock-entry"]')).toBeNull();
+    expect(root.querySelector('[data-test="order-return"]')).not.toBeNull();
   });
 
   it("resumes an unconfirmed pending price proposal without changing the original price", async () => {

@@ -196,6 +196,25 @@ def post_payment(access, order, reference, amount):
     return entry.name
 
 
+def require_clear_supplier_return_credit(access, invoice):
+    """Hold a whole-order stock return if its native bill already has a linked credit."""
+    def review_required():
+        return AccessError("supplier_credit_review_required", 409,
+                           "Finance must review the original bill and any linked credits before returning stock.")
+
+    original = frappe.db.get_value("Purchase Invoice", {"name": invoice, "company": access.erpnext_company,
+                                                         "docstatus": 1, "is_return": 0, "update_stock": 0},
+                                   "name", for_update=True)
+    if not original:
+        raise review_required()
+    # SmartStock's physical-return credits also leave Update Stock off, because
+    # their stock issue is separate. This flag cannot identify price-only credits.
+    linked = frappe.db.get_value("Purchase Invoice", {"return_against": original, "company": access.erpnext_company,
+                                                       "docstatus": 1, "is_return": 1}, "name", for_update=True)
+    if linked:
+        raise review_required()
+
+
 def reverse_bill(invoice):
     from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
 

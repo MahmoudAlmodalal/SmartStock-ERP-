@@ -907,6 +907,7 @@ const de: typeof en = {
     order_not_found: "Die Bestellung wurde in diesem Unternehmen nicht gefunden.",
     stock_in_use: "Die Rückgabe wurde nicht gebucht, weil der Bestand nicht mehr frei verfügbar ist.",
     supplier_order_changed: "Die Lieferantenbestellung hat sich geändert. Prüfen Sie den aktuellen Stand, bevor Sie stornieren oder zurückgeben.",
+    supplier_credit_review_required: "Die Buchhaltung muss die Lieferantenrechnung und verknüpfte Gutschriften vor der Rückgabe prüfen. Es wurde kein Bestand bewegt.",
     order_state: "Diese Bestellung kann in ihrem Zustand nicht so geändert werden.",
     shipment_not_found: "Wählen Sie eine Sendung dieses Auftrags.",
     carrier_configuration: "Prüfen Sie die Versandkonfiguration des Unternehmens.",

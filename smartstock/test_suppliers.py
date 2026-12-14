@@ -571,13 +571,13 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual([cents(frappe.db.get_value("Purchase Receipt", name, "base_grand_total"))
                           for name in receipt_ids], [Decimal("600.00"), Decimal("440.00")])
 
-    def test_price_only_supplier_credit_consumes_native_return_quantity_without_moving_stock(self):
+    def test_prior_supplier_credit_holds_whole_order_return_before_stock_or_credit_moves(self):
         import re
 
         from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
         from erpnext.controllers.sales_and_purchase_return import get_returned_qty_map_for_row
         from smartstock.catalog import create_product
-        from smartstock.payables import LOT_EVIDENCE_PROFILE
+        from smartstock.payables import LOT_EVIDENCE_PROFILE, reverse_bill
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_bill_readback import invoice_lot_evidence
 
@@ -646,24 +646,15 @@ class TestSupplierInvoice(IntegrationTestCase):
                 return tuple(frappe.db.count(doctype, {"company": company}) for doctype in ("Purchase Invoice", "Stock Entry"))
 
             counts_before = document_counts()
-            savepoint = "smartstock_credit_before_return_probe"
-            frappe.db.savepoint(savepoint)
-            try:
-                # This is the existing whole-order action in the fixture, not a newly
-                # implemented partial return. Never force a one-unit row into the native mapper.
-                try:
-                    follow_up = reverse_supplier_order({**request, "action": "return", "expected_status": "received",
-                                                        "stock_entry": receipt["stock_entry"], "invoice_reference": "CREDIT-KEPT-BILL",
-                                                        "payment_entry": None})
-                except frappe.ValidationError:
-                    print("Synthetic price-only credit follow-up: native return rejected")
-                else:
-                    self.assertTrue(follow_up.get("purchase_credit"))
-                    self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", follow_up["purchase_credit"], "grand_total")), Decimal(0))
-                    print("Synthetic price-only credit follow-up: native return mapped no further credit")
-            finally:
-                # Match the failed-request rollback and also discard any zero-value probe.
-                frappe.db.rollback(save_point=savepoint)
+            with patch("smartstock.payables.reverse_bill", wraps=reverse_bill) as native_credit:
+                with self.assertRaises(AccessError) as stopped:
+                    reverse_supplier_order({**request, "action": "return", "expected_status": "received",
+                                            "stock_entry": receipt["stock_entry"], "invoice_reference": "CREDIT-KEPT-BILL",
+                                            "payment_entry": None})
+                self.assertEqual((stopped.exception.code, stopped.exception.status), ("supplier_credit_review_required", 409))
+                native_credit.assert_not_called()
+            # Direct invocation does not perform an HTTP rollback: these unchanged
+            # rows prove that the preflight stopped the return before either write.
             self.assertEqual(stock_evidence(), stock_before)
             self.assertEqual(document_counts(), counts_before)
             self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", invoice_id, "outstanding_amount")), Decimal(540))

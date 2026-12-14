@@ -905,6 +905,7 @@ export default {
     order_not_found: "The order was not found in this company.",
     stock_in_use: "The supplier return was not posted because the stock is no longer free.",
     supplier_order_changed: "The supplier order changed. Review its current state before cancelling or returning it.",
+    supplier_credit_review_required: "Finance must review the supplier bill and any linked credits before returning stock. No stock was moved.",
     order_state: "This order cannot take that change in its current state.",
     shipment_not_found: "Choose a shipment of this order.",
     carrier_configuration: "Check the company’s shipping carrier configuration.",
