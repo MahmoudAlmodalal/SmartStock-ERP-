@@ -331,6 +331,8 @@ class TestSupplierInvoice(IntegrationTestCase):
 
     def test_prospective_native_receipt_has_exact_landed_cost_candidate_without_posting_a_voucher(self):
         from smartstock.catalog import create_product
+        from smartstock.access import require_company_access
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
 
         company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
         product_id = create_product({"company_id": COMPANY_A, "sku": "LCV-NATIVE-REHEARSAL", "name": "Synthetic freight fixture",
@@ -338,6 +340,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         item = frappe.db.get_value("SmartStock Company Product", product_id, "item")
         unit = frappe.db.get_value("Item", item, "stock_uom")
         shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        access = require_company_access(COMPANY_A)
         with _as_erpnext():
             supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic LCV rehearsal supplier",
                                        "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
@@ -358,6 +361,11 @@ class TestSupplierInvoice(IntegrationTestCase):
             row = voucher.items[0]
             self.assertEqual((row.receipt_document, row.purchase_receipt_item, row.item_code, int(row.qty)),
                              (native.name, native.items[0].name, item, 2))
+            self.assertEqual(verified_native_receipt_lines(access, native.name, supplier.name, shelf,
+                [ExpectedReceiptLine(product_id, 2, Decimal(10))]),
+                (NativeReceiptLine(native.name, native.items[0].name, product_id, 2, Decimal(10)),))
+            self.assertEqual(code(self, lambda: verified_native_receipt_lines(access, native.name, supplier.name, shelf,
+                [ExpectedReceiptLine(product_id, 3, Decimal(10))])), "native_receipt_evidence_unverified")
             self.assertGreater(before[1], 0)
             self.assertEqual((frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item})), before)
 
