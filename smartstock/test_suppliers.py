@@ -423,6 +423,7 @@ class TestSupplierInvoice(IntegrationTestCase):
 
     def test_incoming_putaway_hold_is_not_allocatable_until_native_transfer(self):
         import re
+        from uuid import uuid4
 
         from smartstock.access import require_company_access
         from smartstock.catalog import create_product
@@ -431,6 +432,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.putaway_movement import PutAwayMovement, verified_putaway_movement
         from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
         from smartstock.putaway_route import ROUTE_PROFILE, resolve_putaway_route
+        from smartstock.putaway_register import DOCTYPE, operation_key, recover_registered_putaway
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.stock_reads import list_balances
         from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
@@ -535,6 +537,27 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(retry, PutAwayReview("already_posted", move.name))
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
         self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
+
+        # Test persistence without adding a public operation or an automatic write path.
+        reference = str(uuid4())
+        key = operation_key(COMPANY_A, reference)
+        self.assertIsNone(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2))
+        record = frappe.get_doc({"doctype": DOCTYPE, "company": COMPANY_A, "operation_ref": reference,
+                                 "operation_key": key, "product": product, "warehouse": WAREHOUSE_A1,
+                                 "location": LOCATION_A1_A01, "incoming_hold": hold.name, "shelf": shelf,
+                                 "source_receipt": receipt.name, "source_detail": receipt.items[0].name, "quantity": 2,
+                                 "stock_entry": checked.voucher, "stock_entry_detail": checked.child,
+                                 "actor": route.access.actor}).insert(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value(DOCTYPE, record.name, "actor"), SINGLE_RECEIVER)
+        self.assertEqual(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2), checked)
+        self.assertEqual(code(self, lambda: recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 1)),
+                         "idempotency_conflict")
+        with self.assertRaisesRegex(frappe.ValidationError, "append-only"):
+            record.quantity = 1
+            record.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": key}), 1)
+        self.assertEqual(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2), checked)
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
 
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
