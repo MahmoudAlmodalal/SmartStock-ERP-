@@ -18,6 +18,7 @@ from smartstock.fixture_data import (
     LOCATION_A1_B03,
 )
 from smartstock.fixtures import _require_browser_fixture
+from smartstock.orders import _as_erpnext
 from smartstock.test_orders import run
 from smartstock.test_receiving import signed_in_as
 
@@ -82,15 +83,18 @@ class TestPilotOrders(IntegrationTestCase):
     def _synthetic_tax_template(self):
         parent = frappe.db.get_value("Account", {"company": self.company, "root_type": "Liability",
                                      "parent_account": ["is", "not set"], "is_group": 1}, "name")
-        tax = frappe.get_doc({"doctype": "Account", "account_name": "Synthetic pilot print tax",
-                              "company": self.company, "parent_account": parent, "account_type": "Tax",
-                              "is_group": 0}).insert()
-        return frappe.get_doc({
-            "doctype": "Sales Taxes and Charges Template", "title": "Synthetic pilot print only",
-            "company": self.company, "is_default": 0,
-            "taxes": [{"charge_type": "On Net Total", "account_head": tax.name,
-                       "description": "Synthetic tax", "rate": 19}],
-        }).insert().name
+        # Creating accounting master data is a fixture setup step, not a
+        # SmartStock operator permission. Return to the fixture actor before invoicing.
+        with _as_erpnext():
+            tax = frappe.get_doc({"doctype": "Account", "account_name": "Synthetic pilot print tax",
+                                  "company": self.company, "parent_account": parent, "account_type": "Tax",
+                                  "is_group": 0}).insert()
+            return frappe.get_doc({
+                "doctype": "Sales Taxes and Charges Template", "title": "Synthetic pilot print only",
+                "company": self.company, "is_default": 0,
+                "taxes": [{"charge_type": "On Net Total", "account_head": tax.name,
+                           "description": "Synthetic tax", "rate": 19}],
+            }).insert().name
 
     def deliver(self, order, quantities):
         picking.dispatch_order(order)
