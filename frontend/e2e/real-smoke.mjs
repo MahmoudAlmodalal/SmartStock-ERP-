@@ -432,10 +432,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await quantity.fill("1");
       const selected = await fixturePostReply(admin, "preview_supplier_bill",
         () => previewLot.locator('[data-test="supplier-bill-preview-selected"]').click());
-      const selectedSubtotal = await previewLot.locator('[data-test="supplier-bill-preview-result"] bdi').innerText();
+      const selectedSubtotal = await previewLot.locator('[data-test="supplier-bill-preview-total"]').innerText();
+      const selectedLine = await previewLot.locator('[data-test="supplier-bill-preview-result-line"] bdi').allInnerTexts();
       check("real: Finance can preview one unit of a two-unit supplier receipt without posting a bill",
         selected.data.posted === false && selected.data.lines[0].quantity === 1 && selected.data.receipt_subtotal === "10.00" &&
         selectedSubtotal === "10.00 EUR" && JSON.stringify(previewPosts) === '["preview_supplier_bill","preview_supplier_bill"]');
+      check("real: supplier bill preview displays the exact SKU, selected quantity, original rate, and line subtotal",
+        selectedLine.join("|") === `RAM-001|1|${selected.data.lines[0].unit_rate} EUR|10.00 EUR`);
     } finally {
       admin.off("request", countPreviewPosts);
       await previewHistory.click();

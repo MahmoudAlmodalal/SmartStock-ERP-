@@ -312,6 +312,54 @@ describe("catalog product editor", () => {
     expect(bill).not.toHaveBeenCalled();
   });
 
+  it("shows the original SKU and rate for each exact preview line, rejecting changed rates or currency", async () => {
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [{
+      order_id: "purchase-two-lines", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 4, status: "partial", lines: [{ product_id: "A", quantity: 2 }, { product_id: "B", quantity: 2 }],
+      location_id: null, stock_entry: "receipt-2", invoice_reference: null, invoice_amount: null,
+    }] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "receipt-2", reference: null, warehouse_name: null, location_code: null,
+      posted_cost: { amount: "25.00", currency: "EUR" },
+      lines: [{ product_id: "A", sku: "RAM-07", quantity: 2 }, { product_id: "B", sku: "GPU-09", quantity: 1 }],
+      bill_preview_lines: [
+        { receipt_line_id: "receipt-line-a", quantity: 2, unit_rate: "10.00", sku: "RAM-07" },
+        { receipt_line_id: "receipt-line-b", quantity: 1, unit_rate: "5.00", sku: "GPU-09" },
+      ],
+    }] });
+    const result = { order_id: "purchase-two-lines", posted: false as const, currency: "EUR", receipt_subtotal: "25.00",
+      lines: [
+        { receipt_line_id: "receipt-line-b", stock_entry: "receipt-2", quantity: 1, unit_rate: "5.00", subtotal: "5.00" },
+        { receipt_line_id: "receipt-line-a", stock_entry: "receipt-2", quantity: 2, unit_rate: "10.00", subtotal: "20.00" },
+      ] };
+    const preview = vi.spyOn(api, "previewSupplierBill").mockResolvedValue(result);
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-history"]')!.click();
+    await flush();
+    const open = root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview"]')!;
+    open.click();
+    await flush();
+    const displayed = [...root.querySelectorAll('[data-test="supplier-bill-preview-result-line"]')];
+    expect(displayed.map(row => [...row.querySelectorAll("bdi")].map(value => value.textContent))).toEqual([
+      ["GPU-09", "1", "5.00 EUR", "5.00 EUR"], ["RAM-07", "2", "10.00 EUR", "20.00 EUR"],
+    ]);
+    for (const changed of [
+      { ...result, currency: "USD" },
+      { ...result, lines: [{ ...result.lines[0], unit_rate: "50.00" }, result.lines[1]] },
+    ]) {
+      preview.mockResolvedValueOnce(changed);
+      open.click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-bill-preview-result"]')).toBeNull();
+      expect(root.querySelector('[data-test="supplier-receipt-row"] [role="alert"]')).not.toBeNull();
+    }
+    expect(bill).not.toHaveBeenCalled();
+  });
+
   it("does not reopen an earlier product when its reply finishes last", async () => {
     const earlier = pending();
     vi.spyOn(api, "product").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(detail(1));
