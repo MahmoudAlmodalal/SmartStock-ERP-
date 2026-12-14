@@ -2031,6 +2031,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       .getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
     check("real: a physical snapshot requires the native host and recovers one original check after reload", true);
 
+    // Recovering a pending check restores its confirmation, not the selected repair.
+    const targetRow = panel.locator('[data-test="repair-row"]').filter({
+      has: admin.getByText(serial, { exact: true }),
+    });
+    const [reopened] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.ok() && url.pathname.endsWith(".repair_detail")
+          && url.searchParams.get("repair_id") === ticket.repair_id;
+      }),
+      targetRow.getByRole("button").click(),
+    ]);
+    assert.equal((await reopened.json()).message.repair_id, ticket.repair_id);
+
     const [previewResponse] = await Promise.all([
       admin.waitForResponse(response => {
         const url = new URL(response.url());
