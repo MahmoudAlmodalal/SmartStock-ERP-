@@ -285,6 +285,13 @@ def record_repair_installation():
     return _guard(lambda: repairs.record_installation(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def repair_replacement_candidates(company_id: str, repair_id: str, installation_id: str):
+    from smartstock.repair_replacements import candidates
+
+    return _guard(lambda: candidates(company_id, repair_id, installation_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_repair_replacement():
     from smartstock.repair_replacements import record
