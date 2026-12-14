@@ -661,6 +661,7 @@ const ar: typeof en = {
     transfer_rehearsal_disabled: "إرسال قيود المحاسبة معطّل على موقع تجربة الترحيل.",
     transfer_not_retryable: "هالتحويل قيد الإرسال أو انبعت.",
     count_below_reserved: "الجرد أقل من الكمية المحجوزة للطلبات.",
+    count_review_required: "هاي الشركة بتطلب مراجعة مستقلة للجرد. ما ترحّل أي تعديل على المخزون.",
     count_rate_missing: "المنتج ما إلو سعر معتمد، فما بنقدر نقيّم الزيادة.",
     invoice_not_found: "ما في فاتورة لهالطلب لسا.",
     bom_not_found: "ما في قائمة مواد معتمدة واحدة لهذا المنتج.",

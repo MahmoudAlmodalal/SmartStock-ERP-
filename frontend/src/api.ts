@@ -47,6 +47,7 @@ export type ApiErrorCode =
   | "invoice_not_found"
   | "count_below_reserved"
   | "count_rate_missing"
+  | "count_review_required"
   | "transfer_not_found"
   | "transfer_not_retryable"
   | "transfer_rehearsal_disabled"
@@ -109,6 +110,7 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_not_found",
   "count_below_reserved",
   "count_rate_missing",
+  "count_review_required",
   "transfer_not_found",
   "transfer_not_retryable",
   "transfer_rehearsal_disabled",

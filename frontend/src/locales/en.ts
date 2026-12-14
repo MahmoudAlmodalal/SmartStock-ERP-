@@ -659,6 +659,7 @@ export default {
     transfer_rehearsal_disabled: "Accounting delivery is disabled on this migration rehearsal site.",
     transfer_not_retryable: "This transfer is in flight or already sent.",
     count_below_reserved: "The count is below the quantity reserved for orders.",
+    count_review_required: "This company requires independent count review. No adjustment was posted.",
     count_rate_missing: "The product has no approved rate, so a surplus cannot be valued.",
     invoice_not_found: "This order has no invoice yet.",
     bom_not_found: "This product has no single approved bill of materials.",

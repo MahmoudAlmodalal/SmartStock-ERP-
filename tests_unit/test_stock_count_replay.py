@@ -7,8 +7,8 @@ from unittest.mock import Mock, patch
 import conftest  # noqa: F401
 
 from smartstock.access import AccessError
-from smartstock.fixture_data import COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, PRODUCT_B
-from smartstock.stock_count import COUNT, count_stock
+from smartstock.fixture_data import COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, PRODUCT_B
+from smartstock.stock_count import COUNT, SUPERVISED_COUNT_PROFILE, _require_legacy_posting, count_stock
 
 
 class ReplayTests(unittest.TestCase):
@@ -40,3 +40,23 @@ class ReplayTests(unittest.TestCase):
                 count_stock(self.request | changed)
             self.assertEqual((error.exception.code, error.exception.status), ("idempotency_conflict", 409))
         self.changes.assert_not_called()
+
+
+    def test_supervised_policy_blocks_before_any_new_record_is_created(self):
+        self.find.return_value = []
+        with patch("smartstock.stock_count.frappe.conf", {SUPERVISED_COUNT_PROFILE: {COMPANY_A: True}}, create=True):
+            with self.assertRaises(AccessError) as error:
+                count_stock(self.request)
+        self.assertEqual(error.exception.code, "count_review_required")
+        self.get.assert_not_called()
+        self.changes.assert_not_called()
+
+    def test_legacy_policy_is_company_specific_and_malformed_settings_fail_closed(self):
+        for profile in (None, {}, {COMPANY_A: False}, {COMPANY_B: True}):
+            with self.subTest(profile=profile), patch("smartstock.stock_count.frappe.conf",
+                    {SUPERVISED_COUNT_PROFILE: profile}, create=True):
+                _require_legacy_posting(COMPANY_A)
+        for profile in (True, [], {COMPANY_A: "false"}, {COMPANY_A: None}):
+            with self.subTest(profile=profile), patch("smartstock.stock_count.frappe.conf",
+                    {SUPERVISED_COUNT_PROFILE: profile}, create=True), self.assertRaises(AccessError):
+                _require_legacy_posting(COMPANY_A)

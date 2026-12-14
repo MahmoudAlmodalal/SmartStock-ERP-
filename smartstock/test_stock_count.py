@@ -1,11 +1,13 @@
 """Stock count tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, OWNER, PRODUCT_A, PRODUCT_B, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, OWNER, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.members import AUDIT
-from smartstock.stock_count import COUNT, count_stock, list_counts
+from smartstock.stock_count import COUNT, SUPERVISED_COUNT_PROFILE, count_stock, list_counts
 from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_picking import reserved_orders
 from smartstock.test_receiving import signed_in_as
@@ -30,6 +32,22 @@ class TestStockCount(IntegrationTestCase):
             self.assertEqual((down["system_quantity"], down["difference"]), (8, -2))
             self.assertEqual(balance()[0], "6")
             self.assertEqual(frappe.db.get_value("Stock Entry", down["stock_entry"], "stock_entry_type"), "Material Issue")
+
+    def test_supervised_profile_blocks_new_legacy_writes_but_retains_exact_history(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(5)
+            with patch.dict(frappe.conf, {SUPERVISED_COUNT_PROFILE: {COMPANY_B: True}}):
+                saved = count(6, "legacy-before-supervision")
+            before = (ledger(), balance(), frappe.db.count(COUNT), frappe.db.count(AUDIT))
+            with patch.dict(frappe.conf, {SUPERVISED_COUNT_PROFILE: {COMPANY_A: True}}):
+                self.assertEqual(code(self, lambda: count(9, "new-supervised")), "count_review_required")
+                self.assertEqual(code(self, lambda: count(6, "new-match")), "count_review_required")
+                self.assertEqual(code(self, lambda: count(7, "legacy-before-supervision")), "idempotency_conflict")
+                replay = count(6, "legacy-before-supervision")
+                self.assertTrue(replay["replayed"])
+                self.assertEqual(replay["stock_entry"], saved["stock_entry"])
+                self.assertEqual(list_counts(COMPANY_A)["counts"][0]["count_id"], saved["count_id"])
+            self.assertEqual((ledger(), balance(), frappe.db.count(COUNT), frappe.db.count(AUDIT)), before)
 
     def test_a_count_that_matches_posts_nothing(self):
         with signed_in_as(ADMINISTRATOR):

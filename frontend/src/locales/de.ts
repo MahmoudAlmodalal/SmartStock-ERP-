@@ -661,6 +661,7 @@ const de: typeof en = {
     transfer_rehearsal_disabled: "Die Buchhaltungsübertragung ist auf dieser Migrations-Testumgebung deaktiviert.",
     transfer_not_retryable: "Diese Übertragung läuft oder ist bereits gesendet.",
     count_below_reserved: "Die Zählung liegt unter der für Aufträge reservierten Menge.",
+    count_review_required: "Dieses Unternehmen verlangt eine unabhängige Prüfung der Zählung. Es wurde keine Bestandskorrektur gebucht.",
     count_rate_missing: "Das Produkt hat keinen freigegebenen Preis, ein Überschuss kann nicht bewertet werden.",
     invoice_not_found: "Zu dieser Bestellung gibt es noch keine Rechnung.",
     bom_not_found: "Für dieses Produkt gibt es keine eindeutige freigegebene Stückliste.",
