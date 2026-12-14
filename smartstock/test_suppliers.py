@@ -571,6 +571,107 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual([cents(frappe.db.get_value("Purchase Receipt", name, "base_grand_total"))
                           for name in receipt_ids], [Decimal("600.00"), Decimal("440.00")])
 
+    def test_price_only_supplier_credit_consumes_native_return_quantity_without_moving_stock(self):
+        import re
+
+        from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+        from erpnext.controllers.sales_and_purchase_return import get_returned_qty_map_for_row
+        from smartstock.catalog import create_product
+        from smartstock.payables import LOT_EVIDENCE_PROFILE
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_bill_readback import invoice_lot_evidence
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Price-only credit rehearsal is permitted only on a disposable test site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        accounts = frappe.get_doc("Company", company)
+        self.assertEqual(accounts.default_currency, "EUR")
+        product = create_product({"company_id": COMPANY_A, "sku": "CREDIT-KEPT-SIX", "approved_rate": "100.00",
+                                  "name": "Synthetic price credit goods", "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        with _as_erpnext():
+            native_supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic price credit supplier",
+                                              "supplier_type": "Company",
+                                              "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                              }).insert(ignore_permissions=True)
+
+        def cents(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        def stock_evidence():
+            return (frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"),
+                    frappe.db.count("Stock Ledger Entry", {"company": company, "item_code": item}))
+
+        draft = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": product, "quantity": 6})
+        request = {"company_id": COMPANY_A, "order_id": draft["order_id"]}
+        receipt = receive_supplier_order({**request, "location_id": LOCATION_A1_A01, "reference": "CREDIT-KEPT-RECEIPT"})
+        self.assertEqual(stock_evidence()[0], 6)
+        profile = {COMPANY_A: {"suppliers": {self.supplier: native_supplier.name},
+                               "receipt_clearing_account": accounts.stock_adjustment_account,
+                               "payable_account": accounts.default_payable_account}}
+        with patch.dict(frappe.conf, {"smartstock_supplier_payables": profile,
+                                      LOT_EVIDENCE_PROFILE: {COMPANY_A: True}}):
+            original_result = record_supplier_invoice({**request, "amount": "600", "reference": "CREDIT-KEPT-BILL"})
+            invoice_id = original_result["purchase_invoice"]
+            invoice_doc = frappe.get_doc("Purchase Invoice", invoice_id)
+            self.assertEqual((cents(invoice_doc.grand_total), cents(invoice_doc.outstanding_amount)), (Decimal(600), Decimal(600)))
+            self.assertEqual([row.qty for row in invoice_doc.items], [6])
+            exact_link = invoice_lot_evidence(COMPANY_A, draft["order_id"])
+            self.assertEqual(exact_link["status"], "verified")
+            stock_before = stock_evidence()
+            with _as_erpnext():
+                price_note = make_debit_note(invoice_id)
+                price_note.update_stock = 0
+                price_note.update_outstanding_for_self = 0
+                self.assertEqual([(row.purchase_invoice_item, row.qty) for row in price_note.items],
+                                 [(invoice_doc.items[0].name, -6)])
+                price_note.items[0].rate = 10
+                price_note.items[0].price_list_rate = 10
+                price_note.flags.ignore_permissions = True
+                price_note.insert()
+                price_note.submit()
+                self.assertEqual(cents(price_note.grand_total), Decimal("-60"))
+                used = get_returned_qty_map_for_row(invoice_id, native_supplier.name, invoice_doc.items[0].name, "Purchase Invoice")
+                self.assertEqual(used.qty_in_stock_uom, 6)
+                mapped_again = make_debit_note(invoice_id)
+                self.assertFalse(any(row.qty < 0 for row in mapped_again.items),
+                                 "The price-only return consumes the native mapper's quantity, not physical stock.")
+            self.assertEqual(stock_evidence(), stock_before)
+            self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", invoice_id, "outstanding_amount")), Decimal(540))
+            self.assertEqual(invoice_lot_evidence(COMPANY_A, draft["order_id"]), exact_link)
+
+            def document_counts():
+                return tuple(frappe.db.count(doctype, {"company": company}) for doctype in ("Purchase Invoice", "Stock Entry"))
+
+            counts_before = document_counts()
+            savepoint = "smartstock_credit_before_return_probe"
+            frappe.db.savepoint(savepoint)
+            try:
+                # This is the existing whole-order action in the fixture, not a newly
+                # implemented partial return. Never force a one-unit row into the native mapper.
+                try:
+                    follow_up = reverse_supplier_order({**request, "action": "return", "expected_status": "received",
+                                                        "stock_entry": receipt["stock_entry"], "invoice_reference": "CREDIT-KEPT-BILL",
+                                                        "payment_entry": None})
+                except frappe.ValidationError:
+                    print("Synthetic price-only credit follow-up: native return rejected")
+                else:
+                    self.assertTrue(follow_up.get("purchase_credit"))
+                    self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", follow_up["purchase_credit"], "grand_total")), Decimal(0))
+                    print("Synthetic price-only credit follow-up: native return mapped no further credit")
+            finally:
+                # Match the failed-request rollback and also discard any zero-value probe.
+                frappe.db.rollback(save_point=savepoint)
+            self.assertEqual(stock_evidence(), stock_before)
+            self.assertEqual(document_counts(), counts_before)
+            self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", invoice_id, "outstanding_amount")), Decimal(540))
+            self.assertEqual(invoice_lot_evidence(COMPANY_A, draft["order_id"]), exact_link)
+            saved = frappe.db.get_value("SmartStock Supplier Order", draft["order_id"], ["status", "purchase_credit"], as_dict=True)
+            self.assertEqual(saved.status, "received")
+            self.assertFalse(saved.purchase_credit)
+
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
