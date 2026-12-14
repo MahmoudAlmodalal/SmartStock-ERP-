@@ -236,7 +236,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Catalog flow as the fixture administrator: supplier, draft order, receive onto a shelf, return.
 {
-  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  // This scenario intercepts Catalog GETs to emulate a deliberately omitted SKU.
+  // Keep those requests under Playwright's routing, not a staff service worker.
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -577,12 +579,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // Model the first Catalog page omitting one product while keeping the order API real.
     const productList = url => url.pathname.endsWith(".list_products");
+    let catalogPagesWithoutSku = 0;
     await admin.route(productList, async route => {
       const request = new URL(route.request().url());
       if (request.searchParams.has("search")) return route.continue();
       const response = await route.fetch();
       const payload = await response.json();
-      const products = payload.message.products.filter(product => product.sku !== "SMOKE-2");
+      const initial = payload.message.products;
+      const products = initial.filter(product => product.sku !== "SMOKE-2");
+      if (products.length < initial.length) catalogPagesWithoutSku++;
       await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
     });
     try {
@@ -591,10 +596,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.fill('[data-test="supplier-order-search"]', "smoke-2");
       await admin.selectOption('[data-test="supplier-order-status"]', "returned");
       const matched = admin.locator('[data-test="supplier-order"]');
-      await matched.waitFor();
-      check("real: supplier orders show and find a SKU outside the initial Catalog response",
-        (await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-2 × 3") &&
-        (await admin.locator('[data-test="order-product"] option').allTextContents()).every(label => !label.includes("SMOKE-2")));
+      await matched.first().waitFor();
+      const returnedRows = await matched.allInnerTexts();
+      const initialChoices = await admin.locator('[data-test="order-product"] option').allTextContents();
+      const outsideCatalog = catalogPagesWithoutSku > 0 && initialChoices.length > 1 &&
+        initialChoices.every(label => !label.includes("SMOKE-2"));
+      const returnedOrderMatches = returnedRows.length === 1 && returnedRows[0].includes("SMOKE-2 × 3") &&
+        returnedRows[0].includes(postedReturn.return_stock_entry);
+      if (!outsideCatalog || !returnedOrderMatches) console.log("synthetic off-page supplier evidence", {
+        catalogPagesWithoutSku, initialChoiceCount: initialChoices.length,
+        skuInitiallyVisible: initialChoices.some(label => label.includes("SMOKE-2")),
+        returnedRows: returnedRows.length, returnedOrderMatches,
+      });
+      check("real: supplier orders show and find a SKU outside the initial Catalog response", outsideCatalog && returnedOrderMatches);
 
       await admin.click('[data-test="supplier-order-clear-filters"]');
       await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
