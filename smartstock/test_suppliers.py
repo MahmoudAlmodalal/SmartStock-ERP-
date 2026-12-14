@@ -428,6 +428,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.catalog import create_product
         from smartstock.fixture_data import WAREHOUSE_A1
         from smartstock.orders import _allocate, _shelves
+        from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.stock_reads import list_balances
         from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
@@ -478,6 +479,9 @@ class TestSupplierInvoice(IntegrationTestCase):
         expected = [ExpectedReceiptLine(product, 4, Decimal(10))]
         evidence = (NativeReceiptLine(receipt.name, receipt.items[0].name, product, 4, Decimal(10)),)
         self.assertEqual(verified_native_receipt_lines(access, receipt.name, supplier.name, hold.name, expected), evidence)
+        request = PutAwayIntent(COMPANY_A, "fixture-putaway-1", receipt.name, receipt.items[0].name, item, hold.name, shelf, 2)
+        self.assertEqual(review_putaway(request, (), accepted_quantity=4, verified_history=True, verified_route=True),
+                         PutAwayReview("new_review_only"))
 
         with _as_erpnext():
             move = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": company,
@@ -493,6 +497,18 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(_allocate(item, 4, shelves, {}), ([(shelf, 2)], 2))
         self.assertEqual(verified_native_receipt_lines(access, receipt.name, supplier.name, hold.name, expected), evidence)
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+
+        # Rebuild the synthetic history only after independently checking the native entry.
+        ledger_scope = {"voucher_no": move.name, "voucher_type": "Stock Entry", "company": company, "item_code": item,
+                        "is_cancelled": 0}
+        ledger = frappe.get_all("Stock Ledger Entry", ledger_scope, ["warehouse", "actual_qty"])
+        self.assertCountEqual([(row.warehouse, Decimal(str(row.actual_qty))) for row in ledger],
+                              [(hold.name, Decimal(-2)), (shelf, Decimal(2))])
+        retry = review_putaway(request, (PutAwayHistory(request, move.name),), accepted_quantity=4,
+                               verified_history=True, verified_route=True)
+        self.assertEqual(retry, PutAwayReview("already_posted", move.name))
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
 
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
