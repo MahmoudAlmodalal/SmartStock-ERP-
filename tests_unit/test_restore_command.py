@@ -1,0 +1,52 @@
+"""Exercise the real restore driver with an option-like synthetic backup key."""
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class TestRestoreCommand(unittest.TestCase):
+    def test_restore_passes_a_leading_dash_key_without_logging_it(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            fake = Path(directory)
+            shutil.copy2(root / "runtime" / "verify-restore", fake / "verify-restore")
+            compose = fake / "compose"
+            compose.write_text('''#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == run && $2 == --rm && $3 == -T && $4 == bench ]]
+shift 4
+export PATH="$PWD:$PATH" DB_ROOT_PASSWORD=synthetic ADMIN_PASSWORD=synthetic
+exec "$@"
+''')
+            bench = fake / "bench"
+            bench.write_text('''#!/usr/bin/env bash
+set -euo pipefail
+if [[ $1 == --site ]]; then shift 2; fi
+case "$1" in
+    execute)
+        if [[ $2 == smartstock.restore_fixture.snapshot ]]; then echo '{}'; fi
+        ;;
+    backup)
+        while [[ $# -gt 1 && $1 != --backup-path-conf ]]; do shift; done
+        [[ $1 == --backup-path-conf ]]
+        printf '%s\\n' '{"encryption_key":"-qsynthetic-test-key=="}' > "$2"
+        ;;
+    set-config)
+        if [[ $2 == -p ]]; then exit 0; fi
+        [[ $# == 4 && $2 == -- && $3 == encryption_key && $4 == '-qsynthetic-test-key==' ]]
+        touch key-as-value
+        ;;
+    restore) [[ -f key-as-value ]]; ;;
+    new-site|migrate|drop-site) ;;
+    *) exit 22 ;;
+esac
+''')
+            compose.chmod(0o700)
+            bench.chmod(0o700)
+            completed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn("PASS restored site has an empty background queue", completed.stdout)
+            self.assertNotIn("-qsynthetic-test-key==", completed.stdout + completed.stderr)

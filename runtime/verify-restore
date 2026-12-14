@@ -43,7 +43,8 @@ bench --site "$dst" set-config -p pause_scheduler 1
 bench --site "$dst" set-config -p mute_emails 1
 key=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("encryption_key", ""))' "$scratch/site-config.json")
 if [[ -n $key ]]; then
-    bench --site "$dst" set-config encryption_key "$key"
+    # A URL-safe generated key can start with '-'. Pass it as a value, not an option.
+    bench --site "$dst" set-config -- encryption_key "$key"
 fi
 bench --site "$dst" restore "$db" --with-public-files "$pub" --with-private-files "$priv" --db-root-password "${DB_ROOT_PASSWORD:?}" --force
 bench --site "$dst" migrate --skip-search-index
