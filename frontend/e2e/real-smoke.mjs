@@ -2716,6 +2716,8 @@ if (results.every(([, ok]) => ok)) {
     check("real: the backup source contains two verified native invoice-to-receipt links, with no payment",
       linked.length === 2 && new Set(deliveries).size === 2 &&
       deliveries.every(entry => entry && linked.some(line => line.includes(entry) && line.includes("1 × 5 EUR"))));
+    check("real: verified invoice links show the company SKU for both original receipt lines",
+      (await evidence.locator('[data-test="supplier-invoice-lot-sku"]').allInnerTexts()).join("|") === `${restoreSku}|${restoreSku}`);
   } catch (error) {
     console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
     check("real: native supplier evidence for backup", false);

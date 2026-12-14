@@ -633,6 +633,14 @@ class TestSupplierInvoice(IntegrationTestCase):
             traced = invoice_lot_evidence(COMPANY_A, self.order)
             self.assertEqual((traced["status"], traced["scope"], traced["purchase_invoice"]), ("verified", "linked_invoice_only", invoice.name))
             self.assertEqual([(row["stock_entry"], row["receipt_line_id"]) for row in traced["lines"]], original)
+            self.assertEqual({row["sku"] for row in traced["lines"]}, {"RAM-001"})
+            self.assertEqual({row["item_code"] for row in traced["lines"]}, {line.item_code for line in invoice.items})
+            was_active = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "active")
+            try:
+                frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", 0)
+                self.assertEqual(invoice_lot_evidence(COMPANY_A, self.order), traced)
+            finally:
+                frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", was_active)
             self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: invoice_lot_evidence(COMPANY_A, self.order)), "permission_denied")

@@ -160,12 +160,13 @@ describe("catalog product editor", () => {
     vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
     const value = { order_id: order.order_id, scope: "linked_invoice_only" as const, status: "verified" as const,
       purchase_invoice: "NATIVE-1", currency: "EUR", lines: [{ receipt_line_id: "lot-ID", stock_entry: "MATERIAL-1",
-        item_code: "RAM", quantity: 4, unit_rate: "10" }] };
+        item_code: "internal-native-ram-id", sku: "RAM-07", quantity: 4, unit_rate: "10" }] };
     let release!: (result: typeof value) => void;
     const delayed = new Promise<typeof value>(resolve => { release = resolve; });
     const read = vi.spyOn(api, "supplierInvoiceLotEvidence").mockReturnValueOnce(delayed)
       .mockResolvedValueOnce({ order_id: order.order_id, scope: "linked_invoice_only", status: "unverified" })
-      .mockResolvedValueOnce(value);
+      .mockResolvedValueOnce(value)
+      .mockResolvedValueOnce({ ...value, lines: [{ ...value.lines[0], sku: null }] });
     const posting = vi.spyOn(api, "recordSupplierInvoice");
     app.unmount();
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
@@ -187,6 +188,12 @@ describe("catalog product editor", () => {
     open.click();
     await flush();
     expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')?.textContent).toContain("4 × 10 EUR");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-sku"]')?.textContent).toBe("RAM-07");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')?.textContent).not.toContain("internal-native-ram-id");
+    open.click();
+    open.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-sku"]')?.textContent).toBe("internal-native-ram-id");
     expect(posting).not.toHaveBeenCalled();
   });
 

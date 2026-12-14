@@ -19,9 +19,12 @@ class TestSupplierBillReadback(unittest.TestCase):
         self.db.get_values.return_value = [Row(invoice_line_id="I1", receipt_line_id="R1", stock_entry="S1",
                                               billed_quantity=2, unit_rate="10.00", currency="EUR")]
         self.items = [Row(name="I1", item_code="RAM", qty=2, rate=10)]
-        self.originals = [{"receipt_line_id": "R1", "stock_entry": "S1", "item_code": "RAM", "qty": Decimal(2), "rate": Decimal(10)}]
+        self.originals = [{"receipt_line_id": "R1", "stock_entry": "S1", "item_code": "RAM", "product_id": "P1",
+                           "qty": Decimal(2), "rate": Decimal(10)}]
+        self.products = Mock(return_value=[Row(name="P1", item="RAM", sku="RAM-07")])
         for shim in (patch.object(readback, "require_company_access", return_value=self.access),
                      patch.object(readback.frappe, "db", self.db, create=True),
+                     patch.object(readback.frappe, "get_all", self.products, create=True),
                      patch.object(readback, "_verified_native_items", return_value=("EUR", self.items)),
                      patch.object(suppliers, "_receipts", return_value=[{"stock_entry": "S1"}]),
                      patch.object(readback.payables, "posted_receipt_bill_lines", return_value=self.originals)):
@@ -32,10 +35,22 @@ class TestSupplierBillReadback(unittest.TestCase):
         result = readback.invoice_lot_evidence(COMPANY_A, self.order_id)
         self.assertEqual(result, {"order_id": self.order_id, "scope": "linked_invoice_only", "status": "verified",
                                  "purchase_invoice": "INV", "currency": "EUR", "lines": [
-                                     {"stock_entry": "S1", "receipt_line_id": "R1", "item_code": "RAM", "quantity": 2, "unit_rate": "10"}]})
+                                     {"stock_entry": "S1", "receipt_line_id": "R1", "item_code": "RAM", "sku": "RAM-07",
+                                      "quantity": 2, "unit_rate": "10"}]})
+        self.products.assert_called_once_with("SmartStock Company Product",
+                                              filters={"company": COMPANY_A, "name": ["in", ["P1"]]},
+                                              fields=["name", "item", "sku"])
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
         self.assertEqual(self.db.get_value.call_args.args[1], {"name": self.order_id, "company": COMPANY_A})
+
+    def test_a_missing_or_mismatched_label_keeps_the_verified_native_item(self):
+        for products in ([], [Row(name="P1", item="OTHER", sku="WRONG-SKU")], [Row(name="P1", item="RAM", sku="")]):
+            self.products.return_value = products
+            result = readback.invoice_lot_evidence(COMPANY_A, self.order_id)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual({"sku": result["lines"][0]["sku"], "item_code": result["lines"][0]["item_code"]},
+                             {"sku": None, "item_code": "RAM"})
 
     def test_missing_or_stale_links_do_not_mean_unbilled(self):
         stored = self.db.get_values.return_value[0]
@@ -51,3 +66,4 @@ class TestSupplierBillReadback(unittest.TestCase):
             readback.invoice_lot_evidence(COMPANY_A, self.order_id)
         self.assertEqual(error.exception.code, "permission_denied")
         self.db.get_value.assert_not_called()
+        self.products.assert_not_called()

@@ -33,6 +33,7 @@ def _verified_native_items(access, order):
 
 def invoice_lot_evidence(company_id: str, order_id: str):
     """One existing native bill's verified goods links; not supplier-wide coverage."""
+    from smartstock.catalog import PRODUCT
     from smartstock.suppliers import SUPPLIER_ORDER, _receipts
 
     access = require_company_access(public_uuid(company_id, "company_id"))
@@ -80,8 +81,19 @@ def invoice_lot_evidence(company_id: str, order_id: str):
     except (AccessError, InvalidOperation, ValueError):
         return result
     links_by_item = {link.invoice_line_id: link for link in links}
+    verified_rows = [(item, indexed[links_by_item[item.invoice_line_id].receipt_line_id]) for item in submitted]
+    product_ids = sorted({original["product_id"] for _, original in verified_rows})
+    labels = {product.name: product for product in frappe.get_all(
+        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "item", "sku"],
+    )}
+    lines = []
+    for item, original in verified_rows:
+        label = labels.get(original["product_id"])
+        # The SKU is only a display label. It must refer to the verified company product
+        # and item, and may be from an archived product. Missing labels keep the native ID.
+        sku = label.sku if label and label.item == item.item_code and isinstance(label.sku, str) and label.sku.strip() else None
+        lines.append({"stock_entry": original["stock_entry"], "receipt_line_id": original["receipt_line_id"],
+                      "item_code": item.item_code, "sku": sku, "quantity": item.qty,
+                      "unit_rate": format(item.rate.normalize(), "f")})
     return {**result, "status": "verified", "purchase_invoice": order.purchase_invoice, "currency": currency,
-            "lines": [{"stock_entry": indexed[links_by_item[item.invoice_line_id].receipt_line_id]["stock_entry"],
-                       "receipt_line_id": links_by_item[item.invoice_line_id].receipt_line_id, "item_code": item.item_code,
-                       "quantity": item.qty, "unit_rate": format(item.rate.normalize(), "f")}
-                      for item in submitted]}
+            "lines": lines}
