@@ -218,6 +218,7 @@ def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
     products: dict[str, str | None] = {}
     currency = (frappe.db.get_value("Company", access.erpnext_company, "default_currency")
                 if "manage_invoices" in access.capabilities else None)
+    show_preview_lines = bool(currency and _supplier_bill_preview_enabled(access.company_id))
     rows = []
     for receipt in _receipts(order_id):
         location_id = receipt["location"]
@@ -237,13 +238,21 @@ def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
                **locations[location_id], "lines": lines}
         if currency:
             try:
-                amount = payables.posted_receipt_total(access, [receipt], for_update=False)
+                if show_preview_lines:
+                    native_lines = payables.posted_receipt_bill_lines(access, [receipt], for_update=False)
+                    amount = sum((line["qty"] * line["rate"] for line in native_lines), Decimal(0)).quantize(payables.CENT)
+                else:
+                    amount = payables.posted_receipt_total(access, [receipt], for_update=False)
             except AccessError as error:
                 if error.code != "payables_configuration":
                     raise
                 row["posted_cost_unavailable"] = True
             else:
                 row["posted_cost"] = {"amount": str(amount), "currency": currency}
+                if show_preview_lines:
+                    row["bill_preview_lines"] = [{"receipt_line_id": line["receipt_line_id"],
+                                                  "quantity": int(line["qty"]), "unit_rate": str(line["rate"])}
+                                                 for line in native_lines]
         rows.append(row)
     return {"receipts": rows}
 
@@ -439,6 +448,59 @@ def _payment_amount(value):
         return amount.quantize(payables.CENT)
     except (InvalidOperation, ValueError):
         raise _invalid("amount", "Enter a positive amount with at most two decimals.") from None
+
+
+SUPPLIER_BILL_PREVIEW_PROFILE = "smartstock_supplier_bill_preview"
+
+
+def _supplier_bill_preview_enabled(company_id: str) -> bool:
+    profile = frappe.conf.get(SUPPLIER_BILL_PREVIEW_PROFILE)
+    return isinstance(profile, dict) and profile.get(company_id) is True
+
+
+def preview_supplier_bill(payload: dict[str, Any]) -> dict[str, Any]:
+    """Rehearse explicit receipt-lot matching; never create a bill or move stock."""
+    from smartstock.supplier_bill_matching import BillMatchError, BillSelection, ReceiptLotLine, match_bill_lines
+
+    fields = {"company_id", "order_id", "lines"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise _invalid("lines", "Select exact posted receipt lines for the order.")
+    access = require_company_access(public_uuid(payload.get("company_id"), "company_id"))
+    if "manage_invoices" not in access.capabilities or not _supplier_bill_preview_enabled(access.company_id):
+        raise AccessError("permission_denied", 403, "Supplier bill preview is not enabled for this member.")
+    order_id = public_uuid(payload.get("order_id"), "order_id")
+    order = frappe.db.get_value(SUPPLIER_ORDER, {"name": order_id, "company": access.company_id},
+                                ["status", "invoice_reference", "invoice_amount", "purchase_invoice"], as_dict=True)
+    if not order:
+        raise AccessError("order_not_found", 404, "The supplier order was not found in this company.")
+    if order.status not in {"partial", "received"} or order.invoice_reference or order.invoice_amount or order.purchase_invoice:
+        raise AccessError("order_state", 409, "Only an order with unbilled posted receipts can be previewed.")
+    raw = payload["lines"]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
+        not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
+    ):
+        raise _invalid("lines", "Select 1 to 100 posted receipt lines and whole quantities.")
+
+    receipts = payables.posted_receipt_bill_lines(access, _receipts(order_id), for_update=False)
+    available = {row["receipt_line_id"]: row for row in receipts}
+    if len(available) != len(receipts):
+        raise AccessError("payables_configuration", 409, "Duplicate posted receipt rows could not be reconciled.")
+    native = [ReceiptLotLine(row["receipt_line_id"], int(row["qty"]), row["rate"]) for row in receipts]
+    selected = [BillSelection(row["receipt_line_id"], row["quantity"]) for row in raw]
+    try:
+        matched = match_bill_lines(native, {}, selected)
+    except BillMatchError as error:
+        raise AccessError(error.code, 409, str(error)) from error
+    money = sum((line.amount for line in matched), Decimal(0)).quantize(payables.CENT)
+    return {
+        "order_id": order_id,
+        "currency": frappe.db.get_value("Company", access.erpnext_company, "default_currency"),
+        "receipt_subtotal": str(money),
+        "lines": [{"receipt_line_id": line.receipt_line_id, "stock_entry": available[line.receipt_line_id]["stock_entry"],
+                   "quantity": line.quantity, "unit_rate": str(line.unit_rate), "subtotal": str(line.amount.quantize(payables.CENT))}
+                  for line in matched],
+        "posted": False,
+    }
 
 
 def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:

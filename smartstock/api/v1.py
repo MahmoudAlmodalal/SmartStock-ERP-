@@ -777,6 +777,11 @@ def reverse_supplier_order():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def preview_supplier_bill():
+    return _guard(lambda: suppliers.preview_supplier_bill(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))
 

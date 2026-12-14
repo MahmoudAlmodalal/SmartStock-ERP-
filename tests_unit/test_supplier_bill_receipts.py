@@ -19,7 +19,7 @@ class TestSupplierBillReceiptValues(unittest.TestCase):
         db = Mock()
         db.get_value.side_effect = lambda table, filters, field, **kw: filters["name"] if table == "Stock Entry" else "ITEM-1"
         db.get_values.side_effect = lambda table, filters, field, **kw: [
-            SimpleNamespace(item_code="ITEM-1", qty=qty, basic_rate="10.00" if filters["parent"] == "LOT-1" else rate)
+            SimpleNamespace(name=filters["parent"] + "-LINE", item_code="ITEM-1", qty=qty, basic_rate="10.00" if filters["parent"] == "LOT-1" else rate)
         ]
         return db
 

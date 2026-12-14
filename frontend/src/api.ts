@@ -407,7 +407,10 @@ export interface Supplier { supplier_id: string; name: string; email: string; ac
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
 export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null;
   posted_cost?: { amount: string; currency: string }; posted_cost_unavailable?: true;
+  bill_preview_lines?: { receipt_line_id: string; quantity: number; unit_rate: string }[];
   lines: { product_id: string; sku: string | null; quantity: number }[] }
+export interface SupplierBillPreview { order_id: string; currency: string; receipt_subtotal: string; posted: false;
+  lines: { receipt_line_id: string; stock_entry: string; quantity: number; unit_rate: string; subtotal: string }[] }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null }[]; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };
@@ -647,7 +650,9 @@ export const api = {
   addSupplier: (body: { company_id: string; name: string; email: string }): Promise<Supplier> =>
     call<Supplier>("POST", "add_supplier", body).then((r) => r.data),
   supplierReceipts: (company_id: string, order_id: string) =>
-    call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }).then((r) => r.data),
+    call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }, "no-store").then((r) => r.data),
+  previewSupplierBill: (body: { company_id: string; order_id: string; lines: { receipt_line_id: string; quantity: number }[] }) =>
+    call<SupplierBillPreview>("POST", "preview_supplier_bill", body, "no-store").then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[] }> =>
     call<{ orders: SupplierOrder[] }>("GET", "list_supplier_orders", { company_id }).then((r) => r.data),
   reorderRules: (company_id: string) =>

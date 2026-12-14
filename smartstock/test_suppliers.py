@@ -12,6 +12,7 @@ from smartstock.access import AccessError
 from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A
 from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_supplier_receipts, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
 from smartstock.orders import _as_erpnext
+from smartstock.suppliers import SUPPLIER_BILL_PREVIEW_PROFILE, preview_supplier_bill
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code
 from smartstock.test_receiving import signed_in_as
@@ -165,6 +166,41 @@ class TestSupplierInvoice(IntegrationTestCase):
         for receipt, rate in ((part, Decimal("10.00")), (last, Decimal("12.00"))):
             posted = frappe.get_doc("Stock Entry", receipt["receipt_stock_entry"])
             self.assertEqual((Decimal(str(posted.items[0].basic_rate)), int(posted.items[0].qty)), (rate, 2))
+
+    def test_preview_matches_one_partial_receipt_lot_without_creating_a_bill(self):
+        from smartstock.catalog import update_product
+
+        order = {"company_id": COMPANY_A, "order_id": self.order}
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "10.00"})
+        received = receive_supplier_order({
+            **order, "location_id": LOCATION_A1_A01, "reference": "PREVIEW-R1",
+            "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
+        })
+        entry = frappe.get_doc("Stock Entry", received["receipt_stock_entry"])
+        line = entry.items[0].name
+        selected = {**order, "lines": [{"receipt_line_id": line, "quantity": 2}]}
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "25.00"})
+        doctypes = ("Stock Ledger Entry", "Stock Entry", "Purchase Invoice", "GL Entry")
+        before = [frappe.db.count(doctype) for doctype in doctypes]
+        self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
+        self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
+        with patch.dict(frappe.conf, {SUPPLIER_BILL_PREVIEW_PROFILE: {COMPANY_A: True}}):
+            expected_line = {"receipt_line_id": line, "quantity": 2, "unit_rate": str(Decimal(str(entry.items[0].basic_rate)))}
+            self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"][0]["bill_preview_lines"], [expected_line])
+            self.assertEqual(preview_supplier_bill(selected), {
+                "order_id": self.order, "currency": "EUR", "receipt_subtotal": "20.00", "posted": False,
+                "lines": [{"receipt_line_id": line, "stock_entry": entry.name, "quantity": 2,
+                           "unit_rate": str(Decimal(str(entry.items[0].basic_rate))), "subtotal": "20.00"}],
+            })
+            excessive = {**selected, "lines": [{"receipt_line_id": line, "quantity": 3}]}
+            self.assertEqual(code(self, lambda: preview_supplier_bill(excessive)), "bill_exceeds_unbilled")
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
+                self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
+            self.assertEqual(code(self, lambda: record_supplier_invoice({
+                **order, "amount": "20.00", "reference": "PREVIEW-IS-NOT-A-BILL",
+            })), "order_state")
+        self.assertEqual([frappe.db.count(doctype) for doctype in doctypes], before)
 
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")

@@ -74,6 +74,49 @@ describe("catalog product editor", () => {
     expect(rows[1].querySelector('[data-test="supplier-receipt-posted-cost"]')).toBeNull();
   });
 
+  it("previews the exact receipt lines without billing, and discards a preview after closing history", async () => {
+    const listed: SupplierOrder = {
+      order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 4, status: "partial", lines: [{ product_id: "A", quantity: 4 }],
+      location_id: null, stock_entry: "receipt-1", invoice_reference: null, invoice_amount: null,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [listed] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "receipt-1", reference: null, warehouse_name: null, location_code: null,
+      lines: [{ product_id: "A", sku: "A", quantity: 2 }], posted_cost: { amount: "20.00", currency: "EUR" },
+      bill_preview_lines: [{ receipt_line_id: "receipt-line-1", quantity: 2, unit_rate: "10.00" }],
+    }] });
+    const matched = { order_id: "purchase-1", posted: false as const, currency: "EUR", receipt_subtotal: "20.00",
+      lines: [{ receipt_line_id: "receipt-line-1", stock_entry: "receipt-1", quantity: 2, unit_rate: "10.00", subtotal: "20.00" }] };
+    let release!: (value: typeof matched) => void;
+    const delayed = new Promise<typeof matched>(resolve => { release = resolve; });
+    const preview = vi.spyOn(api, "previewSupplierBill").mockReturnValueOnce(delayed).mockResolvedValue(matched);
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const history = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-history"]')!;
+    const open = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview"]')!;
+    history().click();
+    await flush();
+    open().click();
+    await flush();
+    expect(preview).toHaveBeenCalledExactlyOnceWith({
+      company_id: "company", order_id: "purchase-1", lines: [{ receipt_line_id: "receipt-line-1", quantity: 2 }],
+    });
+    history().click();
+    release(matched);
+    await flush();
+    expect(root.querySelector('[data-test="supplier-bill-preview-result"]')).toBeNull();
+    history().click();
+    await flush();
+    open().click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-bill-preview-result"] bdi')?.textContent).toBe("20.00 EUR");
+    expect(bill).not.toHaveBeenCalled();
+  });
+
   it("does not reopen an earlier product when its reply finishes last", async () => {
     const earlier = pending();
     vi.spyOn(api, "product").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(detail(1));

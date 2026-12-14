@@ -6,7 +6,7 @@ import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
@@ -86,11 +86,18 @@ const supplierOrders = ref<SupplierOrder[]>([]);
 const replenishmentRevision = ref(0);
 const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
 let supplierHistoryRevision = 0;
-onBeforeUnmount(() => { ++supplierHistoryRevision; });
+let supplierPreviewRevision = 0;
+const supplierPreview = ref<{ entry: string; status: "pending" | "error" | "ready"; value?: SupplierBillPreview } | null>(null);
+function clearSupplierPreview() {
+  ++supplierPreviewRevision;
+  supplierPreview.value = null;
+}
+onBeforeUnmount(() => { ++supplierHistoryRevision; clearSupplierPreview(); });
 
 function closeSupplierHistory(orderId: string) {
   if (supplierHistory.value?.orderId === orderId) {
     ++supplierHistoryRevision;
+    clearSupplierPreview();
     supplierHistory.value = null;
   }
 }
@@ -100,12 +107,34 @@ async function toggleSupplierHistory(orderId: string) {
     return;
   }
   const revision = ++supplierHistoryRevision;
+  clearSupplierPreview();
   supplierHistory.value = { orderId };
   try {
     const result = await api.supplierReceipts(props.companyId, orderId);
     if (revision === supplierHistoryRevision) supplierHistory.value = { orderId, rows: result.receipts };
   } catch (failure) {
     if (revision === supplierHistoryRevision) supplierHistory.value = { orderId, error: failure as ApiError };
+  }
+}
+
+async function showSupplierBillPreview(orderId: string, receipt: SupplierReceipt) {
+  if (supplierHistory.value?.orderId !== orderId || !receipt.bill_preview_lines?.length) return;
+  const currentCompany = props.companyId;
+  const request = ++supplierPreviewRevision;
+  const entry = receipt.stock_entry;
+  const lines = receipt.bill_preview_lines.map(({ receipt_line_id, quantity }) => ({ receipt_line_id, quantity }));
+  supplierPreview.value = { entry, status: "pending" };
+  try {
+    const result = await api.previewSupplierBill({ company_id: currentCompany, order_id: orderId, lines });
+    if (request !== supplierPreviewRevision || props.companyId !== currentCompany) return;
+    const named = new Map(lines.map(line => [line.receipt_line_id, line.quantity]));
+    const matching = result?.order_id === orderId && result.posted === false && /^[A-Z]{3}$/.test(result.currency)
+      && /^\d+\.\d{2}$/.test(result.receipt_subtotal) && result.lines?.length === named.size
+      && result.lines.every(line => line.stock_entry === entry && named.get(line.receipt_line_id) === line.quantity)
+      && new Set(result.lines.map(line => line.receipt_line_id)).size === named.size;
+    supplierPreview.value = matching ? { entry, status: "ready", value: result } : { entry, status: "error" };
+  } catch {
+    if (request === supplierPreviewRevision && props.companyId === currentCompany) supplierPreview.value = { entry, status: "error" };
   }
 }
 
@@ -939,6 +968,18 @@ const catalogColumns=computed(()=>[
                     {{ t("supplierReceiptPostedCost") }}: <bdi dir="ltr">{{ receipt.posted_cost.amount }} {{ receipt.posted_cost.currency }}</bdi>
                   </span>
                   <span v-else-if="receipt.posted_cost_unavailable" class="block">{{ t("supplierReceiptCostUnavailable") }}</span>
+                  <template v-if="receipt.bill_preview_lines?.length && ['partial', 'received'].includes(o.status) && !o.invoice_reference">
+                    <button type="button" :class="button" :disabled="supplierPreview?.status === 'pending'"
+                      data-test="supplier-bill-preview" @click="showSupplierBillPreview(o.order_id, receipt)">{{ t("supplierBillPreviewOpen") }}</button>
+                    <template v-if="supplierPreview?.entry === receipt.stock_entry">
+                      <p v-if="supplierPreview.status === 'pending'" role="status">{{ t("loading") }}</p>
+                      <p v-else-if="supplierPreview.status === 'error'" role="alert">{{ t("supplierBillPreviewFailed") }}</p>
+                      <div v-else-if="supplierPreview.value" data-test="supplier-bill-preview-result">
+                        <p>{{ t("supplierBillPreviewSubtotal") }}: <bdi dir="ltr">{{ supplierPreview.value.receipt_subtotal }} {{ supplierPreview.value.currency }}</bdi></p>
+                        <p>{{ t("supplierBillPreviewOnly") }}</p>
+                      </div>
+                    </template>
+                  </template>
                 </li>
               </ol>
             </div>

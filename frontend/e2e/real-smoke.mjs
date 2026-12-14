@@ -349,6 +349,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(replay.body, firstPart.body);
     check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
+    const previewHistory = two.locator('[data-test="supplier-receipt-history"]');
+    await previewHistory.click();
+    const previewLot = two.locator('[data-test="supplier-receipt-row"]').filter({ hasText: firstPart.data.stock_entry });
+    const previewPosts = [];
+    const countPreviewPosts = request => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "POST" && path.includes("/api/method/smartstock.api.v1.")) {
+        previewPosts.push(path.split(".").pop());
+      }
+    };
+    admin.on("request", countPreviewPosts);
+    try {
+      const preview = await fixturePostReply(admin, "preview_supplier_bill",
+        () => previewLot.locator('[data-test="supplier-bill-preview"]').click());
+      const shown = await previewLot.locator('[data-test="supplier-bill-preview-result"]').innerText();
+      check("real: Finance previews exactly two received units at their posted cost, without a bill or a stock write",
+        preview.data.posted === false && preview.data.currency === "EUR" && preview.data.receipt_subtotal === "20.00" &&
+        preview.data.lines.length === 1 && preview.data.lines[0].stock_entry === firstPart.data.stock_entry &&
+        preview.data.lines[0].quantity === 2 && shown.includes("20.00 EUR") && shown.includes("Preview only") &&
+        await two.locator('[data-test="invoice-save"]').count() === 0 &&
+        JSON.stringify(previewPosts) === '["preview_supplier_bill"]');
+    } finally {
+      admin.off("request", countPreviewPosts);
+      await previewHistory.click();
+    }
     await two.locator('[data-test="order-shelf"]').selectOption({ label: "B-03" });
     await two.locator('[data-test="part-qty"]').first().fill("2");
     // Send the exact same delivery twice while both HTTPS requests are in flight.

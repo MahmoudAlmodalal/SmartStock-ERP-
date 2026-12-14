@@ -1405,7 +1405,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     && passedInspection.data.inspection_id !== failedInspection.data.inspection_id && passedInspection.body.device_serial === "DEVICE-FIXTURE-9");
   await inspectionButton.click();
   await inspectionPanel.waitFor({ state: "detached" });
-  await build.locator('[data-test="shipment-select"]').click();
+  const shipmentPicker = build.locator('[data-test="shipment-select"]');
+  const refreshOrders = admin.locator('[data-test="orders-refresh"]');
+  const readyForShipment = await Promise.race([
+    build.locator('[data-test="shipment-select"]:enabled').waitFor().then(() => true),
+    refreshOrders.waitFor().then(() => false),
+  ]);
+  // Earlier checks deliberately interrupt list reads. If that read is still
+  // pending recovery, take the read-only retry before attempting shipment.
+  if (!readyForShipment) {
+    const listReply = admin.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith(".list_orders"));
+    await refreshOrders.click();
+    assert.equal((await listReply).status(), 200);
+  }
+  await shipmentPicker.click();
   const buildShipment = build.locator('[data-test="shipment-quantities"]');
   await buildShipment.locator("input").fill("1");
   await denyDispatch("assembly_dispatch_serial");
