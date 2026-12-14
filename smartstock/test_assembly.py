@@ -223,6 +223,8 @@ class TestAssemblyToOrder(IntegrationTestCase):
             visible = assembly_inspections.latest(COMPANY_A, order)["latest"]
             self.assertEqual(visible["inspection_id"], passed["inspection_id"])
             self.assertTrue(visible["passed"])
+            # A manually captured label on an untracked fixture must never be called native verification.
+            self.assertEqual(visible["serial_status"], "unverified")
             original = frappe.get_doc(assembly_inspections.INSPECTION, failed["inspection_id"])
             self.assertEqual((original.technician, original.manufacturing_entry, original.work_order),
                              (ADMINISTRATOR, build["stock_entry"], wo))

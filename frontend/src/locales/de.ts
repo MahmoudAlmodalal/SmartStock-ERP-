@@ -377,6 +377,11 @@ const de: typeof en = {
   buildInspectionRefresh: "Prüfung aktualisieren",
   buildInspectionCheckPass: "Bestanden",
   buildInspectionCheckFail: "Fehlgeschlagen",
+  buildInspectionSerial: {
+    matched: "Geräteschild stimmt mit der ERPNext-Fertigungsbuchung überein.",
+    unverified: "Geräteschild im ERPNext-Bestand nicht bestätigt.",
+    mismatch: "Geräteschild stimmt nicht mit der ERPNext-Fertigungsbuchung überein.",
+  },
   buildInspectionCheck: {
     power_on_self_test: "Einschaltselbsttest",
     hardware_detection: "Hardwareerkennung",

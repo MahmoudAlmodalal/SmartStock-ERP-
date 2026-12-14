@@ -263,6 +263,7 @@ export interface AssemblyInspection {
     inspection_id: string;
     device_serial: string;
     passed: boolean;
+    serial_status?: "matched" | "mismatch" | "unverified";
     recorded_at: string;
     checks: AssemblyInspectionCheck[];
   };

@@ -375,6 +375,11 @@ export default {
   buildInspectionRefresh: "Refresh inspection",
   buildInspectionCheckPass: "Pass",
   buildInspectionCheckFail: "Fail",
+  buildInspectionSerial: {
+    matched: "Label matches the ERPNext manufacturing entry.",
+    unverified: "Label not verified in ERPNext inventory.",
+    mismatch: "Label does not match the ERPNext manufacturing entry.",
+  },
   buildInspectionCheck: {
     power_on_self_test: "Power-on self-test",
     hardware_detection: "Hardware detection",

@@ -1346,6 +1346,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       retest.data.passed && retest.data.inspection_id !== firstInspection.data.inspection_id
         && retest.body.device_serial === deviceLabel && retest.data.work_order === started.work_order
         && (await order.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
+    check("real: a passing inspection on an untracked build does not claim native serial verification",
+      (await inspectionPanel.locator('[data-test="assembly-inspection-serial-status"]').innerText()) === "Label not verified in ERPNext inventory.");
     const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
     await order.locator('[data-status="dispatched"]').waitFor();
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);

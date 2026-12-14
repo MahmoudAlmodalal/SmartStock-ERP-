@@ -377,6 +377,11 @@ const ar: typeof en = {
   buildInspectionRefresh: "حدّث الفحص",
   buildInspectionCheckPass: "ناجح",
   buildInspectionCheckFail: "راسب",
+  buildInspectionSerial: {
+    matched: "رقم الجهاز مطابق لسند التصنيع في ERPNext.",
+    unverified: "رقم الجهاز مش مؤكّد بمخزون ERPNext.",
+    mismatch: "رقم الجهاز مش مطابق لسند التصنيع في ERPNext.",
+  },
   buildInspectionCheck: {
     power_on_self_test: "الفحص الذاتي عند التشغيل",
     hardware_detection: "التعرّف على القطع",

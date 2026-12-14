@@ -14,6 +14,32 @@ from smartstock.receipt_rules import stock_identity
 INSPECTION = "SmartStock Assembly Inspection"
 
 
+def _manufactured_serials(erp_company, work_order, stock_entry, *, for_update=False):
+    """Read only serials on the positive finished-product movement, never components."""
+    item = frappe.db.get_value("Work Order", {"name": work_order, "company": erp_company, "docstatus": 1},
+                               "production_item", for_update=for_update)
+    if not item or not frappe.db.get_value("Item", item, "has_serial_no"):
+        return []
+    entry = frappe.db.get_value("Stock Entry", {"name": stock_entry, "company": erp_company,
+                                                "work_order": work_order, "purpose": "Manufacture", "docstatus": 1},
+                                "name", for_update=for_update)
+    if not entry:
+        return []
+    ledger = frappe.qb.DocType("Stock Ledger Entry")
+    identity = frappe.qb.DocType("Serial and Batch Entry")
+    query = (
+        frappe.qb.from_(ledger).join(identity).on(identity.parent == ledger.serial_and_batch_bundle)
+        .select(identity.serial_no)
+        .where((ledger.company == erp_company) & (ledger.item_code == item)
+               & (ledger.voucher_type == "Stock Entry") & (ledger.voucher_no == entry)
+               & (ledger.actual_qty > 0) & (ledger.is_cancelled == 0)
+               & (identity.parenttype == "Serial and Batch Bundle") & (identity.qty > 0))
+    )
+    if for_update:
+        query = query.for_update()
+    return sorted({serial for serial in query.run(pluck=True) if serial})
+
+
 def _result(row):
     return {"inspection_id": row.name, "device_serial": row.device_serial,
             "passed": bool(row.passed), "work_order": row.work_order}
@@ -54,6 +80,10 @@ def record(payload):
     if not build or build.qty != 1 or build.produced_qty != 1 or len(entries) != 1:
         raise AccessError("assembly_inspection_state", 409, "The finished unit does not have one posted manufacturing entry.")
 
+    native = _manufactured_serials(access.erpnext_company, build.name, entries[0].name, for_update=True)
+    if native and native != [serial]:
+        raise AccessError("assembly_inspection_serial", 409, "The label does not match the native finished-device movement.")
+
     existing = frappe.db.get_value(INSPECTION, {"company": access.company_id, "work_order": build.name},
                                    "device_serial", for_update=True)
     if existing and existing != serial:
@@ -85,7 +115,7 @@ def latest(company_id, order_id):
     }))
     row = frappe.db.get_value(
         INSPECTION, {"company": access.company_id, "order": order_name, "work_order": order.work_order},
-        ["name", "work_order", "device_serial", "passed", "checks_json", "creation"],
+        ["name", "work_order", "manufacturing_entry", "device_serial", "passed", "checks_json", "creation"],
         order_by="creation desc, name desc", as_dict=True,
     )
     if not row:
@@ -94,5 +124,7 @@ def latest(company_id, order_id):
         checks = parse_pc_checklist(json.loads(row.checks_json))
     except (ChecklistError, TypeError, ValueError):
         raise AccessError("assembly_inspection_state", 409, "This inspection needs review.") from None
+    native = _manufactured_serials(access.erpnext_company, row.work_order, row.manufacturing_entry)
+    serial_status = "matched" if native == [row.device_serial] else ("mismatch" if native else "unverified")
     return {"work_order": order.work_order, "can_record": can_record, "latest": {**_result(row), "passed": checks.passes,
-            "recorded_at": str(row.creation), "checks": [asdict(check) for check in checks.checks]}}
+            "serial_status": serial_status, "recorded_at": str(row.creation), "checks": [asdict(check) for check in checks.checks]}}

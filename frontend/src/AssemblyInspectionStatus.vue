@@ -85,6 +85,7 @@ onMounted(load);
       <template v-else>
         <p role="status">{{ t(inspection.latest.passed ? "buildInspectionPassed" : "buildInspectionFailed") }}</p>
         <p>{{ t("buildInspectionScannedLabel") }} <bdi class="code">{{ inspection.latest.device_serial }}</bdi></p>
+        <p data-test="assembly-inspection-serial-status">{{ t("buildInspectionSerial." + (inspection.latest.serial_status ?? "unverified")) }}</p>
         <p class="break-all"><bdi class="code">{{ inspection.latest.inspection_id }}</bdi></p>
         <ul class="space-y-1" data-test="assembly-inspection-checks">
           <li v-for="row in inspection.latest.checks" :key="row.check">
