@@ -10,7 +10,7 @@ from smartstock.blind_count_attempts import submit_first_count
 from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_discrepancies import ATTEMPT
-from smartstock.blind_count_workspace import WORKSPACE_PROFILE, preview_scope, resume_count, save_first_count, start_count
+from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, preview_scope, resume_count, save_first_count, start_count
 from smartstock.fixture_data import (
     ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
 )
@@ -128,3 +128,33 @@ class TestBlindCountWorkspace(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: save_first_count(attempt_request(baseline, 3))), "count_baseline_changed")
             self.assertEqual(frappe.db.count(ATTEMPT, {"baseline": baseline}), 0)
             self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), before)
+
+    def test_status_distinguishes_idle_expired_and_changed_without_renewing(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            put_stock(5)
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START):
+                baseline = start_count(baseline_request())["baseline_id"]
+                self.assertEqual(count_status(COMPANY_A, baseline), {"state": "active"})
+            with acting_as(BOTH_RECEIVER):
+                self.assertEqual(code(self, lambda: count_status(COMPANY_A, baseline)), "permission_denied")
+            with acting_as(SINGLE_RECEIVER):
+                for elapsed, state in ((660, "idle_warning"), (899, "idle_warning"), (900, "expired")):
+                    with patch(CLOCK, return_value=START + timedelta(seconds=elapsed)):
+                        self.assertEqual(count_status(COMPANY_A, baseline), {"state": state})
+            put_stock(1)
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START + timedelta(minutes=16)):
+                self.assertEqual(count_status(COMPANY_A, baseline), {"state": "changed"})
+                with patch.dict(frappe.conf, {WORKSPACE_PROFILE: {}}):
+                    self.assertEqual(code(self, lambda: count_status(COMPANY_A, baseline)), "permission_denied")
+
+    def test_closed_status_does_not_recheck_stock_after_successful_submission(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            put_stock(5)
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START):
+                baseline = start_count(baseline_request())["baseline_id"]
+                save_first_count(attempt_request(baseline, 5))
+                with patch("smartstock.blind_count_workspace.quantity_baseline_current",
+                           side_effect=AssertionError("Closed counts should not re-read stock")):
+                    self.assertEqual(count_status(COMPANY_A, baseline), {"state": "closed"})

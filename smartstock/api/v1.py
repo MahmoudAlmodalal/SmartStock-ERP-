@@ -629,6 +629,13 @@ def start_blind_count():
     return _guard(lambda: start_count(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def blind_count_status(company_id: str, baseline_id: str):
+    from smartstock.blind_count_workspace import count_status
+
+    return _guard(lambda: count_status(company_id, baseline_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def resume_blind_count():
     from smartstock.blind_count_workspace import resume_count

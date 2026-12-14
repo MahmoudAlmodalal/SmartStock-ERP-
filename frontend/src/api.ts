@@ -50,6 +50,13 @@ export type ApiErrorCode =
   | "count_review_required"
   | "count_discrepancy_pending"
   | "count_lease_busy"
+  | "count_lease_expired"
+  | "count_lease_required"
+  | "count_lease_closed"
+  | "count_lease_clock"
+  | "count_baseline_changed"
+  | "count_baseline_superseded"
+  | "count_attempt_exists"
   | "count_guard_configuration"
   | "count_reservation_blocked"
   | "transfer_not_found"
@@ -117,6 +124,13 @@ const KNOWN: ApiErrorCode[] = [
   "count_review_required",
   "count_discrepancy_pending",
   "count_lease_busy",
+  "count_lease_expired",
+  "count_lease_required",
+  "count_lease_closed",
+  "count_lease_clock",
+  "count_baseline_changed",
+  "count_baseline_superseded",
+  "count_attempt_exists",
   "count_guard_configuration",
   "count_reservation_blocked",
   "transfer_not_found",
@@ -183,7 +197,7 @@ export function toApiError(status: number, body: any): ApiError {
   return new ApiError("unknown", status, "Request failed.");
 }
 
-async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>): Promise<{ status: number; data: T }> {
+async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache): Promise<{ status: number; data: T }> {
   const clean = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""),
   );
@@ -193,6 +207,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
     response = await fetch(BASE + name + query, {
       method,
       credentials: "same-origin",
+      cache,
       headers: {
         Accept: "application/json",
         ...(method === "POST"
@@ -370,6 +385,15 @@ export interface ReorderRule { product_id: string; sku: string; supplier_id: str
 export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null; lines: { product_id: string; sku: string | null; quantity: number }[] }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null }[]; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
+type BlindCountCompany = { company_id: string };
+export type BlindCountSelection = BlindCountCompany & { location_id: string; product_id: string };
+export type BlindCountBaseline = BlindCountCompany & { baseline_id: string };
+export type BlindCountStart = BlindCountSelection & { operation_reference: string };
+export type BlindCountSave = BlindCountBaseline & { operation_reference: string; quantity: number };
+export type BlindCountState = "active" | "idle_warning" | "expired" | "not_acquired" | "closed" | "changed";
+export type BlindCountScope = Omit<BlindCountSelection, "company_id"> & {
+  warehouse_id: string; location_code: string; location_label: string; sku: string; unit_code: "pcs";
+};
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -588,6 +612,16 @@ export const api = {
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id }).then((r) => r.data.html),
   stockReport: (company_id: string) =>
     call<{ filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }).then((r) => r.data),
+  previewBlindCount: (scope: BlindCountSelection) =>
+    call<BlindCountScope>("GET", "preview_blind_count_scope", scope).then((r) => r.data),
+  startBlindCount: (body: BlindCountStart) =>
+    call<{ baseline_id: string; state: Exclude<BlindCountState, "changed"> }>("POST", "start_blind_count", body).then((r) => r.data),
+  blindCountStatus: (scope: BlindCountBaseline) =>
+    call<{ state: BlindCountState }>("GET", "blind_count_status", scope, "no-store").then((r) => r.data),
+  resumeBlindCount: (body: BlindCountBaseline) =>
+    call<{ state: "active" }>("POST", "resume_blind_count", body).then((r) => r.data),
+  saveFirstBlindCount: (body: BlindCountSave) =>
+    call<{ attempt_id: string }>("POST", "save_first_blind_count", body).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
     call<StockCount>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),

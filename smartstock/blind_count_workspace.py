@@ -4,7 +4,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid
 from smartstock.blind_count_attempts import submit_first_count
-from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
+from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline, quantity_baseline_current
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
 from smartstock.orders import _invalid
@@ -97,3 +97,13 @@ def save_first_count(payload: dict) -> dict:
         raise _invalid("count", "Submit the observed quantity, baseline and operation reference.")
     _owned_workspace_baseline(payload["company_id"], payload["baseline_id"])
     return submit_first_count(payload, require_lease=True)
+
+def count_status(company_id: str, baseline_id: str) -> dict:
+    """Check freshness and timing without extending the lease or exposing stock."""
+    company_id, baseline_id = _owned_workspace_baseline(company_id, baseline_id)
+    timing = quantity_count_lease_status(company_id, baseline_id)
+    if timing["state"] == "closed":
+        return timing
+    if not quantity_baseline_current(company_id, baseline_id):
+        return {"state": "changed"}
+    return timing
