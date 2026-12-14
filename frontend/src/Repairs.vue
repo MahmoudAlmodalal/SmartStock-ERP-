@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
-import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type SalesCustomer } from "./api";
+import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin?: string; billingRequired?: boolean }>();
@@ -99,6 +99,95 @@ const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null)
 const activitySettled = ref(false);
 const activityStorageIssue = ref<"blocked" | "cleanup" | null>(null);
 const historyNeedsRefresh = ref("");
+const installationKey = `smartstock:pending-repair-installation:${props.companyId}:${props.userLogin ?? ""}`;
+const pendingInstallation = ref<RepairInstallationRequest | null>(null);
+const installationSettled = ref(false);
+const installationStorageError = ref(false);
+const installationConfirmed = ref("");
+const installationDraft = ref({ issue: "", serial: "", evidence: "", checked: false });
+const evidencePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+function readPendingInstallation(): RepairInstallationRequest | null {
+  const value = JSON.parse(sessionStorage.getItem(installationKey) ?? "null");
+  if (!value) return null;
+  if (value.company_id !== props.companyId || value.physical_check_confirmed !== true ||
+      ![value.repair_id, value.issue_activity_id, value.operation_reference].every(
+        id => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)) ||
+      typeof value.part_serial !== "string" || !partSerialPattern.test(value.part_serial) ||
+      typeof value.evidence_reference !== "string" || !evidencePattern.test(value.evidence_reference)) {
+    throw new Error("Invalid repair installation recovery.");
+  }
+  const { company_id, repair_id, issue_activity_id, operation_reference, part_serial, evidence_reference } = value;
+  return { company_id, repair_id, issue_activity_id, operation_reference, part_serial, evidence_reference, physical_check_confirmed: true };
+}
+function clearPendingInstallation(attempt: RepairInstallationRequest) {
+  try {
+    const saved = readPendingInstallation();
+    if (saved?.operation_reference === attempt.operation_reference) sessionStorage.removeItem(installationKey);
+    pendingInstallation.value = saved && saved.operation_reference !== attempt.operation_reference ? saved : null;
+    installationSettled.value = false;
+    installationStorageError.value = false;
+  } catch { installationStorageError.value = true; }
+}
+const hasInstallation = (activityId: string) =>
+  !!detail.value?.installations?.some(record => record.issue_activity_id === activityId);
+const canRecordInstallation = (entry: RepairDetail["activities"][number]) =>
+  canPostRepair.value && detail.value?.status === "in_repair" && entry.kind === "parts"
+    && !!entry.part_serial && entry.quantity === 1 && entry.stock_issue_state === "posted"
+    && !hasInstallation(entry.activity_id);
+const installationIssue = computed(() => detail.value?.activities.find(entry =>
+  entry.kind === "parts" && entry.activity_id === installationDraft.value.issue));
+const validInstallation = computed(() => {
+  const entry = installationIssue.value;
+  const draft = installationDraft.value;
+  return entry?.kind === "parts" && canRecordInstallation(entry) && draft.checked
+    && draft.serial === entry.part_serial && evidencePattern.test(draft.evidence);
+});
+function openInstallation(issue: string) {
+  installationDraft.value = { issue, serial: "", evidence: "", checked: false };
+}
+const sendInstallation = (attempt: RepairInstallationRequest) => run(async () => {
+  try {
+    const result = await api.recordRepairInstallation(attempt);
+    if (!result?.installation_id) throw new ApiError("server", 502, "Missing installation confirmation.");
+    installationConfirmed.value = result.installation_id;
+    installationDraft.value = { issue: "", serial: "", evidence: "", checked: false };
+  } catch (failure) {
+    if (failure instanceof ApiError && !failure.uncertain
+      && !["authentication_required", "permission_denied"].includes(failure.code)) {
+      installationSettled.value = true;
+      clearPendingInstallation(attempt);
+    }
+    throw failure;
+  }
+  installationSettled.value = true;
+  clearPendingInstallation(attempt);
+  await refreshActivityHistory(attempt.repair_id);
+});
+function recordInstallation() {
+  const repair = detail.value;
+  if (!repair || !validInstallation.value || busy.value || pendingInstallation.value ||
+      pendingActivity.value || historyNeedsRefresh.value) return;
+  const draft = installationDraft.value;
+  const attempt: RepairInstallationRequest = {
+    ...company, repair_id: repair.repair_id, issue_activity_id: draft.issue, operation_reference: crypto.randomUUID(),
+    part_serial: draft.serial, evidence_reference: draft.evidence, physical_check_confirmed: true,
+  };
+  try {
+    const saved = readPendingInstallation();
+    if (saved) { pendingInstallation.value = saved; return; }
+    sessionStorage.setItem(installationKey, JSON.stringify(attempt));
+  } catch { installationStorageError.value = true; return; }
+  installationStorageError.value = false;
+  installationConfirmed.value = "";
+  pendingInstallation.value = attempt;
+  return sendInstallation(attempt);
+}
+function retryInstallation() {
+  if (busy.value || !pendingInstallation.value) return;
+  if (installationSettled.value) return clearPendingInstallation(pendingInstallation.value);
+  return sendInstallation(pendingInstallation.value);
+}
+
 const confirmedInvoices = ref<Record<string, string>>({});
 const lastInvoice = ref("");
 const invoiceNumber = computed(() => detail.value
@@ -192,6 +281,8 @@ onMounted(() => run(async () => {
   catch { intakeStorageIssue.value = "blocked"; }
   try { pendingActivity.value = readPendingActivity(); }
   catch { activityStorageIssue.value = "blocked"; }
+  try { pendingInstallation.value = readPendingInstallation(); }
+  catch { installationStorageError.value = true; }
   const [sales, catalog, locations] = await Promise.all([api.sales(props.companyId), api.products(props.companyId), api.returnLocations(props.companyId)]);
   customers.value = sales.customers;
   products.value = catalog.products;
@@ -308,7 +399,10 @@ function recordApproval() {
 }
 
 function selectRepair(repair: RepairDetail) {
-  if (detail.value?.repair_id !== repair.repair_id) resetApprovalDraft();
+  if (detail.value?.repair_id !== repair.repair_id) {
+    resetApprovalDraft();
+    installationDraft.value = { issue: "", serial: "", evidence: "", checked: false };
+  }
   detail.value = repair;
   diagnosis.value = repair.diagnosis ?? "";
   selectedPart.value = null;
@@ -322,7 +416,8 @@ const openRepair = (repair: Repair) => run(async () => {
   selectRepair(await api.repairDetail(props.companyId, repair.repair_id));
 });
 const advance = (status: Repair["status"]) => run(async () => {
-  if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id || pendingActivity.value?.request.repair_id === detail.value.repair_id) return;
+  if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id ||
+    pendingActivity.value?.request.repair_id === detail.value.repair_id || pendingInstallation.value?.repair_id === detail.value.repair_id) return;
   const repair_id = detail.value.repair_id;
   await api.updateRepair({ ...company, repair_id, status, diagnosis: status === "ready" ? diagnosis.value.trim() : undefined });
   await refresh(repair_id);
@@ -486,6 +581,16 @@ function searchRepairs(clear = false) {
     <p v-if="confirmedIntake" role="status" data-test="repair-intake-confirmed">
       {{ t("repairIntakeConfirmed") }} <template v-if="confirmedIntake.serial"><bdi>{{ confirmedIntake.serial }}</bdi> · </template><bdi>{{ confirmedIntake.repairId }}</bdi>
     </p>
+    <p v-if="installationStorageError" role="alert">{{ t(installationSettled ? "repairActivityCleanupError" : "repairInstallationStorage") }}</p>
+    <div v-if="pendingInstallation" :class="[card, 'space-y-2']" data-test="repair-installation-pending">
+      <p v-if="!installationSettled" role="status">{{ t("repairInstallationPending") }} <bdi>{{ pendingInstallation.part_serial }}</bdi></p>
+      <button type="button" :class="button" :disabled="busy" @click="retryInstallation" data-test="repair-installation-retry">
+        {{ t(installationSettled ? "quoteRetryCleanup" : "repairInstallationRetry") }}
+      </button>
+    </div>
+    <p v-if="installationConfirmed" role="status" data-test="repair-installation-confirmed">
+      {{ t("repairInstallationConfirmed") }} <bdi>{{ installationConfirmed }}</bdi>
+    </p>
     <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
       {{ t("repairPartConfirmed") }} {{ confirmedPart.sku }} × {{ confirmedPart.quantity }} · <bdi>{{ confirmedPart.stockEntry }}</bdi>
       <template v-if="confirmedPart.serial"> · <bdi>{{ confirmedPart.serial }}</bdi></template>
@@ -608,11 +713,41 @@ function searchRepairs(clear = false) {
           <template v-if="entry.kind === 'parts'">
             {{ entry.sku ?? skuOf(entry.product_id) }} × {{ entry.quantity }} · <bdi class="code">{{ entry.stock_entry }}</bdi>
             <p v-if="entry.part_serial">{{ t("repairScannedPart") }}: <bdi>{{ entry.part_serial }}</bdi></p>
-            <p data-test="repair-stock-issue-state">{{ t("repairStockIssue." + (entry.stock_issue_state ?? "unverified")) }}</p>
+            <p data-test="repair-stock-issue-state">{{ t(entry.stock_issue_state === "posted" && hasInstallation(entry.activity_id)
+              ? "repairInstallationStockLinked" : "repairStockIssue." + (entry.stock_issue_state ?? "unverified")) }}</p>
+            <button v-if="canRecordInstallation(entry)" type="button" :class="button"
+              :disabled="busy || !!pendingActivity || !!pendingInstallation || !!historyNeedsRefresh"
+              @click="openInstallation(entry.activity_id)" data-test="repair-installation-open">{{ t("repairInstallationRecord") }}</button>
           </template>
           <template v-else>{{ t("repairMinutes") }} {{ entry.minutes }} · {{ t("repairHourlyCost") }} {{ entry.hourly_cost }} {{ detail.currency }}</template>
         </li>
       </ul>
+      <form v-if="installationIssue && canRecordInstallation(installationIssue)" class="space-y-2" data-test="repair-installation-form" @submit.prevent="recordInstallation">
+        <fieldset :disabled="busy || !!pendingInstallation || !!historyNeedsRefresh" class="space-y-2">
+          <legend>{{ t("repairInstallationRecord") }}</legend>
+          <label>{{ t("repairScannedPart") }}
+            <input v-model.trim="installationDraft.serial" :class="input" required maxlength="80" dir="ltr" autocomplete="off" data-test="repair-installation-serial">
+          </label>
+          <label>{{ t("repairApprovalEvidence") }}
+            <input v-model.trim="installationDraft.evidence" :class="input" required maxlength="80" autocomplete="off" data-test="repair-installation-evidence">
+          </label>
+          <label class="block">
+            <input v-model="installationDraft.checked" type="checkbox" required data-test="repair-installation-attest"> {{ t("repairInstallationAttest") }}
+          </label>
+          <button :class="button" :disabled="!validInstallation || !!pendingActivity" data-test="repair-installation-submit">{{ t("save") }}</button>
+        </fieldset>
+      </form>
+      <section v-if="detail.installations?.length" data-test="repair-installations">
+        <h4>{{ t("repairInstallationHistory") }}</h4>
+        <p>{{ t("repairInstallationLimit") }}</p>
+        <ul class="space-y-2">
+          <li v-for="record in detail.installations" :key="record.installation_id">
+            <p><bdi>{{ record.part_serial }}</bdi> · <bdi>{{ record.stock_entry }}</bdi> · <bdi>{{ record.evidence_reference }}</bdi></p>
+            <p><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ record.recorded_at }}</bdi></p>
+            <p v-if="record.stock_issue_state !== 'posted'">{{ t("repairStockIssue." + record.stock_issue_state) }}</p>
+          </li>
+        </ul>
+      </section>
       <button v-if="detail.status === 'received'" type="button" :class="button" :disabled="busy" @click="advance('in_repair')">{{ t("repairStart") }}</button>
       <template v-if="detail.status === 'in_repair'">
         <form v-if="canPostRepair" class="space-y-2" @submit.prevent="addPart">
@@ -644,7 +779,7 @@ function searchRepairs(clear = false) {
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
-          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
+          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id || pendingInstallation?.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
       <button v-if="detail.status === 'ready'" type="button" :class="button"

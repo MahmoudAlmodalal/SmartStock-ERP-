@@ -2137,6 +2137,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await partPicker.selectOption(ramId);
       check("the issued quantity exhausts approval for that SKU until the customer renews it",
         await usePart.isDisabled() && writes.filter(row => row.method === "issue_repair_part").length === 2);
+      await repair.locator('[data-test="repair-installation-open"]').click();
+      const install = repair.locator('[data-test="repair-installation-form"]');
+      const saveInstall = install.locator('[data-test="repair-installation-submit"]');
+      await install.locator('[data-test="repair-installation-evidence"]').fill("FIXTURE-PHYSICAL-CHECK");
+      await install.locator('[data-test="repair-installation-serial"]').fill("WRONG-PART");
+      await install.locator('[data-test="repair-installation-attest"]').check();
+      assert(await saveInstall.isDisabled());
+      await install.locator('[data-test="repair-installation-serial"]').fill("FIXTURE-REPAIR-SCAN");
+      const lostInstall = await fixturePostReply(admin, "record_repair_installation", () => saveInstall.click(), { loseReply: true });
+      const waiting = repairsPanel.locator('[data-test="repair-installation-pending"]');
+      await waiting.waitFor();
+      await admin.reload();
+      await waiting.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      const savedInstall = await fixturePostReply(admin, "record_repair_installation",
+        () => waiting.locator('[data-test="repair-installation-retry"]').click());
+      assert.deepEqual(savedInstall, lostInstall);
+      const installed = repair.locator('[data-test="repair-installations"]');
+      await installed.getByText("FIXTURE-PHYSICAL-CHECK", { exact: true }).waitFor();
+      check("the separately attested installation replays to one record without another part issue",
+        (await installed.locator("li").count()) === 1 && (await repair.locator('[data-test="repair-installation-open"]').count()) === 0
+          && writes.filter(row => row.method === "issue_repair_part").length === 2);
     } finally { admin.off("request", watchApproval); }
   } finally {
     await admin.unroute(repairDetailRoute);

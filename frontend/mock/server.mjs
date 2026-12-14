@@ -348,6 +348,7 @@ createServer(async (req, res) => {
     case "update_repair":
     case "record_repair_approval":
     case "record_repair_labor":
+    case "record_repair_installation":
     case "issue_repair_part":
     case "issue_repair_invoice":
     case "print_repair_invoice": {
@@ -416,6 +417,19 @@ createServer(async (req, res) => {
         }
         repair.activities.push(activity);
         return send(res, 200, { message: activity });
+      }
+      if (m[1] === "record_repair_installation") {
+        const installations = repair.installations ??= [];
+        const prior = installations.find(row => row.reference === body.operation_reference);
+        if (prior) return send(res, 200, { message: { installation_id: prior.installation_id } });
+        const issue = repair.activities.find(row => row.activity_id === body.issue_activity_id && row.part_serial === body.part_serial);
+        if (!issue || !body.physical_check_confirmed) return fail(res, 400, "validation_error", "Invalid installation evidence.");
+        const record = { installation_id: randomUUID(), reference: body.operation_reference, issue_activity_id: issue.activity_id,
+          stock_entry: issue.stock_entry, device_serial: repair.serial_number, part_serial: issue.part_serial,
+          evidence_reference: body.evidence_reference, recorded_by: u.login, recorded_at: "2026-12-14 08:00:00",
+          stock_issue_state: "posted" };
+        installations.push(record);
+        return send(res, 200, { message: { installation_id: record.installation_id } });
       }
       if (m[1] === "issue_repair_invoice") {
         repair.invoice ??= "REPAIR-INV-MOCK-1";

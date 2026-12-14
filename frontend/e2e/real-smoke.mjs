@@ -1935,6 +1935,27 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(Number(issued[0].quantity), -1);
     assert.equal(other.length, 0);
     check("real: repair stock trace records one outbound movement for only the scanned replacement", true);
+
+    await trackedHistory.locator('[data-test="repair-installation-open"]').click();
+    const installation = detail.locator('[data-test="repair-installation-form"]');
+    const sendInstall = installation.locator('[data-test="repair-installation-submit"]');
+    await installation.locator('[data-test="repair-installation-serial"]').fill(stockSerial);
+    await installation.locator('[data-test="repair-installation-evidence"]').fill("FIXTURE-PHYSICAL-CHECK");
+    assert(await sendInstall.isDisabled(), "An installation is not presumed from an issue and matching serial");
+    await installation.locator('[data-test="repair-installation-attest"]').check();
+    const recorded = await fixturePostReply(admin, "record_repair_installation", () => sendInstall.click(), { loseReply: true });
+    const recovery = panel.locator('[data-test="repair-installation-pending"]');
+    await recovery.getByText(stockSerial, { exact: true }).waitFor();
+    await admin.reload();
+    await recovery.getByText(stockSerial, { exact: true }).waitFor();
+    const restored = await fixturePostReply(admin, "record_repair_installation", () => recovery.locator('[data-test="repair-installation-retry"]').click());
+    assert.deepEqual(restored, recorded);
+    const list = detail.locator('[data-test="repair-installations"]');
+    await list.getByText("FIXTURE-PHYSICAL-CHECK", { exact: true }).waitFor();
+    assert.equal(await list.locator("li").count(), 1);
+    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
+    check("real: installation attestation survives a reload without moving either part again", true);
   } catch (error) {
     const details = [error.stderr, error.stdout].map(value => value?.toString().trim()).filter(Boolean).join("\n");
     console.log("real repair part replay failed:", (details ? details.split("\n").slice(-6).join(" ") : String(error)).slice(0, 500));
