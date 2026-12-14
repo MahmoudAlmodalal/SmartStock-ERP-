@@ -24,6 +24,7 @@ def _payment(evidence):
     if not isinstance(evidence, dict):
         raise ValueError("Retention payment evidence must be an object.")
     verified = _fact(evidence, "ledger_and_receipt_verified")
+    first_positive = _fact(evidence, "first_positive_recurring_period_matched")
     on_time = _fact(evidence, "cleared_within_due_window")
     missed = _fact(evidence, "verified_unpaid_at_cutoff")
     nonrenewal = _fact(evidence, "credit_only_nonrenewal_confirmed")
@@ -31,14 +32,15 @@ def _payment(evidence):
     if gross is not None and credit is not None and credit > gross:
         raise ValueError("Applied credit cannot exceed the recurring charge.")
     balance = gross - credit if gross is not None and credit is not None else None
-    qualifies = balance is not None and balance > 0 and verified is True and new is not None and new >= balance
+    qualifies = (balance is not None and balance > 0 and verified is True and first_positive is True
+                 and new is not None and new >= balance)
     if missed is True or nonrenewal is True or (qualifies and on_time is False):
         status = "failed"
     elif qualifies and on_time is True:
         status = "verified"
     else:
         status = "pending"
-    return {"status": status, "credit_only": balance == 0 if balance is not None else None,
+    return {"status": status, "credit_only": gross > 0 and balance == 0 if balance is not None else None,
             "later_recovery": bool(qualifies and (missed is True or on_time is False))}
 
 

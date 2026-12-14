@@ -7,7 +7,8 @@ def qualifying_retention():
     return {"written_buyer_decision": "accepted", "conversion_anchor_verified": True,
             "exit_notice_before_window_end": False, "continuous_coverage_verified": True, "service_stopped_inside_window": False,
             "payment": {"recurring_cents": 6400, "applied_credit_cents": 4900, "cleared_new_funds_cents": 1500,
-                        "ledger_and_receipt_verified": True, "cleared_within_due_window": True},
+                        "ledger_and_receipt_verified": True, "first_positive_recurring_period_matched": True,
+                        "cleared_within_due_window": True},
             "use": {"observed_through_day": 30, "register_complete_through_day": True, "independent_counts_reproduced": True,
                     "jobs": [{"job_key": key, "day": day, "workflow": workflow, "qualifying": True}
                              for key, day, workflow in (("a", 1, "stocked"), ("b", 8, "build"), ("c", 15, "stocked"), ("d", 24, "build"))]}}
@@ -38,6 +39,16 @@ class TestPilotRetention(unittest.TestCase):
         result = evaluate_retention(data)
         self.assertEqual(result["payment"], {"status": "failed", "credit_only": False, "later_recovery": True})
         self.assertEqual(result["continued_use"]["status"], "verified")
+
+    def test_cleared_money_without_the_first_positive_period_does_not_prove_payment(self):
+        data = qualifying_retention()
+        payment = data["payment"]
+        del payment["first_positive_recurring_period_matched"]
+        self.assertEqual(evaluate_retention(data)["payment"]["status"], "pending")
+        payment["first_positive_recurring_period_matched"] = False
+        self.assertEqual(evaluate_retention(data)["status"], "pending")
+        payment.update(first_positive_recurring_period_matched=True, recurring_cents=0, applied_credit_cents=0, cleared_new_funds_cents=0)
+        self.assertEqual(evaluate_retention(data)["payment"], {"status": "pending", "credit_only": False, "later_recovery": False})
 
     def test_unknown_register_or_anchor_are_pending_but_confirmed_early_exit_still_fails(self):
         data = qualifying_retention()

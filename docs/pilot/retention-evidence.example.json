@@ -6,6 +6,7 @@
     "applied_credit_cents": 4900,
     "cleared_new_funds_cents": 1500,
     "ledger_and_receipt_verified": true,
+    "first_positive_recurring_period_matched": true,
     "cleared_within_due_window": true
   },
   "use": {
