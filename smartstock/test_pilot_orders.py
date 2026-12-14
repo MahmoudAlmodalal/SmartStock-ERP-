@@ -1,6 +1,7 @@
 """Exercise the two pilot orders with real ERPNext postings and a synthetic accounting destination."""
 
 from base64 import b64decode
+from decimal import Decimal
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -33,7 +34,7 @@ class TestPilotOrders(IntegrationTestCase):
 
     def product(self, sku):
         product = create_product({"company_id": COMPANY_A, "sku": sku, "name": f"قطعة {sku}",
-                                  "unit_code": "pcs", "approved_rate": "10.00"})
+                                  "unit_code": "pcs", "approved_rate": "10.00", "sales_rate": "10.00"})
         return frappe.db.get_value("SmartStock Company Product", product["product_id"], "item")
 
     def receive(self, quantities):
@@ -78,11 +79,34 @@ class TestPilotOrders(IntegrationTestCase):
         directory.mkdir(mode=0o700, exist_ok=True)
         (directory / name).write_bytes(document)
 
+    def _synthetic_tax_template(self):
+        parent = frappe.db.get_value("Account", {"company": self.company, "root_type": "Liability",
+                                     "parent_account": ["is", "not set"], "is_group": 1}, "name")
+        tax = frappe.get_doc({"doctype": "Account", "account_name": "Synthetic pilot print tax",
+                              "company": self.company, "parent_account": parent, "account_type": "Tax",
+                              "is_group": 0}).insert()
+        return frappe.get_doc({
+            "doctype": "Sales Taxes and Charges Template", "title": "Synthetic pilot print only",
+            "company": self.company, "is_default": 0,
+            "taxes": [{"charge_type": "On Net Total", "account_head": tax.name,
+                       "description": "Synthetic tax", "rate": 19}],
+        }).insert().name
+
     def deliver(self, order, quantities):
         picking.dispatch_order(order)
         self.check_prints(picking.print_delivery_note, order["order_id"], quantities)
-        bill = invoice.issue_invoice({**order, "operation_reference": "pilot-invoice"})
-        self.assertEqual(sum(line["quantity"] for line in bill["lines"]), sum(quantities.values()))
+        billing = {"country": "DE", "buyer_type": "b2c", "name": "Synthetic pilot buyer"}
+        profile = {COMPANY_A: {"DE:b2c": {"template": self._synthetic_tax_template()}}}
+        moves = frappe.db.count("Stock Ledger Entry")
+        with patch.dict(frappe.conf, {"smartstock_sales_billing": profile}):
+            bill = invoice.issue_invoice({**order, "operation_reference": "pilot-invoice", "billing": billing})
+        quantity = sum(quantities.values())
+        self.assertEqual(sum(line["quantity"] for line in bill["lines"]), quantity)
+        net = Decimal(quantity) * 10
+        tax = net * Decimal("0.19")
+        self.assertEqual(bill["currency"], "EUR")
+        self.assertEqual(tuple(Decimal(bill[key]) for key in ("net_total", "tax_total", "total")), (net, tax, net + tax))
+        self.assertEqual(frappe.db.count("Stock Ledger Entry"), moves)
         self.check_prints(invoice.print_invoice, order["order_id"], quantities)
         key = f"{COMPANY_A}:{bill['invoice']}:default"
         with patch.object(accounting, "commit"), patch.object(accounting, "_destination") as destination:

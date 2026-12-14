@@ -123,7 +123,7 @@ jobs:
         if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
         timeout-minutes: 10
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
-      - name: Verify synthetic pilot PDF identifiers
+      - name: Verify synthetic pilot PDF identifiers and amounts
         if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}
         run: |
           command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
