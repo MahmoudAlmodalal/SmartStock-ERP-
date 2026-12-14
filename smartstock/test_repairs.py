@@ -5,7 +5,7 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import customer_portal, inventory_trace, repairs, test_invoice
+from smartstock import customer_portal, inventory_trace, repair_component_checks, repairs, test_invoice
 from smartstock.catalog import PRODUCT, create_product
 from smartstock.datev import create_batch
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER, WAREHOUSE_A1
@@ -298,6 +298,44 @@ class TestRepairs(IntegrationTestCase):
             })
             unrelated = inventory_trace.trace(COMPANY_A, host_product, "serial", "FIXTURE-REPAIR-OTHER-HOST")
             self.assertIsNone(unrelated["installation_history"])
+            self.assertIsNone(unrelated["latest_component_check"])
+            self.assertIsNone(exact["latest_component_check"])  # An installation never creates a physical snapshot.
+            observed_b = {"product_id": product_id, "part_serial": request["part_serial"], "slot": "Memory-2"}
+            observed_a = {"product_id": product_id, "part_serial": "FIXTURE-OBSERVED-EXTERNAL", "slot": "memory-1"}
+            snapshot = {**base, "host_product_id": host_product, "device_serial": host_serial, "physical_check_confirmed": True,
+                        "operation_reference": str(uuid4()), "evidence_reference": "FIXTURE-PHYSICAL-BASELINE",
+                        "components": [observed_b, observed_a]}
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: repair_component_checks.record(snapshot)), "permission_denied")
+            self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "repair_id": other["repair_id"]})),
+                             "validation_error")
+            self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "host_product_id": product_id})),
+                             "validation_error")
+            self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "physical_check_confirmed": False})),
+                             "validation_error")
+            for invalid in (
+                [observed_b, {**observed_a, "slot": "MEMORY-2"}],
+                [observed_b, {**observed_a, "part_serial": observed_b["part_serial"].lower()}],
+                [{**observed_b, "product_id": PRODUCT_B}],
+                [{**observed_b, "part_serial": host_serial}],
+            ):
+                self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "components": invalid})),
+                                 "validation_error")
+            first_check = repair_component_checks.record(snapshot)
+            self.assertEqual(repair_component_checks.record({**snapshot, "components": snapshot["components"][::-1]}), first_check)
+            self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "components": [observed_b]})),
+                             "idempotency_conflict")
+            checked_slots = inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)["latest_component_check"]
+            self.assertEqual(checked_slots["component_check_id"], first_check["component_check_id"])
+            self.assertEqual([line["slot"] for line in checked_slots["observed_slots"]], ["MEMORY-1", "MEMORY-2"])
+            self.assertNotIn("evidence_reference", checked_slots)
+            # Make the chronology deterministic even if both insert timestamps share a clock tick.
+            frappe.db.set_value(repair_component_checks.CHECK, first_check["component_check_id"], "creation", "2025-01-01 10:00:00")
+            second_check = repair_component_checks.record({**snapshot, "operation_reference": str(uuid4()), "components": [observed_b]})
+            latest = inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)["latest_component_check"]
+            self.assertEqual(latest["component_check_id"], second_check["component_check_id"])
+            self.assertEqual([line["slot"] for line in latest["observed_slots"]], ["MEMORY-2"])
+            self.assertEqual(frappe.db.count(repair_component_checks.CHECK, {"repair": ticket["repair_id"]}), 2)
             self.assertEqual({table: frappe.db.count(table) for table in stock_counts}, stock_counts)
             with _as_erpnext():
                 native = frappe.get_doc("Stock Entry", issued["stock_entry"])
