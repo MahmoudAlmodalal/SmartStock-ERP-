@@ -591,7 +591,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
     });
     try {
+      const draftRead = admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "purchase";
+      });
       await admin.reload();
+      const preference = (await (await draftRead).json()).message;
+      const draftPicker = admin.locator('[data-test="order-product"]');
+      await draftPicker.waitFor();
+      const restoredSku = preference.revision ? preference.value?.fields?.orderProduct?.product_id : null;
+      if (restoredSku) {
+        // A restored draft legitimately keeps its selected SKU outside the
+        // first Catalog page. Clear it only after restoration finishes.
+        await admin.waitForFunction(id => document.querySelector('[data-test="order-product"]')?.value === id, restoredSku);
+        await draftPicker.selectOption("");
+      }
       await admin.locator('[data-test="supplier-order-search"]').waitFor();
       await admin.fill('[data-test="supplier-order-search"]', "smoke-2");
       await admin.selectOption('[data-test="supplier-order-status"]', "returned");
