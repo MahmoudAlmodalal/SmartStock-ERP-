@@ -48,6 +48,9 @@ export type ApiErrorCode =
   | "count_below_reserved"
   | "count_rate_missing"
   | "count_review_required"
+  | "count_discrepancy_pending"
+  | "count_lease_busy"
+  | "count_guard_configuration"
   | "transfer_not_found"
   | "transfer_not_retryable"
   | "transfer_rehearsal_disabled"
@@ -111,6 +114,9 @@ const KNOWN: ApiErrorCode[] = [
   "count_below_reserved",
   "count_rate_missing",
   "count_review_required",
+  "count_discrepancy_pending",
+  "count_lease_busy",
+  "count_guard_configuration",
   "transfer_not_found",
   "transfer_not_retryable",
   "transfer_rehearsal_disabled",

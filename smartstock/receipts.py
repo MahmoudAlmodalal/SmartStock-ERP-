@@ -7,7 +7,7 @@ from typing import Any
 
 import frappe
 
-from smartstock.access import AccessError
+from smartstock.access import AccessError, COMPANY
 from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_USER
 from smartstock.receipt_rules import (
     batch_name,
@@ -20,6 +20,20 @@ from smartstock.receiving import authorize_receiving
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
 RECEIPT = "SmartStock Receipt"
+RECEIPT_GUARD_PROFILE = "smartstock_blind_count_receipt_guard"
+
+
+def _lock_count_rehearsal_company(company_id):
+    # A separate explicit switch limits this slice to the direct-receipt rehearsal.
+    conf = getattr(frappe, "conf", {})
+    profiles = conf.get(RECEIPT_GUARD_PROFILE)
+    if not isinstance(profiles, dict) or profiles.get(company_id) is not True:
+        return False
+    rehearsal = conf.get("smartstock_blind_count_rehearsal")
+    if not isinstance(rehearsal, dict) or rehearsal.get(company_id) is not True:
+        raise AccessError("count_guard_configuration", 409, "The receipt count guard needs an enabled rehearsal profile.")
+    frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
+    return True
 
 
 def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
@@ -28,9 +42,12 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
     access = authorize_receiving(
         request["company_id"], request["warehouse_id"], request["product_id"]
     )
+    guarded = _lock_count_rehearsal_company(access.company_id)
+    if guarded:
+        access = authorize_receiving(request["company_id"], request["warehouse_id"], request["product_id"])
     location = _location(request["location_id"], access.warehouse_id)
 
-    # Lock the product first so receipts, replays and unit changes take turns.
+    # After the optional rehearsal company lock, serialize receipt and unit changes.
     product = frappe.db.get_value(
         PRODUCT,
         access.product.product_id,
@@ -49,6 +66,10 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
             )
         return 200, json.loads(saved.response)
 
+    if guarded:
+        from smartstock.blind_count_receipt_guard import require_receipt_scope_clear
+
+        require_receipt_scope_clear(access.company_id, location.name, access.product.product_id)
     if product.unit_code != request["expected_unit_code"]:
         raise AccessError(
             "unit_mismatch",
