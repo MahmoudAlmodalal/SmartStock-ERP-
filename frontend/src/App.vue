@@ -92,13 +92,12 @@ const linkedOrderReference = computed(() => view.value === "orders" && linkedOrd
 async function boot() {
   try {
     ctx.value = await api.context();
-    const stored = localStorage.getItem("smartstock:company");
     const route = parseRoute(location.hash);
     linkedOrder.value = route.orderReference ? route : undefined;
-    const wanted = route.companyId || new URLSearchParams(location.search).get("company") || stored;
-    companyId.value =
-      ctx.value.companies.find((c) => c.company_id === wanted)?.company_id ??
-      ctx.value.companies[0]?.company_id ?? "";
+    const hints = [route.companyId, new URLSearchParams(location.search).get("company"), localStorage.getItem("smartstock:company")];
+    const available = ctx.value.companies;
+    companyId.value = hints.find((id) => id && available.some((company) => company.company_id === id))
+      ?? available[0]?.company_id ?? "";
     view.value = route.view;
     if (companyId.value) await loadCompany();
   } catch (e) {

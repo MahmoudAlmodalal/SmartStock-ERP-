@@ -1,6 +1,17 @@
 # SmartStock ERP
 
-SmartStock ERP helps electronics businesses find stock, fulfill orders, assemble devices, and issue invoices. The approved target uses Frappe and ERPNext with a custom Vue application.
+SmartStock ERP is a warehouse and fulfillment workspace for electronics businesses, built with a Vue frontend on Frappe and ERPNext. It brings receiving, stock visibility, order picking, device assembly, and invoicing into one workflow.
+
+## Explore the project
+
+- Use the [project state](docs/phase0/project-state.md) to see what has been verified and what is still planned.
+- Use the frontend's local mock API to preview the interface with fixture data. The mock is not a running ERPNext instance.
+
+### Frontend preview
+
+With Node.js 22 and npm, run `cd frontend && npm ci`. Start `npm run mock` and `npm run dev` in separate terminals from that folder, then open [http://localhost:5173/smartstock/](http://localhost:5173/smartstock/). Run `npm test` and `npm run build` to verify frontend changes.
+
+## Documentation
 
 - [Project documentation](docs/README.md)
 - [Current project state](docs/phase0/project-state.md)
