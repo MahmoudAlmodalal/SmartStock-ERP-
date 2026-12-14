@@ -221,6 +221,9 @@ def _reviewer_workspace_access(company_id: str):
 
 
 def _review_current_count(access, baseline_id: str) -> dict:
+    from smartstock.blind_count_disposition import _recorded_for_current_proof
+
+    baseline_id = public_uuid(baseline_id, "baseline_id")
     proof = preview_quantity_review(access.company_id, baseline_id)
     state = proof["state"]
     if state not in {"independent_review", "investigation_required"}:
@@ -234,6 +237,8 @@ def _review_current_count(access, baseline_id: str) -> dict:
     }
     if "final" in proof:
         result["final_quantity"] = proof["final"]["quantity"]
+    if _recorded_for_current_proof(access.company_id, baseline_id, proof):
+        result["zero_adjustment_rehearsed"] = True
     return result
 
 def find_review(company_id: str, location_id: str, product_id: str) -> dict:

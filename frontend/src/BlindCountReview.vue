@@ -43,7 +43,11 @@ async function openReview() {
         && result.scope?.warehouse_id === chosen.warehouse_id && result.scope?.unit_code === "pcs";
       const all = [result.expected_quantity, result.first_quantity, result.recount_quantity];
       if (result.final_quantity !== undefined) all.push(result.final_quantity);
-      if (!same || all.some(n => !Number.isInteger(n) || n < 0 || n > 1_000_000)) {
+      const validRehearsal = result.zero_adjustment_rehearsed === undefined
+        || (result.zero_adjustment_rehearsed === true && result.state === "independent_review"
+          && result.final_quantity === undefined && result.expected_quantity === result.first_quantity
+          && result.expected_quantity === result.recount_quantity);
+      if (!same || !validRehearsal || all.some(n => !Number.isInteger(n) || n < 0 || n > 1_000_000)) {
         throw new ApiError("unknown", 0, "The count review response did not match the requested scope.");
       }
     }
@@ -77,6 +81,9 @@ onBeforeUnmount(() => { active = false; ++revision; });
           <div><dt class="font-semibold">{{ t("blindReviewRecount") }}</dt><dd><bdi class="num">{{ fmt(evidence.recount_quantity) }}</bdi></dd></div>
           <div v-if="evidence.final_quantity !== undefined"><dt class="font-semibold">{{ t("blindReviewFinal") }}</dt><dd><bdi class="num">{{ fmt(evidence.final_quantity) }}</bdi></dd></div>
         </dl>
+        <p v-if="evidence.zero_adjustment_rehearsed === true" class="text-sm" data-test="blind-review-rehearsal">
+          {{ t("blindReviewZeroRehearsed") }}
+        </p>
       </template>
       <p class="text-sm">{{ t("blindReviewReadOnly") }}</p>
       <button type="button" :class="buttonClass" data-test="blind-review-hide" @click="reset">{{ t("blindReviewHide") }}</button>

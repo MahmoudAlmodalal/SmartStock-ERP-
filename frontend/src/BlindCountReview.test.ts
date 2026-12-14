@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type BlindCountReviewLookup } from "./api";
 import BlindCountReview from "./BlindCountReview.vue";
 import BlindCountStart from "./BlindCountStart.vue";
+import { t } from "./i18n";
 
 const companyId = "a0000000-0000-4000-8000-000000000001";
 const scope = { warehouse_id: "w", warehouse_name: "Warehouse", location_id: "l", location_code: "A-01", location_label: "",
@@ -42,6 +43,27 @@ describe("read-only independent review", () => {
     find<HTMLButtonElement>(host, "open")!.click();
     await flush();
     expect(find(host, "result")).not.toBeNull();
+    expect(find(host, "evidence")).toBeNull();
+  });
+
+  it("only shows a recorded zero decision for current agreeing evidence and offers no write action", async () => {
+    const found = { ...paired, first_quantity: 9, recount_quantity: 9, final_quantity: undefined, zero_adjustment_rehearsed: true as const };
+    vi.spyOn(api, "findBlindCountReview").mockResolvedValueOnce(found)
+      .mockResolvedValueOnce({ ...found, first_quantity: 4 })
+      .mockResolvedValue({ state: "baseline_changed" });
+    const host = mount(createApp(BlindCountReview, { companyId, scope, buttonClass: "" }));
+    expect(find(host, "rehearsal")).toBeNull();
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "rehearsal")?.textContent).toContain(t("blindReviewZeroRehearsed"));
+    expect(host.querySelectorAll("button")).toHaveLength(2);
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "rehearsal")).toBeNull();
+    expect(find(host, "error")).not.toBeNull();
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "rehearsal")).toBeNull();
     expect(find(host, "evidence")).toBeNull();
   });
 

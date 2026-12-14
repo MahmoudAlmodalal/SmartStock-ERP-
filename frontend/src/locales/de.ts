@@ -175,6 +175,7 @@ const de: typeof en = {
   blindReviewRecount: "Nachzählung",
   blindReviewFinal: "Verifizierte Endzählung",
   blindReviewReadOnly: "Nur Lesevorschau. Es wird kein Bestand gebucht und kein Fall geschlossen.",
+  blindReviewZeroRehearsed: "Testentscheidung ohne Bestandskorrektur dokumentiert. Es wurde nichts gebucht und der Fall bleibt offen.",
   blindReviewState: {
     not_found: "Für diesen Lagerplatz und Artikel ist keine Untersuchung offen.",
     first_count_required: "Die aktuelle Erstzählung fehlt noch.",

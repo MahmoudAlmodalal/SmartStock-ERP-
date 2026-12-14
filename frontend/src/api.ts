@@ -425,7 +425,7 @@ export type BlindRecountLookup =
   | Exclude<BlindRecountReadiness, { state: "required" }>;
 export type BlindCountReview =
   | { state: "independent_review" | "investigation_required"; scope: BlindCountScope;
-      expected_quantity: number; first_quantity: number; recount_quantity: number; final_quantity?: number }
+      expected_quantity: number; first_quantity: number; recount_quantity: number; final_quantity?: number; zero_adjustment_rehearsed?: true }
   | { state: "first_count_required" | "recount_required" | "matched" | "baseline_changed" };
 export type BlindCountReviewLookup = BlindCountReview | { state: "not_found" };
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }

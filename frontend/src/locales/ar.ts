@@ -175,6 +175,7 @@ const ar: typeof en = {
   blindReviewRecount: "إعادة العدّ",
   blindReviewFinal: "العدّ النهائي المتحقق منه",
   blindReviewReadOnly: "المعاينة للقراءة فقط. ما بتغيّر المخزون ولا بتغلق الحالة.",
+  blindReviewZeroRehearsed: "تسجّل قرار تجريبي بدون تعديل. ما ترحّل أي تعديل على المخزون، والحالة لسه مفتوحة.",
   blindReviewState: {
     not_found: "ما في مراجعة مفتوحة لهالرف والصنف.",
     first_count_required: "بانتظار العدّ الأول للمرجع الحالي.",

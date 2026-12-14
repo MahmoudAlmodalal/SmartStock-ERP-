@@ -32,7 +32,7 @@ For fixture engineering, the blind-count profile and each supported movement gua
 
 The scope preview is read-only and shows labels only. Starting or resuming is explicit. [Mobile count recovery](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49257216774) and [handoff between separate authorized accounts](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49272181309) passed on the disposable fixtures without changing inventory. [Reviewer evidence access](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49273671584) passed the native scope, independence and stale-evidence tests. None of these runs is operator sign-off.
 
-The internal zero-adjustment rehearsal is separately opted in and has no UI or public endpoint. It records an independent decision only if both fresh observations match the current expected stock. It does not post a stock correction, release the case, or replace Finance approval.
+The internal zero-adjustment rehearsal is separately opted in and has no browser action or public endpoint for recording a decision. It records an independent decision only if both fresh observations match the current expected stock. The eligible reviewer’s read-only view shows a status only for that exact current evidence while the rehearsal flag is enabled. It exposes no decision identity, participant details or historical quantities and does not post a stock correction, release the case, or replace Finance approval.
 
 ## Before a live pilot
 

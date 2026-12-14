@@ -10,7 +10,9 @@ from frappe.tests import IntegrationTestCase
 from smartstock.blind_count_baseline import open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_disposition import DISPOSITION, DISPOSITION_PROFILE, ZERO_REHEARSAL, record_zero_adjustment
-from smartstock.blind_count_workspace import WORKSPACE_PROFILE, resume_count, save_first_count, save_recount, start_count
+from smartstock.blind_count_workspace import (
+    WORKSPACE_PROFILE, find_review, resume_count, review_count, save_first_count, save_recount, start_count,
+)
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, OWNER, SINGLE_RECEIVER
 from smartstock.members import AUDIT
 from smartstock.test_blind_count_attempts import attempt_request
@@ -77,6 +79,35 @@ class TestBlindCountDisposition(IntegrationTestCase):
             self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "blind_count_zero_rehearsed"}),
                              audit_before + 1)
             self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Entry")), stock_before)
+
+    def test_only_the_exact_current_review_shows_the_zero_decision_status(self):
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, PROFILES), patch(CLOCK, return_value=START):
+            original, request = paired_case()
+            baseline = request["baseline_id"]
+            scope = baseline_request()
+            def read():
+                return review_count(COMPANY_A, baseline)
+
+            with acting_as(OWNER):
+                self.assertNotIn("zero_adjustment_rehearsed", read())
+                record_zero_adjustment(request)
+                before = (balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count(DISPOSITION))
+                result = read()
+                self.assertIs(result["zero_adjustment_rehearsed"], True)
+                self.assertEqual(set(result), {
+                    "scope", "state", "expected_quantity", "first_quantity",
+                    "recount_quantity", "zero_adjustment_rehearsed",
+                })
+                self.assertEqual(find_review(COMPANY_A, scope["location_id"], scope["product_id"]), result)
+                self.assertEqual(review_count(COMPANY_A, original), {"state": "baseline_changed"})
+                self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count(DISPOSITION)), before)
+                with patch.dict(frappe.conf, {DISPOSITION_PROFILE: {}}):
+                    self.assertNotIn("zero_adjustment_rehearsed", read())
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, read), "permission_denied")
+            put_stock(1)
+            with acting_as(OWNER):
+                self.assertEqual(read(), {"state": "baseline_changed"})
 
     def test_nonzero_pair_and_stale_snapshot_do_not_record_a_decision(self):
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, PROFILES), patch(CLOCK, return_value=START):

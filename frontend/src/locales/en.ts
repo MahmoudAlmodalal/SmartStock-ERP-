@@ -173,6 +173,7 @@ export default {
   blindReviewRecount: "Recount",
   blindReviewFinal: "Verified final count",
   blindReviewReadOnly: "Read-only preview. No stock is posted and no case is closed.",
+  blindReviewZeroRehearsed: "Zero-adjustment rehearsal recorded. No stock was posted and the case was not released.",
   blindReviewState: {
     not_found: "No open investigation for this shelf and product.",
     first_count_required: "Waiting for the current first count.",

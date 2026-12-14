@@ -1,7 +1,7 @@
 """Internal test-only documentation of a zero-adjustment decision.
 
 This record does not post stock, change accounting, or authorize releasing a
-hold. No public API or browser action exposes it.
+hold. No public API or browser action creates it.
 """
 
 import frappe
@@ -16,6 +16,20 @@ from smartstock.orders import _invalid
 DISPOSITION = "SmartStock Blind Count Disposition"
 DISPOSITION_PROFILE = "smartstock_blind_count_disposition_rehearsal"
 ZERO_REHEARSAL = "zero_adjustment_rehearsal"
+
+
+def _recorded_for_current_proof(company_id: str, baseline_id: str, proof: dict) -> bool:
+    """Project a status only after the assigned independent reviewer was authorized."""
+    if not enabled_for_company(DISPOSITION_PROFILE, company_id):
+        return False
+    if proof["state"] != "independent_review" or "final" in proof:
+        return False
+    if not proof["expected_quantity"] == proof["first"]["quantity"] == proof["recount"]["quantity"]:
+        return False
+    return bool(frappe.db.get_value(DISPOSITION, {
+        "company": company_id, "baseline": baseline_id, "first_attempt": proof["first"]["attempt_id"],
+        "recount_attempt": proof["recount"]["attempt_id"], "decision": ZERO_REHEARSAL,
+    }, "name"))
 
 
 def record_zero_adjustment(payload: dict) -> dict:
