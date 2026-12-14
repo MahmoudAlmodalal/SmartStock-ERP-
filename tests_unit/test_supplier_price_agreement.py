@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 from unittest.mock import Mock, patch
 
 import conftest  # noqa: F401
@@ -9,6 +10,23 @@ from smartstock.fixture_data import PRODUCT_A
 
 
 class TestSupplierPriceAgreement(unittest.TestCase):
+    def test_supplier_index_passes_filters_and_projection_as_distinct_keywords(self):
+        # Pinned Frappe treats its second positional argument as the selected fields.
+        def get_all(doctype, fields=None, *, filters=None, order_by=None):
+            return []
+
+        query = create_autospec(get_all)
+        query.return_value = []
+        access = SimpleNamespace(company_id="11111111-1111-4111-8111-111111111111",
+                                 capabilities=("view_catalog", "manage_invoices"))
+        with (patch.object(suppliers.frappe, "get_all", query, create=True),
+              patch.object(suppliers.frappe, "conf", {}, create=True),
+              patch.object(suppliers, "require_company_access", return_value=access),
+              patch.object(suppliers, "_price_agreement_currency", return_value=None)):
+            self.assertEqual(suppliers.list_supplier_orders(access.company_id), {"orders": []})
+        query.assert_called_once_with(suppliers.SUPPLIER_ORDER, fields=["name", "agreed_currency"],
+                                      filters={"company": access.company_id}, order_by="creation asc")
+
     def test_prices_are_canonical_and_require_exact_scale_without_rounding(self):
         self.assertEqual(suppliers._agreed_rate("100.0000"), "100")
         self.assertEqual(suppliers._agreed_rate("0.0100"), "0.01")

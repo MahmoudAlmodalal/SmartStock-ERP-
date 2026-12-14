@@ -75,7 +75,7 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
     currency = _price_agreement_currency(access)
     options = {"pricing_currency": currency} if currency else {}
     with_finance = "manage_invoices" in access.capabilities
-    named = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id},
+    named = frappe.get_all(SUPPLIER_ORDER, filters={"company": access.company_id},
                            fields=["name", "agreed_currency"] if with_finance else ["name"], order_by="creation asc")
     names = [row.name for row in named]
     if not names:
