@@ -2018,7 +2018,7 @@ function setCompanyBFixtureMembership(enabled) {
       }, query.toString());
       assert.equal(status, 200, "Expected the real fixture inventory trace");
       assert.equal(message.identifier, serial);
-      return message.movements;
+      return message;
     };
     const deliveryRows = rows => rows.filter(row => row.voucher_type === "Delivery Note");
     await denied();
@@ -2045,8 +2045,8 @@ function setCompanyBFixtureMembership(enabled) {
     await inspect.getByText("The latest inspection failed.", { exact: true }).waitFor();
     await denied();
     const before = await trace();
-    assert.equal(deliveryRows(before).length, 0);
-    const manufactured = before.filter(row => row.voucher_type === "Stock Entry" && Number(row.quantity) > 0);
+    assert.equal(deliveryRows(before.movements).length, 0);
+    const manufactured = before.movements.filter(row => row.voucher_type === "Stock Entry" && Number(row.quantity) > 0);
     assert.equal(manufactured.length, 1);
     assert.equal(manufactured[0].voucher_no, replay.data.stock_entry);
     assert.equal(Number(manufactured[0].quantity), 1);
@@ -2061,12 +2061,21 @@ function setCompanyBFixtureMembership(enabled) {
     await inspect.getByText("Label matches the ERPNext manufacturing entry.", { exact: true }).waitFor();
     const sent = (await dispatch()).data;
     await order.locator('[data-status="dispatched"]').waitFor();
-    const deliveries = deliveryRows(await trace());
+    const after = await trace();
+    const deliveries = deliveryRows(after.movements);
     assert.ok(sent.delivery_note);
     assert.equal(deliveries.length, 1);
     assert.equal(deliveries[0].voucher_no, sent.delivery_note);
     assert.equal(Number(deliveries[0].quantity), -1);
     check("real: a passing retest ships exactly the scanned unit on one ERPNext delivery note", true);
+    const assembly = after.original_assembly;
+    assert.deepEqual(assembly, before.original_assembly);
+    assert.equal(assembly.work_order, started.work_order);
+    assert.equal(assembly.stock_entry, replay.data.stock_entry);
+    assert.deepEqual(assembly.components.map(({ item_code, quantity, serial_numbers, batch_numbers }) => ({
+      item_code, quantity, serial_numbers, batch_numbers,
+    })), [{ item_code: "SS-BROWSER-TRACKED-PART", quantity: "2", serial_numbers: [], batch_numbers: [] }]);
+    check("real: the serial retains its original posted components without inventing labels for untracked parts", true);
   } catch (error) {
     const details = [error.stderr, error.stdout].map(value => value?.toString().trim()).filter(Boolean).join("\n");
     console.log("real tracked release failed:", (details ? details.split("\n").slice(-6).join(" ") : String(error)).slice(0, 500));

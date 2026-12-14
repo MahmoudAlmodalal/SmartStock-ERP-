@@ -10,7 +10,7 @@ from smartstock import assembly_inspections, inventory_trace
 from smartstock.assembly_quality_rules import REQUIRED_PC_CHECKS
 from smartstock.test_invitations import acting_as
 from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, completion_options, confirm_build_return, pick_build, release_build
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, OWNER, PRODUCT_A, VIEWER
 from smartstock.catalog import create_product
 from smartstock.orders import cancel_order, list_orders
 from smartstock.picking import confirm_return, dispatch_order, get_pick_list
@@ -260,6 +260,23 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
             self.assertEqual(frappe.db.get_value("Serial No", serial, "item_code"), item)
             self.assertEqual(device_qty(item), 1)
+            product = frappe.db.get_value("SmartStock Company Product", {"company": COMPANY_A, "item": item}, "name")
+            component = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            wip = frappe.db.get_value("Work Order", work, "wip_warehouse")
+            original = {"work_order": work, "stock_entry": finished["stock_entry"], "components": [
+                {"item_code": component, "warehouse": wip, "quantity": "2", "serial_numbers": [], "batch_numbers": []},
+            ]}
+            ledger_before_trace = frappe.db.count("Stock Ledger Entry")
+            trace = inventory_trace.trace(COMPANY_A, product, "serial", serial)
+            self.assertEqual(trace["original_assembly"], original)
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: inventory_trace.trace(COMPANY_A, product, "serial", serial)),
+                                 "permission_denied")
+            self.assertEqual(code(self, lambda: inventory_trace.trace(COMPANY_B, product, "serial", serial)),
+                             "permission_denied")
+            self.assertEqual(frappe.db.count("Stock Ledger Entry"), ledger_before_trace)
+            self.assertIsNone(inventory_trace.trace(COMPANY_A, product, "serial", "OTHER-DEVICE")["original_assembly"])
+            self.assertIsNone(inventory_trace.trace(COMPANY_A, PRODUCT_A, "serial", serial)["original_assembly"])
 
             sales_order = frappe.db.get_value("SmartStock Order", order, "sales_order")
             reservation = frappe.db.get_value("Stock Reservation Entry", {
@@ -295,6 +312,7 @@ class TestAssemblyToOrder(IntegrationTestCase):
                 self.assertEqual([value for row in identities.values() for value in row["serial_numbers"]], [serial])
                 self.assertEqual(frappe.db.count("Delivery Note"), native_counts["Delivery Note"] + 1)
                 self.assertEqual(device_qty(item), 0)
+                self.assertEqual(inventory_trace.trace(COMPANY_A, product, "serial", serial, page=2)["original_assembly"], original)
 
     def test_a_short_build_leaves_the_order_imported_and_a_wrong_bom_is_refused(self):
         with signed_in_as(ADMINISTRATOR):
