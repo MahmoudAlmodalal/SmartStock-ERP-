@@ -27,6 +27,10 @@ it("only reads after an explicit refresh, clears the preview and input when the 
     expect(el("putaway-after-shelf")).not.toBeNull();
     expect(host.querySelector('form,button[type="submit"]')).toBeNull();
     expect(read).toHaveBeenCalledTimes(1);
+    selection.value = { ...initial };
+    await flush();
+    expect(el("putaway-after-shelf")).not.toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
     selection.value = { ...initial, receiptLineKey: "receipt-b" };
     await flush();
     expect(el("putaway-preview")).toBeNull();

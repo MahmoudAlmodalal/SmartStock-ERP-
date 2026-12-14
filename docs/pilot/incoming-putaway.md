@@ -20,3 +20,7 @@ The [verified preview counts](https://github.com/MahmoudAlmodalal/SmartStock-ERP
 | Accounting, audit and restore | Match the exact receipt child and native transfer, actor, shelf and quantity. Moving stock creates neither a receipt nor a bill. Restore the test site with a populated operation register and prove the same retry still recovers the original movement. |
 
 Before any pilot write, bind the reference to the company and canonical payload, verify the exact native movement, and recheck role, approved hold and available remainder in the same transaction that records the transfer. Keep unresolved histories blocked rather than treating an unknown result as a new move. The fixture verifies a durable operation register after restore, but does not establish two simultaneous writers, a user-facing posting retry, or operator acceptance.
+
+### Local visual check (synthetic only)
+
+From the repository root run `npm --prefix frontend ci`, then `npm --prefix frontend run dev -- --host 127.0.0.1` and open `/smartstock/putaway-demo.html` on the local Vite address. This developer-only page is not a production navigation route or part of the normal build. It uses two hard-coded sample receipts, makes no ERPNext requests and has no submit action. In Arabic, refresh receipt A, enter **٢**, then select B and verify the previous quantity and preview disappear. Refresh B before comparing its quantities. The English and German selectors use the same sample data.

@@ -40,7 +40,7 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
     snapshot.value = scope.value = null;
     loading.value = unavailable.value = false;
   }
-  watch(() => selection.value && scopeKeys.map(key => selection.value?.[key]), clear, { flush: "sync" });
+  watch(scopeKeys.map(key => () => selection.value?.[key]), clear, { flush: "sync" });
   onScopeDispose(clear);
 
   async function refresh() {
