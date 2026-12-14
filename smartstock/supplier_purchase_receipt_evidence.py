@@ -85,4 +85,28 @@ def verified_native_receipt_lines(access, receipt_id, native_supplier, warehouse
         result.append(NativeReceiptLine(receipt_id, row.name, source.product_id, source.quantity, rate))
     if seen_items != set(by_item):
         raise _unverified()
+
+    # A submitted receipt describes the intended movement, not proof that it posted.
+    # This rehearsal accepts exactly one non-cancelled ledger entry per untracked line.
+    movements = frappe.get_all(
+        "Stock Ledger Entry",
+        {"voucher_type": "Purchase Receipt", "voucher_no": receipt_id, "is_cancelled": 0},
+        ["voucher_detail_no", "company", "warehouse", "item_code", "actual_qty"],
+    )
+    expected_movement = {row.name: (row.item_code, by_item[row.item_code].quantity) for row in received}
+    posted = set()
+    for row in movements:
+        target = expected_movement.get(row.voucher_detail_no)
+        if (not target or row.voucher_detail_no in posted or row.company != access.erpnext_company
+            or row.warehouse != warehouse or row.item_code != target[0]):
+            raise _unverified()
+        try:
+            delta = Decimal(str(row.actual_qty))
+        except (InvalidOperation, ValueError):
+            raise _unverified() from None
+        if not delta.is_finite() or delta != target[1]:
+            raise _unverified()
+        posted.add(row.voucher_detail_no)
+    if posted != set(expected_movement):
+        raise _unverified()
     return tuple(result)
