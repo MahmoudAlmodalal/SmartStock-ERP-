@@ -11,6 +11,36 @@ from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_rules import CountAttempt, Observation, independent_of_evidence, review_state
 
 
+def _exclude_investigation_participants(access, baseline_id: str, baseline, denied: AccessError) -> None:
+    """Exclude actual counters across the investigation; recapture metadata is not evidence."""
+    root = baseline.investigation_root or baseline_id
+    if baseline.recaptured_from or baseline.investigation_root:
+        root_record = frappe.db.get_value(
+            BASELINE, {"name": root, "company": access.company_id, "location": baseline.location, "product": baseline.product},
+            ["recaptured_from", "investigation_root"], as_dict=True, for_update=True,
+        )
+        if (not baseline.recaptured_from or not baseline.investigation_root or not root_record
+            or root == baseline_id or root_record.recaptured_from or root_record.investigation_root):
+            raise AccessError("count_evidence_invalid", 409, "The investigation history could not be verified.")
+
+    participants = frappe.db.sql(
+        """
+        select a.counted_by from `tabSmartStock Blind Count Attempt` a
+        inner join `tabSmartStock Blind Count Baseline` b on b.name = a.baseline and b.company = a.company
+        where b.company = %s and b.location = %s and b.product = %s
+          and (b.name = %s or b.investigation_root = %s)
+        for update
+        """,
+        (access.company_id, baseline.location, baseline.product, root, root),
+    )
+    participants = [row[0] for row in participants]
+    actor = access.actor.strip().casefold()
+    if any(not isinstance(name, str) or not name.strip() for name in participants):
+        raise AccessError("count_evidence_invalid", 409, "The investigation participants could not be verified.")
+    if any(name.strip().casefold() == actor for name in participants):
+        raise denied
+
+
 def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     """Preview paired evidence without approving, posting, or releasing anything."""
     access = _rehearsal_access(public_uuid(company_id, "company_id"))
@@ -21,11 +51,13 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     baseline_id = public_uuid(baseline_id, "baseline_id")
     baseline = frappe.db.get_value(
         BASELINE, {"name": baseline_id, "company": access.company_id},
-        ["opened_by", "product", "location", "snapshot_json"], as_dict=True, for_update=True,
+        ["opened_by", "product", "location", "snapshot_json", "investigation_root", "recaptured_from"],
+        as_dict=True, for_update=True,
     )
     if not baseline or baseline.opened_by.casefold() == access.actor.casefold():
         raise denied
     shelf = _assigned_shelf(access, baseline.location)
+    _exclude_investigation_participants(access, baseline_id, baseline, denied)
     rows = frappe.get_all(
         ATTEMPT, {"company": access.company_id, "baseline": baseline_id},
         ["name", "phase", "counted_by", "observed_quantity", "investigation_reference"], limit_page_length=4,

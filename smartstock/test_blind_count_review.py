@@ -1,15 +1,16 @@
 """Supervisor-only evidence views for the isolated two-person count rehearsal."""
 
 from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.blind_count_attempts import ATTEMPT, submit_first_count, submit_recount
-from smartstock.blind_count_baseline import open_quantity_baseline
+from smartstock.blind_count_baseline import open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_review import preview_quantity_review
-from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER
+from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, WAREHOUSE_A1
 from smartstock.test_blind_count_attempts import attempt_request
 from smartstock.test_blind_count_baseline import baseline_request
 from smartstock.test_invitations import acting_as
@@ -74,3 +75,44 @@ class TestBlindCountReview(IntegrationTestCase):
             put_stock(1)
             with acting_as(OWNER):
                 self.assertEqual(preview_quantity_review(COMPANY_A, baseline_id), {"state": "baseline_changed"})
+
+    def test_previous_counter_stays_excluded_after_an_uninvolved_supervisor_recaptures(self):
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {REHEARSAL_PROFILE: {COMPANY_A: True}}):
+            put_stock(6)
+            original_qty = int(balance()[0])
+            with acting_as(SINGLE_RECEIVER):
+                original = open_quantity_baseline(baseline_request())["baseline_id"]
+                old_first = submit_first_count(attempt_request(original, original_qty - 1))
+            with acting_as(OWNER):
+                old_recount = submit_recount(attempt_request(original, original_qty - 1))
+            put_stock(2)
+            new_qty = int(balance()[0])
+            stock_before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            request = {"company_id": COMPANY_A, "baseline_id": original,
+                       "operation_reference": str(uuid4()), "investigation_reference": "REVIEW-LINEAGE-01"}
+            self.assertEqual(code(self, lambda: recapture_quantity_baseline(request)), "permission_denied")
+            membership = frappe.db.get_value("SmartStock Company Membership",
+                                              {"company": COMPANY_A, "user": ADMINISTRATOR}, "name")
+            frappe.get_doc({"doctype": "SmartStock Warehouse Assignment", "membership": membership,
+                            "warehouse": WAREHOUSE_A1}).insert(ignore_permissions=True)
+            fresh = recapture_quantity_baseline(request)["baseline_id"]
+            with acting_as(OWNER):
+                self.assertEqual(code(self, lambda: preview_quantity_review(COMPANY_A, fresh)), "permission_denied")
+            self.assertEqual(preview_quantity_review(COMPANY_A, fresh), {"state": "first_count_required"})
+            with acting_as(SINGLE_RECEIVER):
+                observed = new_qty - 1
+                first = submit_first_count(attempt_request(fresh, observed))
+                recount = submit_recount(attempt_request(fresh, observed))
+                self.assertEqual(code(self, lambda: open_quantity_baseline(baseline_request())), "count_discrepancy_pending")
+            with acting_as(OWNER):
+                self.assertEqual(code(self, lambda: preview_quantity_review(COMPANY_A, fresh)), "permission_denied")
+            proof = preview_quantity_review(COMPANY_A, fresh)
+            self.assertEqual(proof, {
+                "state": "independent_review", "location_id": LOCATION_A1_A01, "product_id": PRODUCT_A,
+                "expected_quantity": new_qty,
+                "first": {"attempt_id": first["attempt_id"], "counted_by": SINGLE_RECEIVER, "quantity": observed},
+                "recount": {"attempt_id": recount["attempt_id"], "counted_by": SINGLE_RECEIVER, "quantity": observed},
+            })
+            self.assertNotIn(old_first["attempt_id"], str(proof))
+            self.assertNotIn(old_recount["attempt_id"], str(proof))
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), stock_before)
