@@ -53,3 +53,32 @@ export function loadBlindCountDraft(storage: Storage, companyId: string, login: 
 export function storeBlindCountDraft(storage: Storage, login: string, value: BlindCountDraft): void {
   storage.setItem(blindCountDraftKey(value.request.company_id, login), JSON.stringify(value));
 }
+
+export type BlindRecountDraft = {
+  observed: string;
+  pending?: { operation_reference: string; quantity: number };
+  attempt_id?: string;
+};
+
+export const blindRecountDraftKey = (companyId: string, login: string, baseline: string) =>
+  "smartstock:blind-recount:" + JSON.stringify([companyId, login, baseline]);
+
+export function loadBlindRecountDraft(storage: Storage, key: string): BlindRecountDraft | null {
+  const raw = storage.getItem(key);
+  if (raw === null) return null;
+  const draft = JSON.parse(raw);
+  const observed = draft?.observed;
+  const pending = draft?.pending;
+  const receipt = draft?.attempt_id;
+  if (typeof observed !== "string" || observed.length > 16
+    || (pending !== undefined && (!pending || !isBlindCountId(pending.operation_reference)
+      || !Number.isInteger(pending.quantity) || pending.quantity !== observedUnits(observed)))
+    || (receipt !== undefined && (!isBlindCountId(receipt) || observed !== "" || pending !== undefined))) {
+    throw new Error("Invalid blind recount draft");
+  }
+  return {
+    observed,
+    ...(pending ? { pending: { operation_reference: pending.operation_reference, quantity: pending.quantity } } : {}),
+    ...(receipt ? { attempt_id: receipt } : {}),
+  };
+}

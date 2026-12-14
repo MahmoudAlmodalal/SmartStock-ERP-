@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import BlindRecount from "./BlindRecount.vue";
 import BlindCountScopeCard from "./BlindCountScopeCard.vue";
 import { api, ApiError, type BlindCountScope, type BlindCountState } from "./api";
-import { blindCountDraftKey, isBlindCountId, loadBlindCountDraft, observedUnits, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
+import { blindCountDraftKey, blindRecountDraftKey, isBlindCountId, loadBlindCountDraft, observedUnits, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
 import { t } from "./i18n";
 import { newOperationRef } from "./pending";
 
@@ -16,6 +17,7 @@ const storageError = ref(false);
 const busy = ref(false);
 const confirmedHere = ref("");
 const sessionVerified = ref(true);
+const recountClear = ref(false);
 let current = true;
 let statusRevision = 0;
 let interval: ReturnType<typeof setInterval>;
@@ -29,6 +31,7 @@ const hasLiveLease = computed(() => timing.value === "active" || timing.value ==
 const canClear = computed(() => !pendingSave.value && (timing.value === "changed" || timing.value === "closed"));
 const observed = computed(() => draft.value?.observed ?? "");
 const quantity = computed(() => observedUnits(observed.value));
+watch([receipt, sessionVerified], () => { recountClear.value = false; }, { flush: "sync" });
 
 function setDraft(value: BlindCountDraft | null) {
   draft.value = value;
@@ -231,8 +234,9 @@ async function sendSave() {
 }
 
 function clearFinished() {
-  if (!canAct() || (!canClear.value && !receipt.value)) return;
+  if (!canAct() || (receipt.value ? !recountClear.value : !canClear.value)) return;
   try {
+    if (baseline.value) sessionStorage.removeItem(blindRecountDraftKey(props.companyId, props.login, baseline.value));
     sessionStorage.removeItem(blindCountDraftKey(props.companyId, props.login));
     ++statusRevision;
     setDraft(null);
@@ -288,9 +292,11 @@ onBeforeUnmount(() => {
       <button type="button" :class="buttonClass" @click="checkSession">{{ t("blindCountVerifySession") }}</button>
     </template>
     <template v-else-if="draft">
-      <BlindCountScopeCard v-if="savedScope" :scope="savedScope" data-test="blind-count-recovery-scope" />
-      <template v-if="receipt">
-        <button type="button" :class="buttonClass" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
+      <BlindCountScopeCard v-if="savedScope && !receipt" :scope="savedScope" data-test="blind-count-recovery-scope" />
+      <template v-if="receipt && baseline">
+        <BlindRecount :key="baseline" :company-id="companyId" :login="login" :baseline-id="baseline" :button-class="buttonClass"
+          @clear-ready="recountClear = $event" @session-changed="emit('session-changed')" />
+        <button v-if="recountClear" type="button" :class="buttonClass" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
       </template>
       <template v-else-if="baseline">
         <p role="status" data-test="blind-count-state" :data-state="timing ?? 'checking'">{{ t(timing ? "blindCountState." + timing : "blindCountChecking") }}</p>

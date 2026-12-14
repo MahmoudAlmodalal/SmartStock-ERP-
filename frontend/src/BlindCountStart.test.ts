@@ -110,6 +110,7 @@ describe("blind first count save", () => {
     vi.spyOn(api, "previewBlindCount").mockResolvedValue(scope);
     vi.spyOn(api, "blindCountStatus").mockResolvedValueOnce({ state: "active" })
       .mockResolvedValueOnce({ state: "active" }).mockResolvedValue({ state: "closed" });
+    vi.spyOn(api, "blindRecountStatus").mockResolvedValue({ state: "not_required" });
     const save = vi.spyOn(api, "saveFirstBlindCount")
       .mockRejectedValueOnce(new ApiError("network", 0, "Lost response"))
       .mockResolvedValueOnce({ attempt_id: attempt });
