@@ -369,6 +369,90 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertGreater(before[1], 0)
             self.assertEqual((frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item})), before)
 
+    def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
+        import re
+
+        from smartstock.catalog import create_product
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("A valuation write is only permitted on the disposable fixture site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        self.assertEqual(currency, "EUR")
+        freight_account = frappe.db.get_value("Account", {"company": company, "is_group": 0,
+                                                          "account_name": "Expenses Included In Valuation"}, "name")
+        self.assertTrue(freight_account)
+        product = create_product({"company_id": COMPANY_A, "sku": "LCV-PRE-DISPATCH", "name": "Synthetic freight allocation",
+                                  "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        uom = frappe.db.get_value("Item", item, "stock_uom")
+        warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        self.assertTrue(item and uom and warehouse)
+
+        def decimal(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        def active_stock():
+            return frappe.get_all("Stock Ledger Entry", filters={"item_code": item, "company": company, "is_cancelled": 0},
+                                  fields=["voucher_type", "voucher_no", "voucher_detail_no", "actual_qty", "stock_value_difference"])
+
+        with _as_erpnext():
+            group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic pre-dispatch freight supplier",
+                                       "supplier_type": "Company", "supplier_group": group}).insert(ignore_permissions=True)
+            receipts = []
+            for quantity, unit_rate in ((6, 100), (4, 110)):
+                doc = frappe.new_doc("Purchase Receipt")
+                doc.update({"company": company, "supplier": supplier.name, "currency": currency, "conversion_rate": 1})
+                doc.append("items", {"item_code": item, "qty": quantity, "received_qty": quantity,
+                                     "rate": unit_rate, "warehouse": warehouse,
+                                     "uom": uom, "stock_uom": uom, "conversion_factor": 1})
+                doc.flags.ignore_permissions = True
+                doc.insert()
+                doc.submit()
+                receipts.append(doc)
+
+            exact_lots = {(doc.name, doc.items[0].name): qty for doc, qty in zip(receipts, (6, 4), strict=True)}
+            stock_before = active_stock()
+            self.assertEqual({(row.voucher_no, row.voucher_detail_no): row.actual_qty for row in stock_before}, exact_lots)
+            self.assertEqual(sum(decimal(row.stock_value_difference) for row in stock_before), Decimal("1040.00"))
+            untouched = ("Purchase Invoice", "Stock Entry", "Payment Entry", "Delivery Note", "Purchase Receipt")
+            unchanged_counts = [frappe.db.count(dt, {"company": company}) for dt in untouched]
+            voucher = frappe.new_doc("Landed Cost Voucher")
+            voucher.update({"company": company, "distribute_charges_based_on": "Qty"})
+            for doc in receipts:
+                voucher.append("purchase_receipts", {"receipt_document_type": doc.doctype,
+                                                     "receipt_document": doc.name, "supplier": supplier.name,
+                                                     "posting_date": doc.posting_date, "grand_total": doc.base_grand_total})
+            voucher.append("taxes", {"description": "Synthetic eligible freight",
+                                     "expense_account": freight_account, "amount": 60})
+            voucher.flags.ignore_permissions = True
+            voucher.insert()
+            voucher.submit()
+
+        self.assertEqual(len(voucher.items), 2)
+        self.assertEqual({(row.receipt_document, row.purchase_receipt_item): decimal(row.applicable_charges)
+                          for row in voucher.items},
+                         {(doc.name, doc.items[0].name): Decimal(amount)
+                          for doc, amount in zip(receipts, ("36.00", "24.00"), strict=True)})
+        stock_after = active_stock()
+        self.assertEqual(len(stock_after), 2)
+        self.assertEqual({(row.voucher_no, row.voucher_detail_no): row.actual_qty for row in stock_after}, exact_lots)
+        self.assertEqual({row.voucher_type for row in stock_after}, {"Purchase Receipt"})
+        self.assertEqual(sum(decimal(row.stock_value_difference) for row in stock_after), Decimal("1100.00"))
+        self.assertEqual({row.voucher_no: decimal(row.stock_value_difference) for row in stock_after},
+                         {receipts[0].name: Decimal("636.00"), receipts[1].name: Decimal("464.00")})
+        freight_ledger = frappe.get_all("GL Entry", filters={"company": company, "account": freight_account,
+                                                            "voucher_type": "Purchase Receipt", "is_cancelled": 0,
+                                                            "voucher_no": ["in", [doc.name for doc in receipts]]},
+                                        fields=["credit", "debit"])
+        self.assertEqual(sum(decimal(row.credit) - decimal(row.debit) for row in freight_ledger), Decimal("60.00"))
+        self.assertEqual([frappe.db.count(dt, {"company": company}) for dt in untouched], unchanged_counts)
+        self.assertEqual([decimal(frappe.db.get_value("Purchase Receipt", doc.name, "base_grand_total"))
+                          for doc in receipts], [Decimal("600.00"), Decimal("440.00")])
+
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
