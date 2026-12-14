@@ -23,8 +23,8 @@ RECEIPT = "SmartStock Receipt"
 RECEIPT_GUARD_PROFILE = "smartstock_blind_count_receipt_guard"
 
 
-def _lock_count_rehearsal_company(company_id):
-    # A separate explicit switch limits this slice to the direct-receipt rehearsal.
+def count_rehearsal_receipts_enabled(company_id: str) -> bool:
+    # This separate switch only applies to supported receipt flows in rehearsal.
     conf = getattr(frappe, "conf", {})
     profiles = conf.get(RECEIPT_GUARD_PROFILE)
     if not isinstance(profiles, dict) or profiles.get(company_id) is not True:
@@ -32,7 +32,6 @@ def _lock_count_rehearsal_company(company_id):
     rehearsal = conf.get("smartstock_blind_count_rehearsal")
     if not isinstance(rehearsal, dict) or rehearsal.get(company_id) is not True:
         raise AccessError("count_guard_configuration", 409, "The receipt count guard needs an enabled rehearsal profile.")
-    frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
     return True
 
 
@@ -42,8 +41,9 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
     access = authorize_receiving(
         request["company_id"], request["warehouse_id"], request["product_id"]
     )
-    guarded = _lock_count_rehearsal_company(access.company_id)
+    guarded = count_rehearsal_receipts_enabled(access.company_id)
     if guarded:
+        frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
         access = authorize_receiving(request["company_id"], request["warehouse_id"], request["product_id"])
     location = _location(request["location_id"], access.warehouse_id)
 
