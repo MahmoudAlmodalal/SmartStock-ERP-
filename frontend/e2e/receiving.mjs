@@ -1237,10 +1237,24 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
   const inspectionButton = build.locator('[data-test="assembly-inspection-open"]');
   const inspectionPanel = build.locator('[data-test="assembly-inspection-status"]');
-  await inspectionButton.click();
+  const dispatchRoute = url => url.pathname.endsWith(".dispatch_order");
+  const denyDispatch = code => admin.route(dispatchRoute, route => route.fulfill({
+    status: 409, json: { error: { code, message: "Fixture dispatch blocked" } },
+  }), { times: 1 });
+  await denyDispatch("assembly_dispatch_inspection");
+  await build.locator('[data-test="order-dispatch"]').click();
+  const hold = build.locator('[data-test="assembly-dispatch-block"]');
+  await hold.waitFor();
+  assert.equal(await hold.innerText(), "Save a complete passing inspection before shipping this build.");
+  check("the shipping refusal marks only the affected build without changing its status",
+    (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked"
+      && (await admin.locator('[data-test="assembly-dispatch-block"]').count()) === 1
+      && (await admin.locator('[data-test="orders-error"]').count()) === 0);
+  await build.locator('[data-test="assembly-dispatch-review"]').click();
   await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
   check("a completed build shows a missing inspection without claiming clearance",
     await inspectionButton.getAttribute("aria-expanded") === "true"
+      && await inspectionPanel.locator('[data-test="assembly-inspection-heading"]').evaluate(heading => document.activeElement === heading)
       && (await short.locator('[data-test="assembly-inspection-open"]').count()) === 0);
   const inspectionRoute = url => url.pathname.endsWith(".latest_assembly_inspection");
   await admin.route(inspectionRoute, async route => {
@@ -1293,6 +1307,17 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     && passedInspection.data.inspection_id !== failedInspection.data.inspection_id && passedInspection.body.device_serial === "DEVICE-FIXTURE-9");
   await inspectionButton.click();
   await inspectionPanel.waitFor({ state: "detached" });
+  await build.locator('[data-test="shipment-select"]').click();
+  const buildShipment = build.locator('[data-test="shipment-quantities"]');
+  await buildShipment.locator("input").fill("1");
+  await denyDispatch("assembly_dispatch_serial");
+  await buildShipment.locator('button[type="submit"], button:not([type])').click();
+  await hold.waitFor();
+  assert.equal(await hold.innerText(), "The serial selected for delivery must match the inspected and manufactured unit.");
+  check("a definitive serial refusal preserves the split draft without queuing another shipment",
+    await buildShipment.locator("input").inputValue() === "1"
+      && (await admin.locator('[data-test="shipment-pending"]').count()) === 0
+      && (await build.locator('[data-test="order-shipment"]').count()) === 0);
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
   for (const ref of ["400-1", "400-2", "400-3"]) {

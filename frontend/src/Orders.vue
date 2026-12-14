@@ -32,6 +32,13 @@ const appliedOrderStatus = ref("");
 let requestedOrderQuery = "";
 let requestedOrderStatus = "";
 const error = ref<ApiError | null>(null);
+const dispatchInspectionOrder = ref("");
+const isDispatchInspectionError = (failure: unknown) => failure instanceof ApiError &&
+  (failure.code === "assembly_dispatch_inspection" || failure.code === "assembly_dispatch_serial");
+const inlineDispatchInspectionOrder = computed(() => isDispatchInspectionError(error.value) ? dispatchInspectionOrder.value : "");
+const showDispatchInspectionInline = computed(() => orders.value.some(
+  (order) => order.order_id === inlineDispatchInspectionOrder.value && order.work_order,
+));
 const refreshError = ref<ApiError | null>(null);
 const busy = ref(false);
 const actionsBlocked = computed(() => busy.value || !!refreshError.value);
@@ -161,6 +168,7 @@ async function run(action: () => Promise<unknown>, refreshAfterImport?: () => bo
   if (actionsBlocked.value) return;
   busy.value = true;
   error.value = null;
+  dispatchInspectionOrder.value = "";
   try {
     try {
       await action();
@@ -597,9 +605,25 @@ function discardShipment() {
     error.value = null;
   }
 }
+async function reviewDispatchInspection(orderId: string, event: Event) {
+  const row = (event.currentTarget as HTMLElement).closest('[data-test="order"]');
+  inspectionTarget.value = orderId;
+  await nextTick();
+  row?.querySelector<HTMLElement>('[data-test="assembly-inspection-heading"]')?.focus();
+}
+async function requestDispatch(request: Parameters<typeof api.dispatchOrder>[0]) {
+  try {
+    return await api.dispatchOrder(request);
+  } catch (failure) {
+    if (isDispatchInspectionError(failure)) {
+      dispatchInspectionOrder.value = request.order_id;
+    }
+    throw failure;
+  }
+}
 async function postShipment(attempt: DispatchAttempt, retry: boolean) {
   try {
-    await api.dispatchOrder(attempt.request);
+    await requestDispatch(attempt.request);
     clearShipment(attempt);
     pendingShipment.value = null;
     dispatchSelection.value = null;
@@ -616,7 +640,7 @@ const retryShipment = () => run(async () => {
   if (pendingShipment.value) await postShipment(pendingShipment.value, true);
 });
 const dispatch = (o: Order) => run(async () => {
-  if (!pendingShipment.value) await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id });
+  if (!pendingShipment.value) await requestDispatch({ company_id: props.companyId, order_id: o.order_id });
 });
 const chooseShipment = (o: Order) => run(async () => {
   if (pendingShipment.value) return;
@@ -662,7 +686,7 @@ onMounted(() => {
 
 <template>
   <section class="space-y-6" data-test="orders">
-    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="orders-error">✕ {{ t("errors." + error.code) }}</div>
+    <div v-if="error && !showDispatchInspectionInline" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="orders-error">✕ {{ t("errors." + error.code) }}</div>
 
     <div v-if="refreshError" class="rounded border border-amber-600 p-3">
       <p role="alert" data-test="orders-refresh-error">{{ t(
@@ -833,6 +857,11 @@ onMounted(() => {
                 <button type="button" :class="[button, 'border border-slate-500']" @click="buildSerialForm = null">{{ t("cancel") }}</button>
               </fieldset>
             </form>
+            <div v-if="error && o.work_order && inlineDispatchInspectionOrder === o.order_id" class="mt-2 space-y-2 rounded border border-red-600 p-3">
+              <p role="alert" class="text-red-900 dark:text-red-300" data-test="assembly-dispatch-block">{{ t("errors." + error.code) }}</p>
+              <button type="button" :class="[button, 'border border-slate-500']" data-test="assembly-dispatch-review"
+                v-if="inspectionTarget !== o.order_id" @click="reviewDispatchInspection(o.order_id, $event)">{{ t("buildInspectionTitle") }}</button>
+            </div>
             <AssemblyInspectionStatus v-if="o.work_order && inspectionTarget === o.order_id"
               :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />

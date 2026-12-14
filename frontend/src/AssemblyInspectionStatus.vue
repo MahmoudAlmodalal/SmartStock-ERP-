@@ -77,7 +77,7 @@ onMounted(load);
 <template>
   <section class="mt-3 space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
     data-test="assembly-inspection-status" :aria-busy="loading">
-    <h3 class="font-semibold">{{ t("buildInspectionTitle") }}</h3>
+    <h3 class="font-semibold" tabindex="-1" data-test="assembly-inspection-heading">{{ t("buildInspectionTitle") }}</h3>
     <p v-if="failed" role="alert">{{ t("buildInspectionReadError") }}</p>
     <template v-else-if="inspection">
       <p v-if="inspection.work_order"><bdi class="code">{{ inspection.work_order }}</bdi></p>
