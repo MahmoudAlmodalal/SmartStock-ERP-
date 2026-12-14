@@ -96,13 +96,15 @@ def refresh_quantity_count_lease(company_id: str, baseline_id: str) -> dict:
     return {"state": "active"}
 
 
-def require_owned_active_lease_if_present(access, baseline_id: str, location: str, product: str) -> None:
-    """Keep an acquired lease from being bypassed by an internal first-count call."""
+def require_owned_active_lease(access, baseline_id: str, location: str, product: str, *, required: bool) -> None:
+    """Workspace submissions require a live lease; internal captures respect any existing lease."""
     scope = f"{access.company_id}:{location}:{product}"
     saved = frappe.db.get_value(
         LEASE, {"scope_key": scope}, ["baseline", "counter", "last_activity"], as_dict=True, for_update=True,
     )
     if not saved or _first_submitted(access.company_id, saved.baseline) or baseline_has_successor(access.company_id, saved.baseline):
+        if required:
+            raise AccessError("count_lease_required", 409, "Revalidate the count before submitting without an active lease.")
         return
     if lease_state(get_datetime(saved.last_activity), _utc_now()) == "expired":
         raise AccessError("count_lease_expired", 409, "Revalidate the count before submitting after an idle lease expired.")

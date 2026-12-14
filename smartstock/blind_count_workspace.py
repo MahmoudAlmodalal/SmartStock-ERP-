@@ -3,6 +3,7 @@
 import frappe
 
 from smartstock.access import AccessError, public_uuid
+from smartstock.blind_count_attempts import submit_first_count
 from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
@@ -67,3 +68,32 @@ def start_count(payload: dict) -> dict:
         access.company_id, baseline_id,
     )
     return {**opened, **lease}
+
+def _owned_workspace_baseline(company_id: str, baseline_id: str):
+    access = _workspace_access(company_id, lock=True)
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    baseline = frappe.db.get_value(
+        BASELINE, {"name": baseline_id, "company": access.company_id, "opened_by": access.actor},
+        ["location", "product"], as_dict=True, for_update=True,
+    )
+    if not baseline:
+        raise AccessError("permission_denied", 403, "This count is not available to the signed-in counter.")
+    _scope_labels(access, baseline.location, baseline.product)
+    return access.company_id, baseline_id
+
+
+def resume_count(payload: dict) -> dict:
+    """Explicitly revalidate the private snapshot before restoring a lease."""
+    if not isinstance(payload, dict) or set(payload) != {"company_id", "baseline_id"}:
+        raise _invalid("baseline", "Choose an existing count to resume.")
+    company_id, baseline_id = _owned_workspace_baseline(payload["company_id"], payload["baseline_id"])
+    return refresh_quantity_count_lease(company_id, baseline_id)
+
+
+def save_first_count(payload: dict) -> dict:
+    """Record only observed units, preserving exact retries after the lease closes."""
+    fields = {"company_id", "baseline_id", "operation_reference", "quantity"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise _invalid("count", "Submit the observed quantity, baseline and operation reference.")
+    _owned_workspace_baseline(payload["company_id"], payload["baseline_id"])
+    return submit_first_count(payload, require_lease=True)

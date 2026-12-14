@@ -630,6 +630,20 @@ def start_blind_count():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def resume_blind_count():
+    from smartstock.blind_count_workspace import resume_count
+
+    return _guard(lambda: resume_count(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def save_first_blind_count():
+    from smartstock.blind_count_workspace import save_first_count
+
+    return _guard(lambda: save_first_count(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def count_stock():
     return _guard(lambda: stock_count.count_stock(_body()))
 

@@ -7,9 +7,10 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.blind_count_attempts import submit_first_count
-from smartstock.blind_count_baseline import BASELINE
+from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
-from smartstock.blind_count_workspace import WORKSPACE_PROFILE, preview_scope, start_count
+from smartstock.blind_count_discrepancies import ATTEMPT
+from smartstock.blind_count_workspace import WORKSPACE_PROFILE, preview_scope, resume_count, save_first_count, start_count
 from smartstock.fixture_data import (
     ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
 )
@@ -85,3 +86,45 @@ class TestBlindCountWorkspace(IntegrationTestCase):
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: start_count(baseline_request())), "permission_denied")
             self.assertEqual(frappe.db.count(BASELINE, {"company": COMPANY_A}), before)
+
+    def test_save_requires_a_lease_then_exact_retry_survives_closure_without_a_movement(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            put_stock(5)
+            stock_before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START):
+                baseline = open_quantity_baseline(baseline_request())["baseline_id"]
+                resume = {"company_id": COMPANY_A, "baseline_id": baseline}
+                save = attempt_request(baseline, 3)
+                self.assertEqual(code(self, lambda: save_first_count(save)), "count_lease_required")
+                self.assertEqual(resume_count(resume), {"state": "active"})
+            with acting_as(BOTH_RECEIVER):
+                self.assertEqual(code(self, lambda: resume_count(resume)), "permission_denied")
+                self.assertEqual(code(self, lambda: save_first_count(save)), "permission_denied")
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START + timedelta(minutes=15)):
+                self.assertEqual(code(self, lambda: save_first_count(save)), "count_lease_expired")
+                self.assertEqual(frappe.db.count(ATTEMPT, {"baseline": baseline}), 0)
+                self.assertEqual(resume_count(resume), {"state": "active"})
+                recorded = save_first_count(save)
+                self.assertEqual(set(recorded), {"attempt_id"})
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START + timedelta(days=1)):
+                self.assertEqual(save_first_count(save), recorded)
+                self.assertEqual(code(self, lambda: save_first_count({**save, "quantity": 4})), "idempotency_conflict")
+                self.assertEqual(code(self, lambda: resume_count(resume)), "count_lease_closed")
+            self.assertEqual(frappe.db.count(ATTEMPT, {"baseline": baseline}), 1)
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), stock_before)
+
+    def test_resume_and_save_reject_a_stale_private_baseline(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            put_stock(5)
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START):
+                baseline = start_count(baseline_request())["baseline_id"]
+            put_stock(1)
+            before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            with acting_as(SINGLE_RECEIVER), patch(CLOCK, return_value=START + timedelta(minutes=15)):
+                self.assertEqual(code(self, lambda: resume_count({"company_id": COMPANY_A, "baseline_id": baseline})),
+                                 "count_baseline_changed")
+                self.assertEqual(code(self, lambda: save_first_count(attempt_request(baseline, 3))), "count_baseline_changed")
+            self.assertEqual(frappe.db.count(ATTEMPT, {"baseline": baseline}), 0)
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), before)

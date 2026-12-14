@@ -13,13 +13,13 @@ from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_discrepancies import ATTEMPT, require_no_open_discrepancy
-from smartstock.blind_count_lease import require_owned_active_lease_if_present
+from smartstock.blind_count_lease import require_owned_active_lease
 from smartstock.blind_count_rules import CountAttempt, Observation, review_state, validate_investigation_reference
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
 
 
-def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"]) -> dict:
+def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"], *, require_lease: bool = False) -> dict:
     fields = {"company_id", "baseline_id", "operation_reference", "quantity"}
     if phase == "final":
         fields |= {"investigation_reference", "physically_verified"}
@@ -76,7 +76,7 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"])
     if phase == "first":
         require_no_open_discrepancy(access.company_id, baseline.location, baseline.product,
                                     investigation_root=baseline.investigation_root or None)
-        require_owned_active_lease_if_present(access, baseline_id, baseline.location, baseline.product)
+        require_owned_active_lease(access, baseline_id, baseline.location, baseline.product, required=require_lease)
         state = review_state(expected, current)
     else:
         first = frappe.db.get_value(
@@ -108,8 +108,8 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"])
     return {"attempt_id": saved.name}
 
 
-def submit_first_count(payload: dict) -> dict:
-    return _submit_quantity(payload, "first")
+def submit_first_count(payload: dict, *, require_lease: bool = False) -> dict:
+    return _submit_quantity(payload, "first", require_lease=require_lease)
 
 
 def submit_recount(payload: dict) -> dict:
