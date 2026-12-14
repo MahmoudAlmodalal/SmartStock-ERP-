@@ -6,7 +6,8 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.assembly import ASSEMBLY_COUNT_GUARD_PROFILE, pick_build, release_build
+from smartstock.assembly import ASSEMBLY_COUNT_GUARD_PROFILE, cancel_build, confirm_build_return, pick_build, release_build
+from smartstock.assembly_parts import FAILED, REPLACED, change_component
 from smartstock.blind_count_attempts import submit_first_count
 from smartstock.blind_count_baseline import open_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
@@ -66,3 +67,24 @@ class TestBlindCountAssembly(IntegrationTestCase):
                                                             "operation_reference": "BLOCKED-PICK"})), "count_discrepancy_pending")
             self.assertEqual(frappe.get_all("Stock Reservation Entry", filters, pluck="name"), original)
             self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), before)
+
+    def test_disputed_shelf_blocks_replacement_and_inspected_return(self):
+        with signed_in_as(ADMINISTRATOR), patch.dict(
+            frappe.conf, {REHEARSAL_PROFILE: {COMPANY_A: True}, ASSEMBLY_COUNT_GUARD_PROFILE: {COMPANY_A: True}},
+        ):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(7)
+            released = release_build({"company_id": COMPANY_A, "bom": make_bom(2), "quantity": 1})
+            build = {"company_id": COMPANY_A, "work_order": released["work_order"]}
+            pick_build({**build, "operation_reference": "pick"})
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            part = {**build, "item_code": item, "serial": ""}
+            change_component({**part, "operation_reference": "fail", "reason": "damaged"}, FAILED)
+            record_shelf_discrepancy()
+            before = (balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Reservation Entry", {"docstatus": 1}))
+            replace = {**part, "operation_reference": "replace"}
+            self.assertEqual(code(self, lambda: change_component(replace, REPLACED)), "work_order_state")
+            cancel_build(build)
+            self.assertEqual(code(self, lambda: confirm_build_return({**build, "inspected": True})), "count_discrepancy_pending")
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry"),
+                              frappe.db.count("Stock Reservation Entry", {"docstatus": 1})), before)

@@ -1,0 +1,295 @@
+<script setup lang="ts">
+import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { api, ApiError, type DeliveryLine, type DeliveryScope, type Product, type Location } from "./api";
+import { io, type Socket } from "socket.io-client";
+import {draftQueue,type Mutation} from "./draftQueue";
+import Scanner from "./Scanner.vue";
+import { t } from "./i18n";
+
+const props = defineProps<{ company: string; delivery:string; initialShelf:string; login: string; products: Product[]; locations: Location[]; blocked: boolean }>();
+const emit = defineEmits<{ posted: [] }>();
+const createId = () => crypto.randomUUID();
+let reference = createId();
+const draft = ref(props.delivery);
+const shelf = ref(props.initialShelf);
+const product = ref("");
+const batch = ref("");
+const serials = ref("");
+const quantity = ref(1);
+type Vault=Awaited<ReturnType<typeof draftQueue>>;
+type Entry=Awaited<ReturnType<Vault["list"]>>[number];
+let vault:Vault|undefined;
+const pending=ref<Entry[]>([]);
+const storageError=ref(false);
+const chosen = computed(() => items.value.find(p => p.product_id === product.value));
+const extra = ref<Product[]>([]);
+const items = computed(() => [...props.products,...extra.value.filter(x=>!props.products.some(y=>y.product_id===x.product_id))]);
+const location = computed(() => props.locations.find(l => l.location_id === shelf.value));
+const scope = ref<DeliveryScope>();
+const lines = ref<DeliveryLine[]>([]);
+const supervisor = ref(false);
+const busy = ref(false);
+const error = ref("");
+const failures = ref<Record<string,string>>({});
+const edit = ref<DeliveryLine>();
+const transfer = ref<DeliveryLine>();
+const target = ref("");
+const reason = ref("");
+const mine = computed(() => lines.value.filter(l => l.assignee === props.login && !l.result));
+const message = (e: unknown) => t(e instanceof ApiError ? "errors."+e.code : "loadFailed");
+let timer: ReturnType<typeof setInterval>;
+let socket:Socket|undefined;
+let revision = 0;
+async function refresh() {
+  if (!scope.value) return;
+  const id = ++revision;
+  try {
+    const data = await api.delivery(scope.value);
+    if (id !== revision) return;
+    lines.value = data.lines;
+    supervisor.value = data.supervisor;
+  } catch (e) {
+    if (id !== revision) return;
+    error.value = message(e);
+    if (e instanceof ApiError && [401,403].includes(e.status)) {close();vault=undefined;pending.value=[];storeVersion++;}
+  }
+}
+function close() {
+  clearInterval(timer);
+  socket?.disconnect();
+  socket=undefined;
+  revision++;
+  scope.value = undefined;
+  reference = createId();
+  product.value = batch.value = serials.value = "";
+  quantity.value = 1;
+  lines.value = [];
+  transfer.value = edit.value = undefined;
+  supervisor.value = false;
+  failures.value = {};
+}
+async function open() {
+  if (!location.value || !draft.value.trim()) return;
+  close();
+  scope.value = { company_id:props.company, warehouse:location.value.warehouse_id, delivery:draft.value.trim() };
+  error.value = "";
+  const current=scope.value;
+  await refresh();
+  if (scope.value!==current) return;
+  const site=document.getElementById("app")?.dataset.site;
+  if(site){
+    socket=io(window.location.origin+"/"+site,{withCredentials:true,reconnectionAttempts:3});
+    socket.on("connect",()=>{ if(!busy.value) void refresh(); });
+    socket.on("smartstock_delivery_changed",(event:{delivery:string})=>{
+      if(event?.delivery===current.delivery && !busy.value) void refresh();
+    });
+  }
+  timer = setInterval(() => { if (!busy.value && !document.hidden) refresh(); },3000);
+}
+let storeVersion=0;
+let syncing=false;
+const online=ref(navigator.onLine);
+watch(()=>location.value?.warehouse_id,async warehouse=>{
+  const version=++storeVersion;
+  vault=undefined;
+  pending.value=[];
+  storageError.value=false;
+  if(!warehouse || !navigator.onLine) return;
+  try{
+    const db=await draftQueue(props.company,warehouse);
+    const entries=await db.list();
+    if(version!==storeVersion) return;
+    vault=db;
+    pending.value=entries;
+  }catch{if(version===storeVersion) storageError.value=true;}
+},{immediate:true});
+async function syncLocal(entries:Entry[],discard=false){
+  const db=vault;
+  if(!db || busy.value || syncing || (!discard && !navigator.onLine)) return;
+  if(discard && !window.confirm(t("discardLocal"))) return;
+  syncing=busy.value=true;
+  try{
+    for(const entry of entries){
+      if(db!==vault) break;
+      if(!discard) await api.changeLine(entry.scope,{...entry.body,expected_actor:props.login});
+      await db.remove(entry.id);
+      if(db===vault) pending.value=pending.value.filter(e=>e.id!==entry.id);
+    }
+    await refresh();
+  }catch(e){error.value=message(e);}
+  finally{syncing=busy.value=false;}
+}
+function reconnect(){online.value=true; if(pending.value.length) void syncLocal([...pending.value]);}
+function disconnect(){online.value=false;}
+window.addEventListener("online",reconnect);
+window.addEventListener("offline",disconnect);
+onBeforeUnmount(()=>{
+  storeVersion++;vault=undefined;
+  window.removeEventListener("online",reconnect);
+  window.removeEventListener("offline",disconnect);
+});
+let opened=false;
+watch(location, value=>{
+  if(value && props.delivery && !opened) { opened=true; void open(); }
+},{immediate:true});
+onBeforeUnmount(close);
+async function change(body: Record<string,unknown>) {
+  if (!scope.value || busy.value) return;
+  if(!navigator.onLine) {error.value=t("offlineMode");return;}
+  const active = scope.value;
+  busy.value = true;
+  error.value = "";
+  try {
+    await api.changeLine(active, {...body,expected_actor:props.login});
+    if (active !== scope.value) return;
+    await refresh();
+    return true;
+  } catch (e) { error.value = message(e); }
+  finally { busy.value = false; }
+}
+function fill(l: DeliveryLine) {
+  edit.value = l;
+  product.value = l.request.product_id;
+  shelf.value = l.request.location_id;
+  batch.value = l.request.batch_number ?? "";
+  serials.value = l.request.serial_numbers?.join("\n") ?? "";
+  quantity.value = Number(l.request.quantity);
+}
+async function save() {
+  if (!chosen.value || !scope.value || !Number.isInteger(quantity.value) || quantity.value<1) return;
+  const request = { product_id:product.value, location_id:shelf.value, expected_unit_code:chosen.value.unit_code,
+    quantity:String(quantity.value), ...(batch.value.trim() ? {batch_number:batch.value.trim()} : {}),
+    ...(serials.value.trim() ? {serial_numbers:serials.value.trim().split(/[\n,]+/).map(s=>s.trim())} : {}) };
+  const body:Mutation={action:edit.value?"edit":"add",id:edit.value?.id,revision:edit.value?.revision,request,reference};
+  let saved=false;
+  if(navigator.onLine) saved=!!(await change(body));
+  else {
+    const db=vault;
+    if(!db){storageError.value=true;return;}
+    busy.value=true;
+    try{
+      await db.add(scope.value,body);
+      const entries=await db.list();
+      if(db!==vault) return;
+      pending.value=entries;
+      saved=true;
+    }catch{storageError.value=true;}
+    finally{busy.value=false;}
+  }
+  if(saved) {
+    reference = createId();
+    edit.value = undefined;
+    product.value = batch.value = serials.value = "";
+    quantity.value = 1;
+  }
+}
+async function confirmMine() {
+  if (product.value || !navigator.onLine || busy.value || props.blocked || !scope.value || !window.confirm(t("confirmMine")+" · "+mine.value.length+"?")) return;
+  busy.value = true;
+  failures.value = {};
+  try {
+    for (const line of mine.value) {
+      if (!scope.value) break;
+      try { await api.changeLine(scope.value,{action:"confirm",id:line.id,revision:line.revision}); }
+      catch (e) {
+        failures.value[line.id] = message(e);
+        if (!(e instanceof ApiError) || e.uncertain) break;
+      }
+    }
+    await refresh();
+    emit("posted");
+  } finally { busy.value = false; }
+}
+let queue = Promise.resolve();
+function scan(code: string) {
+  const active = scope.value;
+  queue = queue.then(async () => {
+    if (!active || active !== scope.value || busy.value) return;
+    error.value = "";
+    const local=items.value.filter(p=>p.sku===code.toUpperCase() || p.barcode===code);
+    const matches = navigator.onLine ? await api.products(props.company,code,true) : {total:local.length,products:local};
+    if (active !== scope.value) return;
+    const shelves = props.locations.filter(l=>l.active && l.warehouse_id===active.warehouse && l.location_code===code);
+    if (matches.total + shelves.length !== 1) {
+      for(const hit of matches.products) if(!items.value.some(p=>p.product_id===hit.product_id)) extra.value.push(hit);
+      error.value = t("retryScan"); return;
+    }
+    if (shelves.length) {
+      if (product.value && shelf.value!==shelves[0].location_id) { error.value=t("addDelivery");return; }
+      shelf.value = shelves[0].location_id; return;
+    }
+    const p = matches.products[0];
+    if (!items.value.some(x=>x.product_id===p.product_id)) extra.value.push(p);
+    if (product.value && product.value !== p.product_id) {
+      if (edit.value || (!navigator.onLine && !vault)) { error.value = t("addDelivery"); return; }
+      await save();
+      if (product.value || active!==scope.value) return;
+    }
+    if (product.value === p.product_id) quantity.value++;
+    else { product.value = p.product_id; quantity.value = 1; }
+    navigator.vibrate?.(40);
+  }).catch(e=>{error.value=message(e);});
+}
+</script>
+<template>
+  <details class="panel delivery" :open="!!delivery" @toggle="!($event.target as HTMLDetailsElement).open && close()">
+    <summary class="font-semibold cursor-pointer">{{ t("sharedReceiving") }}</summary>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <label>{{ t("colShelf") }}
+      <select v-model="shelf" class="field" :disabled="busy">
+        <option value="">–</option><option v-for="l in locations.filter(x=>x.active && (!scope || scope.warehouse===x.warehouse_id))" :key="l.location_id" :value="l.location_id">{{ l.warehouse_name }} · {{ l.location_code }}</option>
+      </select>
+    </label>
+    <p v-if="storageError" role="alert">{{ t("storageUnavailable") }}</p>
+    <section v-if="pending.length" class="panel" data-test="queued-scans">
+      <h3>{{ t("queuedScans") }} ({{ pending.length }})</h3>
+      <article v-for="item in pending" :key="item.id" class="py-2 break-all">
+        <p>{{ item.scope.delivery }} · {{ items.find(p=>p.product_id===item.body.request.product_id)?.sku ?? item.body.request.product_id }} × {{ item.body.request.quantity }}</p>
+        <button class="action" :disabled="busy || !online" @click="syncLocal([item])">{{ t("retryDraft") }}</button>
+        <button class="action" :disabled="busy" @click="syncLocal([item],true)">{{ t("cancel") }}</button>
+      </article>
+    </section>
+    <label>{{ t("deliveryId") }}<input v-model="draft" class="field code" :readonly="!!scope"/></label>
+    <div class="flex flex-wrap gap-2">
+      <button v-if="!scope" class="action" :disabled="!location" @click="draft=createId();open()">{{ t("newDelivery") }}</button>
+      <button v-if="!scope" class="action" :disabled="!location || !draft" @click="open">{{ t("openDelivery") }}</button>
+      <button v-else class="action" :disabled="busy" @click="close">{{ t("cancel") }}</button>
+    </div>
+    <template v-if="scope">
+      <p aria-live="polite">{{ t("quantity") }} · {{ lines.reduce((n,l)=>n+Number(l.request.quantity),0) }} · {{ login }} × {{ mine.reduce((n,l)=>n+Number(l.request.quantity),0) }}</p>
+      <Scanner @scan="scan"/>
+      <div class="flex gap-2 flex-wrap">
+        <button v-if="product" class="action" @click="product=batch=serials='';quantity=1;edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
+      </div>
+      <form @submit.prevent="save" class="space-y-3">
+        <label>{{ t("product") }}<select v-model="product" class="field" required>
+          <option value="">–</option><option v-for="p in items" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
+        </select></label>
+        <label>{{ t("quantity") }}<input v-model.number="quantity" type="number" min="1" max="999999" required class="field"/></label>
+        <label v-if="chosen?.tracking?.includes('batch')">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field"/></label>
+        <label v-if="chosen?.tracking?.includes('serial')">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field"/></label>
+        <button class="action" type="button" :disabled="quantity<=1" @click="quantity--">{{ t("undoScan") }}</button>
+        <button class="action primary" :disabled="!chosen || !location || busy">{{ t(edit?'save':'addDelivery') }}</button>
+      </form>
+      <article v-for="l in lines" :key="l.id" class="border-t py-3">
+        <b>{{ items.find(p=>p.product_id===l.request.product_id)?.sku ?? l.request.product_id }} × {{ l.request.quantity }}</b>
+        · {{ locations.find(s=>s.location_id===l.request.location_id)?.location_code }} · {{ l.assignee }}
+        <span class="stage">{{ t(l.result?'postedLine':'waitingLine') }}</span>
+        <p v-if="failures[l.id]" role="alert">{{ failures[l.id] }}</p>
+        <div v-if="!l.result" class="flex gap-2">
+          <button v-if="l.assignee === login" class="action" :disabled="busy" @click="fill(l)">{{ t('edit') }}</button>
+          <button v-if="l.assignee === login || supervisor" class="action" :disabled="busy" @click="transfer=l;target=reason=''">{{ t("handOver") }}</button>
+        </div>
+        <details v-if="l.history.length"><summary>{{ t("reportAudit") }}</summary>
+          <p v-for="h in l.history" :key="h.time">{{ h.time }} · {{ h.actor }} → {{ h.target }} · {{ h.reason }}</p>
+        </details>
+      </article>
+      <form v-if="transfer" class="space-y-3" @submit.prevent="change({action:'transfer',id:transfer.id,revision:transfer.revision,target,reason}).then(ok=>{if(ok) transfer=undefined})">
+        <label>{{ t("memberUser") }}<input class="field" v-model.trim="target" required/></label>
+        <label>{{ t("handReason") }}<input class="field" v-model.trim="reason" required/></label>
+        <button class="action" :disabled="busy">{{ t("handOver") }}</button>
+      </form>
+      <button class="action primary" :disabled="busy || !online || blocked || pending.length>0 || !mine.length || !!product || !!edit" @click="confirmMine">{{ t("confirmMine") }} ({{ mine.length }})</button>
+    </template>
+  </details>
+</template>

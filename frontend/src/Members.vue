@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
 
@@ -19,6 +19,7 @@ const profileSaved = ref(false);
 const loadingProfile = ref(false);
 const newOwner = ref("");
 const transferred = ref(false);
+const reviewingOwner = ref(false);
 const shownLink = ref<{ path: string; expires: string } | null>(null);
 
 const ROLES = computed(() =>
@@ -26,9 +27,20 @@ const ROLES = computed(() =>
 );
 const roleLabel = (r: string) => t("role" + r.replace(/ /g, ""));
 const locked = (m: Member) => m.role === "Owner" && !props.canManageOwners;
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
-const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
+const input = "field";
+const button = "action";
 
+const profileState=()=>JSON.stringify([profile.value,notifyDispatch.value,orderLimit.value]);
+let initial="";
+function unsaved(){return !!initial && initial!==profileState();}
+function warn(e:BeforeUnloadEvent){ if(unsaved()){e.preventDefault();e.returnValue=true;} }
+function leave(e:MouseEvent){
+  if((e.target as Element)?.closest("a[href],button[data-test=sign-out]") && unsaved() && !window.confirm(t("discardSettings"))){
+    e.preventDefault(); e.stopImmediatePropagation();
+  }
+}
+onMounted(()=>{window.addEventListener("beforeunload",warn);document.addEventListener("click",leave,true);});
+onBeforeUnmount(()=>{window.removeEventListener("beforeunload",warn);document.removeEventListener("click",leave,true);});
 async function loadProfile() {
   if (loadingProfile.value) return;
   loadingProfile.value = true;
@@ -38,6 +50,7 @@ async function loadProfile() {
     profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
     notifyDispatch.value = p.notify_dispatch;
     orderLimit.value = p.max_line_quantity;
+    initial=profileState();
   } finally {
     loadingProfile.value = false;
   }
@@ -92,6 +105,7 @@ async function saveProfile() {
     await api.saveProfile(body);
     await api.setNotifications(notifications);
     await api.setOrderLimit(limit);
+    initial=profileState();
     profileSaved.value = true;
   }, false);
 }
@@ -115,6 +129,16 @@ watch(() => props.canEditProfile, async (can) => {
   if (!can) return;
   try { await loadProfile(); } catch (e) { error.value = e as ApiError; }
 });
+const managing = ref("");
+const assignments = ref<Awaited<ReturnType<typeof api.supervisors>>>([]);
+async function supervise(user: string, warehouse?: string, enabled?: number) {
+  busy.value = true;
+  managing.value = user;
+  error.value = null;
+  try { assignments.value = await api.supervisors(props.companyId, user, warehouse, enabled); }
+  catch (e) { assignments.value = []; error.value = e as ApiError; }
+  finally { busy.value = false; }
+}
 </script>
 
 <template>
@@ -143,9 +167,16 @@ watch(() => props.canEditProfile, async (can) => {
                   <option v-for="r in ROLES.includes(m.role) ? ROLES : [m.role, ...ROLES]" :key="r" :value="r">{{ roleLabel(r) }}</option>
                 </select>
               </td>
-              <td><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="busy || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></td>
+              <td><label class="inline-flex items-center gap-2"><span class="md:sr-only">{{ t("memberCanReceive") }}</span><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="busy || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></label></td>
               <td><span :class="m.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ m.active ? "✓ " + t("memberActive") : "– " + t("memberInactive") }}</span></td>
               <td class="text-end">
+                <button v-if="m.active && m.can_receive && !locked(m) && (canManageOwners || m.user !== selfLogin)" class="action" :disabled="busy" @click="supervise(m.user)">{{ t("supervisor") }}</button>
+                <div v-if="managing === m.user" class="my-2">
+                  <p v-if="!busy && !assignments.length">{{ t("noRecords") }}</p>
+                  <label v-for="a in assignments" :key="a.warehouse" class="block">
+                    <input type="checkbox" :checked="a.enabled" :disabled="busy" @change="supervise(m.user,a.warehouse,a.enabled ? 0 : 1)" /> {{ a.label }}
+                  </label>
+                </div>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || locked(m)" data-test="toggle-active" @click="change(m, { active: m.active ? 0 : 1 })">{{ m.active ? t("deactivate") : t("reactivate") }}</button>
               </td>
             </tr>
@@ -179,13 +210,19 @@ watch(() => props.canEditProfile, async (can) => {
       <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
     </form>
 
-    <form v-if="loaded && members.length && canManageOwners" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="transfer" @submit.prevent="transfer">
+    <form v-if="loaded && members.length && canManageOwners" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="transfer" @submit.prevent="reviewingOwner = true">
       <h2 class="text-lg font-semibold">{{ t("transferTitle") }}</h2>
       <p class="text-sm">{{ t("transferHelp") }}</p>
       <label class="block"><span class="font-medium">{{ t("transferTarget") }}</span>
-        <select v-model="newOwner" :class="input" data-test="transfer-target"><option value="" disabled></option><option v-for="m in candidates" :key="m.user" :value="m.user">{{ m.user }}</option></select>
+        <select v-model="newOwner" @change="reviewingOwner = false" :class="input" data-test="transfer-target"><option value="" disabled></option><option v-for="m in candidates" :key="m.user" :value="m.user">{{ m.user }}</option></select>
       </label>
-      <button type="submit" :class="[button, 'border border-red-700 text-red-900 dark:text-red-200']" :disabled="busy || !newOwner" data-test="transfer-submit">{{ t("transferSubmit") }}</button>
+      <button v-if="!reviewingOwner" type="submit" :class="[button, 'border border-red-700 text-red-900 dark:text-red-200']" :disabled="busy || !newOwner" data-test="transfer-submit">{{ t("transferSubmit") }}</button>
+      <div v-else class="flex flex-wrap items-center gap-3">
+        <strong>{{ t("transferTarget") }} · {{ newOwner }}</strong>
+        <button type="button" class="action" @click="reviewingOwner = false">{{ t("cancel") }}</button>
+        <button type="button" class="action bg-red-800 text-white" :disabled="busy || !newOwner" data-test="transfer-confirm"
+          @click="reviewingOwner = false; transfer()">{{ t("transferSubmit") }}</button>
+      </div>
     </form>
 
     <div v-if="loaded && members.length" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">

@@ -1,0 +1,75 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Receiving Line",
+  "field_order": [
+    "company",
+    "warehouse",
+    "delivery",
+    "assignee",
+    "revision",
+    "operation_ref",
+    "payload",
+    "result",
+    "history"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Data",
+      "label": "Company",
+      "search_index": 1
+    },
+    {
+      "fieldname": "warehouse",
+      "fieldtype": "Data",
+      "label": "Warehouse",
+      "search_index": 1
+    },
+    {
+      "fieldname": "delivery",
+      "fieldtype": "Data",
+      "label": "Delivery",
+      "search_index": 1
+    },
+    {
+      "fieldname": "assignee",
+      "fieldtype": "Data",
+      "label": "Assignee"
+    },
+    {
+      "fieldname": "revision",
+      "fieldtype": "Int",
+      "label": "Revision"
+    },
+    {
+      "fieldname": "operation_ref",
+      "fieldtype": "Data",
+      "label": "Operation Ref",
+      "unique": 1
+    },
+    {
+      "fieldname": "payload",
+      "fieldtype": "Long Text",
+      "label": "Payload"
+    },
+    {
+      "fieldname": "result",
+      "fieldtype": "Long Text",
+      "label": "Result"
+    },
+    {
+      "fieldname": "history",
+      "fieldtype": "Long Text",
+      "label": "History"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

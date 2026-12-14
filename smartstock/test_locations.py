@@ -84,10 +84,9 @@ class TestLocations(IntegrationTestCase):
 
     def test_a_shelf_holding_stock_cannot_be_archived(self):
         with signed_in_as(ADMINISTRATOR):
-            bin_stock = frappe.db.get_all("Bin", {"actual_qty": ["!=", 0]}, ["warehouse"], limit=1)
-            if not bin_stock:
-                self.skipTest("no stock in the fixture site yet")
-            location = frappe.db.get_value("SmartStock Location", {"erpnext_warehouse": bin_stock[0].warehouse}, "name")
+            from smartstock.test_orders import put_stock
+            put_stock(1)
+            location = LOCATION_A1_A01
             self.assertEqual(code(self, lambda: update_location({"company_id": COMPANY_A, "location_id": location, "active": 0})), "location_not_empty")
 
     def test_archived_shelf_stays_out_of_receiving_reads_for_assigned_staff(self):

@@ -141,3 +141,58 @@ def scan() -> dict[str, int]:
             _unclear(name, channel)
     keys = frappe.get_all(NOTIFICATION, filters={"status": "pending"}, pluck="name", order_by="creation asc", limit=200)
     return {"sent": sum(1 for key in keys if deliver(key) == "sent")}
+
+
+def inbox(company_id):
+    """Build links only from currently permitted records. No cached message payloads."""
+    from smartstock.access import require_company_access
+    from smartstock.delivery import LINE, _scope
+    from smartstock.orders import ORDER, WAITING
+    from smartstock.stock_reads import _assigned_warehouses
+
+    access = require_company_access(company_id)
+    events = []
+    if "manage_orders" in access.capabilities:
+        for row in frappe.get_all(ORDER, {"company": access.company_id, "status": ["in", list(WAITING)]},
+                                  ["name", "external_order_id", "status", "modified"],
+                                  order_by="modified desc", limit_page_length=50):
+            events.append({"id": row.name + ":" + row.status, "view": "orders",
+                           "label": row.external_order_id, "time": str(row.modified)})
+    if "manage_orders" in access.capabilities:
+        from smartstock.repairs import REPAIR
+        for row in frappe.get_all(REPAIR, {"company": access.company_id, "status": "ready"},
+                                  ["name", "device", "serial_number", "modified"], order_by="modified desc", limit=25):
+            events.append({"id": row.name + ":ready", "view": "repairs", "query": row.name,
+                           "label": f"{row.device} · {row.serial_number}", "time": str(row.modified)})
+    if "manage_catalog" in access.capabilities:
+        from smartstock.suppliers import SUPPLIER_ORDER
+        for row in frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id, "status": ["in", ["draft", "partial"]]},
+                                  ["name", "modified"], order_by="modified desc", limit=25):
+            events.append({"id": f"{row.name}:{row.modified}", "view": "catalog", "record": row.name,
+                           "label": row.name, "time": str(row.modified)})
+    if "manage_invoices" in access.capabilities:
+        from smartstock.datev import BATCH
+        batches = frappe.get_all(BATCH, {"company": access.company_id},
+                                 ["name", "status", "period_start", "period_end", "modified"],
+                                 order_by="creation desc, name asc", limit=100)
+        for row in batches:
+            if row.status in ("prepared", "rejected"):
+                events.append({"id": row.name + ":" + row.status, "view": "finance", "record": row.name,
+                               "label": f"DATEV · {row.period_start} – {row.period_end}", "time": str(row.modified)})
+    if "receive_stock" in access.capabilities:
+        from smartstock.access import AccessError
+        for warehouse in _assigned_warehouses(access):
+            try:
+                supervisor = _scope(access, warehouse).receiving_supervisor
+            except AccessError:
+                continue
+            filters = {"company": access.company_id, "warehouse": warehouse, "result": ["is", "not set"]}
+            if not supervisor:
+                filters["assignee"] = access.actor
+            for row in frappe.get_all(LINE, filters, ["name", "delivery", "revision", "modified", "payload"],
+                                      order_by="modified desc", limit_page_length=50):
+                import json
+                events.append({"id": row.name + ":" + str(row.revision), "view": "receiving",
+                               "label": row.delivery, "shelf": json.loads(row.payload)["location_id"],
+                               "time": str(row.modified)})
+    return {"events": sorted(events, key=lambda row: row["time"], reverse=True)[:100]}

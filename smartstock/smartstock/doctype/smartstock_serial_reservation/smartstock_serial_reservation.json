@@ -1,0 +1,33 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Serial Reservation",
+  "field_order": [
+    "serial_key",
+    "operation_ref"
+  ],
+  "fields": [
+    {
+      "fieldname": "serial_key",
+      "label": "Serial key",
+      "fieldtype": "Data",
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "operation_ref",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "search_index": 1,
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

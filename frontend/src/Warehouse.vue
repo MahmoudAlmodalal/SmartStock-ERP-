@@ -1,44 +1,47 @@
 <script setup lang="ts">
+import Pager from "./Pager.vue";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ companyId: string; warehouse?:string; initial?: string }>();
 const data = ref<ShelfContents | null>(null);
-const search = ref("");
+const search = ref(props.initial ?? "");
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let revision = 0;
 
-async function load(request: number, query?: string) {
+async function load(page=1) {
+  const request = ++revision;
+  error.value = null;
   try {
-    const shelves = await api.shelfContents(props.companyId, query);
-    if (request === revision) data.value = shelves;
+    const result = await api.shelfContents(props.companyId, search.value.trim() || undefined, page,props.warehouse);
+    if (request === revision) data.value = result;
   } catch (e) {
     if (request === revision) error.value = e as ApiError;
   } finally {
     if (request === revision) loaded.value = true;
   }
 }
-onMounted(() => load(++revision));
+onMounted(()=>load());
 onBeforeUnmount(() => {
   revision++;
   clearTimeout(timer);
 });
 
-watch(search, (query) => {
+watch(search, () => {
   // Invalidate an in-flight response immediately, not after the debounce.
-  const request = ++revision;
+  revision++;
   clearTimeout(timer);
   loaded.value = false;
   error.value = null;
-  timer = setTimeout(() => load(request, query.trim() || undefined), 250);
+  timer = setTimeout(() => load(), 250);
 }, { flush: "sync" });
 
 const num = (q: string) => numberFormat.value.format(Number(q));
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
+const card = "panel";
+const input = "field";
 </script>
 
 <template>
@@ -56,6 +59,7 @@ const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-whi
       </p>
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
+        <Pager :total="data.total" :page="data.page" @change="load"/>
         <dl class="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4" data-test="warehouse-stats">
           <div>
             <dt class="text-slate-600 dark:text-slate-300">{{ t("statShelves") }}</dt>
@@ -78,6 +82,21 @@ const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-whi
             <dd class="num text-xl font-semibold" data-test="warehouse-total-quarantine">{{ num(data.totals.unavailable) }}</dd>
           </div>
         </dl>
+
+        <section v-if="data.staging && data.staging.items.length" class="mt-4 rounded border border-amber-400 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40" data-test="warehouse-staging">
+          <header class="flex flex-wrap items-center gap-2">
+            <h3 class="font-semibold">{{ t("stagingTitle") }}</h3>
+            <span class="text-sm">{{ t("stagingHelp") }}</span>
+            <span class="ms-auto text-sm">{{ t("statOnHand") }} <span class="num font-semibold" data-test="warehouse-staging-on-hand">{{ num(data.staging.totals.on_hand) }}</span></span>
+          </header>
+          <ul class="mt-2 space-y-1 text-sm">
+            <li v-for="i in data.staging.items" :key="i.product_id ?? i.sku" class="flex flex-wrap items-center gap-2" data-test="warehouse-staging-item">
+              <span class="code">{{ i.sku }}</span>
+              <span>{{ i.name }}</span>
+              <span class="num ms-auto font-semibold">{{ num(i.quantity) }} {{ i.unit_code }}</span>
+            </li>
+          </ul>
+        </section>
 
         <p v-if="!data.shelves.length" class="mt-4 text-sm" data-test="warehouse-empty">{{ t("warehouseEmpty") }}</p>
 

@@ -2,6 +2,10 @@
 
 The custom Frappe runtime passed local qualification at `f31f870`. The persistent development site is available for phase 02. [ERP-002A qualification record](erp-002a.md)
 
+## Warehouse pilot integration
+
+The [14 December 2026 pilot verification](../pilot/verification.md#integrated-review-fixes) records the merged baseline, isolated site, commands, automated results and outstanding warehouse acceptance.
+
 ## Source recovery checkpoint
 
 On 7 December 2026 a local Git bundle was created at `.local/archive/django-next-baseline-2026-12-07.bundle`. It contains branch `archive/django-next-baseline` at commit `6b7f7df4128cb89fc64b3121c6f5cff10e9285d2`, based on working repository HEAD `ee067c3b0441bf6e70bc02c76a8ee610ee53ccbb`. It captures the existing source, legacy documentation, and user changes present in tracked and untracked files. The bundle was verified and cloned into a clean checkout. The restored tracked file list and all 138 file SHA-256 hashes matched the capture. The bundle is local and Git-ignored. It preserves source and history. Customer database backup and restore require separate verification before cutover.
@@ -188,19 +192,19 @@ Not proven yet across phase 15: every screen is checked on the mock server only.
 
 ## Shelf-first warehouse view and Amazon recipient, 9 December 2026
 
-Status: local work on `main`, uncommitted, verified on an isolated Docker runtime (`smartstock-verify`, a fresh project beside the existing development volumes). The suite ran on `fixture-erp002b-a.smartstock.localhost` with an image built from the working tree without committing it.
+Status: local work on `main`, uncommitted, verified on an isolated Docker runtime (`smartstock-verify`, a fresh project beside the existing development volumes). The image was built from the working tree without committing it. The final suite ran on a freshly provisioned tenant pair (`verify2`): reusing a fixture site after an earlier suite run or browser smoke is not clean, because some flows commit records, and it produced 40 spurious failures before the fresh run passed.
 
 | Check | Command | Result |
 |---|---|---|
-| Frappe suite | `bench --site fixture-erp002b-a.smartstock.localhost run-tests --app smartstock` | 157 tests, OK, 1 skipped (pre-existing). |
-| Shelf rules | `python -m pytest tests_unit/test_shelf_rules.py -v` | 8 passed. |
+| Frappe suite | `bench --site fixture-verify2-a.smartstock.localhost run-tests --app smartstock` | 162 tests, OK, 1 skipped (pre-existing). |
+| Shelf rules | `python -m pytest tests_unit/test_shelf_rules.py -v` | 9 passed. |
 | Amazon address parser | `python -m pytest tests_unit/test_order_import_rules.py -v` | 13 passed. |
 | Frontend | `npm run typecheck && npm test && npm run build` | Type-check clean, 15 tests passed, build OK. |
-| Browser checks against the mock API | `SHOTS=... ./e2e/run.sh` | 94/94 checks, including the warehouse totals, search and a correction lowering the statistics. |
+| Browser checks against the mock API | `SHOTS=... ./e2e/run.sh` | 96/96 checks, including the warehouse totals, search, staging and a correction lowering the statistics. |
 | Browser smoke against the real backend | `node e2e/real-smoke.mjs` on `fixture-erp002b-a.smartstock.localhost` behind the HTTPS gateway | 15/15 checks: sign-in through the app form, a real receipt, balances and history after reload, warehouse totals and shelf codes from the backend, the received quantity, warehouse search, and the supplier receive/return flow. |
 
 What the new tests prove:
-- `smartstock/test_shelf_contents.py` (6): shelf totals equal the ERPNext Bin and the stock view; a Material Issue withdrawal lowers the shelf and warehouse totals; search by shelf code and SKU; role and company scope; an unassigned warehouse is denied; empty shelves are listed with zero totals.
+- `smartstock/test_shelf_contents.py` (7): shelf totals equal the ERPNext Bin and the stock view; a Material Issue withdrawal lowers the shelf and warehouse totals; search by shelf code and SKU; role and company scope; an unassigned warehouse is denied; empty shelves are listed with zero totals; a picked order moves pieces into staging, lowers the shelf totals and hides staging when one warehouse is filtered.
 - `smartstock/test_orders.py`: an old file without address columns still imports; the recipient is kept and the same file stays one order; two recipients stay separate; confirming carries the address to the Sales Order.
 - `smartstock/test_picking.py`: the Delivery Note and the printed Lieferschein contain the recipient name and address.
 - `tests_unit/test_order_import_rules.py` and `tests_unit/test_shelf_rules.py`: parser and grouping edge cases.

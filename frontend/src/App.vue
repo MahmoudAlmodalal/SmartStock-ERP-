@@ -1,10 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
 import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import Delivery from "./Delivery.vue";
+import Inbox from "./Inbox.vue";
+import Palette from "./Palette.vue";
+import RecordTable from "./RecordTable.vue";
+import Pager from "./Pager.vue";
+import Dashboard from "./Dashboard.vue";
+import { PanelLeft, Ellipsis, LogOut, Building2, Search } from "@lucide/vue";
+import { icons, label, permitted } from "./navigation";
 import SignIn from "./SignIn.vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import Members from "./Members.vue";
@@ -16,14 +24,14 @@ import Reports from "./Reports.vue";
 import Repairs from "./Repairs.vue";
 import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
-import { formatRoute, parseRoute, VIEWS, type Route, type View } from "./route";
+import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
 const ctx = ref<Context | null>(null);
 const companyId = ref("");
 const logo = import.meta.env.BASE_URL + "logo.svg";
-const view = ref<View>("receiving");
+const view = ref<View>("home");
 const inviteToken = ref(location.hash.match(/^#\/invite\/([\w-]{20,100})$/)?.[1] ?? "");
 const joined = ref(false);
 const expired = ref(false);
@@ -33,7 +41,6 @@ const loadingCompany = ref(false);
 const reportPending = ref(false);
 const reportFailed = ref(false);
 let companyEpoch = 0;
-let stockPreloadDeferred = false;
 const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
 const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
 const products = ref<Product[]>([]);
@@ -59,10 +66,95 @@ const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
-const canManageMembers = computed(() => caps.value.includes("manage_memberships") || caps.value.includes("manage_non_owner_memberships"));
-const canManageCatalog = computed(() => caps.value.includes("manage_catalog"));
+const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true));
+const current = computed(() => ctx.value?.companies.find(c => c.company_id === companyId.value));
+const tablet = matchMedia("(min-width:761px) and (max-width:1100px)");
+const compact = ref(tablet.matches);
+tablet.addEventListener("change", event => { compact.value = event.matches; });
+const collapsed = ref(false);
+const moreButton = ref<HTMLButtonElement>();
+function toggleMore() {
+  more.value = !more.value;
+  if (more.value) nextTick(() => document.querySelector<HTMLAnchorElement>(".rail .secondary")?.focus());
+}
+function dismissMore() {
+  if (!more.value) return;
+  more.value = false;
+  moreButton.value?.focus();
+}
+const more = ref(false);
+const switching = ref(false);
+const dashboard = ref("overview");
+const saving = ref(false);
+const saveFailed = ref(false);
+const stockFailed = ref(false);
+const balanceTotal = ref(0);
+type InstallRequest=Event & {prompt:()=>Promise<void>};
+const installer=ref<InstallRequest>();
+window.addEventListener("beforeinstallprompt", event=>{
+  event.preventDefault();
+  installer.value=event as InstallRequest;
+});
+async function install(){
+  const request=installer.value;
+  installer.value=undefined;
+  await request?.prompt();
+}
+const offline=ref(!navigator.onLine);
+window.addEventListener("offline",()=>{offline.value=true;});
+window.addEventListener("online",async()=>{
+  await checkSession();
+  offline.value=!navigator.onLine;
+  if(!offline.value && ctx.value && !expired.value) await refresh();
+});
+const query = ref(new URLSearchParams(location.hash.split("?")[1]));
+const filter = ref("");
+const stockPage = ref(1);
+const filtered = computed(() => balances.value.filter(b => {
+  const q = filter.value.trim().toLowerCase();
+  return !q || [b.sku, b.name ?? "", ...b.locations.map(l => l.location_code)].some(v => v.toLowerCase().includes(q));
+}));
+function navigate(target: View, q = "", stage = "") {
+  const params = new URLSearchParams();
+  if (q) params.set("q",q);
+  if (stage) params.set("stage", stage);
+  location.hash = formatRoute({companyId:companyId.value,view:target}) + (params.size ? "?" + params : "");
+}
+function startReceipt(p: Product) {
+  if (!canReceive.value) return;
+  if (!pending.value && !quantity.value && step.value === "form") {
+    if (!products.value.some(row => row.product_id === p.product_id)) products.value.push(p);
+    receiptProduct.value = p;
+  }
+  navigate("receiving");
+}
+let stockTimer: ReturnType<typeof setTimeout>;
+function searchStock(page = 1) {
+  stockPage.value = page;
+  clearTimeout(stockTimer);
+  const params = new URLSearchParams();
+  if (filter.value.trim()) params.set("q",filter.value.trim());
+  if (page > 1) params.set("page",String(page));
+  query.value = params;
+  syncHash();
+  stockTimer = setTimeout(() => refresh(), 200);
+}
+let generation = 0;
+let refreshId = 0;
+async function selectDashboard(next: string) {
+  const token = generation;
+  dashboard.value = next;
+  saving.value = true;
+  saveFailed.value = false;
+  try {
+    await api.saveDashboard(companyId.value, next);
+  } catch (e) {
+    if (generation === token) { saveFailed.value = true; noteSession(e); }
+  } finally {
+    if (generation === token) saving.value = false;
+  }
+}
 const canManageOrders = computed(() => caps.value.includes("manage_orders"));
-const canManageFinance = computed(() => caps.value.includes("manage_invoices"));
 const canBlindCount = computed(() => ctx.value?.blind_count_workspace === true);
 const canReceive = computed(() => caps.value.includes("receive_stock"));
 const product = computed(() => products.value.find((p) => p.product_id === productId.value) ?? receiptProduct.value);
@@ -94,14 +186,15 @@ const linkedOrderReference = computed(() => view.value === "orders" && linkedOrd
 
 async function boot() {
   try {
+    booting.value = true;
     ctx.value = await api.context();
-    const stored = localStorage.getItem("smartstock:company");
+    query.value = new URLSearchParams(location.hash.split("?")[1]);
     const route = parseRoute(location.hash);
     linkedOrder.value = route.orderReference ? route : undefined;
-    const wanted = route.companyId || new URLSearchParams(location.search).get("company") || stored;
-    companyId.value =
-      ctx.value.companies.find((c) => c.company_id === wanted)?.company_id ??
-      ctx.value.companies[0]?.company_id ?? "";
+    const hints = [route.companyId, new URLSearchParams(location.search).get("company"), localStorage.getItem("smartstock:company")];
+    const available = ctx.value.companies;
+    companyId.value = hints.find((id) => id && available.some((company) => company.company_id === id))
+      ?? available[0]?.company_id ?? "";
     view.value = route.view;
     if (companyId.value) await loadCompany();
   } catch (e) {
@@ -115,49 +208,68 @@ async function boot() {
 async function loadCompany() {
   const id = companyId.value;
   const epoch = ++companyEpoch;
+  generation++;
   loadingCompany.value = true;
   reportPending.value = reportFailed.value = false;
   receiptProduct.value = null;
   locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
+  switching.value = true;
+  more.value = saving.value = saveFailed.value = stockFailed.value = false;
+  returnPositions.clear();
   products.value = [];
   locations.value = [];
   balances.value = [];
   movements.value = [];
+  pending.value = null;
+  filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
+  stockPage.value = Number(query.value.get("page")) || 1;
   step.value = "form";
   result.value = null;
   error.value = null;
   fieldErrors.value = {};
-  pending.value = null;
   receiptStorageError.value = receiptDiscardError.value = false;
-
   try {
     const selected = await api.context(id);
     if (!isCurrentCompany(id, epoch)) return;
     if (selected.company_id !== id) throw new ApiError("permission_denied", 403, "Company context did not match");
     ctx.value = selected;
+    dashboard.value = selected.dashboard_view ?? "overview";
+    if (!views.value.includes(view.value) && view.value !== "blindCount") view.value = "home";
     localStorage.setItem("smartstock:company", id);
     syncHash();
-    pending.value = loadPending(localStorage, key.value);
-    stockPreloadDeferred = view.value === "blindCount";
-    if (!stockPreloadDeferred) await refresh();
+    if (canReceive.value) pending.value = loadPending(localStorage, key.value);
+    if (view.value !== "blindCount") await refresh();
   } catch (e) {
-    if (isCurrentCompany(id, epoch)) {
-      noteSession(e);
-      error.value = e as ApiError;
-    }
+    if (!isCurrentCompany(id, epoch)) return;
+    noteSession(e);
+    error.value = e as ApiError;
+    if (ctx.value) ctx.value = { ...ctx.value, company_id: undefined, capabilities: [] };
   } finally {
-    if (isCurrentCompany(id, epoch)) loadingCompany.value = false;
+    if (isCurrentCompany(id, epoch)) switching.value = loadingCompany.value = false;
   }
 }
 
-async function refreshCapabilities() {
-  const id = companyId.value;
-  const epoch = companyEpoch;
+async function refreshCapabilities(ownershipChanged = false) {
+  const token = generation;
+  if (switching.value || !companyId.value) return;
   try {
-    const selected = await api.context(id);
-    if (isCurrentCompany(id, epoch) && selected.company_id === id) ctx.value = selected;
+    const selected = await api.context(companyId.value);
+    if (token !== generation) return;
+    if (selected.user.login !== ctx.value?.user.login) { location.reload(); return; }
+    if (selected.capabilities?.join() !== caps.value.join() ||
+        (selected.blind_count_workspace === true) !== (ctx.value?.blind_count_workspace === true) ||
+        (selected.blind_count_review === true) !== (ctx.value?.blind_count_review === true) ||
+        selected.companies.find(c => c.company_id === companyId.value)?.role !== current.value?.role) {
+      if (ownershipChanged && permitted(selected.capabilities ?? []).includes("members")) {
+        ctx.value = selected;
+        dashboard.value = selected.dashboard_view ?? "overview";
+        await refresh();
+      } else await loadCompany();
+    }
   } catch (e) {
-    if (isCurrentCompany(id, epoch)) noteSession(e);
+    if (token !== generation) return;
+    noteSession(e);
+    if (e instanceof ApiError && ["permission_denied", "company_inactive"].includes(e.code)) await loadCompany();
   }
 }
 
@@ -166,7 +278,7 @@ async function acceptInvite() {
   error.value = null;
   try {
     const result = await api.acceptInvitation(inviteToken.value);
-    history.replaceState(null, "", `#/${result.company_id}/receiving`);
+    history.replaceState(null, "", `#/${result.company_id}/home`);
     inviteToken.value = "";
     joined.value = true;
     await boot();
@@ -178,9 +290,13 @@ async function acceptInvite() {
   }
 }
 
+function focusMain() {
+  document.getElementById("main")?.focus();
+}
+
 function syncHash() {
   if (inviteToken.value) return;
-  const next = formatRoute({ companyId: companyId.value, view: view.value, orderReference: linkedOrderReference.value });
+  const next = formatRoute({ companyId: companyId.value, view: view.value, orderReference: linkedOrderReference.value }) + (query.value.size ? "?" + query.value : "");
   if (next && location.hash !== next) history.replaceState(null, "", next);
 }
 
@@ -188,40 +304,88 @@ function noteSession(e: unknown) {
   if (e instanceof ApiError && e.code === "authentication_required") expired.value = true;
 }
 
+const returnPositions=new Map<string,{top:number;focus:string}>();
+function rememberPosition(){
+  if(view.value!=="stock") return;
+  const active=document.activeElement as HTMLElement|null;
+  returnPositions.set(location.hash,{top:window.scrollY,focus:active?.dataset.shelf??""});
+}
 function onHashChange() {
   const invite = location.hash.match(/^#\/invite\/([\w-]{20,100})$/)?.[1];
   if (invite) { inviteToken.value = invite; return; }
   const route = parseRoute(location.hash);
   linkedOrder.value = route.orderReference ? route : undefined;
+  if (location.hash === "#main") return;
+  inviteToken.value = "";
+  more.value = false;
+  query.value = new URLSearchParams(location.hash.split("?")[1]);
+  if (route.view === "stock") {
+    filter.value = query.value.get("q") ?? "";
+    stockPage.value = Number(query.value.get("page")) || 1;
+    if (view.value === "stock") refresh();
+    const position=returnPositions.get(location.hash);
+    if(position) nextTick(()=>requestAnimationFrame(()=>{
+      const target=Array.from(document.querySelectorAll<HTMLElement>("[data-shelf]")).find(el=>el.dataset.shelf===position.focus);
+      (target??document.querySelector<HTMLElement>("[data-test=stock-filter]"))?.focus({preventScroll:true});
+      window.scrollTo(0,position.top);
+    }));
+  }
   view.value = route.view;
   if (route.companyId && route.companyId !== companyId.value && ctx.value?.companies.some((c) => c.company_id === route.companyId)) {
     companyId.value = route.companyId;
+  } else if (!views.value.includes(view.value) && view.value !== "blindCount") {
+    view.value = "home";
+    syncHash();
   }
 }
 
 async function signOut() {
-  try { await api.logout(); } finally { location.href = "/smartstock"; }
+  try {
+    await api.logout();
+    if (localStorage.getItem("smartstock:shared")) {
+      localStorage.removeItem("smartstock:company");
+      sessionStorage.removeItem("smartstock:active");
+      localStorage.removeItem("smartstock:shared");
+    }
+    location.href="/smartstock";
+  } catch { window.alert(t("syncFailed")); }
 }
 
+async function locationsForCompany(id:string,token:number) {
+  const result=await api.locations(id);
+  for(let page=2;(page-1)*100<result.total && token===generation;page++){
+    const next=await api.locations(id,undefined,page);
+    result.locations.push(...next.locations);
+  }
+  return result;
+}
 async function refresh() {
   const id = companyId.value;
-  const epoch = companyEpoch;
+  const request = ++refreshId;
+  const token = generation;
+  stockFailed.value = false;
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
-    api.locations(id),
-    api.balances(id),
+    locationsForCompany(id,token),
+    api.balances(id, view.value === "stock" ? filter.value.trim() : undefined, view.value === "stock" ? stockPage.value : 1),
     api.movements(id),
   ]).catch((e) => {
-    if (isCurrentCompany(id, epoch)) {
-      noteSession(e);
-      error.value = e as ApiError;
-    }
-    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value }, { movements: movements.value }] as const;
+    if (token === generation && request === refreshId) { noteSession(e); stockFailed.value = true; }
+    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value }, { movements: movements.value }] as const;
   });
-  if (!isCurrentCompany(id, epoch)) return;
+  if (token !== generation || id !== companyId.value || request !== refreshId) return;
   products.value = p.products;
   locations.value = l.locations;
+  balanceTotal.value = b.total;
   balances.value = b.balances;
+  if(view.value==="stock"){
+    const position=returnPositions.get(location.hash);
+    if(position?.focus) nextTick(()=>{
+      const target=Array.from(document.querySelectorAll<HTMLElement>("[data-shelf]")).find(el=>el.dataset.shelf===position.focus);
+      if(target){ target.focus({preventScroll:true}); window.scrollTo(0,position.top); }
+      returnPositions.delete(location.hash);
+    });
+  }
   movements.value = m.movements;
   if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
 }
@@ -279,7 +443,7 @@ function clearSettledReceipt(receiptKey: string, operationRef: string) {
 }
 
 async function send(request: ReceiptRequest) {
-  if (expired.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
+  if (expired.value || offline.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
   const receiptKey = key.value;
   const isCurrentReceipt = () => companyReady.value && key.value === receiptKey && pending.value?.operation_ref === request.operation_ref;
   busy.value = true;
@@ -294,6 +458,7 @@ async function send(request: ReceiptRequest) {
     step.value = "done";
     await refresh();
   } catch (e) {
+    if (request.company_id !== companyId.value) return;
     const failure = e as ApiError;
     if (!failure.uncertain && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
     if (!isCurrentReceipt()) return;
@@ -326,6 +491,7 @@ async function send(request: ReceiptRequest) {
 function confirm() {
   const unit = product.value?.unit_code;
   if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value) return;
+  if (offline.value) return;
   const request: ReceiptRequest = {
     company_id: companyId.value,
     product_id: productId.value,
@@ -376,17 +542,19 @@ function again() {
 
 watch(companyId, (next, previous) => {
   if (linkedOrder.value && linkedOrder.value.companyId !== next) linkedOrder.value = undefined;
-  if (previous && next && ctx.value) void loadCompany();
-});
-watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => {
-  serialText.value = batchNumber.value = "";
-});
-watch([view, companyReady], ([target, ready]) => {
-  syncHash();
-  if (ready && stockPreloadDeferred && (target === "receiving" || target === "stock")) {
-    stockPreloadDeferred = false;
-    void refresh();
+  if (previous && next && ctx.value && !booting.value) {
+    if (parseRoute(location.hash).companyId !== next) { query.value = new URLSearchParams(); view.value = "home"; }
+    loadCompany();
   }
+}, { flush: "sync" });
+watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => { serialText.value = batchNumber.value = ""; });
+watch(view, () => {
+  if (!switching.value) {
+    syncHash();
+    if (!booting.value && ["home", "stock", "receiving"].includes(view.value)) refresh();
+  }
+  more.value = false;
+  window.scrollTo(0, 0);
 });
 onMounted(() => {
   window.addEventListener("hashchange", onHashChange);
@@ -399,7 +567,7 @@ onBeforeUnmount(() => {
 });
 async function checkSession() {
   if (!ctx.value || expired.value || view.value === "blindCount") return;
-  try { await api.context(); } catch (e) { noteSession(e); }
+  await refreshCapabilities();
 }
 async function reloadBlindCountSession() {
   if (view.value !== "blindCount") return;
@@ -410,50 +578,61 @@ async function reloadBlindCountSession() {
 const setTheme = (e: Event) =>
   applyTheme((e.target as HTMLSelectElement).value as Theme, document, localStorage, matchMedia("(prefers-color-scheme: dark)").matches);
 const setLocale = (e: Event) => applyLocale((e.target as HTMLSelectElement).value as Locale, document, localStorage);
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
-const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 disabled:opacity-50";
+const input = "field";
+const button = "action";
+const movementColumns=computed(()=>[
+  {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
+  {id:"shelf",title:t("colShelf"),value:(m:Movement)=>shelfName(m.location_id).code},
+  {id:"quantity",title:t("colQty"),value:(m:Movement)=>Number(m.quantity),display:(m:Movement)=>"+"+fmt(m.quantity)},
+  {id:"actor",title:t("colActor"),value:(m:Movement)=>m.actor??"–"},
+]);
 </script>
 
 <template>
-  <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-3" data-test="skip">{{ t("skipToContent") }}</a>
-  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
-    <header class="flex flex-wrap items-center gap-4 border-b border-slate-300 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
-      <h1 class="flex items-center gap-2 text-lg font-semibold"><img :src="logo" alt="" class="h-8 w-8" />{{ t("appName") }}</h1>
-      <label v-if="ctx && ctx.companies.length" class="flex items-center gap-2 text-sm">
-        {{ t("company") }}
-        <select v-model="companyId" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="company">
+  <a href="#main" @click.prevent="focusMain" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-3" data-test="skip">{{ t("skipToContent") }}</a>
+  <div class="shell" :class="{ staffed: companyId && !inviteToken && !authError, collapsed }" @keydown.esc="dismissMore">
+    <header class="topbar">
+      <h1><img :src="logo" alt="" width="32" height="32" />{{ t("appName") }}</h1>
+      <button v-if="companyId && !inviteToken" class="rail-toggle" :aria-label="t('navToggle')" :aria-expanded="collapsed === compact" @click="collapsed = !collapsed"><PanelLeft :size="20"/></button>
+      <label v-if="ctx && ctx.companies.length" class="company-picker">
+        <Building2 :size="18"/><span class="sr-only">{{ t("company") }}</span>
+        <select v-model="companyId" :disabled="busy || booting" data-test="company">
           <option v-for="c in ctx.companies" :key="c.company_id" :value="c.company_id">{{ c.name }}</option>
         </select>
       </label>
-      <nav v-if="companyReady" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
-        <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (!['orders', 'quotes', 'repairs'].includes(x) || canManageOrders) && (x !== 'finance' || canManageFinance) && (x !== 'blindCount' || canBlindCount))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
-           class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-           :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
-          {{ t("nav" + v[0].toUpperCase() + v.slice(1)) }}
+      <nav v-if="ctx && companyId && !inviteToken && !switching" :aria-label="t('navLabel')" class="rail" :class="{expanded:more}">
+        <a v-for="(v, i) in views" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
+           :class="{secondary:i >= 3}" :title="label(v)" :aria-label="label(v)" :data-test="'nav-' + v" @click="more = false">
+          <component :is="icons[v]" :size="20"/><span>{{ label(v) }}</span>
         </a>
+        <button v-if="views.length > 3" ref="moreButton" class="more" data-test="nav-more" :aria-expanded="more" @click="toggleMore"><Ellipsis :size="20"/>{{ views.indexOf(view) >= 3 ? label(view) : t("navMore") }}</button>
       </nav>
-      <div class="ms-auto flex flex-wrap items-center gap-3 text-sm">
+      <Palette v-if="ctx && ctx.company_id && !switching && !expired && !inviteToken" :key="companyId" :company="companyId" :login="ctx.user.login" :views="views" @navigate="navigate" @receive="startReceipt"/>
+      <Inbox v-if="ctx?.company_id && !switching && !expired && !inviteToken && (canReceive || views.includes('orders'))" :company="companyId" :key="companyId" :views="views"/>
+      <button v-if="installer" type="button" class="action" @click="install">{{ t("installApp") }}</button>
+      <div class="preferences">
         <label class="flex items-center gap-2">
-          {{ t("theme") }}
+          <span class="sr-only">{{ t("theme") }}</span>
           <select :value="theme" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="theme" @change="setTheme">
             <option v-for="th in THEMES" :key="th" :value="th">{{ t("theme" + th[0].toUpperCase() + th.slice(1)) }}</option>
           </select>
         </label>
         <label class="flex items-center gap-2">
-          {{ t("language") }}
+          <span class="sr-only">{{ t("language") }}</span>
           <select :value="locale" class="min-h-11 rounded border border-slate-400 bg-white px-2 dark:bg-slate-800" data-test="locale" @change="setLocale">
             <option v-for="l in LOCALES" :key="l.code" :value="l.code">{{ l.label }}</option>
           </select>
         </label>
         <template v-if="ctx">
           <span class="text-slate-600 dark:text-slate-300" data-test="user">{{ ctx.user.name }}</span>
-          <button type="button" class="min-h-11 rounded border border-slate-500 px-3 focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="sign-out" @click="signOut">{{ t("signOut") }}</button>
+          <button type="button" class="min-h-11 rounded border border-slate-500 px-3 focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="sign-out" :title="t('signOut')" :aria-label="t('signOut')" @click="signOut"><LogOut :size="18"/></button>
         </template>
       </div>
     </header>
 
-    <main id="main" tabindex="-1" class="mx-auto max-w-3xl space-y-6 p-4">
-      <p v-if="booting || loadingCompany" role="status">{{ t("loading") }}</p>
+    <main id="main" tabindex="-1" class="workspace space-y-5" :data-view="view">
+      <p v-if="offline" class="panel" role="alert">{{ t("offlineMode") }}</p>
+      <p v-if="booting || switching" role="status">{{ t("loading") }}</p>
 
       <div v-if="expired && ctx" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="expired">
         <p class="font-semibold">{{ t("sessionExpiredTitle") }}</p>
@@ -462,6 +641,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
       </div>
 
       <SignIn v-if="authError" />
+      <template v-else-if="booting || switching" />
 
       <section v-else-if="ctx && inviteToken" class="rounded border border-slate-300 bg-white p-6 dark:border-slate-700 dark:bg-slate-800" data-test="join">
         <h2 class="mb-2 text-xl font-semibold">{{ t("joinTitle") }}</h2>
@@ -472,26 +652,26 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <p v-else-if="ctx && !ctx.companies.length" role="alert">{{ t("noCompanies") }}</p>
 
-      <p v-else-if="ctx && companyId && !companyReady && !loadingCompany && error" role="alert" data-test="company-load-error">{{ t("errors." + error.code) }}</p>
-
+      <div v-else-if="ctx && !companyReady && !loadingCompany" role="alert">{{ t("loadFailed") }} <button class="underline" @click="loadCompany">{{ t("retry") }}</button></div>
       <template v-else-if="ctx && companyReady">
+        <a v-if="pending && canReceive && view !== 'receiving'" class="block panel underline" :href="formatRoute({companyId,view:'receiving'})">{{ t("pendingTitle") }}</a>
+        <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
+          :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
+        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }} <button class="underline" @click="refresh">{{ t("retry") }}</button></div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <template v-if="view === 'blindCount' && !expired">
           <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
             :login="ctx.user.login" :review-enabled="ctx.blind_count_review === true" @session-changed="reloadBlindCountSession" />
           <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
         </template>
-        <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"
-          :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" :initial-order-reference="linkedOrderReference" />
-        <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
-        <Reports v-if="view === 'reports'" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
-          :user-login="ctx.user.login" :can-schedule="canManageOrders" />
-        <Quotes v-if="view === 'quotes'" :key="companyId + ':' + ctx.user.login" :company-id="companyId" :user-login="ctx.user.login" />
-        <Repairs v-if="view === 'repairs' && canManageOrders" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
-          :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" />
-        <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" />
-        <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
-        <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
+        <Orders :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" v-if="view === 'orders'" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId" />
+        <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
+        <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Warehouse :warehouse="query.get('warehouse') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
@@ -575,25 +755,31 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
               <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired || !!pending" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
           </form>
         </section>
 
+        <Delivery v-if="view === 'receiving' && canReceive" :key="companyId+query.toString()" :delivery="query.get('delivery') ?? ''" :initial-shelf="query.get('shelf') ?? ''" :company="companyId" :login="ctx.user.login"
+          :products="products" :locations="locations" :blocked="!!pending || expired || busy" @posted="refresh" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
           <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
           <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
-          <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
-          <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
-            <p class="font-medium"><span class="code">{{ b.sku }}</span> · {{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</p>
+          <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
+          <Pager v-if="view === 'stock'" :total="balanceTotal" :page="stockPage" @change="searchStock" />
+          <p v-if="balances.length < balanceTotal" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
+          <p v-if="!stockFailed && !(view === 'stock' ? filtered : balances).length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
+          <div v-for="b in (view === 'stock' ? filtered : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+            <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
+              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span></p>
             <table class="mt-1 w-full text-sm">
               <thead><tr class="text-start text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th></tr></thead>
               <tbody>
                 <tr v-for="l in b.locations" :key="l.location_id" class="border-t border-slate-200 dark:border-slate-700">
-                  <td class="py-1">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></td>
+                  <td class="py-1"><a class="underline" :data-shelf="b.product_id+l.location_id" @click="rememberPosition" :href="formatRoute({companyId,view:'warehouse'})+'?q='+encodeURIComponent(l.location_code)+'&warehouse='+l.warehouse_id">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></a></td>
                   <td class="num text-end">{{ fmt(l.quantity) }}</td>
                 </tr>
               </tbody>
@@ -604,17 +790,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ t("movements") }}</h2>
           <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
-          <table v-else class="w-full text-sm">
-            <thead><tr class="text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colWhen") }}</th><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th><th class="text-start ps-4">{{ t("colActor") }}</th></tr></thead>
-            <tbody>
-              <tr v-for="m in movements" :key="m.movement_id" class="border-t border-slate-200 dark:border-slate-700" data-test="movement">
-                <td class="py-1">{{ when(m.posted_at) }}</td>
-                <td><span class="code">{{ shelfName(m.location_id).code }}</span></td>
-                <td class="num text-end">+{{ fmt(m.quantity) }}</td>
-                <td class="ps-4">{{ m.actor }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <RecordTable v-else :key="companyId" :company="companyId" category="movements-table" :rows="movements"
+            :columns="movementColumns" :identify="m=>m.movement_id" test="movement"/>
         </section>
       </template>
 

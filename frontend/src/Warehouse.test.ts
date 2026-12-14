@@ -16,6 +16,7 @@ function pending() {
 function shelf(code: string): ShelfContents {
   const totals = { lines: 0, on_hand: "0", reserved: "0", available: "0" };
   return {
+    staging: null,
     shelves: [{
       location_id: code, location_code: code, label: "", warehouse_id: "warehouse",
       warehouse_name: "Warehouse", active: true, items: [], totals,
@@ -62,7 +63,7 @@ describe("warehouse shelf search", () => {
     await vi.advanceTimersByTimeAsync(250);
     search(" B-03 ");
     await vi.advanceTimersByTimeAsync(250);
-    expect(fetch.mock.calls).toEqual([["company", undefined], ["company", "A-01"], ["company", "B-03"]]);
+    expect(fetch.mock.calls).toEqual([["company", undefined, 1, undefined], ["company", "A-01", 1, undefined], ["company", "B-03", 1, undefined]]);
     later.resolve(shelf("B-03"));
     await finish();
     earlier.resolve(shelf("A-01"));

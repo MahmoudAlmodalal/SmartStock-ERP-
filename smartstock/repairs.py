@@ -377,15 +377,21 @@ def _costs(access, repair):
                            for row in activities]}
 
 
-def list_repairs(company_id, page=None, serial_number=None):
+def list_repairs(company_id, page=None, serial_number=None, search=None):
     access = _staff(company_id)
     page, size, offset = page_window(page, None)
     filters = {"company": access.company_id}
     if serial_number is not None and serial_number != "":
         filters["serial_number"] = stock_identity(serial_number, "serial_number")
-    rows = frappe.get_all(REPAIR, filters, REPAIR_FIELDS, order_by="creation desc, name desc", limit_start=offset, limit_page_length=size)
-    return {"repairs": [_view(row) for row in rows], "page": page,
-            "has_more": offset + size < frappe.db.count(REPAIR, filters),
+    pattern = "%" + str(search or "").strip()[:140] + "%"
+    matches = {field: ["like", pattern] for field in ("name", "device", "serial_number", "status", "sales_invoice")}
+    if search:
+        customers = frappe.get_all(CUSTOMER, {"company": access.company_id, "display_name": ["like", pattern]}, pluck="name")
+        if customers:
+            matches["customer"] = ["in", customers]
+    rows = frappe.get_all(REPAIR, filters, REPAIR_FIELDS, order_by="creation desc, name desc",
+                          or_filters=matches if search else None, limit_start=offset, limit_page_length=size+1)
+    return {"repairs": [_view(row) for row in rows[:size]], "page": page, "has_more": len(rows)>size,
             "diagnosis_only": _repair_profile(access.company_id).get("diagnosis_only") is True}
 
 

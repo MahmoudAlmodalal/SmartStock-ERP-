@@ -60,6 +60,7 @@ class CompanyContext(TypedDict):
     companies: list[ContextCompany]
     company_id: NotRequired[str]
     capabilities: NotRequired[tuple[str, ...]]
+    dashboard_view: NotRequired[str]
     sales_billing_required: NotRequired[bool]
     blind_count_workspace: NotRequired[bool]
     blind_count_review: NotRequired[bool]
@@ -176,6 +177,9 @@ def get_context(company_id: str | None) -> CompanyContext:
         ],
     }
     if selection is not None:
+        saved = frappe.db.get_value(MEMBERSHIP, selection.membership, "dashboard_view")
+        if saved in dashboard_views(selection):
+            context["dashboard_view"] = saved
         context["company_id"] = selection.company_id
         context["capabilities"] = selection.capabilities
         role = next((c["role"] for c in context["companies"] if c["company_id"] == selection.company_id), "")
@@ -186,3 +190,20 @@ def get_context(company_id: str | None) -> CompanyContext:
             or selection.company_id in (frappe.conf.get("smartstock_datev") or {})
         )
     return context
+
+
+def dashboard_views(access: CompanyAccess) -> set[str]:
+    views = {"overview", "inventory"}
+    if "manage_orders" in access.capabilities:
+        views.add("sales")
+    if "manage_invoices" in access.capabilities:
+        views.add("finance")
+    return views
+
+
+def save_dashboard_view(company_id: str, view: str) -> dict[str, str]:
+    access = require_company_access(company_id)
+    if not isinstance(view, str) or view not in dashboard_views(access):
+        raise AccessError("permission_denied", 403, "Dashboard view is unavailable.")
+    frappe.db.set_value(MEMBERSHIP, access.membership, "dashboard_view", view, update_modified=False)
+    return {"dashboard_view": view}

@@ -1,0 +1,44 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Metric Snapshot",
+  "field_order": [
+    "company",
+    "snapshot_key",
+    "day",
+    "payload"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Data",
+      "label": "Company",
+      "search_index": 1
+    },
+    {
+      "fieldname": "snapshot_key",
+      "fieldtype": "Data",
+      "label": "Snapshot Key",
+      "unique": 1
+    },
+    {
+      "fieldname": "day",
+      "fieldtype": "Date",
+      "label": "Day",
+      "search_index": 1
+    },
+    {
+      "fieldname": "payload",
+      "fieldtype": "Long Text",
+      "label": "Payload"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

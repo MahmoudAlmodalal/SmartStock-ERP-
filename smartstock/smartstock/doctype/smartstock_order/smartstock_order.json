@@ -11,6 +11,7 @@
   "marketplace_updated_at",
   "marketplace_hold",
   "dedupe_key",
+  "seller_fingerprint",
   "purchased_at",
   "status",
   "source_ref",
@@ -90,6 +91,13 @@
    "label": "Dedupe key",
    "length": 64,
    "reqd": 1
+  },
+  {
+   "fieldname": "seller_fingerprint",
+   "fieldtype": "Data",
+   "label": "Original seller order fingerprint",
+   "length": 64,
+   "read_only": 1
   },
   {
    "fieldname": "purchased_at",

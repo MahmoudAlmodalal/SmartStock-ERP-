@@ -448,7 +448,13 @@ class TestPartialReceipts(IntegrationTestCase):
         again = self.receive([{"product_id": PRODUCT_A, "quantity": 4}], "GRN-1")
         self.assertEqual((again["stock_entry"], self.stock(PRODUCT_A)), (first["stock_entry"], before + 4))
         self.assertEqual(code(self, lambda: self.receive([{"product_id": PRODUCT_A, "quantity": 5}], "GRN-1")), "idempotency_conflict")
+        all_open = {"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01, "reference": "GRN-1"}
+        self.assertEqual(code(self, lambda: receive_supplier_order(all_open)), "idempotency_conflict")
         self.assertEqual(self.stock(PRODUCT_A), before + 4)
+        remaining = {**all_open, "reference": "GRN-2"}
+        last = receive_supplier_order(remaining)
+        self.assertEqual(receive_supplier_order(remaining)["receipt_stock_entry"], last["receipt_stock_entry"])
+        self.assertEqual(code(self, lambda: receive_supplier_order(all_open)), "idempotency_conflict")
 
     def test_malformed_replays_are_rejected_without_changing_stock_or_history(self):
         original = [{"product_id": PRODUCT_A, "quantity": 1}, {"product_id": self.second, "quantity": 2}]

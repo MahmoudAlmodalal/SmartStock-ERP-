@@ -28,7 +28,7 @@ def count_rehearsal_receipts_enabled(company_id: str) -> bool:
     return rehearsal_movement_guard_enabled(company_id, RECEIPT_GUARD_PROFILE)
 
 
-def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
+def post_receipt(payload: dict[str, Any], *, receiving_line=None) -> tuple[int, dict[str, str]]:
     """Return (HTTP status, body). Raise AccessError for a denial; the caller rolls back."""
     request = canonical_request(payload)
     access = authorize_receiving(
@@ -39,6 +39,11 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
         frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
         access = authorize_receiving(request["company_id"], request["warehouse_id"], request["product_id"])
     location = _location(request["location_id"], access.warehouse_id)
+    # A reference attached to shared work must go through its owner and revision checks.
+    assigned = frappe.db.get_value("SmartStock Receiving Line", {"operation_ref": request["operation_ref"]},
+                                   "name", for_update=True)
+    if assigned != receiving_line:
+        raise AccessError("idempotency_conflict", 409, "Reserved receiving reference.")
 
     # After the optional rehearsal company lock, serialize receipt and unit changes.
     product = frappe.db.get_value(

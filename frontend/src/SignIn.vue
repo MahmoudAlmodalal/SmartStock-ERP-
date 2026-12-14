@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { api, ApiError } from "./api";
 import { t } from "./i18n";
 
+const shared=ref(localStorage.getItem("smartstock:sharedDefault")==="1");
 const mode = ref<"signin" | "reset">("signin");
 const user = ref("");
 const password = ref("");
@@ -10,8 +11,8 @@ const busy = ref(false);
 const error = ref<ApiError | null>(null);
 const sent = ref(false);
 const logo = import.meta.env.BASE_URL + "logo.svg";
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
-const button = "min-h-11 rounded bg-blue-700 px-4 font-medium text-white focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-600 disabled:opacity-50";
+const input = "field";
+const button = "action primary";
 
 async function submit() {
   error.value = null;
@@ -23,6 +24,13 @@ async function submit() {
   try {
     if (mode.value === "signin") {
       await api.login(user.value.trim(), password.value);
+      localStorage.setItem("smartstock:sharedDefault",shared.value?"1":"0");
+      if(shared.value){
+        localStorage.setItem("smartstock:shared","1");
+        localStorage.setItem("smartstock:lastAction", String(Date.now()));
+        sessionStorage.setItem("smartstock:active","1");
+      }else localStorage.removeItem("smartstock:shared");
+      localStorage.removeItem("smartstock:locked");
       location.reload(); // the page needs a fresh CSRF token for the new session
     } else {
       await api.requestReset(user.value.trim());
@@ -58,6 +66,7 @@ function switchTo(next: "signin" | "reset") {
         <span class="font-medium">{{ t("password") }}</span>
         <input v-model="password" type="password" autocomplete="current-password" :class="input" data-test="pwd" />
       </label>
+      <label v-if="mode==='signin'" class="block"><input type="checkbox" data-test="shared-mode" v-model="shared"/> {{ t("sharedMode") }}</label>
       <button type="submit" :class="button" :disabled="busy" data-test="signin-submit">
         {{ busy ? t("signingIn") : mode === "signin" ? t("signIn") : t("resetSend") }}
       </button>

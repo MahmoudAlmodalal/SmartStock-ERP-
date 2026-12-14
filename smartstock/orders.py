@@ -82,25 +82,34 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         if key:
             blocked.add(key)
     order_keys = {order_id: rules.dedupe_key(access.company_id, seller, marketplace, order_id) for order_id in parsed.orders}
-    existing_preview_keys: set[str] = set()
+    existing_preview = {}
     if dry_run:
         keys = list(order_keys.values())
         for start in range(0, len(keys), PREVIEW_KEY_BATCH):
-            existing_preview_keys.update(frappe.get_all(
-                ORDER, {"company": access.company_id, "dedupe_key": ["in", keys[start:start + PREVIEW_KEY_BATCH]]},
-                pluck="dedupe_key",
-            ))
+            matches = frappe.get_all(
+                ORDER, filters={"company": access.company_id, "dedupe_key": ["in", keys[start:start + PREVIEW_KEY_BATCH]]},
+                fields=["dedupe_key", "seller_fingerprint"],
+            )
+            existing_preview.update((match.dedupe_key, match) for match in matches)
     new = duplicate = 0
     lines_new = 0
     for order_id, rows in parsed.orders.items():
         key = order_keys[order_id]
         # A waiter may have opened its snapshot during the permission check,
         # before the previous importer committed. A save must still read current rows.
-        existing = key in existing_preview_keys if dry_run else frappe.db.get_value(
-            ORDER, {"company": access.company_id, "dedupe_key": key}, "name", for_update=True,
+        existing = existing_preview.get(key) if dry_run else frappe.db.get_value(
+            ORDER, {"company": access.company_id, "dedupe_key": key}, ["name", "seller_fingerprint"], as_dict=True, for_update=True,
         )
+        fingerprint = rules.order_fingerprint(rows)
         if existing:
-            duplicate += 1
+            if key in blocked:
+                continue
+            if existing.seller_fingerprint == fingerprint:
+                duplicate += 1
+            else:
+                blocked.add(key)
+                detail = "Seller order changed." if existing.seller_fingerprint else "Original seller file cannot be verified."
+                problems.append({"row": rows[0].row, "order_id": order_id, "key": key, "reason": "changed_order", "detail": detail})
             continue
         found, bad = [], False
         for row in rows:
@@ -132,6 +141,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
                     "marketplace": marketplace,
                     "external_order_id": order_id,
                     "dedupe_key": key,
+                    "seller_fingerprint": fingerprint,
                     "purchased_at": rows[0].purchased_at,
                     "recipient_name": recipient.name if recipient else None,
                     "shipping_address": recipient.as_text() if recipient else None,
@@ -168,8 +178,12 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None) -> dict[str, Any]:
-    from smartstock import shipments
+WAITING = ("imported", "shortage", "confirmed", "assembling", "picking", "picked",
+           "partially_dispatched", "return_pending", "return_inspection")
+
+
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None) -> dict[str, Any]:
+    from smartstock import assembly_parts, shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
     filters = {"company": access.company_id}
@@ -183,7 +197,35 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
         if not isinstance(status, str) or status not in ORDER_STATUSES:
             raise _invalid("status", "Choose a valid order status.")
         filters["status"] = status
-    total = frappe.db.count(ORDER, filters)
+    if search or stage:
+        order = frappe.qb.DocType(ORDER)
+        query = frappe.qb.from_(order).where(order.company == access.company_id)
+        if "external_order_id" in filters:
+            query = query.where(order.external_order_id == filters["external_order_id"])
+        if "status" in filters:
+            query = query.where(order.status == filters["status"])
+        if stage:
+            query = query.where(order.status.isin(WAITING) if stage == "waiting" else order.status == stage)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            line = frappe.qb.DocType("SmartStock Order Line")
+            matches = frappe.qb.from_(line).select(line.parent).where(line.seller_sku.like(term))
+            customer = frappe.qb.DocType("SmartStock Sales Customer")
+            buyers = (frappe.qb.from_(customer).select(customer.name)
+                      .where((customer.company == access.company_id) & customer.display_name.like(term)))
+            query = query.where(order.name.like(term) | order.status.like(term) | order.sales_customer.isin(buyers)
+                                | order.sales_invoice.like(term) | order.delivery_note.like(term)
+                                | order.external_order_id.like(term) | order.marketplace.like(term)
+                                | order.seller_account.like(term) | order.name.isin(matches))
+        from frappe.query_builder.functions import Count
+        from pypika import Order
+        total = query.select(Count(order.name)).run()[0][0]
+        names = (query.select(order.name).orderby(order.creation, order=Order.desc)
+                 .orderby(order.name).limit(size).offset(offset).run(pluck=True))
+        filters["name"] = ["in", names]
+        offset = 0
+    else:
+        total = frappe.db.count(ORDER, filters)
     rows = frappe.get_all(
         ORDER, filters,
         [
@@ -207,6 +249,7 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
         by_order.setdefault(row.order, []).append(shipments.public(row))
+    builds = assembly_parts.for_orders(access, [row.work_order for row in rows if row.work_order])
     out = []
     for doc in rows:
         out.append(
@@ -223,6 +266,7 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
                 "shipping_address": doc.shipping_address or "",
                 "sales_order": doc.sales_order or None,
                 "work_order": doc.work_order or None,
+                "build": builds.get(doc.work_order),
                 "sales_invoice": doc.sales_invoice or None,
                 "credit_note": doc.credit_note or None,
                 "delivery_return": doc.delivery_return or None,
@@ -467,7 +511,10 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def require_marketplace_clearance(order) -> None:
-    if order.marketplace_hold:
+    if order.marketplace_hold or (order.dedupe_key and frappe.db.get_value(
+        REVIEW, {"company": order.company, "dedupe_key": order.dedupe_key, "reason": "changed_order", "status": "open"},
+        "name", for_update=True,
+    )):
         raise AccessError("marketplace_hold", 409, "The marketplace update must be reconciled before fulfillment.")
 
 

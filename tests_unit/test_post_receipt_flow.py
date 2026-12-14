@@ -76,6 +76,8 @@ def make(product_rate="10.00", unit="pcs", saved=None):
         p.start()
         self_cleanup.append(p)
     def get_value(doctype, reference, fields, **kwargs):
+        if doctype == "SmartStock Receiving Line":
+            return None
         if doctype == receipts.PRODUCT:
             return product
         if doctype == "Item":

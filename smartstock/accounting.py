@@ -30,6 +30,14 @@ class DeliveryUnknown(Exception):
     """The destination may or may not have posted: lost acknowledgement, timeout."""
 
 
+def _external_reference(value: Any) -> str:
+    # The destination may use a numeric document number. Never persist "None" or a truncated identifier.
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return ""
+    reference = str(value).strip()
+    return reference if len(reference) <= 140 else ""
+
+
 def commit() -> None:
     """The connector commits its own claims and results; tests switch this off."""
     frappe.db.commit()
@@ -75,7 +83,9 @@ def deliver(key: str) -> str:
     if row is None:
         return "skipped"
     try:
-        reference = destination(key, json.loads(row.payload))
+        reference = _external_reference(destination(key, json.loads(row.payload)))
+        if not reference:
+            raise DeliveryUnknown()
     except DeliveryRejected:
         frappe.db.set_value(TRANSFER, key, "status", "pending")
         commit()
@@ -83,7 +93,7 @@ def deliver(key: str) -> str:
     except Exception:
         frappe.log_error(f"Accounting delivery outcome unclear for {key}")
         return _settle_unclear(key, destination)
-    frappe.db.set_value(TRANSFER, key, {"status": "confirmed", "external_reference": str(reference)})
+    frappe.db.set_value(TRANSFER, key, {"status": "confirmed", "external_reference": reference})
     commit()
     return "confirmed"
 
@@ -133,8 +143,8 @@ def retry_transfer(payload: dict[str, Any]) -> dict[str, Any]:
         earlier = payload.get("earlier_posting")
         if earlier == "posted":
             external = payload.get("external_reference")
-            if not isinstance(external, str) or not external.strip():
-                raise _invalid("external_reference", "Send the reference of the earlier posting.")
+            if not isinstance(external, str) or not _external_reference(external):
+                raise _invalid("external_reference", "Send the earlier posting reference of 1 to 140 characters.")
             frappe.db.set_value(TRANSFER, key, {"status": "confirmed", "external_reference": external.strip()})
             action = "transfer_reconciled_posted"
         elif earlier == "not_posted":

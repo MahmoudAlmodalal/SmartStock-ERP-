@@ -10,6 +10,7 @@ header name: `buyer-name` or `recipient-name`, `ship-address-1` to `ship-address
 import csv
 import hashlib
 import io
+import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -96,6 +97,13 @@ class ParsedFile:
 def dedupe_key(company: str, seller_account: str, marketplace: str, order_id: str) -> str:
     parts = (company, CHANNEL, seller_account.strip().upper(), marketplace, order_id)
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+
+
+def order_fingerprint(rows: list[OrderRow]) -> str:
+    """Compare seller intent independently of file order and later fulfillment edits."""
+    lines = sorted((r.item_id, r.purchased_at, r.sku.upper(), r.quantity) for r in rows)
+    address = next((r.recipient.as_text() for r in rows if r.recipient), None)
+    return hashlib.sha256(json.dumps([lines, address]).encode()).hexdigest()
 
 
 def _address_index(header: list[str]) -> dict[str, list[tuple[str, int]]]:

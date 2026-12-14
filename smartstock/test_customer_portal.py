@@ -42,6 +42,8 @@ class TestCustomerPortal(IntegrationTestCase):
             with acting_as(BUYER):
                 self.assertEqual(portal.accounts()["accounts"][0]["account_id"], account)
                 self.assertEqual([row["order_id"] for row in portal.list_orders(account)["orders"]], [order])
+                self.assertEqual(portal.list_orders(account, search=other_order)["orders"], [])
+                self.assertEqual(portal.list_orders(account, search=order)["orders"][0]["order_id"], order)
                 self.assertIn(issued["invoice"], portal.document(account, order, "invoice")["html"])
                 self.assertIn("Lieferschein", portal.document(account, order, "delivery_note")["html"])
                 self.assertTrue(portal.document(account, order, "invoice", format="pdf")["pdf_base64"].startswith("JVBER"))

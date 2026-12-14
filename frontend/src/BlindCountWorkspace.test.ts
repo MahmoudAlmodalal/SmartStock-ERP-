@@ -10,6 +10,8 @@ async function settle() {
   for (let i = 0; i < 5; ++i) await nextTick();
 }
 function mount() {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal("scrollTo", vi.fn());
   history.replaceState(null, "", "#/" + company + "/blindCount");
   root = document.createElement("div");
   document.body.append(root);
@@ -20,7 +22,7 @@ function mount() {
 function setup(enabled: boolean) {
   const context = { user: { login: "counter", name: "Counter" }, companies: [{ company_id: company, name: "Pilot", role: "Warehouse Employee" }] };
   vi.spyOn(api, "context").mockImplementation(async id => id
-    ? { ...context, company_id: id, blind_count_workspace: enabled }
+    ? { ...context, company_id: id, capabilities: ["view_stock"], blind_count_workspace: enabled }
     : context);
   const balances = vi.spyOn(api, "balances").mockResolvedValue({ balances: [], total: 0 });
   const movements = vi.spyOn(api, "movements").mockResolvedValue({ movements: [], total: 0 });
@@ -45,6 +47,7 @@ afterEach(() => {
   root?.remove();
   history.replaceState(null, "", "/");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("blind count deep link", () => {

@@ -1,10 +1,10 @@
 import frappe
 
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
-from smartstock import assembly_inspections, carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
+from smartstock import assembly_inspections, assembly_parts, carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
 from smartstock import stock_reads as reads
 from smartstock import datev, operations_report, quotes
-from smartstock.access import AccessError, CompanyContext, get_context
+from smartstock.access import AccessError, CompanyContext, get_context, save_dashboard_view
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -16,6 +16,11 @@ def context(company_id: str | None = None) -> CompanyContext | None:
         frappe.response["error"] = {"code": error.code, "message": str(error)}
         if error.fields is not None:
             frappe.response["error"]["fields"] = error.fields
+
+
+@frappe.whitelist(methods=["POST"])
+def set_dashboard_view(company_id: str, view: str):
+    return _guard(lambda: save_dashboard_view(company_id, view))
 
 
 def _guard(action):
@@ -31,9 +36,9 @@ def _guard(action):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_products(company_id: str, search=None, active=None, page=None, page_size=None):
+def list_products(company_id: str, search=None, active=None, page=None, page_size=None, exact=None):
     return _guard(
-        lambda: reads.list_products(company_id, search, active, page, page_size)
+        lambda: reads.list_products(company_id, search, active, page, page_size, exact)
     )
 
 
@@ -54,10 +59,11 @@ def list_balances(
     location_id=None,
     page=None,
     page_size=None,
+    search=None,
 ):
     return _guard(
         lambda: reads.list_balances(
-            company_id, product_id, warehouse_id, location_id, page, page_size
+            company_id, product_id, warehouse_id, location_id, page, page_size, search
         )
     )
 
@@ -189,13 +195,13 @@ def portal_accounts():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def portal_orders(account_id: str, page=None, page_size=None):
-    return _guard(lambda: customer_portal.list_orders(account_id, page, page_size))
+def portal_orders(account_id: str, page=None, page_size=None, search=None):
+    return _guard(lambda: customer_portal.list_orders(account_id, page, page_size, search))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def portal_document(account_id: str, order_id: str, kind: str, shipment_id=None, format="html"):
-    return _guard(lambda: customer_portal.document(account_id, order_id, kind, shipment_id, format))
+def portal_document(account_id: str, order_id: str, kind: str, shipment_id=None, format="html", locale: str = "de"):
+    return _guard(lambda: customer_portal.document(account_id, order_id, kind, shipment_id, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -204,8 +210,8 @@ def portal_warranties(account_id: str, order_id: str, shipment_id=None):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def portal_repairs(account_id: str, page=None):
-    return _guard(lambda: customer_portal.list_repairs(account_id, page))
+def portal_repairs(account_id: str, page=None, search=None):
+    return _guard(lambda: customer_portal.list_repairs(account_id, page, search))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -239,8 +245,8 @@ def decide_portal_return():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_repairs(company_id: str, page=None, serial_number=None):
-    return _guard(lambda: repairs.list_repairs(company_id, page, serial_number))
+def list_repairs(company_id: str, page=None, serial_number=None, search=None):
+    return _guard(lambda: repairs.list_repairs(company_id, page, serial_number, search))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -350,8 +356,8 @@ def import_orders():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None):
-    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status))
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None):
+    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status, search, stage))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -420,13 +426,13 @@ def confirm_return():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_pick_list(company_id: str, order_id: str, format: str = "html"):
-    return _guard(lambda: picking.print_pick_list(company_id, order_id, format))
+def print_pick_list(company_id: str, order_id: str, format: str = "html", locale: str = "de"):
+    return _guard(lambda: picking.print_pick_list(company_id, order_id, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None):
-    return _guard(lambda: picking.print_delivery_note(company_id, order_id, format, shipment_id))
+def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de"):
+    return _guard(lambda: picking.print_delivery_note(company_id, order_id, format, shipment_id, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -460,6 +466,16 @@ def build_completion_options(company_id: str, work_order: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def fail_build_component():
+    return _guard(lambda: assembly_parts.change_component(_body(), assembly_parts.FAILED))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def replace_build_component():
+    return _guard(lambda: assembly_parts.change_component(_body(), assembly_parts.REPLACED))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def complete_build():
     return _guard(lambda: assembly.complete_build(_body()))
 
@@ -490,8 +506,8 @@ def assemble_order():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_build_pick_list(company_id: str, work_order: str, format: str = "html"):
-    return _guard(lambda: assembly.print_build_pick_list(company_id, work_order, format))
+def print_build_pick_list(company_id: str, work_order: str, format: str = "html", locale: str = "de"):
+    return _guard(lambda: assembly.print_build_pick_list(company_id, work_order, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -561,8 +577,8 @@ def operations_summary(company_id: str, period_start: str | None = None, period_
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_sales(company_id: str):
-    return _guard(lambda: quotes.list_sales(company_id))
+def list_sales(company_id: str, search=None):
+    return _guard(lambda: quotes.list_sales(company_id, search))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -606,8 +622,8 @@ def stock_ageing_csv(company_id: str, as_of: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None):
-    return _guard(lambda: invoice.print_invoice(company_id, order_id, format, shipment_id))
+def print_invoice(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de"):
+    return _guard(lambda: invoice.print_invoice(company_id, order_id, format, shipment_id, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -768,3 +784,57 @@ def record_supplier_invoice():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def delivery_lines(company_id: str, warehouse: str, delivery: str):
+    from smartstock.delivery import read
+    return _guard(lambda: read(company_id, warehouse, delivery))
+
+
+@frappe.whitelist(methods=["POST"])
+def change_delivery_line():
+    from smartstock.delivery import submit
+    return _guard(lambda: submit(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def receiving_supervisors(company_id: str, user: str, warehouse=None, enabled=None):
+    from smartstock.delivery import supervisors
+    return _guard(lambda: supervisors(company_id, user, warehouse, enabled))
+
+
+@frappe.whitelist(methods=["GET"])
+def workspace_preference(company_id: str, category: str):
+    from smartstock.workspace import preference
+    return _guard(lambda: preference(company_id, category))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_workspace():
+    from smartstock.workspace import preference
+    body = _body()
+    return _guard(lambda: preference(body.get("company_id"), body.get("category"), body))
+
+
+@frappe.whitelist(methods=["GET"])
+def backlog_history(company_id: str):
+    from smartstock.workspace import backlog
+    return _guard(lambda: backlog(company_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def inbox(company_id: str):
+    from smartstock.notifications import inbox as get_inbox
+    return _guard(lambda: get_inbox(company_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def receiving_draft_key(company_id: str, warehouse: str):
+    from smartstock.delivery import draft_key
+    return _guard(lambda: draft_key(company_id, warehouse))
+
+
+@frappe.whitelist(methods=["POST"])
+def export_products():
+    return _guard(lambda: catalog.export_products(_body()))

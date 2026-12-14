@@ -11,6 +11,10 @@ These terms describe how customer organizations operate SmartStock and how wareh
 | Membership | An active or inactive relationship between a user and a company, with a company-specific role. |
 | Company owner | A member authorized to manage ownership for a company. Each active company retains at least one active owner. |
 | Customer | The buyer or receiving party of a sales transaction. |
+| Economic buyer | The person approving the SmartStock subscription. This responsibility carries no application permissions. |
+| Design partner | A business evaluating SmartStock under agreed pilot terms in exchange for structured feedback. |
+| Subscription conversion | The start of regular SmartStock service after the pilot under terms accepted by the economic buyer. |
+| Paid retention | Continued production use by the warehouse after subscription conversion, backed by a subscription payment separate from the pilot fee. |
 
 ## Inventory and fulfillment
 
@@ -27,4 +31,16 @@ These terms describe how customer organizations operate SmartStock and how wareh
 | Product bundle | A sellable set whose separate components ship together. |
 | Bill of materials | The component quantities required to produce one or more units of a finished item. |
 | Shipment | Goods dispatched from company stock against an order, recorded by a Delivery Note. |
+| Backorder | The unfulfilled quantity of an order line waiting for stock. |
+| Quarantine | Stock held unavailable pending inspection or disposition. |
+| Finished device | An assembled unit with a unique serial linked to its build, installed serialized components and sale. |
 | Sales invoice | The customer's billing document linked to the shipment. |
+
+## Finance
+
+| Term | Meaning |
+|---|---|
+| Net collections | Customer payments received during a period less cash refunded during that period. A credit note alone moves no cash. |
+| Outstanding balance | The unpaid amount of an invoice after applied payments and credits. Excess payments and unapplied credits remain separate. |
+| Gross profit | Sales revenue after discounts and credits, including billed freight and excluding sales tax, less the cost of goods sold net of returns. |
+| Contribution after freight | Gross profit less the company's outbound and return carrier costs, net of carrier credits. Inbound freight included in stock value is already reflected in the cost of goods sold. |

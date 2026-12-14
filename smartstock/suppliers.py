@@ -353,11 +353,21 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     given = _parse_receipt_lines(payload["lines"]) if "lines" in payload else None
     if reference:
         # Membership checks may have opened a snapshot before another receipt committed.
-        same = [r for r in _receipts(order.name, for_update=True) if r["reference"] == reference]
+        receipts = _receipts(order.name, for_update=True)
+        same = next((row for row in receipts if row["reference"] == reference), None)
         if same:
-            if same[0]["location"] != location_id or (given is not None and same[0]["lines"] != given):
+            if given is None:
+                # Reconstruct the open quantities just before this delivery, even after a return.
+                remaining = dict(_lines(order.name, for_update=True))
+                for prior in receipts:
+                    if prior is same:
+                        break
+                    for product, quantity in prior["lines"].items():
+                        remaining[product] -= quantity
+                given = {product: qty for product, qty in remaining.items() if qty}
+            if same["location"] != location_id or same["lines"] != given:
                 raise AccessError("idempotency_conflict", 409, "This receipt reference was already used for a different receipt.")
-            return {**_order_row(order.name, for_update=True), "receipt_stock_entry": same[0]["stock_entry"]}
+            return {**_order_row(order.name, for_update=True), "receipt_stock_entry": same["stock_entry"]}
     if order.status == "received":
         # Only an exact replay found above is an acknowledgement of a referenced
         # delivery. The legacy unreferenced "receive all" remains a no-op.
