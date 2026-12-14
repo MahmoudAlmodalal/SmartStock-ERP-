@@ -395,6 +395,7 @@ const ar: typeof en = {
   buildSerialConfirmed: "تم تسجيل الرقم التسلسلي:",
   buildSerialPending: "لسه ما تأكّد إكمال التجميع لهالرقم:",
   buildSerialRetry: "أعد إكمال التجميع بنفس الرقم",
+  buildSerialStorageError: "المتصفح ما قدر يحفظ مرجع المحاولة. ما انبعت طلب إكمال التجميع.",
   buildComplete: "إنهاء التجميع",
   buildShort: "قطع ناقصة للتجميع",
   statusReturned: "مرتجع",

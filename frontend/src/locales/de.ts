@@ -395,6 +395,7 @@ const de: typeof en = {
   buildSerialConfirmed: "Erfasste Seriennummer:",
   buildSerialPending: "Die Fertigmeldung wartet auf Bestätigung:",
   buildSerialRetry: "Dieselbe Fertigmeldung erneut senden",
+  buildSerialStorageError: "Der Browser konnte die Wiederholungsreferenz nicht speichern. Die Fertigmeldung wurde nicht gesendet.",
   buildComplete: "Montage abschließen",
   buildShort: "Für die Montage fehlen Teile",
   statusReturned: "Retourniert",

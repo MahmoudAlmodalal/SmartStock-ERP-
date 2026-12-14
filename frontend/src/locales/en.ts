@@ -393,6 +393,7 @@ export default {
   buildSerialConfirmed: "Recorded finished serial:",
   buildSerialPending: "The serial completion is awaiting confirmation:",
   buildSerialRetry: "Retry this serial completion",
+  buildSerialStorageError: "This browser could not save the retry reference. The completion was not sent.",
   buildComplete: "Complete build",
   buildShort: "Parts missing for the build",
   statusReturned: "Returned",

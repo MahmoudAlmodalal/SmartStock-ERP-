@@ -1224,14 +1224,49 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("serial-tracked assembly asks for a valid label before sending completion",
       await confirmSerial.isDisabled() && buildPostBodies.length === 0);
     await scan.fill("FINISHED-FIXTURE-001");
+    await admin.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      window.restoreTrackedCompletionSet = () => { Storage.prototype.setItem = set; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-tracked-completion:")) {
+          throw new DOMException("Fixture storage unavailable", "QuotaExceededError");
+        }
+        return set.call(this, key, value);
+      };
+    });
+    await confirmSerial.click();
+    await serialForm.locator('[data-test="build-serial-storage-error"]').waitFor();
+    check("a scanned completion is not sent if the browser cannot preserve its retry reference",
+      buildPostBodies.length === 0 && await scan.inputValue() === "FINISHED-FIXTURE-001");
+    await admin.evaluate(() => window.restoreTrackedCompletionSet());
+
+    const sellerInput = admin.locator('[data-test="import-seller"]');
+    const marketInput = admin.locator('[data-test="import-marketplace"]');
+    const [savedSeller, savedMarket] = await Promise.all([sellerInput.inputValue(), marketInput.inputValue()]);
     const lostCompletion = await fixturePostReply(admin, "complete_build", () => confirmSerial.click(), { loseReply: true });
-    await admin.locator('[data-test="build-serial-pending"]').waitFor();
-    const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click());
+    const pendingBuild = admin.locator('[data-test="build-serial-pending"]');
+    await pendingBuild.waitFor();
+    await admin.reload();
+    await pendingBuild.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
+    check("a reload recovers the scanned completion without posting it automatically", buildPostBodies.length === 1);
+    const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click(), {
+      failNextRead: "list_orders",
+    });
     const acknowledged = build.locator('[data-test="build-serial-confirmed"]');
     await acknowledged.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
-    check("an interrupted assembly completion reuses the scanned serial and original request",
+    await admin.locator('[data-test="orders-refresh"]').waitFor();
+    check("an interrupted assembly completion after reload reuses the scanned serial and original request",
       JSON.stringify(replay.body) === JSON.stringify(lostCompletion.body) && buildPostBodies.length === 2
         && replay.data.device_serial === "FINISHED-FIXTURE-001");
+    await admin.locator('[data-test="orders-refresh"]').click();
+    await acknowledged.waitFor();
+    await admin.locator('[data-test="orders-refresh"]').waitFor({ state: "detached" });
+    const recoveryCleared = await admin.evaluate(() => !Object.keys(sessionStorage).some(
+      key => key.startsWith("smartstock:pending-tracked-completion:")));
+    check("after confirming the serial, a plain order refresh sends no further completion",
+      buildPostBodies.length === 2 && recoveryCleared);
+    await sellerInput.fill(savedSeller);
+    await marketInput.fill(savedMarket);
   } finally { admin.off("request", watchBuildPost); }
   await build.locator('[data-status="picked"]').waitFor();
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");

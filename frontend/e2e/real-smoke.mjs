@@ -1988,12 +1988,16 @@ function setCompanyBFixtureMembership(enabled) {
     await order.locator('[data-test="build-complete"]').click();
     await order.locator('[data-test="build-serial-value"]').fill(serial);
     const lost = await act("complete_build", "build-serial-confirm", { loseReply: true });
+    const pending = admin.locator('[data-test="build-serial-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.getByText(serial, { exact: true }).waitFor();
     const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click());
     await order.locator('[data-status="picked"]').waitFor();
     assert.deepEqual(replay.body, lost.body);
     assert.equal(replay.data.device_serial, serial);
     assert.equal(replay.data.stock_entry, lost.data.stock_entry);
-    check("real: scanning and retrying a tracked build preserves its serial and native entry", true);
+    check("real: reloading and retrying a tracked build preserves its serial and native entry", true);
 
     const inspect = order.locator('[data-test="assembly-inspection-status"]');
     const hold = order.locator('[data-test="assembly-dispatch-block"]');
@@ -2042,7 +2046,10 @@ function setCompanyBFixtureMembership(enabled) {
     await denied();
     const before = await trace();
     assert.equal(deliveryRows(before).length, 0);
-    assert.ok(before.some(row => row.voucher_type === "Stock Entry" && row.voucher_no === replay.data.stock_entry && Number(row.quantity) === 1));
+    const manufactured = before.filter(row => row.voucher_type === "Stock Entry" && Number(row.quantity) > 0);
+    assert.equal(manufactured.length, 1);
+    assert.equal(manufactured[0].voucher_no, replay.data.stock_entry);
+    assert.equal(Number(manufactured[0].quantity), 1);
     check("real: the browser cannot ship without a passing inspection and the serial ledger stays unchanged", true);
 
     await record.click();

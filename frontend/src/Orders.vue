@@ -442,13 +442,41 @@ const assemble = (o: Order) =>
     buildShort.value = r.shortages.length ? { order_id: o.order_id, count: r.shortages.reduce((n, s) => n + s.missing, 0) } : null;
   });
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
-type TrackedCompletion = { orderId: string; request: Parameters<typeof api.completeBuild>[0] };
+type TrackedCompletion = { orderId: string; request: Parameters<typeof api.completeBuild>[0] & { device_serial: string } };
+const buildCompletionKey = "smartstock:pending-tracked-completion:" + JSON.stringify([props.companyId, props.userLogin]);
+const finishedSerialPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+const buildUuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function readTrackedCompletion(): TrackedCompletion | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(buildCompletionKey) ?? "null");
+    const request = saved?.request;
+    if (request?.company_id === props.companyId &&
+        typeof saved.orderId === "string" && buildUuidPattern.test(saved.orderId) &&
+        typeof request.work_order === "string" && request.work_order.length > 0 && request.work_order.length <= 140 &&
+        typeof request.operation_reference === "string" && buildUuidPattern.test(request.operation_reference) &&
+        typeof request.device_serial === "string" && finishedSerialPattern.test(request.device_serial)) {
+      const { company_id, work_order, operation_reference, device_serial } = request;
+      return { orderId: saved.orderId, request: { company_id, work_order, operation_reference, device_serial } };
+    }
+  } catch { /* No usable recovery record. */ }
+  return null;
+}
+function clearTrackedCompletion(attempt: TrackedCompletion) {
+  try {
+    if (readTrackedCompletion()?.request.operation_reference === attempt.request.operation_reference) {
+      sessionStorage.removeItem(buildCompletionKey);
+    }
+  } catch { /* The confirmed request can still be replayed safely after a reload. */ }
+  pendingTrackedCompletion.value = null;
+}
 const buildSerialForm = ref<{ orderId: string; workOrder: string; serial: string } | null>(null);
-const pendingTrackedCompletion = ref<TrackedCompletion | null>(null);
+const pendingTrackedCompletion = ref<TrackedCompletion | null>(readTrackedCompletion());
+const buildSerialStorageError = ref(false);
 const finishedSerial = ref<{ orderId: string; serial: string } | null>(null);
-const validBuildSerial = computed(() => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(buildSerialForm.value?.serial ?? ""));
+const validBuildSerial = computed(() => finishedSerialPattern.test(buildSerialForm.value?.serial ?? ""));
 const completeBuild = (o: Order) => run(async () => {
   if (!o.work_order || pendingTrackedCompletion.value) return;
+  buildSerialStorageError.value = false;
   const scope = { company_id: props.companyId, work_order: o.work_order };
   const options = await api.buildCompletionOptions(scope.company_id, scope.work_order);
   if (options?.serial_mode === "serial") {
@@ -462,15 +490,15 @@ const completeBuild = (o: Order) => run(async () => {
 async function sendTrackedCompletion(attempt: TrackedCompletion) {
   try {
     const result = await api.completeBuild(attempt.request);
-    if (result?.device_serial !== attempt.request.device_serial || !result.device_serial) {
+    if (result?.device_serial !== attempt.request.device_serial) {
       throw new ApiError("server", 502, "Missing native serial confirmation.");
     }
     finishedSerial.value = { orderId: attempt.orderId, serial: result.device_serial };
-    pendingTrackedCompletion.value = null;
+    clearTrackedCompletion(attempt);
     buildSerialForm.value = null;
   } catch (error) {
     if (error instanceof ApiError && !error.uncertain
-      && !["authentication_required", "permission_denied"].includes(error.code)) pendingTrackedCompletion.value = null;
+      && !["authentication_required", "permission_denied"].includes(error.code)) clearTrackedCompletion(attempt);
     throw error;
   }
 }
@@ -482,6 +510,14 @@ const confirmBuildSerial = (o: Order) => run(async () => {
     || !validBuildSerial.value || !o.work_order || pendingTrackedCompletion.value) return;
   const attempt = { orderId: o.order_id, request: { company_id: props.companyId, work_order: o.work_order,
     operation_reference: crypto.randomUUID(), device_serial: buildSerialForm.value.serial } };
+  buildSerialStorageError.value = false;
+  // Never post a scanned unit until its exact request can be recovered in this tab.
+  try {
+    sessionStorage.setItem(buildCompletionKey, JSON.stringify(attempt));
+  } catch {
+    buildSerialStorageError.value = true;
+    return;
+  }
   pendingTrackedCompletion.value = attempt;
   await sendTrackedCompletion(attempt);
 });
@@ -853,6 +889,7 @@ onMounted(() => {
                 <label>{{ t("buildSerialScan") }}
                   <input v-model.trim="buildSerialForm.serial" :class="input" dir="ltr" autocomplete="off" maxlength="80" required data-test="build-serial-value">
                 </label>
+                <p v-if="buildSerialStorageError" role="alert" class="text-red-900 dark:text-red-300" data-test="build-serial-storage-error">{{ t("buildSerialStorageError") }}</p>
                 <button :class="[button, 'me-2 border border-slate-500']" :disabled="!validBuildSerial" data-test="build-serial-confirm">{{ t("buildComplete") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" @click="buildSerialForm = null">{{ t("cancel") }}</button>
               </fieldset>
