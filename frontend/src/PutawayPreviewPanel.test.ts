@@ -21,7 +21,7 @@ it("only reads after an explicit refresh, clears the preview and input when the 
     expect(read).toHaveBeenCalledTimes(1);
     await flush();
     const input = el("putaway-preview-quantity") as HTMLInputElement;
-    input.value = "2";
+    input.value = "٢";
     input.dispatchEvent(new Event("input"));
     await flush();
     expect(el("putaway-after-shelf")).not.toBeNull();

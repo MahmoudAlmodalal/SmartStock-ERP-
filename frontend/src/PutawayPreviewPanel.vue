@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import PutawayPreview from "./PutawayPreview.vue";
 import { usePutawayPreview, type PutawaySelection, type PutawayScope, type PutawaySnapshot } from "./putaway-preview-state";
 import { t } from "./i18n";
+import { parsePutawayQuantity } from "./putaway-quantity";
 
 const props = defineProps<{
   selection: PutawaySelection | null;
@@ -10,10 +11,7 @@ const props = defineProps<{
 }>();
 const selected = computed(() => props.selection);
 const quantityText = ref("");
-const quantity = computed(() => {
-  if (!quantityText.value) return null;
-  return /^[0-9]+$/.test(quantityText.value) ? Number(quantityText.value) : Number.NaN;
-});
+const quantity = computed(() => parsePutawayQuantity(quantityText.value));
 const { scope, snapshot, loading, unavailable, refresh } = usePutawayPreview(selected, (s, signal) => props.read(s, signal));
 watch(scope, () => { quantityText.value = ""; }, { flush: "sync" });
 </script>
