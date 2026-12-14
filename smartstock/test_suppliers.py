@@ -256,6 +256,7 @@ class TestSupplierInvoice(IntegrationTestCase):
 
     def test_native_purchase_invoice_payment_and_return_link_to_a_fully_received_order(self):
         from smartstock.payables import LOT_EVIDENCE_PROFILE, SUPPLIER_BILL_LOT
+        from smartstock.supplier_bill_readback import invoice_lot_evidence
 
         company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
         accounts = frappe.get_doc("Company", company)
@@ -291,6 +292,12 @@ class TestSupplierInvoice(IntegrationTestCase):
                              {(COMPANY_A, invoice.name, 2, Decimal(10))})
             self.assertEqual(record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})["purchase_invoice"], invoice.name)
             self.assertEqual(frappe.db.count(SUPPLIER_BILL_LOT, {"supplier_order": self.order}), 2)
+            traced = invoice_lot_evidence(COMPANY_A, self.order)
+            self.assertEqual((traced["status"], traced["scope"], traced["purchase_invoice"]), ("verified", "linked_invoice_only", invoice.name))
+            self.assertEqual([(row["stock_entry"], row["receipt_line_id"]) for row in traced["lines"]], original)
+            self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: invoice_lot_evidence(COMPANY_A, self.order)), "permission_denied")
             payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
             paid = record_supplier_payment(payment)
             self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])

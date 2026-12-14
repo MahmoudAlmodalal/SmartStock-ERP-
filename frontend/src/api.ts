@@ -411,6 +411,10 @@ export interface SupplierReceipt { location_id?: string | null; stock_entry: str
   lines: { product_id: string; sku: string | null; quantity: number }[] }
 export interface SupplierBillPreview { order_id: string; currency: string; receipt_subtotal: string; posted: false;
   lines: { receipt_line_id: string; stock_entry: string; quantity: number; unit_rate: string; subtotal: string }[] }
+export type SupplierInvoiceLotEvidence = { order_id: string; scope: "linked_invoice_only" } & (
+  { status: "unverified" | "no_native_invoice" }
+  | { status: "verified"; purchase_invoice: string; currency: string;
+      lines: { receipt_line_id: string; stock_entry: string; item_code: string; quantity: number; unit_rate: string }[] });
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };
@@ -653,6 +657,8 @@ export const api = {
     call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }, "no-store").then((r) => r.data),
   previewSupplierBill: (body: { company_id: string; order_id: string; lines: { receipt_line_id: string; quantity: number }[] }) =>
     call<SupplierBillPreview>("POST", "preview_supplier_bill", body, "no-store").then((r) => r.data),
+  supplierInvoiceLotEvidence: (company_id: string, order_id: string) =>
+    call<SupplierInvoiceLotEvidence>("GET", "supplier_invoice_lot_evidence", { company_id, order_id }, "no-store").then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string }> =>
     call<{ orders: SupplierOrder[]; pricing_currency?: string }>("GET", "list_supplier_orders", { company_id }, "no-store").then((r) => r.data),
   reorderRules: (company_id: string) =>

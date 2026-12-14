@@ -786,6 +786,12 @@ def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def supplier_invoice_lot_evidence(company_id: str, order_id: str):
+    from smartstock.supplier_bill_readback import invoice_lot_evidence
+    return _guard(lambda: invoice_lot_evidence(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))

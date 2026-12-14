@@ -153,6 +153,43 @@ describe("catalog product editor", () => {
     expect(legacy.querySelector('[data-test^="supplier-saved-agreement"]')).toBeNull();
   });
 
+  it("reads only the selected invoice's receipt links and drops evidence if the panel is closed", async () => {
+    const order: SupplierOrder = { order_id: "called-order", supplier_id: "s", supplier: "Supplier", product_id: "A",
+      quantity: 4, status: "received", lines: [{ product_id: "A", quantity: 4 }], location_id: null,
+      stock_entry: "MATERIAL-1", purchase_invoice: "NATIVE-1", invoice_reference: "BILL-1", invoice_amount: "40" };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    const value = { order_id: order.order_id, scope: "linked_invoice_only" as const, status: "verified" as const,
+      purchase_invoice: "NATIVE-1", currency: "EUR", lines: [{ receipt_line_id: "lot-ID", stock_entry: "MATERIAL-1",
+        item_code: "RAM", quantity: 4, unit_rate: "10" }] };
+    let release!: (result: typeof value) => void;
+    const delayed = new Promise<typeof value>(resolve => { release = resolve; });
+    const read = vi.spyOn(api, "supplierInvoiceLotEvidence").mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce({ order_id: order.order_id, scope: "linked_invoice_only", status: "unverified" })
+      .mockResolvedValueOnce(value);
+    const posting = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const open = root.querySelector<HTMLButtonElement>('[data-test="supplier-invoice-lot-open"]')!;
+    open.click();
+    await flush();
+    open.click();
+    release(value);
+    await flush();
+    expect(read.mock.calls[0]).toEqual(["company", "called-order"]);
+    expect(root.querySelector('[data-test="supplier-invoice-lot-evidence"]')).toBeNull();
+    open.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-invoice-lots-unverified"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')).toBeNull();
+    open.click();
+    open.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')?.textContent).toContain("4 × 10 EUR");
+    expect(posting).not.toHaveBeenCalled();
+  });
+
   it("previews the exact receipt lines without billing, and discards a preview after closing history", async () => {
     const listed: SupplierOrder = {
       order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",

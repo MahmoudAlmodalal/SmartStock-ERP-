@@ -6,7 +6,7 @@ import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierInvoiceLotEvidence, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
@@ -83,6 +83,40 @@ const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
 const supplierOrders = ref<SupplierOrder[]>([]);
+type VerifiedInvoiceLots = Extract<SupplierInvoiceLotEvidence, { status: "verified" }>;
+const invoiceEvidence = ref<{ order: string; invoice: string; state: "loading" | "unverified" | "error" | "ready"; value?: VerifiedInvoiceLots } | null>(null);
+let invoiceEvidenceRevision = 0;
+onBeforeUnmount(() => { ++invoiceEvidenceRevision; });
+async function toggleInvoiceEvidence(order: SupplierOrder) {
+  const invoice = order.purchase_invoice;
+  if (!invoice) return;
+  const revision = ++invoiceEvidenceRevision;
+  if (invoiceEvidence.value?.order === order.order_id && invoiceEvidence.value.invoice === invoice && invoiceEvidence.value.state !== "error") {
+    invoiceEvidence.value = null;
+    return;
+  }
+  const company = props.companyId;
+  const current = () => revision === invoiceEvidenceRevision && company === props.companyId;
+  const opened = { order: order.order_id, invoice };
+  invoiceEvidence.value = { ...opened, state: "loading" };
+  try {
+    const read = await api.supplierInvoiceLotEvidence(company, order.order_id);
+    if (!current()) return;
+    if (read?.order_id !== order.order_id || read.scope !== "linked_invoice_only") {
+      invoiceEvidence.value = { ...opened, state: "error" };
+    } else if (read.status !== "verified") {
+      invoiceEvidence.value = { ...opened, state: "unverified" };
+    } else if (read.purchase_invoice === invoice && /^[A-Z]{3}$/.test(read.currency) && read.lines?.length
+      && read.lines.every(line => !!line.receipt_line_id && !!line.stock_entry && !!line.item_code && Number.isSafeInteger(line.quantity)
+        && line.quantity > 0 && /^\d+(?:\.\d+)?$/.test(line.unit_rate) && Number(line.unit_rate) > 0)) {
+      invoiceEvidence.value = { ...opened, state: "ready", value: read };
+    } else {
+      invoiceEvidence.value = { ...opened, state: "error" };
+    }
+  } catch {
+    if (current()) invoiceEvidence.value = { ...opened, state: "error" };
+  }
+}
 const replenishmentRevision = ref(0);
 const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
 let supplierHistoryRevision = 0;
@@ -946,6 +980,24 @@ const catalogColumns=computed(()=>[
             <template v-else-if="o.invoice_amount">
               <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
               <span v-if="o.purchase_invoice" class="code">{{ o.purchase_invoice }}</span>
+              <button v-if="o.purchase_invoice" type="button" :class="button" data-test="supplier-invoice-lot-open"
+                :aria-expanded="invoiceEvidence?.order === o.order_id && invoiceEvidence.invoice === o.purchase_invoice"
+                @click="toggleInvoiceEvidence(o)">{{ t("supplierInvoiceLotsOpen") }}</button>
+              <div v-if="invoiceEvidence?.order === o.order_id && invoiceEvidence.invoice === o.purchase_invoice"
+                class="basis-full" data-test="supplier-invoice-lot-evidence">
+                <p v-if="invoiceEvidence.state === 'loading'" role="status">{{ t("loading") }}</p>
+                <p v-else-if="invoiceEvidence.state === 'error'" role="alert">{{ t("supplierInvoiceLotsError") }}</p>
+                <p v-else-if="invoiceEvidence.state === 'unverified'" data-test="supplier-invoice-lots-unverified">{{ t("supplierInvoiceLotsUnverified") }}</p>
+                <template v-else-if="invoiceEvidence.value">
+                  <p>{{ t("supplierInvoiceLotsScope") }}</p>
+                  <ul>
+                    <li v-for="(line, i) in invoiceEvidence.value.lines" :key="line.receipt_line_id + ':' + i" data-test="supplier-invoice-lot-row">
+                      <bdi>{{ line.stock_entry }}</bdi> · <bdi>{{ line.item_code }}</bdi> ·
+                      <bdi dir="ltr">{{ line.quantity }} × {{ line.unit_rate }} {{ invoiceEvidence.value.currency }}</bdi>
+                    </li>
+                  </ul>
+                </template>
+              </div>
               <span v-if="o.outstanding_amount != null" data-test="supplier-outstanding">{{ t("supplierPaymentOutstanding", { amount: o.outstanding_amount }) }}</span>
               <ul v-if="o.payments?.length" class="basis-full">
                 <li v-for="payment in o.payments" :key="payment.payment_entry" data-test="supplier-payment">
