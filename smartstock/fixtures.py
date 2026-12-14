@@ -390,12 +390,15 @@ def age_browser_blind_count_lease(baseline_id: str, stage: str):
     frappe.db.commit()
 
 
-def seed_browser_recount_stock():
+def seed_browser_recount_stock(scope: str = "primary"):
     """Ensure both synthetic observations differ from the private opening balance."""
     from decimal import Decimal
 
     _require_browser_fixture()
-    warehouse = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    locations = {"primary": data.LOCATION_A1_A01, "handoff": data.LOCATION_A1_B03}
+    if scope not in locations:
+        raise ValueError("Choose one of the disposable browser stock scopes.")
+    warehouse = frappe.db.get_value("SmartStock Location", locations[scope], "erpnext_warehouse")
     item = frappe.db.get_value("SmartStock Company Product", {"name": data.PRODUCT_A, "company": data.COMPANY_A}, "item")
     company = frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company")
     if not (item and warehouse and company) or frappe.db.get_value("Warehouse", warehouse, "company") != company:
@@ -416,24 +419,34 @@ def seed_browser_recount_stock():
     frappe.db.commit()
 
 
-def verify_browser_blind_count_evidence(baseline_id: str, attempt_id: str, recount_id: str):
+def verify_browser_blind_count_evidence(baseline_id: str, attempt_id: str, recount_id: str, scope: str = "primary"):
     """Verify exactly two synthetic observations, still requiring investigation."""
     from smartstock.access import public_uuid
+    from smartstock.blind_count_baseline import BASELINE
     from smartstock.blind_count_discrepancies import ATTEMPT
 
     _require_browser_fixture()
     baseline_id = public_uuid(baseline_id, "baseline_id")
+    locations = {"primary": data.LOCATION_A1_A01, "handoff": data.LOCATION_A1_B03}
+    if scope not in locations or not frappe.db.exists(BASELINE, {
+        "name": baseline_id, "company": data.COMPANY_A, "location": locations[scope], "product": data.PRODUCT_A,
+    }):
+        raise ValueError("Expected a disposable browser baseline in the exact test scope.")
     attempt_id = public_uuid(attempt_id, "attempt_id")
     recount_id = public_uuid(recount_id, "recount_id")
     saved = frappe.get_all(
         ATTEMPT, filters={"company": data.COMPANY_A, "baseline": baseline_id},
-        fields=["name", "phase", "observed_quantity", "review_state"], limit=3,
+        fields=["name", "phase", "observed_quantity", "review_state", "counted_by"], limit=3,
     )
     evidence = {r.phase: (r.name, r.observed_quantity, r.review_state) for r in saved}
     if len(saved) != 2 or evidence != {
         "first": (attempt_id, 0, "recount_required"), "recount": (recount_id, 2, "investigation_required"),
     }:
         raise ValueError("Expected one first count and one recount, with the discrepancy still open.")
+    if scope == "handoff" and {row.phase: row.counted_by for row in saved} != {
+        "first": data.BOTH_RECEIVER, "recount": data.SINGLE_RECEIVER,
+    }:
+        raise ValueError("Expected the two distinct browser fixture counters.")
 
 
 def reset_browser_memberships():

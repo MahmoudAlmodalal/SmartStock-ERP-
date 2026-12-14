@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
-import { runBlindCountSmoke } from "./blind-count-real.mjs";
+import { runBlindCountSmoke, runBlindRecountHandoff } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
@@ -2425,6 +2425,35 @@ try {
     });
   } finally {
     blindFixture("set_browser_blind_count_labels", { language: "en" });
+  }
+  const secondary = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  const defaultCounter = "both-receiver@smartstock.example.com";
+  const primary = USER === defaultCounter ? context : await smokeContext({ ignoreHTTPSErrors: true });
+  async function loginCounter(ctx, email) {
+    const login = await ctx.newPage();
+    try {
+      await login.goto(BASE + "/smartstock");
+      await login.fill('[data-test="usr"]', email);
+      await login.fill('[data-test="pwd"]', PASSWORD);
+      await login.click('[data-test="signin-submit"]');
+      await login.locator('[data-test="nav-receiving"]').waitFor();
+    } finally {
+      await login.close();
+    }
+  }
+  try {
+    if (primary !== context) await loginCounter(primary, defaultCounter);
+    await loginCounter(secondary, "single-receiver@smartstock.example.com");
+    blindFixture("seed_browser_recount_stock", { scope: "handoff" });
+    await runBlindRecountHandoff({
+      original: primary, assigned: secondary, stockObserver: page, base: BASE, check, shots: SHOTS,
+      verifyEvidence: (baseline, attempt, recount) => blindFixture("verify_browser_blind_count_evidence", {
+        baseline_id: baseline, attempt_id: attempt, recount_id: recount, scope: "handoff",
+      }),
+    });
+  } finally {
+    await secondary.close();
+    if (primary !== context) await primary.close();
   }
 } catch (error) {
   console.log("real blind count failed:", String(error).slice(0, 500));

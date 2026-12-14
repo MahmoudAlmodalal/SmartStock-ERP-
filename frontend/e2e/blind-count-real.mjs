@@ -3,6 +3,7 @@ import { fixturePostReply } from "./count-recovery.mjs";
 
 const COMPANY = "a0000000-0000-4000-8000-000000000001";
 const LOCATION = "a0000000-0000-4000-8003-000000000001";
+const HANDOFF_LOCATION = "a0000000-0000-4000-8003-000000000002";
 const OTHER_LOCATION = "a0000000-0000-4000-8003-000000000003";
 const NORTH = "المستودع الشمالي";
 const SOUTH = "المستودع الجنوبي";
@@ -11,7 +12,7 @@ const field = (name) => '[data-test="blind-count-' + name + '"]';
 const methodPath = "/api/method/smartstock.api.v1.";
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-const inventory = (observer) => observer.evaluate(async ({ company_id, location_id, product_id, methodPath }) => {
+const inventory = (observer, location = LOCATION) => observer.evaluate(async ({ company_id, location_id, product_id, methodPath }) => {
   const params = new URLSearchParams({ company_id, location_id, product_id, page_size: "100" });
   const read = async method => {
     const response = await fetch(methodPath + method + "?" + params, { credentials: "same-origin", cache: "no-store" });
@@ -20,7 +21,7 @@ const inventory = (observer) => observer.evaluate(async ({ company_id, location_
   };
   const [balances, movements] = await Promise.all([read("list_balances"), read("list_movements")]);
   return { balances: balances.balances, movements: movements.movements, total: movements.total };
-}, { company_id: COMPANY, location_id: LOCATION, product_id: PRODUCT, methodPath });
+}, { company_id: COMPANY, location_id: location, product_id: PRODUCT, methodPath });
 
 export async function runBlindCountSmoke({ context, stockObserver, base, check, shots, verifyEvidence, ageLease }) {
   const before = await inventory(stockObserver);
@@ -155,5 +156,83 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
     throw error;
   } finally {
     await page.close();
+  }
+}
+
+export async function runBlindRecountHandoff({ original, assigned, stockObserver, base, check, shots, verifyEvidence }) {
+  const before = await inventory(stockObserver, HANDOFF_LOCATION);
+  const first = await original.newPage();
+  const next = await assigned.newPage();
+  const target = base + "/smartstock#/" + COMPANY + "/blindCount";
+  const chosen = { company_id: COMPANY, location_id: HANDOFF_LOCATION, product_id: PRODUCT };
+  const reads = [];
+  next.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(methodPath) && request.method() === "GET") reads.push(path.slice(methodPath.length));
+  });
+  async function preview(page) {
+    await page.goto(target);
+    await page.locator(field("workspace")).waitFor();
+    await page.locator(field("shelf")).selectOption(HANDOFF_LOCATION);
+    await page.locator(field("product")).selectOption(PRODUCT);
+    await page.locator(field("preview")).click();
+    await page.locator(field("scope")).waitFor();
+    assert.match(await page.locator(field("scope-shelf")).innerText(), /B-03/);
+  }
+  try {
+    await preview(first);
+    const opened = await fixturePostReply(first, "start_blind_count", () => first.click(field("start")));
+    assert.deepEqual(Object.keys(opened.data).sort(), ["baseline_id", "state"]);
+    await first.fill(field("observed"), "0");
+    const counted = await fixturePostReply(first, "save_first_blind_count", () => first.click(field("save")));
+    await first.locator(field("recorded")).waitFor();
+    await first.close();
+
+    await preview(next);
+    assert.equal(await next.locator(field("recorded")).count(), 0);
+    // The second worker is assigned only to North; the A-01 in South is not accessible.
+    const unauthorized = await next.evaluate(async ({ params, path }) => {
+      const response = await fetch(path + "find_blind_recount?" + new URLSearchParams(params), { credentials: "same-origin" });
+      return { status: response.status, code: (await response.json()).error?.code };
+    }, { params: { ...chosen, location_id: OTHER_LOCATION }, path: methodPath });
+    assert.deepEqual(unauthorized, { status: 403, code: "permission_denied" });
+
+    const found = next.waitForResponse(r => new URL(r.url()).pathname === methodPath + "find_blind_recount");
+    await next.click(field("find-recount"));
+    const response = await found;
+    const result = (await response.json()).message;
+    assert.equal(response.status(), 200);
+    assert.deepEqual(Object.keys(result).sort(), ["baseline_id", "scope", "state"]);
+    assert.equal(result.baseline_id, opened.data.baseline_id);
+    assert.equal(result.scope.location_id, HANDOFF_LOCATION);
+    assert.equal(result.scope.product_id, PRODUCT);
+    const recount = name => next.locator('[data-test="blind-recount-' + name + '"]');
+    await recount("begin").click();
+    const input = recount("observed");
+    assert.equal(await input.inputValue(), "");
+    check("real: a different assigned worker finds the exact blind recount while an unassigned shelf is denied", true);
+
+    await input.fill("2");
+    await next.reload();
+    assert.equal(await input.inputValue(), "2");
+    const saved = await fixturePostReply(next, "save_blind_recount", () => recount("save").click(), { loseReply: true });
+    assert.equal(saved.body.baseline_id, opened.data.baseline_id);
+    assert.equal(saved.body.quantity, 2);
+    await recount("retry").waitFor();
+    assert.equal(await next.locator(field("leave-handoff")).count(), 0);
+    await next.reload();
+    const replayed = await fixturePostReply(next, "save_blind_recount", () => recount("retry").click());
+    assert.deepEqual(replayed, saved);
+    await recount("recorded").waitFor();
+    verifyEvidence(opened.data.baseline_id, counted.data.attempt_id, saved.data.attempt_id);
+    assert.deepEqual(await inventory(stockObserver, HANDOFF_LOCATION), before);
+    assert.deepEqual(reads.filter(name => /^(list_balances|list_movements|list_counts|list_shelf_contents)$/.test(name)), []);
+    check("real: the second worker recovers their recount once and leaves the inventory unchanged", true);
+    await next.screenshot({ path: shots + "/real-blind-count-handoff.png", fullPage: true });
+  } catch (error) {
+    try { await next.screenshot({ path: shots + "/real-blind-count-handoff-failed.png", fullPage: true }); } catch {}
+    throw error;
+  } finally {
+    await Promise.all([first.close(), next.close()]);
   }
 }
