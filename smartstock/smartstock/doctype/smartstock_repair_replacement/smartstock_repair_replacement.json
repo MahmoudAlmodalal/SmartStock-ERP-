@@ -1,0 +1,100 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Repair Replacement",
+  "field_order": [
+    "company",
+    "repair",
+    "installation",
+    "before_check",
+    "after_check",
+    "slot",
+    "removed_serial",
+    "installed_serial",
+    "device_serial",
+    "reference",
+    "evidence_reference"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "repair",
+      "label": "Repair",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair"
+    },
+    {
+      "fieldname": "installation",
+      "label": "Installation",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair Installation",
+      "unique": 1
+    },
+    {
+      "fieldname": "before_check",
+      "label": "Check before",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair Component Check"
+    },
+    {
+      "fieldname": "after_check",
+      "label": "Check after",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair Component Check"
+    },
+    {
+      "fieldname": "slot",
+      "label": "Observed slot",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "removed_serial",
+      "label": "Removed part serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "installed_serial",
+      "label": "Installed part serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "device_serial",
+      "label": "Device serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "evidence_reference",
+      "label": "Opaque evidence reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

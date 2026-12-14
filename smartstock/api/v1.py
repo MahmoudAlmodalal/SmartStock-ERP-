@@ -286,6 +286,13 @@ def record_repair_installation():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def record_repair_replacement():
+    from smartstock.repair_replacements import record
+
+    return _guard(lambda: record(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def issue_repair_part():
     return _guard(lambda: repairs.issue_part(_body()))
 

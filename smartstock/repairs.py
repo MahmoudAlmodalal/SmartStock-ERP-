@@ -590,8 +590,13 @@ def repair_detail(company_id, repair_id):
         "evidence_reference": evidence.evidence_reference, "recorded_by": evidence.owner, "recorded_at": str(evidence.creation),
         "stock_issue_state": issue_states.get(evidence.issue_activity, "unverified"),
     } for evidence in recorded]
+    from smartstock.repair_replacements import history as replacement_history
+
+    replacements = replacement_history(access, row, {
+        record["installation_id"]: record["stock_issue_state"] for record in installations
+    })
     return {**_view(row), **costs, "requires_approval": requires_approval,
-            "current_approval": summary, "installations": installations}
+            "current_approval": summary, "installations": installations, "replacements": replacements}
 
 
 def financial_rows(company_id):

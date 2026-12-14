@@ -5,7 +5,7 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import customer_portal, inventory_trace, repair_component_checks, repairs, test_invoice
+from smartstock import customer_portal, inventory_trace, repair_component_checks, repair_replacements, repairs, test_invoice
 from smartstock.catalog import PRODUCT, create_product
 from smartstock.datev import create_batch
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER, WAREHOUSE_A1
@@ -275,7 +275,16 @@ class TestRepairs(IntegrationTestCase):
             repairs.status_update({"company_id": COMPANY_A, "repair_id": other["repair_id"], "status": "in_repair"})
             self.assertEqual(code(self, lambda: repairs.record_installation({**install, "repair_id": other["repair_id"]})),
                              "validation_error")
+            removed_serial = "FIXTURE-OBSERVED-REMOVED"
+            before_replacement = repair_component_checks.record({
+                **base, "host_product_id": host_product, "device_serial": host_serial, "physical_check_confirmed": True,
+                "operation_reference": str(uuid4()), "evidence_reference": "FIXTURE-BEFORE-SWAP",
+                "components": [{"slot": "MEMORY-2", "product_id": product_id, "part_serial": removed_serial}],
+            })
             posted_install = repairs.record_installation(install)
+            # Distinct times in the fixture preserve the chronological bracket across database clocks.
+            frappe.db.set_value(repair_component_checks.CHECK, before_replacement["component_check_id"], "creation", "2023-01-01 10:00:00")
+            frappe.db.set_value(repairs.INSTALLATION, posted_install["installation_id"], "creation", "2024-01-01 10:00:00")
             self.assertEqual(repairs.record_installation(install), posted_install)
             self.assertEqual(code(self, lambda: repairs.record_installation({**install, "evidence_reference": "DIFFERENT-CHECK"})),
                              "idempotency_conflict")
@@ -299,7 +308,8 @@ class TestRepairs(IntegrationTestCase):
             unrelated = inventory_trace.trace(COMPANY_A, host_product, "serial", "FIXTURE-REPAIR-OTHER-HOST")
             self.assertIsNone(unrelated["installation_history"])
             self.assertIsNone(unrelated["latest_component_check"])
-            self.assertIsNone(exact["latest_component_check"])  # An installation never creates a physical snapshot.
+            self.assertEqual(exact["latest_component_check"]["component_check_id"], before_replacement["component_check_id"])
+            self.assertEqual(exact["latest_component_check"]["observed_slots"][0]["part_serial"], removed_serial)
             observed_b = {"product_id": product_id, "part_serial": request["part_serial"], "slot": "Memory-2"}
             observed_a = {"product_id": product_id, "part_serial": "FIXTURE-OBSERVED-EXTERNAL", "slot": "memory-1"}
             snapshot = {**base, "host_product_id": host_product, "device_serial": host_serial, "physical_check_confirmed": True,
@@ -335,7 +345,27 @@ class TestRepairs(IntegrationTestCase):
             latest = inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)["latest_component_check"]
             self.assertEqual(latest["component_check_id"], second_check["component_check_id"])
             self.assertEqual([line["slot"] for line in latest["observed_slots"]], ["MEMORY-2"])
-            self.assertEqual(frappe.db.count(repair_component_checks.CHECK, {"repair": ticket["repair_id"]}), 2)
+            self.assertEqual(frappe.db.count(repair_component_checks.CHECK, {"repair": ticket["repair_id"]}), 3)
+            replacement = {**base, "installation_id": posted_install["installation_id"], "slot": "memory-2",
+                           "before_check_id": before_replacement["component_check_id"], "after_check_id": first_check["component_check_id"],
+                           "removed_serial": removed_serial, "evidence_reference": "FIXTURE-SWAP-ATTESTATION",
+                           "physical_replacement_confirmed": True, "operation_reference": str(uuid4())}
+            for problem in ({"after_check_id": second_check["component_check_id"]}, {"slot": "MEMORY-1"},
+                            {"removed_serial": "FIXTURE-WRONG-REMOVAL"}, {"physical_replacement_confirmed": False}):
+                self.assertEqual(code(self, lambda: repair_replacements.record({**replacement, **problem})), "validation_error")
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: repair_replacements.record(replacement)), "permission_denied")
+            saved_replacement = repair_replacements.record(replacement)
+            self.assertEqual(repair_replacements.record(replacement), saved_replacement)
+            self.assertEqual(code(self, lambda: repair_replacements.record({**replacement, "operation_reference": str(uuid4())})),
+                             "repair_state")
+            self.assertEqual(code(self, lambda: repair_replacements.record({**replacement, "evidence_reference": "WRONG-REUSE"})),
+                             "idempotency_conflict")
+            swaps = repairs.repair_detail(**base)["replacements"]
+            self.assertEqual(len(swaps), 1)
+            self.assertEqual((swaps[0]["replacement_id"], swaps[0]["removed_serial"], swaps[0]["installed_serial"]),
+                             (saved_replacement["replacement_id"], removed_serial, request["part_serial"]))
+            self.assertEqual(swaps[0]["stock_issue_state"], "posted")
             self.assertEqual({table: frappe.db.count(table) for table in stock_counts}, stock_counts)
             with _as_erpnext():
                 native = frappe.get_doc("Stock Entry", issued["stock_entry"])
@@ -343,6 +373,7 @@ class TestRepairs(IntegrationTestCase):
                 native.cancel()
             self.assertEqual(repairs.record_installation(install), posted_install)
             self.assertEqual(repairs.repair_detail(**base)["installations"][0]["stock_issue_state"], "cancelled")
+            self.assertEqual(repairs.repair_detail(**base)["replacements"][0]["stock_issue_state"], "cancelled")
             self.assertEqual(inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)
                              ["installation_history"]["checks"][0]["stock_issue_state"], "cancelled")
 
