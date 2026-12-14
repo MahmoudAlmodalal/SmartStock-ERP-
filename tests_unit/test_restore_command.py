@@ -27,7 +27,9 @@ set -euo pipefail
 if [[ $1 == --site ]]; then shift 2; fi
 case "$1" in
     execute)
-        if [[ $2 == smartstock.restore_fixture.snapshot ]]; then echo '{}'; fi
+        if [[ $2 == smartstock.restore_fixture.snapshot ]]; then
+            echo '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1}}}'
+        fi
         ;;
     backup)
         while [[ $# -gt 1 && $1 != --backup-path-conf ]]; do shift; done
@@ -49,4 +51,5 @@ esac
             completed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertIn("PASS restored site has an empty background queue", completed.stdout)
+            self.assertIn("2 invoice lot links, 1 price proposal records", completed.stdout)
             self.assertNotIn("-qsynthetic-test-key==", completed.stdout + completed.stderr)

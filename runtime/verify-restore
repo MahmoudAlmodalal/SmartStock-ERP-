@@ -51,6 +51,15 @@ bench --site "$dst" migrate --skip-search-index
 snapshot "$dst" "$scratch/restored.json"
 diff -u "$scratch/source.json" "$scratch/restored.json"
 echo "PASS memberships, companies, stock ledger, audit, public and private attachments, and pending work match"
+python3 - "$scratch/restored.json" <<'PROCUREMENT'
+import json
+import sys
+
+with open(sys.argv[1]) as evidence:
+    actual = json.load(evidence)["supplier_evidence"]
+print(f"PASS supplier evidence snapshot: {actual['native_bill_lots']['count']} invoice lot links, "
+      f"{actual['price_proposals']['count']} price proposal records")
+PROCUREMENT
 echo "PASS restored site has an empty background queue"
 echo "Restore and verification took $((SECONDS - seconds_before)) seconds"
 BENCH

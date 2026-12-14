@@ -5,7 +5,7 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { execSync as runCommand } from "node:child_process";
+import { execSync as runCommand, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { runBlindCountSmoke, runBlindRecountHandoff, runBlindReviewSmoke } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
@@ -2620,6 +2620,70 @@ try {
     .filter(line => /Error:|Exception:|count_[a-z_]+|Expected the (exact|original)/.test(line)).slice(-8);
   console.log("real blind count failed:", String(error).slice(0, 380), diagnostics.join(" | ").slice(0, 1400));
   check("real: blind count rehearsal", false);
+}
+
+// Leave real, linked invoice evidence in the disposable source before backup.
+// The earlier purchasing tests deliberately used reference-only invoices.
+if (results.every(([, ok]) => ok)) {
+  const financeContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const fixtureCompany = "a0000000-0000-4000-8000-000000000001";
+    const finance = await financeContext.newPage();
+    await finance.goto(`${BASE}/smartstock?company=${fixtureCompany}`);
+    await finance.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+    await finance.fill('[data-test="usr"]', "administrator@smartstock.example.com");
+    await finance.fill('[data-test="pwd"]', PASSWORD);
+    await finance.click('[data-test="signin-submit"]');
+    await finance.waitForURL(`**#/${fixtureCompany}/home`);
+    await finance.click('[data-test="nav-catalog"]');
+    await finance.fill('[data-test="supplier-name"]', "Restore Check Supplier");
+    const added = await fixturePostReply(finance, "add_supplier", () => finance.click('[data-test="supplier-add"]'));
+    const bench = (...args) => execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, ...args],
+      { timeout: 60000, encoding: "utf8", stdio: "pipe" });
+    const output = bench("execute", "smartstock.restore_fixture.native_payables_profile", "--kwargs", JSON.stringify({ supplier_id: added.data.supplier_id }));
+    const config = JSON.parse(output.trim().split(/\r?\n/).at(-1));
+    assert.ok(config[fixtureCompany]?.suppliers?.[added.data.supplier_id]);
+    bench("set-config", "-p", "--", "smartstock_supplier_payables", JSON.stringify(config));
+    bench("set-config", "-p", "--", "smartstock_supplier_bill_lot_evidence", `{"${fixtureCompany}":True}`);
+    bench("clear-cache");
+    // Use a dedicated SKU so earlier receipts, quarantines, or blind-count holds cannot affect this rehearsal.
+    const restoreSku = "RESTORE-BILL-LOT";
+    await finance.fill('[data-test="product-sku"]', restoreSku);
+    await finance.fill('[data-test="product-name"]', "Restore bill lot fixture");
+    const created = await fixturePostReply(finance, "create_product", () => finance.click('[data-test="product-add"]'));
+    assert.equal(created.data.sku, restoreSku);
+    await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
+    await finance.locator('[data-test="supplier-agreement-mode"]').check();
+    await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
+    await finance.selectOption('[data-test="order-product"]', { label: `${restoreSku} · Restore bill lot fixture` });
+    await finance.fill('[data-test="order-qty"]', "2");
+    await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const drafted = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
+    const row = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
+    await row.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+    await row.locator('[data-test="part-qty"]').fill("1");
+    const part = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive-part"]').click());
+    await row.locator('[data-test="order-receive"]:enabled').waitFor();
+    const remainder = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive"]').click());
+    await row.locator('[data-test="invoice-amount"]').fill("10");
+    await row.locator('[data-test="invoice-ref"]').fill("RESTORE-NATIVE-LOT-1");
+    const bill = await fixturePostReply(finance, "record_supplier_invoice", () => row.locator('[data-test="invoice-save"]').click());
+    await row.locator('[data-test="supplier-invoice-lot-open"]').click();
+    const evidence = row.locator('[data-test="supplier-invoice-lot-row"]');
+    await evidence.first().waitFor();
+    const linked = await evidence.allInnerTexts();
+    const deliveries = [part.data.receipt_stock_entry, remainder.data.receipt_stock_entry];
+    check("real: the backup source contains two verified native invoice-to-receipt links, with no payment",
+      !!bill.data.purchase_invoice && !bill.data.payment_entry && bill.data.order_id === drafted.data.order_id &&
+      linked.length === 2 && new Set(deliveries).size === 2 &&
+      deliveries.every(entry => entry && linked.some(line => line.includes(entry) && line.includes("1 × 5 EUR"))));
+  } catch (error) {
+    console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
+    check("real: native supplier evidence for backup", false);
+  } finally {
+    await financeContext.close();
+  }
 }
 
 await browser.close();

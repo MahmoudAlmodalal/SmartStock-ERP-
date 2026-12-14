@@ -160,6 +160,7 @@ class TestSupplierOrders(IntegrationTestCase):
         from uuid import uuid4
 
         from smartstock.fixture_data import OWNER
+        from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal, supplier_price_review
 
@@ -188,6 +189,7 @@ class TestSupplierOrders(IntegrationTestCase):
             self.assertEqual((approved["status"], approved["price_revision"]), ("approved", 2))
             self.assertEqual([frappe.db.count(doctype) for doctype in doctypes], before)
             self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_price_approved"}), 1)
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["price_proposals"]["count"], 1)
             # Disabling new approvals does not undo the price already authorized for the remaining units.
             with patch.dict(frappe.conf, {APPROVED_PRICE_PROFILE: {COMPANY_A: False}}):
                 later = receive_supplier_order({**receive, "reference": "PRICE-LATER"})
@@ -334,6 +336,7 @@ class TestSupplierInvoice(IntegrationTestCase):
 
     def test_native_purchase_invoice_payment_and_return_link_to_a_fully_received_order(self):
         from smartstock.payables import LOT_EVIDENCE_PROFILE, SUPPLIER_BILL_LOT
+        from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
         from smartstock.supplier_bill_readback import invoice_lot_evidence
 
         company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
@@ -370,6 +373,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                              {(COMPANY_A, invoice.name, 2, Decimal(10))})
             self.assertEqual(record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})["purchase_invoice"], invoice.name)
             self.assertEqual(frappe.db.count(SUPPLIER_BILL_LOT, {"supplier_order": self.order}), 2)
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["native_bill_lots"]["count"], 2)
             traced = invoice_lot_evidence(COMPANY_A, self.order)
             self.assertEqual((traced["status"], traced["scope"], traced["purchase_invoice"]), ("verified", "linked_invoice_only", invoice.name))
             self.assertEqual([(row["stock_entry"], row["receipt_line_id"]) for row in traced["lines"]], original)
