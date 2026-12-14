@@ -236,3 +236,77 @@ export async function runBlindRecountHandoff({ original, assigned, stockObserver
     await Promise.all([first.close(), next.close()]);
   }
 }
+
+export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, base, check, shots }) {
+  const before = await inventory(stockObserver, HANDOFF_LOCATION);
+  const expected = Number(before.balances[0]?.total_quantity ?? 0);
+  assert.ok(Number.isInteger(expected) && expected >= 5);
+  const page = await supervisor.newPage();
+  const deniedPage = await counter.newPage();
+  const target = base + "/smartstock#/" + COMPANY + "/blindCount";
+  const chosen = { company_id: COMPANY, location_id: HANDOFF_LOCATION, product_id: PRODUCT };
+  const review = (on, name) => on.locator('[data-test="blind-review-' + name + '"]');
+  const calls = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(methodPath)) calls.push([request.method(), path.slice(methodPath.length)]);
+  });
+
+  async function select(pageForScope) {
+    await pageForScope.goto(target);
+    await pageForScope.locator(field("workspace")).waitFor();
+    await pageForScope.locator(field("shelf")).selectOption(HANDOFF_LOCATION);
+    await pageForScope.locator(field("product")).selectOption(PRODUCT);
+    await pageForScope.locator(field("preview")).click();
+    await pageForScope.locator(field("scope")).waitFor();
+  }
+
+  try {
+    await select(deniedPage);
+    assert.equal(await review(deniedPage, "open").count(), 0);
+    const denied = await deniedPage.evaluate(async ({ params, path }) => {
+      const response = await fetch(path + "find_blind_count_review?" + new URLSearchParams(params), { credentials: "same-origin" });
+      const result = await response.json();
+      return { status: response.status, code: result.error?.code, hasProof: result.message?.expected_quantity !== undefined };
+    }, { params: chosen, path: methodPath });
+    assert.deepEqual(denied, { status: 403, code: "permission_denied", hasProof: false });
+    await deniedPage.close();
+    check("real: a counting account cannot open the independent review or read its evidence directly", true);
+
+    await select(page);
+    await review(page, "open").waitFor();
+    assert.equal(await review(page, "evidence").count(), 0);
+    assert.ok(!calls.some(([, method]) => method === "find_blind_count_review"));
+    const matched = page.waitForResponse(r => new URL(r.url()).pathname === methodPath + "find_blind_count_review");
+    await review(page, "open").click();
+    const response = await matched;
+    assert.equal(response.status(), 200);
+    const result = (await response.json()).message;
+    assert.deepEqual(Object.keys(result).sort(), ["expected_quantity", "first_quantity", "recount_quantity", "scope", "state"]);
+    assert.equal(result.state, "investigation_required");
+    assert.equal(result.scope.location_id, HANDOFF_LOCATION);
+    assert.equal(result.scope.product_id, PRODUCT);
+    assert.deepEqual([result.expected_quantity, result.first_quantity, result.recount_quantity], [expected, 0, 2]);
+    await review(page, "evidence").waitFor();
+    const numbers = await review(page, "evidence").locator("dd").allTextContents();
+    assert.deepEqual(numbers, [new Intl.NumberFormat("en").format(expected), "0", "2"]);
+    check("real: the independent supervisor explicitly opens the exact current scope and sees only paired evidence", true);
+    await page.screenshot({ path: shots + "/real-blind-count-review.png", fullPage: true });
+
+    await page.locator(field("shelf")).selectOption(LOCATION);
+    await review(page, "evidence").waitFor({ state: "detached" });
+    await page.locator(field("preview")).click();
+    await page.locator(field("scope")).waitFor();
+    await review(page, "open").waitFor();
+    assert.equal(await review(page, "evidence").count(), 0);
+    assert.deepEqual(calls.filter(([verb, method]) => verb === "POST"
+      || /^(list_balances|list_movements|list_counts|list_shelf_contents)$/.test(method)), []);
+    assert.deepEqual(await inventory(stockObserver, HANDOFF_LOCATION), before);
+    check("real: switching shelves hides prior reviewer evidence without loading stock totals or changing inventory", true);
+  } catch (error) {
+    try { await page.screenshot({ path: shots + "/real-blind-count-review-failed.png", fullPage: true }); } catch {}
+    throw error;
+  } finally {
+    await Promise.all([page.close(), deniedPage.close()]);
+  }
+}

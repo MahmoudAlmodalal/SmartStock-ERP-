@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
-import { runBlindCountSmoke, runBlindRecountHandoff } from "./blind-count-real.mjs";
+import { runBlindCountSmoke, runBlindRecountHandoff, runBlindReviewSmoke } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
@@ -2451,6 +2451,13 @@ try {
         baseline_id: baseline, attempt_id: attempt, recount_id: recount, scope: "handoff",
       }),
     });
+    const supervisor = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 390, height: 844 } });
+    try {
+      await loginCounter(supervisor, "owner@smartstock.example.com");
+      await runBlindReviewSmoke({ supervisor, counter: secondary, stockObserver: page, base: BASE, check, shots: SHOTS });
+    } finally {
+      await supervisor.close();
+    }
   } finally {
     await secondary.close();
     if (primary !== context) await primary.close();
