@@ -372,6 +372,7 @@ class TestSupplierInvoice(IntegrationTestCase):
     def test_mixed_native_receipt_quarantines_rejected_units_outside_saleable_balance(self):
         from smartstock.access import require_company_access
         from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
         from smartstock.orders import _allocate, _shelves
         from smartstock.stock_reads import list_balances
         from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
@@ -402,7 +403,14 @@ class TestSupplierInvoice(IntegrationTestCase):
         ledger_filter = {"item_code": item, "voucher_type": "Purchase Receipt", "voucher_no": receipt.name, "is_cancelled": 0}
         movements = frappe.get_all("Stock Ledger Entry", ledger_filter, ["warehouse", "actual_qty"])
         self.assertCountEqual([(row.warehouse, int(row.actual_qty)) for row in movements], [(shelf, 5), (quarantine.name, 1)])
-        balance = list_balances(COMPANY_A, product_id=product)["balances"][0]
+        for native_warehouse, quantity in ((shelf, 5), (quarantine.name, 1)):
+            actual = frappe.db.get_value("Bin", {"item_code": item, "warehouse": native_warehouse}, "actual_qty")
+            self.assertEqual(Decimal(str(actual)), Decimal(quantity))
+        # Stock reads follow warehouse assignments. The fixture administrator has none.
+        unassigned = list_balances(COMPANY_A, product_id=product)["balances"][0]
+        self.assertEqual((Decimal(unassigned["available_quantity"]), unassigned["locations"]), (Decimal(0), []))
+        with acting_as(SINGLE_RECEIVER):
+            balance = list_balances(COMPANY_A, product_id=product, warehouse_id=WAREHOUSE_A1)["balances"][0]
         self.assertEqual(Decimal(balance["available_quantity"]), Decimal(5))
         self.assertEqual([row["location_id"] for row in balance["locations"]], [LOCATION_A1_A01])
         shelves = _shelves(COMPANY_A)
