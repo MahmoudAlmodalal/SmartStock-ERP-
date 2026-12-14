@@ -369,6 +369,50 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertGreater(before[1], 0)
             self.assertEqual((frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item})), before)
 
+    def test_mixed_native_receipt_quarantines_rejected_units_outside_saleable_balance(self):
+        from smartstock.access import require_company_access
+        from smartstock.catalog import create_product
+        from smartstock.orders import _allocate, _shelves
+        from smartstock.stock_reads import list_balances
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
+
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        product = create_product({"company_id": COMPANY_A, "sku": "NATIVE-MIXED-RECEIPT", "name": "Synthetic damaged delivery",
+                                  "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        unit = frappe.db.get_value("Item", item, "stock_uom")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+        access = require_company_access(COMPANY_A)
+        with _as_erpnext():
+            quarantine = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": "Mixed Receipt Fixture Quarantine",
+                                         "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic mixed delivery supplier",
+                                       "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": "EUR", "conversion_rate": 1, "rejected_warehouse": quarantine.name,
+                                      "items": [{"item_code": item, "qty": 5, "received_qty": 6, "rejected_qty": 1,
+                                                 "rate": 10, "warehouse": shelf, "rejected_warehouse": quarantine.name,
+                                                 "uom": unit, "stock_uom": unit, "conversion_factor": 1}]})
+            receipt.flags.ignore_permissions = True
+            receipt.insert()
+            receipt.submit()
+        self.assertEqual(tuple(int(receipt.items[0].get(field)) for field in ("received_qty", "qty", "rejected_qty")), (6, 5, 1))
+        ledger_filter = {"item_code": item, "voucher_type": "Purchase Receipt", "voucher_no": receipt.name, "is_cancelled": 0}
+        movements = frappe.get_all("Stock Ledger Entry", ledger_filter, ["warehouse", "actual_qty"])
+        self.assertCountEqual([(row.warehouse, int(row.actual_qty)) for row in movements], [(shelf, 5), (quarantine.name, 1)])
+        balance = list_balances(COMPANY_A, product_id=product)["balances"][0]
+        self.assertEqual(Decimal(balance["available_quantity"]), Decimal(5))
+        self.assertEqual([row["location_id"] for row in balance["locations"]], [LOCATION_A1_A01])
+        shelves = _shelves(COMPANY_A)
+        self.assertNotIn(quarantine.name, shelves)
+        self.assertEqual(_allocate(item, 6, shelves, {}), ([(shelf, 5)], 1))
+        for expected_quantity in (5, 6, 5):
+            self.assertEqual(code(self, lambda: verified_native_receipt_lines(access, receipt.name, supplier.name, shelf,
+                [ExpectedReceiptLine(product, expected_quantity, Decimal(10))])), "native_receipt_evidence_unverified")
+        self.assertEqual(frappe.db.count("Stock Ledger Entry", ledger_filter), 2)
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 
