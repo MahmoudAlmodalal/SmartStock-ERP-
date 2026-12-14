@@ -102,6 +102,8 @@ describe("inventory trace search", () => {
     vi.spyOn(api, "traceInventory").mockResolvedValueOnce({
       ...trace("FIRST"), original_assembly: original,
       repair_history: { has_more: true, visits: [{ repair_id: "REPAIR-001", received_date: "2026-12-14", status: "returned" }] },
+      installation_history: { has_more: false, checks: [{ installation_id: "CHECK-001", repair_id: "REPAIR-001",
+        part_serial: "REPLACEMENT-001", stock_entry: "ISSUE-001", recorded_date: "2026-12-14", stock_issue_state: "cancelled" }] },
     }).mockResolvedValueOnce({ ...trace("SECOND"), original_assembly: null, repair_history: null });
     await setup();
     await edit("FIRST");
@@ -121,8 +123,14 @@ describe("inventory trace search", () => {
     expect(service()).toContain("2026-12-14");
     expect(service()).toContain("They do not confirm which parts were installed.");
     expect(service()).toContain("Older visits are available in Repairs.");
+    const installations = () => root.querySelector('[data-test="trace-device-installations"]')?.textContent;
+    expect(installations()).toContain("REPLACEMENT-001");
+    expect(installations()).toContain("Stock issue cancelled.");
+    expect(installations()).toContain("They do not list all parts currently installed.");
+    expect(panel?.textContent).not.toContain("REPLACEMENT-001");
     await edit("SECOND");
     expect(service()).toBeUndefined();
+    expect(installations()).toBeUndefined();
     expect(originalPanel()).toBeNull();
     await submit();
     expect(result()).toContain("SECOND");

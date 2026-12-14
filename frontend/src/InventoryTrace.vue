@@ -107,6 +107,24 @@ async function search(page?: number) {
         </ul>
         <p v-if="result.repair_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
       </section>
+      <section v-if="query?.kind === 'serial' && result.installation_history?.checks.length"
+        class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-device-installations" aria-labelledby="trace-installations-heading">
+        <h3 id="trace-installations-heading" class="font-semibold">{{ t("trackingInstallationHistory") }}</h3>
+        <p class="text-sm">{{ t("trackingInstallationHistoryNote") }}</p>
+        <ul class="space-y-2 text-sm">
+          <li v-for="record in result.installation_history.checks" :key="record.installation_id"
+            data-test="trace-device-installation" class="border-s border-slate-400 ps-3">
+            <p><time :datetime="record.recorded_date">{{ record.recorded_date }}</time> · <bdi class="code">{{ record.part_serial }}</bdi></p>
+            <p>{{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ record.repair_id }}</bdi></p>
+            <p>{{ t("trackingInstallationIssue") }} <bdi class="code break-all">{{ record.stock_entry }}</bdi></p>
+            <p v-if="record.stock_issue_state !== 'posted'" class="text-amber-900 dark:text-amber-200">
+              {{ t("repairStockIssue." + record.stock_issue_state) }}
+            </p>
+          </li>
+        </ul>
+        <p v-if="result.installation_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
+      </section>
       <p v-if="!result.movements.length">{{ t("trackingEmpty") }}</p>
       <ul class="space-y-2">
         <li v-for="move in result.movements" :key="move.movement_id" class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600">

@@ -2226,6 +2226,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await route.fulfill({ response, json: { message: {
       ...message,
       repair_history: { has_more: true, visits: [{ repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
+      installation_history: { has_more: false, checks: [
+        { installation_id: "FIXTURE-CHECK-001", repair_id: "FIXTURE-REPAIR-001", part_serial: "FIXTURE-REPLACEMENT-001",
+          stock_entry: "FIXTURE-ISSUE-001", recorded_date: "2026-12-14", stock_issue_state: "cancelled" },
+      ] },
       original_assembly: { work_order: "FIXTURE-BUILD", stock_entry: "FIXTURE-MANUFACTURE",
         components: [{ item_code: "FIXTURE-CASE", warehouse: "Assembly", quantity: "1", serial_numbers: [], batch_numbers: [] },
           { item_code: "FIXTURE-BOARD", warehouse: "Assembly", quantity: "1", serial_numbers: ["FIXTURE-BOARD-201"], batch_numbers: [] }] },
@@ -2247,9 +2251,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the original serial has a capped custody history which does not claim a part was installed",
     (await visitPanel.innerText()).includes("They do not confirm which parts were installed.")
       && (await visitPanel.innerText()).includes("Older visits are available in Repairs."));
+  const installPanel = trace.locator('[data-test="trace-device-installations"]');
+  await installPanel.getByText("Stock issue cancelled.", { exact: true }).waitFor();
+  check("a historical installation keeps a cancelled issue visible and does not replace the original build record",
+    (await installPanel.innerText()).includes("FIXTURE-REPLACEMENT-001")
+      && (await installPanel.innerText()).includes("They do not list all parts currently installed.")
+      && !(await originalPanel.innerText()).includes("FIXTURE-REPLACEMENT-001"));
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
   check("editing a serial lookup clears original parts, service visits and movements",
-    (await originalPanel.count()) === 0 && (await visitPanel.count()) === 0
+    (await originalPanel.count()) === 0 && (await visitPanel.count()) === 0 && (await installPanel.count()) === 0
       && (await trace.locator('[data-test="trace-result"]').count()) === 0
       && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
   await trace.getByRole("button", { name: "Find movements" }).click();

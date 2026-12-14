@@ -67,14 +67,15 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
         expiry = frappe.db.get_value("Serial No", {"name": identifier, "item_code": product.item}, "warranty_expiry_date")
         warranty = str(expiry) if expiry else None
     original_assembly = _original_assembly(access, product.item, identifier) if kind == "serial" else None
-    repair_history = None
+    repair_history = installation_history = None
     if original_assembly is not None:
-        from smartstock.repairs import device_trace_summary
+        from smartstock.repairs import device_installation_summary, device_trace_summary
 
         repair_history = device_trace_summary(access, identifier)
+        installation_history = device_installation_summary(access, identifier)
     return {
         "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
-        "original_assembly": original_assembly, "repair_history": repair_history,
+        "original_assembly": original_assembly, "repair_history": repair_history, "installation_history": installation_history,
         "movements": [{
             "movement_id": row.name, "posting_date": str(row.posting_date), "warehouse": row.warehouse,
             "voucher_type": row.voucher_type, "voucher_no": row.voucher_no, "quantity": format_quantity(Decimal(str(row.quantity))),

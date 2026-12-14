@@ -196,7 +196,19 @@ class TestRepairs(IntegrationTestCase):
 
     def test_scanned_repair_issue_needs_approval_and_posts_the_exact_shelf_serial_once(self):
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_repairs": {}}):
+            from smartstock.assembly import assemble_order, complete_build, pick_build
+            from smartstock.test_assembly import TestAssemblyToOrder
+
             frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            put_stock(3)
+            order, bom, host_item = TestAssemblyToOrder().device_order(tracking="serial")
+            work = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
+            build = {"company_id": COMPANY_A, "work_order": work}
+            pick_build({**build, "operation_reference": "fixture-visit-host-pick"})
+            host_serial = "FIXTURE-REPAIR-HOST"
+            complete_build({**build, "operation_reference": "fixture-visit-host-build", "device_serial": host_serial})
+            host_product = frappe.db.get_value(PRODUCT, {"company": COMPANY_A, "item": host_item}, "name")
+
             product = create_product({"company_id": COMPANY_A, "sku": "REPAIR-SERIAL-PART", "name": "Fixture serialized part",
                                       "tracking": "serial", "unit_code": "pcs", "approved_rate": "10"})
             product_id = product["product_id"]
@@ -275,6 +287,17 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(recorded[0]["device_serial"], "FIXTURE-REPAIR-HOST")
             self.assertEqual(recorded[0]["recorded_by"], ADMINISTRATOR)
             self.assertEqual(recorded[0]["stock_issue_state"], "posted")
+            exact = inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)
+            checked = exact["installation_history"]["checks"]
+            self.assertEqual(len(checked), 1)
+            self.assertEqual(checked[0]["part_serial"], request["part_serial"])
+            self.assertEqual(checked[0]["repair_id"], ticket["repair_id"])
+            self.assertEqual(checked[0]["stock_issue_state"], "posted")
+            self.assertEqual(set(checked[0]), {
+                "installation_id", "repair_id", "part_serial", "stock_entry", "recorded_date", "stock_issue_state",
+            })
+            unrelated = inventory_trace.trace(COMPANY_A, host_product, "serial", "FIXTURE-REPAIR-OTHER-HOST")
+            self.assertIsNone(unrelated["installation_history"])
             self.assertEqual({table: frappe.db.count(table) for table in stock_counts}, stock_counts)
             with _as_erpnext():
                 native = frappe.get_doc("Stock Entry", issued["stock_entry"])
@@ -282,6 +305,8 @@ class TestRepairs(IntegrationTestCase):
                 native.cancel()
             self.assertEqual(repairs.record_installation(install), posted_install)
             self.assertEqual(repairs.repair_detail(**base)["installations"][0]["stock_issue_state"], "cancelled")
+            self.assertEqual(inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)
+                             ["installation_history"]["checks"][0]["stock_issue_state"], "cancelled")
 
     def test_repair_invoice_requires_approval_for_the_total_with_tax(self):
         with signed_in_as(ADMINISTRATOR):

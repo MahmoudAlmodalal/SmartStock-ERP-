@@ -232,6 +232,8 @@ export interface InventoryTrace {
   sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
   original_assembly?: OriginalAssembly | null;
   repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
+  installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; recorded_date: string })[];
+    has_more: boolean } | null;
   movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
 }
 export interface PortalAccount { account_id: string; company: string; customer: string }

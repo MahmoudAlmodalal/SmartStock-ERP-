@@ -410,6 +410,49 @@ def device_trace_summary(access, serial):
     ], "has_more": len(rows) > limit}
 
 
+def device_installation_summary(access, serial):
+    """Expose historical attestations without notes, staff details or a current-parts claim."""
+    if "manage_orders" not in access.capabilities:
+        return None
+    limit = 5
+    rows = frappe.db.sql(
+        """
+        select i.name, i.repair, i.issue_activity, i.stock_entry, i.part_serial, i.creation
+        from `tabSmartStock Repair Installation` i
+        join `tabSmartStock Repair` r on r.name = i.repair and r.company = i.company
+        where i.company = %s and i.device_serial = %s and binary i.device_serial = binary %s
+          and binary r.serial_number = binary %s
+        order by i.creation desc, i.name desc limit %s
+        """,
+        (access.company_id, serial, serial, serial, limit + 1), as_dict=True,
+    )
+    visible = rows[:limit]
+    activities = {value.name: value for value in frappe.get_all(ACTIVITY, {
+        "company": access.company_id, "kind": "parts", "name": ["in", [row.issue_activity for row in visible]],
+    }, ["name", "repair", "stock_entry", "request_json"])} if visible else {}
+    parts = []
+    for row in visible:
+        issue = activities.get(row.issue_activity)
+        if not issue or issue.repair != row.repair or issue.stock_entry != row.stock_entry:
+            continue
+        try:
+            recorded = frappe.parse_json(issue.request_json)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(recorded, dict) and recorded.get("part_serial") == row.part_serial and recorded.get("quantity") == 1:
+            parts.append({**recorded, "activity_id": issue.name, "stock_entry": issue.stock_entry})
+    product_ids = sorted({part["product_id"] for part in parts if part.get("product_id")})
+    products = {part.name: part.item for part in frappe.get_all(PRODUCT, {
+        "company": access.company_id, "name": ["in", product_ids],
+    }, ["name", "item"])} if product_ids else {}
+    states = _part_issue_states(access, parts, products)
+    return {"checks": [{
+        "installation_id": row.name, "repair_id": row.repair, "part_serial": row.part_serial,
+        "stock_entry": row.stock_entry, "recorded_date": row.creation.date().isoformat(),
+        "stock_issue_state": states.get(row.issue_activity, "unverified"),
+    } for row in visible], "has_more": len(rows) > limit}
+
+
 def repair_intake_result(company_id, operation_reference):
     """Resolve one intake from the caller's original submission reference."""
     access = _staff(company_id)
