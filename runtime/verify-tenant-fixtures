@@ -18,7 +18,8 @@ CONTEXT = "/api/method/smartstock.api.v1.context"
 LOGIN = "/api/method/login"
 READY = "/api/method/smartstock.runtime.ready"
 READ = {"view_catalog", "view_stock"}
-OWNER_CAPABILITIES = READ | {"manage_company_profile", "manage_memberships", "manage_owner_assignments"}
+OWNER_CAPABILITIES = READ | {"manage_company_profile", "manage_memberships", "manage_owner_assignments",
+                             "review_supplier_price_proposals"}
 ADMIN_CAPABILITIES = READ | {"manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices", "manage_stock_counts"}
 
 
@@ -134,13 +135,17 @@ def verify(site_a, site_b, port, cookies, password):
         owning, viewing = pool.map(select, (data.COMPANY_A, data.COMPANY_B))
     check_selected(owning, data.COMPANY_A, OWNER_CAPABILITIES | {"receive_stock"})
     check_selected(viewing, data.COMPANY_B, READ)
+    require(owning.get("supplier_price_review") is True and "supplier_price_review" not in viewing,
+            "Supplier price review must be visible only in the opted-in Owner context")
     require(context(site_a, port, owner) == discovery and "capabilities" not in discovery and "company_id" not in discovery,
             "An explicit selection changed the session's discovery response")
     check_selected(select(data.COMPANY_A), data.COMPANY_A, OWNER_CAPABILITIES | {"receive_stock"})
     bad_id = expect_error(context_request(site_a, port, owner, "invalid"), 400, "validation_error")
     require("company_id" in bad_id.get("fields", {}), "Validation did not identify company_id")
     sign_in(site_a, port, admin, data.ADMINISTRATOR, password)
-    check_selected(context(site_a, port, admin, data.COMPANY_A), data.COMPANY_A, ADMIN_CAPABILITIES)
+    buying = context(site_a, port, admin, data.COMPANY_A)
+    check_selected(buying, data.COMPANY_A, ADMIN_CAPABILITIES)
+    require("supplier_price_review" not in buying, "A purchasing administrator must not be offered independent price review")
     sign_in(site_a, port, receiver, data.SINGLE_RECEIVER, password)
     check_selected(context(site_a, port, receiver, data.COMPANY_A), data.COMPANY_A, READ | {"receive_stock"})
     forbidden = expect_error(context_request(site_a, port, receiver, data.COMPANY_B), 403, "permission_denied")
@@ -172,6 +177,7 @@ def verify(site_a, site_b, port, cookies, password):
     local = context(site_b, port, other, data.COMPANY_C)
     check_memberships(local, data.SITE_B_MEMBER, {data.COMPANY_C: "Owner"})
     check_selected(local, data.COMPANY_C, OWNER_CAPABILITIES)
+    require("supplier_price_review" not in local, "Supplier price review must remain hidden without both fixture options")
     foreign = expect_error(context_request(site_b, port, other, data.COMPANY_A), 403, "permission_denied")
     absent = expect_error(context_request(site_b, port, other, str(uuid.uuid4())), 403, "permission_denied")
     require(foreign == absent == forbidden, "Forbidden context differed for a foreign or absent company")
