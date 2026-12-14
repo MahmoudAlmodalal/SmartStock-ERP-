@@ -53,6 +53,8 @@ The sales operator still needs to walk through a representative accepted quote a
 | Cancel or return with two tabs open | [A stale Cancel after another tab received two units was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49078003438). The order stayed partial and the two units remained in stock. |
 | Review a deliberate supplier return | [The review identified stock quantities and the recorded invoice](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519). Keeping the order sent no write; confirmation posted one return and voided the fixture invoice. |
 
+The fully received order's bill uses the original posted receipt quantities and rates. Changing a catalog rate later does not reprice an earlier delivery. This check does not enable partial billing or approve price amendments for undelivered quantities.
+
 On the approved pilot site, the warehouse operator still needs to match an actual delivery and return to the physical shelf count, and Finance needs to confirm the invoice or credit treatment. The synthetic checks do not authorize stock movements or payments.
 
 ### Device custody and repair recovery

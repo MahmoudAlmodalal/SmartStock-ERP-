@@ -1,5 +1,6 @@
 """Supplier list tests."""
 
+from decimal import Decimal
 from unittest.mock import patch
 
 import frappe
@@ -133,6 +134,30 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(again["invoice_reference"], "INV-1")
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(expected), "reference": "INV-2"})), "idempotency_conflict")
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_recorded"}), 1)
+
+    def test_bill_uses_posted_lot_values_after_catalog_rate_changes_without_receiving_again(self):
+        from smartstock.catalog import update_product
+
+        order = {"company_id": COMPANY_A, "order_id": self.order}
+        scope = {**order, "location_id": LOCATION_A1_A01, "lines": [{"product_id": PRODUCT_A, "quantity": 2}]}
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "10.00"})
+        part = receive_supplier_order({**scope, "reference": "LOT-FIRST"})
+        self.assertEqual(part["status"], "partial")
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "12.00"})
+        last = receive_supplier_order({**scope, "reference": "LOT-SECOND"})
+        self.assertEqual(last["status"], "received")
+        self.assertNotEqual(last["receipt_stock_entry"], part["receipt_stock_entry"])
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "20.00"})
+        before = (frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Entry"))
+        bill = {**order, "amount": "44.00", "reference": "LOT-BILL"}
+        self.assertEqual(code(self, lambda: record_supplier_invoice({**bill, "amount": "80.00"})), "validation_error")
+        saved = record_supplier_invoice(bill)
+        self.assertEqual(record_supplier_invoice(bill), saved)
+        self.assertEqual(Decimal(saved["invoice_amount"]), Decimal("44.00"))
+        self.assertEqual((frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Entry")), before)
+        for receipt, rate in ((part, Decimal("10.00")), (last, Decimal("12.00"))):
+            posted = frappe.get_doc("Stock Entry", receipt["receipt_stock_entry"])
+            self.assertEqual((Decimal(str(posted.items[0].basic_rate)), int(posted.items[0].qty)), (rate, 2))
 
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")

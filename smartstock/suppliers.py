@@ -451,12 +451,14 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     if order.status != "received":
         raise AccessError("order_state", 409, "Only a received order can be billed.")
     purchase_invoice = None
+    receipts = _receipts(order.name, for_update=True)
     if payables.profile(access.company_id):
-        purchase_invoice = payables.post_bill(access, order, _receipts(order.name), amount, reference)
+        purchase_invoice = payables.post_bill(access, order, receipts, amount, reference)
     else:
-        expected = sum((Decimal(str(frappe.db.get_value(PRODUCT, p, "approved_rate"))) * q for p, q in _lines(order.name)), Decimal(0)).quantize(payables.CENT)
+        # The receipt values are historical, even if the live catalog price changed.
+        expected = payables.posted_receipt_total(access, receipts)
         if amount != expected:
-            raise _invalid("amount", f"The invoice must match the order: {expected}.")
+            raise _invalid("amount", f"The invoice must match the posted receipts: {expected}.")
     frappe.db.set_value(SUPPLIER_ORDER, order.name, {"invoice_amount": float(amount), "invoice_reference": reference, "purchase_invoice": purchase_invoice})
     _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_invoice_recorded", {}, {"amount": str(amount), "reference": reference, "purchase_invoice": purchase_invoice})
     return _order_row(order.name)

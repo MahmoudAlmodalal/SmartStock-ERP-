@@ -1,6 +1,7 @@
 """Post supplier bills against immutable receipt valuations and record payments."""
 
-from decimal import Decimal
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 
 import frappe
 
@@ -20,6 +21,55 @@ def _account(account, company, **filters):
     return account
 
 
+def posted_receipt_bill_lines(access, receipts):
+    """Read exact posted receipt lots after the caller has locked the supplier order."""
+    if not receipts:
+        raise AccessError("order_state", 409, "The supplier order has no posted receipts.")
+
+    def invalid_receipt():
+        return AccessError("payables_configuration", 409, "The posted receipts no longer match this supplier order.")
+
+    items, seen = [], set()
+    for receipt in receipts:
+        reference = receipt["stock_entry"]
+        if not reference or reference in seen:
+            raise invalid_receipt()
+        seen.add(reference)
+        entry = frappe.db.get_value("Stock Entry", {"name": reference, "company": access.erpnext_company,
+                                     "docstatus": 1, "stock_entry_type": "Material Receipt"},
+                                    "name", for_update=True)
+        if not entry:
+            raise invalid_receipt()
+        expected = {}
+        for product_id, quantity in receipt["lines"].items():
+            item = frappe.db.get_value("SmartStock Company Product", {"name": product_id, "company": access.company_id},
+                                       "item", for_update=True)
+            if not item or item in expected:
+                raise invalid_receipt()
+            expected[item] = quantity
+        received = defaultdict(Decimal)
+        rows = frappe.db.get_values("Stock Entry Detail", {"parent": entry, "parenttype": "Stock Entry", "parentfield": "items"},
+                                    ["item_code", "qty", "basic_rate"], as_dict=True, order_by="idx asc", for_update=True)
+        for row in rows:
+            try:
+                quantity, rate = Decimal(str(row.qty)), Decimal(str(row.basic_rate))
+                if not quantity.is_finite() or quantity != quantity.to_integral_value() or quantity <= 0:
+                    raise ValueError("Invalid receipt quantity")
+                if not rate.is_finite() or rate <= 0:
+                    raise ValueError("Invalid receipt rate")
+            except (InvalidOperation, ValueError):
+                raise invalid_receipt() from None
+            received[row.item_code] += quantity
+            items.append({"item_code": row.item_code, "qty": quantity, "rate": rate})
+        if not expected or received != expected:
+            raise invalid_receipt()
+    return items
+
+
+def posted_receipt_total(access, receipts):
+    return sum((row["qty"] * row["rate"] for row in posted_receipt_bill_lines(access, receipts)), Decimal(0)).quantize(CENT)
+
+
 def post_bill(access, order, receipts, amount, reference):
     settings = profile(access.company_id)
     company = access.erpnext_company
@@ -31,15 +81,9 @@ def post_bill(access, order, receipts, amount, reference):
     template_name = settings.get("purchase_tax_template")
     if template_name and not frappe.db.exists("Purchase Taxes and Charges Template", {"name": template_name, "company": company, "disabled": 0}):
         raise AccessError("payables_configuration", 409, "Configure an active purchase tax template of this company.")
+    items = [{"item_code": row["item_code"], "qty": float(row["qty"]), "rate": float(row["rate"]),
+              "expense_account": clearing} for row in posted_receipt_bill_lines(access, receipts)]
     with _as_erpnext():
-        items = []
-        for receipt in receipts:
-            entry = frappe.get_doc("Stock Entry", receipt["stock_entry"])
-            if entry.company != company or entry.docstatus != 1 or entry.stock_entry_type != "Material Receipt":
-                raise AccessError("payables_configuration", 409, "A posted supplier receipt no longer matches the company.")
-            items.extend({"item_code": row.item_code, "qty": row.qty, "rate": row.basic_rate, "expense_account": clearing} for row in entry.items)
-        if not items:
-            raise AccessError("order_state", 409, "The supplier order has no posted receipts.")
         bill = frappe.get_doc({
             "doctype": "Purchase Invoice", "company": company, "supplier": supplier, "bill_no": reference,
             "bill_date": frappe.utils.nowdate(), "update_stock": 0, "credit_to": payable,
