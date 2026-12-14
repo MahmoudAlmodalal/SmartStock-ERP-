@@ -311,7 +311,8 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
             self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
         with patch.dict(frappe.conf, {SUPPLIER_BILL_PREVIEW_PROFILE: {COMPANY_A: True}}):
-            expected_line = {"receipt_line_id": line, "quantity": 2, "unit_rate": str(Decimal(str(entry.items[0].basic_rate)))}
+            expected_line = {"receipt_line_id": line, "quantity": 2, "unit_rate": str(Decimal(str(entry.items[0].basic_rate))),
+                             "sku": "RAM-001"}
             self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"][0]["bill_preview_lines"], [expected_line])
             self.assertEqual(preview_supplier_bill(selected), {
                 "order_id": self.order, "currency": "EUR", "receipt_subtotal": "20.00", "posted": False,

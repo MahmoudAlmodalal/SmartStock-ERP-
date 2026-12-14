@@ -423,6 +423,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         preview.data.lines[0].quantity === 2 && shown.includes("20.00 EUR") && shown.includes("Preview only") &&
         await two.locator('[data-test="invoice-save"]').count() === 0 &&
         JSON.stringify(previewPosts) === '["preview_supplier_bill"]');
+      await previewLot.locator('[data-test="supplier-bill-preview-select"]').click();
+      const quantity = previewLot.locator('[data-test="supplier-bill-preview-quantity"]');
+      await quantity.fill("3");
+      await previewLot.locator('[data-test="supplier-bill-preview-selected"]').click();
+      await previewLot.locator('[data-test="supplier-bill-preview-quantity-error"]').waitFor();
+      assert.equal(previewPosts.length, 1);
+      await quantity.fill("1");
+      const selected = await fixturePostReply(admin, "preview_supplier_bill",
+        () => previewLot.locator('[data-test="supplier-bill-preview-selected"]').click());
+      const selectedSubtotal = await previewLot.locator('[data-test="supplier-bill-preview-result"] bdi').innerText();
+      check("real: Finance can preview one unit of a two-unit supplier receipt without posting a bill",
+        selected.data.posted === false && selected.data.lines[0].quantity === 1 && selected.data.receipt_subtotal === "10.00" &&
+        selectedSubtotal === "10.00 EUR" && JSON.stringify(previewPosts) === '["preview_supplier_bill","preview_supplier_bill"]');
     } finally {
       admin.off("request", countPreviewPosts);
       await previewHistory.click();

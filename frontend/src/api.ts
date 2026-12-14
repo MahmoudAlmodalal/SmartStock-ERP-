@@ -412,7 +412,7 @@ export interface Supplier { supplier_id: string; name: string; email: string; ac
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
 export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null;
   posted_cost?: { amount: string; currency: string }; posted_cost_unavailable?: true;
-  bill_preview_lines?: { receipt_line_id: string; quantity: number; unit_rate: string }[];
+  bill_preview_lines?: { receipt_line_id: string; quantity: number; unit_rate: string; sku?: string | null }[];
   lines: { product_id: string; sku: string | null; quantity: number }[] }
 export interface SupplierBillPreview { order_id: string; currency: string; receipt_subtotal: string; posted: false;
   lines: { receipt_line_id: string; stock_entry: string; quantity: number; unit_rate: string; subtotal: string }[] }

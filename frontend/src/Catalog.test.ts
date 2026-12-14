@@ -259,7 +259,7 @@ describe("catalog product editor", () => {
     vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
       stock_entry: "receipt-1", reference: null, warehouse_name: null, location_code: null,
       lines: [{ product_id: "A", sku: "A", quantity: 2 }], posted_cost: { amount: "20.00", currency: "EUR" },
-      bill_preview_lines: [{ receipt_line_id: "receipt-line-1", quantity: 2, unit_rate: "10.00" }],
+      bill_preview_lines: [{ receipt_line_id: "receipt-line-1", quantity: 2, unit_rate: "10.00", sku: "A" }],
     }] });
     const matched = { order_id: "purchase-1", posted: false as const, currency: "EUR", receipt_subtotal: "20.00",
       lines: [{ receipt_line_id: "receipt-line-1", stock_entry: "receipt-1", quantity: 2, unit_rate: "10.00", subtotal: "20.00" }] };
@@ -289,6 +289,26 @@ describe("catalog product editor", () => {
     open().click();
     await flush();
     expect(root.querySelector('[data-test="supplier-bill-preview-result"] bdi')?.textContent).toBe("20.00 EUR");
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview-select"]')!.click();
+    await flush();
+    const amount = root.querySelector<HTMLInputElement>('[data-test="supplier-bill-preview-quantity"]')!;
+    const chosen = root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview-selected"]')!;
+    for (const invalid of ["3", "1.5", "0", "-1"]) {
+      amount.value = invalid;
+      amount.dispatchEvent(new Event("input"));
+      chosen.click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-bill-preview-quantity-error"]')).not.toBeNull();
+    }
+    expect(preview).toHaveBeenCalledTimes(2);
+    preview.mockResolvedValueOnce({ ...matched, receipt_subtotal: "10.00", lines: [{ ...matched.lines[0], quantity: 1, subtotal: "10.00" }] });
+    amount.value = "1";
+    amount.dispatchEvent(new Event("input"));
+    chosen.click();
+    await flush();
+    expect(preview).toHaveBeenLastCalledWith({ company_id: "company", order_id: "purchase-1",
+      lines: [{ receipt_line_id: "receipt-line-1", quantity: 1 }] });
+    expect(root.querySelector('[data-test="supplier-bill-preview-result"] bdi')?.textContent).toBe("10.00 EUR");
     expect(bill).not.toHaveBeenCalled();
   });
 

@@ -131,17 +131,23 @@ const replenishmentRevision = ref(0);
 const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
 let supplierHistoryRevision = 0;
 let supplierPreviewRevision = 0;
+type PreviewQty = { receipt_line_id: string; quantity: number };
+const supplierPreviewChoice = ref<{ entry: string; quantities: Record<string, string>; invalid: boolean } | null>(null);
 const supplierPreview = ref<{ entry: string; status: "pending" | "error" | "ready"; value?: SupplierBillPreview } | null>(null);
 function clearSupplierPreview() {
   ++supplierPreviewRevision;
   supplierPreview.value = null;
 }
-onBeforeUnmount(() => { ++supplierHistoryRevision; clearSupplierPreview(); });
+function resetSupplierPreview() {
+  clearSupplierPreview();
+  supplierPreviewChoice.value = null;
+}
+onBeforeUnmount(() => { ++supplierHistoryRevision; resetSupplierPreview(); });
 
 function closeSupplierHistory(orderId: string) {
   if (supplierHistory.value?.orderId === orderId) {
     ++supplierHistoryRevision;
-    clearSupplierPreview();
+    resetSupplierPreview();
     supplierHistory.value = null;
   }
 }
@@ -151,7 +157,7 @@ async function toggleSupplierHistory(orderId: string) {
     return;
   }
   const revision = ++supplierHistoryRevision;
-  clearSupplierPreview();
+  resetSupplierPreview();
   supplierHistory.value = { orderId };
   try {
     const result = await api.supplierReceipts(props.companyId, orderId);
@@ -161,12 +167,43 @@ async function toggleSupplierHistory(orderId: string) {
   }
 }
 
-async function showSupplierBillPreview(orderId: string, receipt: SupplierReceipt) {
+function togglePreviewChoice(receipt: SupplierReceipt) {
+  clearSupplierPreview();
+  supplierPreviewChoice.value = supplierPreviewChoice.value?.entry === receipt.stock_entry ? null
+    : { entry: receipt.stock_entry, quantities: Object.create(null) as Record<string, string>, invalid: false };
+}
+function editPreviewQuantity(receipt: SupplierReceipt, line: string, value: string) {
+  const choice = supplierPreviewChoice.value;
+  if (choice?.entry !== receipt.stock_entry) return;
+  clearSupplierPreview();
+  choice.quantities[line] = value;
+  choice.invalid = false;
+}
+function previewSelectedQuantities(orderId: string, receipt: SupplierReceipt) {
+  const choice = supplierPreviewChoice.value;
+  if (choice?.entry !== receipt.stock_entry) return;
+  const selected: PreviewQty[] = [];
+  for (const line of receipt.bill_preview_lines ?? []) {
+    const entered = choice.quantities[line.receipt_line_id]?.trim();
+    if (!entered) continue;
+    const qty = Number(entered);
+    if (!/^\d+$/.test(entered) || !Number.isSafeInteger(qty) || qty < 1 || qty > line.quantity) {
+      choice.invalid = true;
+      return;
+    }
+    selected.push({ receipt_line_id: line.receipt_line_id, quantity: qty });
+  }
+  choice.invalid = selected.length === 0;
+  if (!choice.invalid) return showSupplierBillPreview(orderId, receipt, selected);
+}
+
+async function showSupplierBillPreview(orderId: string, receipt: SupplierReceipt, selected?: PreviewQty[]) {
   if (supplierHistory.value?.orderId !== orderId || !receipt.bill_preview_lines?.length) return;
   const currentCompany = props.companyId;
   const request = ++supplierPreviewRevision;
   const entry = receipt.stock_entry;
-  const lines = receipt.bill_preview_lines.map(({ receipt_line_id, quantity }) => ({ receipt_line_id, quantity }));
+  if (!selected) supplierPreviewChoice.value = null;
+  const lines = selected ?? receipt.bill_preview_lines.map(({ receipt_line_id, quantity }) => ({ receipt_line_id, quantity }));
   supplierPreview.value = { entry, status: "pending" };
   try {
     const result = await api.previewSupplierBill({ company_id: currentCompany, order_id: orderId, lines });
@@ -1074,6 +1111,20 @@ const catalogColumns=computed(()=>[
                   <template v-if="receipt.bill_preview_lines?.length && ['partial', 'received'].includes(o.status) && !o.invoice_reference">
                     <button type="button" :class="button" :disabled="supplierPreview?.status === 'pending'"
                       data-test="supplier-bill-preview" @click="showSupplierBillPreview(o.order_id, receipt)">{{ t("supplierBillPreviewOpen") }}</button>
+                    <button type="button" :class="button" :aria-expanded="supplierPreviewChoice?.entry === receipt.stock_entry"
+                      data-test="supplier-bill-preview-select" @click="togglePreviewChoice(receipt)">{{ t("supplierBillPreviewSelect") }}</button>
+                    <div v-if="supplierPreviewChoice?.entry === receipt.stock_entry" class="space-y-2" data-test="supplier-bill-preview-choices">
+                      <label v-for="lot in receipt.bill_preview_lines" :key="lot.receipt_line_id" class="block">
+                        {{ t("supplierBillPreviewQty", { sku: lot.sku || lot.receipt_line_id, quantity: lot.quantity }) }}
+                        <input :value="supplierPreviewChoice.quantities[lot.receipt_line_id] ?? ''" :class="[input, 'w-24']" dir="ltr"
+                          :disabled="supplierPreview?.status === 'pending'" inputmode="numeric" maxlength="12" autocomplete="off"
+                          data-test="supplier-bill-preview-quantity" @keydown.enter.prevent
+                          @input="editPreviewQuantity(receipt, lot.receipt_line_id, ($event.target as HTMLInputElement).value)" />
+                      </label>
+                      <p v-if="supplierPreviewChoice.invalid" role="alert" data-test="supplier-bill-preview-quantity-error">{{ t("supplierBillPreviewInvalidQty") }}</p>
+                      <button type="button" :class="button" :disabled="supplierPreview?.status === 'pending'" data-test="supplier-bill-preview-selected"
+                        @click="previewSelectedQuantities(o.order_id, receipt)">{{ t("supplierBillPreviewSelected") }}</button>
+                    </div>
                     <template v-if="supplierPreview?.entry === receipt.stock_entry">
                       <p v-if="supplierPreview.status === 'pending'" role="status">{{ t("loading") }}</p>
                       <p v-else-if="supplierPreview.status === 'error'" role="alert">{{ t("supplierBillPreviewFailed") }}</p>

@@ -313,7 +313,8 @@ def list_supplier_receipts(company_id: str, order_id: str) -> dict[str, Any]:
                 row["posted_cost"] = {"amount": str(amount), "currency": currency}
                 if show_preview_lines:
                     row["bill_preview_lines"] = [{"receipt_line_id": line["receipt_line_id"],
-                                                  "quantity": int(line["qty"]), "unit_rate": str(line["rate"])}
+                                                  "quantity": int(line["qty"]), "unit_rate": str(line["rate"]),
+                                                  "sku": products.get(line["product_id"])}
                                                  for line in native_lines]
         rows.append(row)
     return {"receipts": rows}

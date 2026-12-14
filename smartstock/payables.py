@@ -43,16 +43,20 @@ def posted_receipt_bill_lines(access, receipts, *, for_update=True):
         if not entry:
             raise invalid_receipt()
         expected = {}
+        product_by_item = {}
         for product_id, quantity in receipt["lines"].items():
             item = frappe.db.get_value("SmartStock Company Product", {"name": product_id, "company": access.company_id},
                                        "item", for_update=for_update)
             if not item or item in expected:
                 raise invalid_receipt()
             expected[item] = quantity
+            product_by_item[item] = product_id
         received = defaultdict(Decimal)
         rows = frappe.db.get_values("Stock Entry Detail", {"parent": entry, "parenttype": "Stock Entry", "parentfield": "items"},
                                     ["name", "item_code", "qty", "basic_rate"], as_dict=True, order_by="idx asc", for_update=for_update)
         for row in rows:
+            if row.item_code not in product_by_item:
+                raise invalid_receipt()
             try:
                 quantity, rate = Decimal(str(row.qty)), Decimal(str(row.basic_rate))
                 if not quantity.is_finite() or quantity != quantity.to_integral_value() or quantity <= 0:
@@ -63,7 +67,7 @@ def posted_receipt_bill_lines(access, receipts, *, for_update=True):
                 raise invalid_receipt() from None
             received[row.item_code] += quantity
             items.append({"receipt_line_id": row.name, "stock_entry": entry,
-                          "item_code": row.item_code, "qty": quantity, "rate": rate})
+                          "item_code": row.item_code, "product_id": product_by_item[row.item_code], "qty": quantity, "rate": rate})
         if not expected or received != expected:
             raise invalid_receipt()
     return items
