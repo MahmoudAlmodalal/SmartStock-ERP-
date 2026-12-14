@@ -631,7 +631,7 @@ export const api = {
   convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
     call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),
   salesQuotePdf: (company_id: string, quote_id: string) =>
-    call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf" }).then((r) => r.data),
+    call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf", locale: locale.value }, "no-store").then((r) => r.data),
   importOrders: (body: { company_id: string; seller_account: string; marketplace: string; file_text: string; dry_run: string }) =>
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
   importReviews: (company_id: string, page = 1) =>

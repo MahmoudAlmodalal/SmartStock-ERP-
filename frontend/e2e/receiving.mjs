@@ -1792,9 +1792,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="nav-quotes"]');
   const printQuote = admin.locator('[data-test="quote-result"]').filter({ hasText: quoteReference }).locator('[data-test="quote-pdf"]');
   const expectedQuotePdf = `quote-${quoteReference}.pdf`;
-  const [pdfFile] = await Promise.all([admin.waitForEvent("download"), printQuote.click()]);
-  check("the open quote downloads a PDF named for its reference", pdfFile.suggestedFilename() === expectedQuotePdf);
   const quotePdfEndpoint = url => url.pathname.endsWith(".print_sales_quote");
+  for (const language of ["ar", "de", "en"]) {
+    await admin.locator('[data-test="locale"]').selectOption(language);
+    await admin.locator(`html[lang="${language}"]`).waitFor({ state: "attached" });
+    const [pdfFile, request] = await Promise.all([
+      admin.waitForEvent("download"), admin.waitForRequest(r => quotePdfEndpoint(new URL(r.url()))), printQuote.click(),
+    ]);
+    const args = new URL(request.url()).searchParams;
+    check(`the ${language} quote PDF uses the selected language and original reference`,
+      pdfFile.suggestedFilename() === expectedQuotePdf && args.get("locale") === language
+        && args.get("quote_id") === quoteReference && args.get("format") === "pdf");
+  }
   let releaseQuotePdf;
   const heldQuotePdf = new Promise(resolve => { releaseQuotePdf = resolve; });
   await admin.evaluate(filename => {

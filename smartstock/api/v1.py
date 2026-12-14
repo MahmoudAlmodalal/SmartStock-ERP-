@@ -607,8 +607,8 @@ def convert_sales_quote():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_sales_quote(company_id: str, quote_id: str, format: str = "html"):
-    return _guard(lambda: quotes.print_quote(company_id, quote_id, format))
+def print_sales_quote(company_id: str, quote_id: str, format: str = "html", locale: str = "de"):
+    return _guard(lambda: quotes.print_quote(company_id, quote_id, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

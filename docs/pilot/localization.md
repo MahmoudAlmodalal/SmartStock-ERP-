@@ -20,7 +20,7 @@ The isolated ERP-002 smoke workflow exports 18 synthetic server PDFs (stocked an
 
 ## Operator and Finance checks
 
-1. Select each language. Import a seller file and convert a manually entered quote to a direct order. Verify that order references, shelf locations, mixed-language names, quantities and serial input remain readable in the order and picking screens.
+1. Select each language. Import a seller file, print a manually entered quote in that language, and convert the quote to a direct order. Verify that its reference, expiry date and net price survive translation. Verify that order references, shelf locations, mixed-language names, quantities and serial input remain readable in the order and picking screens.
 2. Print the stocked pick list and assembly parts list before and after collection. Check direction, shelf and item identity, quantities, missing parts and line breaks. Verify reservations and stock remain unchanged by printing.
 3. Dispatch and invoice each order. Check names, addresses, shipping references, serials, taxes and totals against the posted documents. Check both HTML and server PDF output on the target printer. Review Arabic shaping, punctuation and page breaks.
 4. Record each application revision, language, order path, anonymized evidence link and reviewer decision. Leave unverified rows pending.
