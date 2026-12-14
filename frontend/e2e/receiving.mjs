@@ -2039,6 +2039,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally { await admin.unroute(repairList); }
 
   const repairDetailRoute = url => url.pathname.endsWith(".repair_detail");
+  const serialRepairProducts = url => url.pathname.endsWith(".list_products");
+  await admin.route(serialRepairProducts, async route => {
+    const response = await route.fetch();
+    const { message } = await response.json();
+    await route.fulfill({ response, json: { message: {
+      ...message, products: message.products.map(product => product.sku === "RAM-001" ? { ...product, tracking: "serial" } : product),
+    } } });
+  });
   await admin.route(repairDetailRoute, async route => {
     const response = await route.fetch();
     const payload = await response.json();
@@ -2095,24 +2103,45 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await partPicker.selectOption(ramId);
       check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
         (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
-          && await usePart.isEnabled() && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
+          && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
       const remaining = summary.locator('[data-test="repair-approval-remaining"]');
       const qty = repair.locator('[data-test="repair-part-quantity"]');
-      await qty.fill("2");
-      check("the repair prevents an issue above the remaining approved quantity",
-        (await remaining.innerText()).includes("Remaining approved quantity: 1") && await usePart.isDisabled());
-      await qty.fill("1");
+      const scan = repair.locator('[data-test="repair-part-serial"]');
       const shelf = repair.locator('[data-test="repair-part-shelf"]');
-      const firstShelf = await shelf.locator("option").filter({ hasText: "A-01" }).first().getAttribute("value");
-      assert(firstShelf);
-      await shelf.selectOption(firstShelf);
-      await fixturePostReply(admin, "issue_repair_part", () => usePart.click());
+      check("a serial-only issue is one unit and needs a shelf before scanning",
+        (await remaining.innerText()).includes("Remaining approved quantity: 1")
+          && await qty.inputValue() === "1" && !await qty.isEditable() && await scan.isDisabled());
+      await shelf.selectOption({ index: 1 });
+      await scan.fill("serial with spaces");
+      assert(await usePart.isDisabled());
+      await scan.fill("FIXTURE-OLD-SHELF");
+      await shelf.selectOption({ index: 2 });
+      check("switching shelves clears the previous part scan and prevents sending",
+        await scan.inputValue() === "" && await usePart.isDisabled());
+      await scan.fill("FIXTURE-REPAIR-SCAN");
+      const issue = await fixturePostReply(admin, "issue_repair_part", () => usePart.click(), { loseReply: true });
+      const pendingPart = repairsPanel.locator('[data-test="repair-part-pending"]');
+      await pendingPart.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      await admin.reload();
+      await pendingPart.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      check("a lost scanned repair issue preserves its exact label after reload without resending",
+        writes.filter(row => row.method === "issue_repair_part").length === 1);
+      const replayed = await fixturePostReply(admin, "issue_repair_part",
+        () => repairsPanel.locator('[data-test="repair-part-retry"]').click());
+      const recorded = repairsPanel.locator('[data-test="repair-part-confirmed"]');
+      await recorded.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      check("replaying the scanned part returns the same native reference and serial",
+        JSON.stringify(issue.body) === JSON.stringify(replayed.body) && replayed.data.stock_entry === issue.data.stock_entry
+          && replayed.data.part_serial === "FIXTURE-REPAIR-SCAN");
       await summary.getByText("Remaining approved quantity: 0", { exact: true }).waitFor();
       await partPicker.selectOption(ramId);
       check("the issued quantity exhausts approval for that SKU until the customer renews it",
-        await usePart.isDisabled() && writes.filter(row => row.method === "issue_repair_part").length === 1);
+        await usePart.isDisabled() && writes.filter(row => row.method === "issue_repair_part").length === 2);
     } finally { admin.off("request", watchApproval); }
-  } finally { await admin.unroute(repairDetailRoute); }
+  } finally {
+    await admin.unroute(repairDetailRoute);
+    await admin.unroute(serialRepairProducts);
+  }
 
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);

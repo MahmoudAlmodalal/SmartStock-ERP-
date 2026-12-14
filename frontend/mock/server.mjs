@@ -397,7 +397,7 @@ createServer(async (req, res) => {
       }
       if (["record_repair_labor", "issue_repair_part"].includes(m[1])) {
         const kind = m[1] === "record_repair_labor" ? "labor" : "parts";
-        const fields = kind === "labor" ? ["minutes", "hourly_cost"] : ["product_id", "location_id", "quantity"];
+        const fields = kind === "labor" ? ["minutes", "hourly_cost"] : ["product_id", "location_id", "quantity", "part_serial"];
         const earlier = repair.activities.find(row => row.operation_reference === body.operation_reference);
         if (earlier) {
           if (earlier.kind !== kind || fields.some(field => earlier[field] !== body[field])) {

@@ -257,7 +257,7 @@ export interface RepairApprovalSummary {
   currency: string;
   parts: { product_id: string; sku: string | null; quantity: number }[];
 }
-export type RepairDetail = Repair & { requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified" } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
+export type RepairDetail = Repair & { requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
@@ -414,8 +414,8 @@ export const api = {
     call<{ approval_id: string }>("POST", "record_repair_approval", body).then((r) => r.data),
   updateRepair: (body: { company_id: string; repair_id: string; status: Repair["status"]; diagnosis?: string }) =>
     call<Repair>("POST", "update_repair", body).then((r) => r.data),
-  issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string }) =>
-    call<{ activity_id: string; stock_entry: string }>("POST", "issue_repair_part", body).then((r) => r.data),
+  issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string; part_serial?: string }) =>
+    call<{ activity_id: string; stock_entry: string; part_serial?: string }>("POST", "issue_repair_part", body).then((r) => r.data),
   recordRepairLabor: (body: { company_id: string; repair_id: string; minutes: number; hourly_cost: string; operation_reference: string }) =>
     call<{ activity_id: string }>("POST", "record_repair_labor", body).then((r) => r.data),
   issueRepairInvoice: (body: { company_id: string; repair_id: string; fee: string; billing?: BillingDetails }) =>

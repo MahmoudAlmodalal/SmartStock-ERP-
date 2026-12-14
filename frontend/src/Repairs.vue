@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type SalesCustomer } from "./api";
 import { t } from "./i18n";
@@ -23,6 +23,15 @@ const confirmedIntake = ref<{ repairId: string; serial: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
 const part = ref({ location_id: "", quantity: 1 });
 const selectedPart = ref<SkuSelection | null>(null);
+const partSerial = ref("");
+const partSerialPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+const serialPart = computed(() => selectedPart.value?.tracking === "serial");
+const unsupportedSerialPart = computed(() => selectedPart.value?.tracking === "serial_batch");
+watch(() => selectedPart.value?.product_id, () => {
+  partSerial.value = "";
+  if (serialPart.value) part.value.quantity = 1;
+}, { flush: "sync" });
+watch(() => part.value.location_id, () => { partSerial.value = ""; }, { flush: "sync" });
 const currentApproval = computed(() => detail.value?.current_approval ?? null);
 function approvedRemaining(productId: string, approvedQuantity: number) {
   const used = detail.value?.activities.reduce((total, activity) =>
@@ -36,6 +45,9 @@ const selectedPartRemaining = computed(() => {
 });
 const approvalUnconfirmed = computed(() => !!pendingApproval.value && pendingApproval.value.repair_id === detail.value?.repair_id);
 const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.value
+  && !unsupportedSerialPart.value
+  && (!serialPart.value || (detail.value?.requires_approval && !!currentApproval.value
+    && part.value.quantity === 1 && partSerialPattern.test(partSerial.value)))
   && Number.isInteger(part.value.quantity) && part.value.quantity >= 1 && part.value.quantity <= selectedPartRemaining.value);
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
@@ -82,7 +94,7 @@ const validApproval = computed(() => {
     && /^[0-9]{1,9}(?:\.[0-9]{1,6})?$/.test(draft.max_gross)
     && (Number(draft.max_gross) > 0 || approvalParts.value.length > 0);
 });
-const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number } | null>(null);
+const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number; serial?: string } | null>(null);
 const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null);
 const activitySettled = ref(false);
 const activityStorageIssue = ref<"blocked" | "cleanup" | null>(null);
@@ -102,7 +114,9 @@ function readPendingActivity(): ActivityAttempt | null {
       throw new Error("Invalid pending repair labor.");
     }
   } else if (typeof value.request.product_id !== "string" || typeof value.request.location_id !== "string"
-    || !Number.isInteger(value.request.quantity) || typeof value.sku !== "string") {
+    || !Number.isInteger(value.request.quantity) || typeof value.sku !== "string"
+    || (value.request.part_serial !== undefined && (typeof value.request.part_serial !== "string" ||
+      !partSerialPattern.test(value.request.part_serial) || value.request.quantity !== 1))) {
     throw new Error("Invalid pending repair part.");
   }
   return value;
@@ -332,9 +346,12 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       labor.value = { minutes: 30, hourly_cost: "" };
     } else {
       const posted = await api.issueRepairPart(attempt.request);
-      if (!posted?.stock_entry || !posted.activity_id) throw new ApiError("server", 502, "Missing part issue confirmation.");
+      if (!posted?.stock_entry || !posted.activity_id ||
+          (attempt.request.part_serial && posted.part_serial !== attempt.request.part_serial)) {
+        throw new ApiError("server", 502, "Missing exact part issue confirmation.");
+      }
       confirmedPart.value = { repairId: attempt.request.repair_id, stockEntry: posted.stock_entry,
-        sku: attempt.sku, quantity: attempt.request.quantity };
+        sku: attempt.sku, quantity: attempt.request.quantity, serial: posted.part_serial };
       selectedPart.value = null;
       part.value = { location_id: "", quantity: 1 };
     }
@@ -374,7 +391,8 @@ function addPart() {
   return startActivity({
     sku: selectedPart.value.sku,
     request: { ...company, repair_id: detail.value.repair_id, ...part.value,
-      product_id: selectedPart.value.product_id, operation_reference: crypto.randomUUID() },
+      product_id: selectedPart.value.product_id, operation_reference: crypto.randomUUID(),
+      ...(serialPart.value ? { part_serial: partSerial.value } : {}) },
   });
 }
 
@@ -443,7 +461,7 @@ function searchRepairs(clear = false) {
       {{ t(activityStorageIssue === "cleanup" ? "repairActivityCleanupError" : "repairActivityStorageError") }}
     </p>
     <div v-if="pendingPart" :class="[card, 'space-y-2']" data-test="repair-part-pending">
-      <p v-if="!activitySettled" role="status">{{ t("repairPartPending") }} {{ pendingPart.sku }} × {{ pendingPart.request.quantity }}</p>
+      <p v-if="!activitySettled" role="status">{{ t("repairPartPending") }} {{ pendingPart.sku }} × {{ pendingPart.request.quantity }}<template v-if="pendingPart.request.part_serial"> · <bdi>{{ pendingPart.request.part_serial }}</bdi></template></p>
       <button type="button" :class="button" :disabled="busy" data-test="repair-part-retry" @click="retryActivity">
         {{ t(activitySettled ? "quoteRetryCleanup" : "repairPartRetry") }}
       </button>
@@ -470,6 +488,7 @@ function searchRepairs(clear = false) {
     </p>
     <p v-if="confirmedPart" role="status" data-test="repair-part-confirmed">
       {{ t("repairPartConfirmed") }} {{ confirmedPart.sku }} × {{ confirmedPart.quantity }} · <bdi>{{ confirmedPart.stockEntry }}</bdi>
+      <template v-if="confirmedPart.serial"> · <bdi>{{ confirmedPart.serial }}</bdi></template>
     </p>
     <p v-if="confirmedLabor" role="status" data-test="repair-labor-confirmed">
       {{ t("repairLaborConfirmed") }} {{ t("repairMinutes") }} {{ confirmedLabor.minutes }} · <bdi>{{ confirmedLabor.activityId }}</bdi>
@@ -588,6 +607,7 @@ function searchRepairs(clear = false) {
         <li v-for="entry in detail.activities" :key="entry.activity_id">
           <template v-if="entry.kind === 'parts'">
             {{ entry.sku ?? skuOf(entry.product_id) }} × {{ entry.quantity }} · <bdi class="code">{{ entry.stock_entry }}</bdi>
+            <p v-if="entry.part_serial">{{ t("repairScannedPart") }}: <bdi>{{ entry.part_serial }}</bdi></p>
             <p data-test="repair-stock-issue-state">{{ t("repairStockIssue." + (entry.stock_issue_state ?? "unverified")) }}</p>
           </template>
           <template v-else>{{ t("repairMinutes") }} {{ entry.minutes }} · {{ t("repairHourlyCost") }} {{ entry.hourly_cost }} {{ detail.currency }}</template>
@@ -606,9 +626,16 @@ function searchRepairs(clear = false) {
               </select>
             </label>
             <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1"
-              :max="Math.max(1, selectedPartRemaining)" :class="input" required data-test="repair-part-quantity"></label>
+              :max="serialPart ? 1 : Math.max(1, selectedPartRemaining)" :readonly="serialPart"
+              :class="input" required data-test="repair-part-quantity"></label>
+            <label v-if="serialPart && detail.requires_approval">{{ t("repairScannedPart") }}
+              <input v-model.trim="partSerial" :class="input" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || !part.location_id"
+                dir="ltr" autocomplete="off" maxlength="80" required data-test="repair-part-serial">
+            </label>
             <button :class="button" :disabled="busy || !canIssuePart || !selectedPart || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairUsePart") }}</button>
           </div>
+          <p v-if="unsupportedSerialPart" role="status">{{ t("repairScannedBatchUnsupported") }}</p>
+          <p v-else-if="serialPart && !detail.requires_approval" role="status">{{ t("repairScannedApprovalProfile") }}</p>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
           <label>{{ t("repairMinutes") }}<input v-model.number="labor.minutes" type="number" min="1" max="10080" :class="input" required></label>
