@@ -426,9 +426,10 @@ class TestSupplierInvoice(IntegrationTestCase):
 
         from smartstock.access import require_company_access
         from smartstock.catalog import create_product
-        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.fixture_data import LOCATION_A2_A01, WAREHOUSE_A1, WAREHOUSE_A2
         from smartstock.orders import _allocate, _shelves
         from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
+        from smartstock.putaway_route import ROUTE_PROFILE, resolve_putaway_route
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.stock_reads import list_balances
         from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
@@ -445,6 +446,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         uom = frappe.db.get_value("Item", item, "stock_uom")
         shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
         parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+        parent_name = frappe.db.get_value("Warehouse", parent, "warehouse_name")
 
         def balance():
             with acting_as(SINGLE_RECEIVER):
@@ -458,7 +460,7 @@ class TestSupplierInvoice(IntegrationTestCase):
 
         before = counts()
         with _as_erpnext():
-            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": "Synthetic Incoming Put-away Hold",
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"{parent_name} Incoming Hold",
                                   "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
             supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic put-away supplier",
                                        "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
@@ -470,6 +472,24 @@ class TestSupplierInvoice(IntegrationTestCase):
             receipt.flags.ignore_permissions = True
             receipt.insert()
             receipt.submit()
+
+        # Resolve the configured pair as a real fixture employee before moving any stock.
+        # The other warehouse and its shelf are inaccessible to this employee.
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf):
+            frappe.conf.pop(ROUTE_PROFILE, None)
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)),
+                             "putaway_route_unavailable")
+            frappe.conf[ROUTE_PROFILE] = {COMPANY_A: {WAREHOUSE_A1: hold.name}}
+            route = resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)
+            self.assertEqual((route.access.actor, route.incoming_hold, route.location_id, route.shelf),
+                             (SINGLE_RECEIVER, hold.name, LOCATION_A1_A01, shelf))
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A2, product, LOCATION_A2_A01)),
+                             "permission_denied")
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A2_A01)),
+                             "putaway_route_unavailable")
+            frappe.conf[ROUTE_PROFILE] = {COMPANY_A: {WAREHOUSE_A1: shelf}}
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)),
+                             "putaway_route_unavailable")
 
         shelves = _shelves(COMPANY_A)
         self.assertNotIn(hold.name, shelves)
