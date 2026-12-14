@@ -6,7 +6,7 @@ import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type BlindCountScope, type Location, type Product } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; login: string }>();
+const props = defineProps<{ companyId: string; login: string; reviewEnabled?: boolean }>();
 const emit = defineEmits<{ "session-changed": [] }>();
 const hasDraft = ref(false);
 const products = ref<Product[]>([]);
@@ -163,7 +163,7 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
     </form>
     <p v-if="previewError" role="alert" data-test="blind-count-preview-error">{{ t("errors." + previewError) }}</p>
     <BlindCountScopeCard v-if="preview && !hasDraft" :scope="preview" data-test="blind-count-scope" />
-    <BlindCountStart :company-id="companyId" :login="login" :scope="preview" :button-class="button"
+    <BlindCountStart :company-id="companyId" :login="login" :scope="preview" :button-class="button" :review-enabled="reviewEnabled"
       @has-draft="hasDraft = $event" @session-changed="emit('session-changed')" />
   </section>
 </template>

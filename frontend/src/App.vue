@@ -478,7 +478,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <template v-if="view === 'blindCount' && !expired">
           <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
-            :login="ctx.user.login" @session-changed="reloadBlindCountSession" />
+            :login="ctx.user.login" :review-enabled="ctx.blind_count_review === true" @session-changed="reloadBlindCountSession" />
           <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
         </template>
         <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"

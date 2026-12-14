@@ -1,0 +1,86 @@
+import { createApp, h, nextTick, ref, type App } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, ApiError, type BlindCountReviewLookup } from "./api";
+import BlindCountReview from "./BlindCountReview.vue";
+import BlindCountStart from "./BlindCountStart.vue";
+
+const companyId = "a0000000-0000-4000-8000-000000000001";
+const scope = { warehouse_id: "w", warehouse_name: "Warehouse", location_id: "l", location_code: "A-01", location_label: "",
+  product_id: "p", sku: "RAM-001", unit_code: "pcs" as const };
+const paired = { state: "independent_review" as const, scope, expected_quantity: 9, first_quantity: 4, recount_quantity: 5, final_quantity: 0 };
+const nodes: { app: App; host: HTMLElement }[] = [];
+function mount(app: App) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  app.mount(host);
+  nodes.push({ app, host });
+  return host;
+}
+function find<T extends HTMLElement = HTMLElement>(host: HTMLElement, test: string) {
+  return host.querySelector<T>('[data-test="blind-review-' + test + '"]');
+}
+async function flush() { for (let i = 0; i < 8; i += 1) await nextTick(); }
+afterEach(() => {
+  for (const { app, host } of nodes.splice(0)) { app.unmount(); host.remove(); }
+  vi.restoreAllMocks();
+});
+
+describe("read-only independent review", () => {
+  it("requests no evidence before the reviewer opens the exact scope, and hides old figures on refresh", async () => {
+    const review = vi.spyOn(api, "findBlindCountReview").mockResolvedValueOnce(paired)
+      .mockResolvedValue({ state: "baseline_changed" });
+    const host = mount(createApp(BlindCountReview, { companyId, scope, buttonClass: "" }));
+    expect(review).not.toHaveBeenCalled();
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(review).toHaveBeenCalledWith({ company_id: companyId, location_id: scope.location_id, product_id: scope.product_id });
+    const values = Array.from(find(host, "evidence")!.querySelectorAll("dd")).map(node => node.textContent);
+    expect(values).toEqual(["9", "4", "5", "0"]);
+    find<HTMLButtonElement>(host, "hide")!.click();
+    await flush();
+    expect(find(host, "evidence")).toBeNull();
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "result")).not.toBeNull();
+    expect(find(host, "evidence")).toBeNull();
+  });
+
+  it("drops a response after a shelf change and shows no numbers when review is denied", async () => {
+    let answer!: (result: BlindCountReviewLookup) => void;
+    vi.spyOn(api, "findBlindCountReview").mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }))
+      .mockRejectedValueOnce(new ApiError("permission_denied", 403, "Not independent"));
+    const selected = ref(scope);
+    const host = mount(createApp({ render: () => h(BlindCountReview, { companyId, scope: selected.value, buttonClass: "" }) }));
+    find<HTMLButtonElement>(host, "open")!.click();
+    selected.value = { ...scope, location_id: "new", location_code: "B-03" };
+    await flush();
+    answer(paired);
+    await flush();
+    expect(find(host, "evidence")).toBeNull();
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "error")).not.toBeNull();
+    expect(find(host, "result")).toBeNull();
+    expect(find(host, "evidence")).toBeNull();
+  });
+
+  it("hides evidence during focus revalidation and handles lost reviewer role", async () => {
+    const review = vi.spyOn(api, "findBlindCountReview").mockResolvedValue(paired);
+    const base = { companyId, login: "reviewer", scope, buttonClass: "" };
+    const worker = mount(createApp(BlindCountStart, base));
+    expect(find(worker, "open")).toBeNull();
+    expect(review).not.toHaveBeenCalled();
+    const changed = vi.fn();
+    vi.spyOn(api, "context").mockResolvedValue({ user: { login: "reviewer", name: "Reviewer" },
+      companies: [], company_id: companyId, blind_count_workspace: true, blind_count_review: false });
+    const owner = mount(createApp(BlindCountStart, { ...base, reviewEnabled: true, onSessionChanged: changed }));
+    find<HTMLButtonElement>(owner, "open")!.click();
+    await flush();
+    expect(find(owner, "evidence")).not.toBeNull();
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(find(owner, "evidence")).toBeNull();
+    expect(find(owner, "open")).toBeNull();
+  });
+});

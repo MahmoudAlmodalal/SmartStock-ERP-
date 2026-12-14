@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import BlindCountReview from "./BlindCountReview.vue";
 import BlindRecount from "./BlindRecount.vue";
 import BlindCountScopeCard from "./BlindCountScopeCard.vue";
 import { api, ApiError, type BlindCountScope, type BlindCountState, type BlindRecountLookup } from "./api";
@@ -7,7 +8,7 @@ import { blindCountDraftKey, blindRecountDraftKey, blindRecountHandoffKey, isBli
 import { t } from "./i18n";
 import { newOperationRef } from "./pending";
 
-const props = defineProps<{ companyId: string; login: string; scope: BlindCountScope | null; buttonClass: string }>();
+const props = defineProps<{ companyId: string; login: string; scope: BlindCountScope | null; buttonClass: string; reviewEnabled?: boolean }>();
 const emit = defineEmits<{ "session-changed": []; "has-draft": [present: boolean] }>();
 const draft = ref<BlindCountDraft | null>(null);
 const savedScope = ref<BlindCountScope | null>(null);
@@ -197,7 +198,8 @@ async function checkSession() {
   try {
     const context = await api.context(props.companyId);
     if (revision !== statusRevision) return;
-    if (context.user.login !== props.login || context.company_id !== props.companyId || context.blind_count_workspace !== true) {
+    if (context.user.login !== props.login || context.company_id !== props.companyId || context.blind_count_workspace !== true
+      || (context.blind_count_review === true) !== (props.reviewEnabled === true)) {
       emit("session-changed");
       return;
     }
@@ -396,6 +398,8 @@ onBeforeUnmount(() => {
       </div>
       <p v-if="lookupBusy" role="status">{{ t("blindCountChecking") }}</p>
       <p v-else-if="lookupState" role="status" data-test="blind-count-lookup-state">{{ t("blindRecountLookup." + lookupState) }}</p>
+      <BlindCountReview v-if="reviewEnabled" :company-id="companyId" :scope="scope" :button-class="buttonClass"
+        @session-changed="emit('session-changed')" />
     </template>
     <p v-if="error && sessionVerified" role="alert" data-test="blind-count-start-error">{{ t("errors." + error) }}</p>
   </div>
