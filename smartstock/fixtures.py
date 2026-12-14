@@ -334,7 +334,7 @@ def reset_browser_memberships():
 
 
 def set_browser_diagnosis_membership(action: str):
-    """Temporarily grant the synthetic administrator access to diagnosis-only Company B."""
+    """Temporarily grant the synthetic administrator access for Company B browser tests."""
     _require_browser_fixture()
     if action not in ("grant", "revoke"):
         raise ValueError("Use grant or revoke for the browser fixture membership.")
@@ -352,21 +352,32 @@ def set_browser_diagnosis_membership(action: str):
     frappe.db.commit()
 
 
-def seed_browser_assembly() -> str:
-    """Create a dedicated device using two pieces and a known component balance for the real browser smoke."""
+def seed_browser_assembly(profile="untracked") -> str:
+    """Seed a separate one-device BOM and component balance for each browser profile."""
     _require_browser_fixture()
-    part_item = "SS-BROWSER-PART"
-    device_item = "SS-BROWSER-DEVICE"
+    if profile not in ("untracked", "tracked"):
+        raise ValueError("Use the untracked or tracked browser fixture profile.")
+    tracked = profile == "tracked"
+    company_id = data.COMPANY_B if tracked else data.COMPANY_A
+    location_id = data.LOCATION_B_A01 if tracked else data.LOCATION_A1_A01
+    code_family = "TRACKED" if tracked else "BUILD"
+    part_item = "SS-BROWSER-TRACKED-PART" if tracked else "SS-BROWSER-PART"
+    device_item = "SS-BROWSER-TRACKED-DEVICE" if tracked else "SS-BROWSER-DEVICE"
+    if tracked:
+        if frappe.conf.get("smartstock_require_assembly_inspection", {}).get(company_id) is not True:
+            raise ValueError("The tracked browser fixture requires Company B's inspection policy.")
+        frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
     group = frappe.db.get_value("Item Group", {"is_group": 0})
     for number, (item, sku, name, rates) in enumerate((
-        (part_item, "SMOKE-BUILD-PART", "Synthetic assembly part", {"approved_rate": 10}),
-        (device_item, "SMOKE-BUILD-DEVICE", "Synthetic assembled device", {"sales_rate": 40}),
-    ), start=1):
-        _record("Item", item, item_code=item, item_name=name, item_group=group, stock_uom="Nos", is_stock_item=1, disabled=0)
-        _record("SmartStock Company Product", f"a0000000-0000-4000-8f00-{number:012d}", company=data.COMPANY_A,
+        (part_item, f"SMOKE-{code_family}-PART", "Synthetic assembly part", {"approved_rate": 10}),
+        (device_item, f"SMOKE-{code_family}-DEVICE", "Synthetic assembled device", {"sales_rate": 40}),
+    ), start=3 if tracked else 1):
+        _record("Item", item, item_code=item, item_name=name, item_group=group, stock_uom="Nos", is_stock_item=1,
+                disabled=0, has_serial_no=int(tracked and item == device_item))
+        _record("SmartStock Company Product", f"a0000000-0000-4000-8f00-{number:012d}", company=company_id,
                 sku=sku, item=item, unit_code="pcs", active=1, **rates)
 
-    shelf = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    shelf = frappe.db.get_value("SmartStock Location", location_id, "erpnext_warehouse")
     company = frappe.db.get_value("Warehouse", shelf, "company")
     receipt = frappe.get_doc({
         "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company, "to_warehouse": shelf,

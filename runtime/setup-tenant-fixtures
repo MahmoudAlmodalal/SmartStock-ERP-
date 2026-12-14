@@ -49,6 +49,8 @@ done
 bench --site "$1" set-config -p allow_tests True
 # Exercise separate repair policies without touching any operational site.
 bench --site "$1" set-config -p smartstock_repairs '{"a0000000-0000-4000-8000-000000000001":{"require_approval":True},"a0000000-0000-4000-8000-000000000002":{"diagnosis_only":True}}'
+# Company B exercises the release check; Company A keeps the stock and build defaults.
+bench --site "$1" set-config -p smartstock_require_assembly_inspection '{"a0000000-0000-4000-8000-000000000002":True}'
 """
 
 

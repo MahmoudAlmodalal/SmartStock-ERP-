@@ -1883,21 +1883,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+function setCompanyBFixtureMembership(enabled) {
+  // Bench execute parses arguments as Python values. These fixed string arrays work in both formats.
+  const args = enabled ? '["grant"]' : '["revoke"]';
+  execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.set_browser_diagnosis_membership --args '${args}'`, {
+    stdio: "pipe", timeout: 60000,
+  });
+}
+
 // Company B is configured for diagnosis only when the disposable site is seeded.
 {
   const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
   const admin = await ctx.newPage();
   let granted = false;
-  function setDiagnosisMembership(enabled) {
-    // Bench execute parses arguments as Python values. These fixed string arrays work in both formats.
-    const args = enabled ? '["grant"]' : '["revoke"]';
-    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.set_browser_diagnosis_membership --args '${args}'`, {
-      stdio: "pipe", timeout: 60000,
-    });
-  }
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Diagnosis mode requires a disposable fixture site");
-    setDiagnosisMembership(true);
+    setCompanyBFixtureMembership(true);
     granted = true;
     const companyB = "a0000000-0000-4000-8000-000000000002";
     await admin.goto(`${BASE}/smartstock/#/${companyB}/quotes`);
@@ -1946,7 +1947,126 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     console.log("real diagnosis-only repair failed:", String(error).slice(0, 350));
     check("real: diagnosis-only repair custody", false);
   } finally {
-    try { await ctx.close(); } finally { if (granted) setDiagnosisMembership(false); }
+    try { await ctx.close(); } finally { if (granted) setCompanyBFixtureMembership(false); }
+  }
+}
+
+// Exercise the serialized shipping gate without changing Company A's ungated build flow.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  const company = "a0000000-0000-4000-8000-000000000002";
+  const product = "a0000000-0000-4000-8f00-000000000004";
+  const ref = "SMOKE-TRACKED-1";
+  const serial = "FIXTURE-TRACKED-BUILD-001";
+  let granted = false;
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Tracked build requires a disposable fixture site");
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.seed_browser_assembly --args '["tracked"]'`, {
+      stdio: "pipe", timeout: 60000,
+    });
+    setCompanyBFixtureMembership(true);
+    granted = true;
+    await admin.goto(`${BASE}/smartstock/#/${company}/orders`);
+    await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-orders"]');
+    await admin.fill('[data-test="import-seller"]', "Tracked Assembly Fixture");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
+    await admin.fill('[data-test="import-file"]', `${header}\n${ref}\ti1\t2026-12-01\tSMOKE-TRACKED-DEVICE\t1`);
+    const imported = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(imported.body.company_id, company);
+    assert.equal(imported.data.orders_new, 1);
+    const order = admin.locator('[data-test="order"]').filter({ has: admin.getByText(ref, { exact: true }) });
+    const act = (method, name, options) => fixturePostReply(admin, method, () => order.locator(`[data-test="${name}"]`).click(), options);
+    const started = (await act("assemble_order", "order-assemble")).data;
+    assert.equal(started.status, "assembling");
+    assert.ok(started.work_order);
+    await act("pick_build", "build-pick");
+    await order.locator('[data-test="build-complete"]').click();
+    await order.locator('[data-test="build-serial-value"]').fill(serial);
+    const lost = await act("complete_build", "build-serial-confirm", { loseReply: true });
+    const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click());
+    await order.locator('[data-status="picked"]').waitFor();
+    assert.deepEqual(replay.body, lost.body);
+    assert.equal(replay.data.device_serial, serial);
+    assert.equal(replay.data.stock_entry, lost.data.stock_entry);
+    check("real: scanning and retrying a tracked build preserves its serial and native entry", true);
+
+    const inspect = order.locator('[data-test="assembly-inspection-status"]');
+    const hold = order.locator('[data-test="assembly-dispatch-block"]');
+    const dispatch = () => act("dispatch_order", "order-dispatch");
+    const denied = async () => {
+      await assert.rejects(dispatch, { status: 409, code: "assembly_dispatch_inspection" });
+      await hold.waitFor();
+      assert.equal(await hold.innerText(), "Save a complete passing inspection before shipping this build.");
+      assert.equal(await order.locator('[data-test="order-status"]').getAttribute("data-status"), "picked");
+    };
+    const trace = async () => {
+      const query = new URLSearchParams({ company_id: company, product_id: product, kind: "serial", identifier: serial });
+      const { status, message } = await admin.evaluate(async search => {
+        const reply = await fetch(`/api/method/smartstock.api.v1.trace_inventory?${search}`, {
+          headers: { Accept: "application/json" }, cache: "no-store",
+        });
+        return { status: reply.status, message: reply.ok ? (await reply.json()).message : null };
+      }, query.toString());
+      assert.equal(status, 200, "Expected the real fixture inventory trace");
+      assert.equal(message.identifier, serial);
+      return message.movements;
+    };
+    const deliveryRows = rows => rows.filter(row => row.voucher_type === "Delivery Note");
+    await denied();
+    await order.locator('[data-test="assembly-dispatch-review"]').click();
+    await inspect.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+    const record = inspect.locator('[data-test="assembly-inspection-record"]');
+    const form = inspect.locator('[data-test="assembly-inspection-form"]');
+    const label = form.locator('[data-test="assembly-inspection-serial"]');
+    const save = () => act("record_assembly_inspection", "assembly-inspection-save");
+    const fill = async failMemory => {
+      const rows = await form.locator("[data-check]").all();
+      assert.equal(rows.length, 7);
+      for (const row of rows) {
+        const name = await row.getAttribute("data-check");
+        await row.locator('[data-test="assembly-inspection-result"]').selectOption(failMemory && name === "memory" ? "fail" : "pass");
+        await row.locator('[data-test="assembly-inspection-evidence"]').fill(`FIXTURE-${failMemory ? "FIRST" : "RETEST"}-${name}`);
+      }
+    };
+    await record.click();
+    await label.fill(serial);
+    await fill(true);
+    const failed = await save();
+    assert.equal(failed.data.passed, false);
+    await inspect.getByText("The latest inspection failed.", { exact: true }).waitFor();
+    await denied();
+    const before = await trace();
+    assert.equal(deliveryRows(before).length, 0);
+    assert.ok(before.some(row => row.voucher_type === "Stock Entry" && row.voucher_no === replay.data.stock_entry && Number(row.quantity) === 1));
+    check("real: the browser cannot ship without a passing inspection and the serial ledger stays unchanged", true);
+
+    await record.click();
+    assert.equal(await label.inputValue(), serial);
+    await fill(false);
+    const passed = await save();
+    assert.equal(passed.data.passed, true);
+    assert.notEqual(passed.data.inspection_id, failed.data.inspection_id);
+    await inspect.getByText("Label matches the ERPNext manufacturing entry.", { exact: true }).waitFor();
+    const sent = (await dispatch()).data;
+    await order.locator('[data-status="dispatched"]').waitFor();
+    const deliveries = deliveryRows(await trace());
+    assert.ok(sent.delivery_note);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].voucher_no, sent.delivery_note);
+    assert.equal(Number(deliveries[0].quantity), -1);
+    check("real: a passing retest ships exactly the scanned unit on one ERPNext delivery note", true);
+  } catch (error) {
+    const details = [error.stderr, error.stdout].map(value => value?.toString().trim()).filter(Boolean).join("\n");
+    console.log("real tracked release failed:", (details ? details.split("\n").slice(-6).join(" ") : String(error)).slice(0, 500));
+    try { await admin.screenshot({ path: `${SHOTS}/real-tracked-release-failed.png`, fullPage: true }); } catch {}
+    check("real: tracked assembly and inspection release", false);
+  } finally {
+    try { await ctx.close(); } finally { if (granted) setCompanyBFixtureMembership(false); }
   }
 }
 
