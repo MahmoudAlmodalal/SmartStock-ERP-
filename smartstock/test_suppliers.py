@@ -421,6 +421,79 @@ class TestSupplierInvoice(IntegrationTestCase):
                 [ExpectedReceiptLine(product, expected_quantity, Decimal(10))])), "native_receipt_evidence_unverified")
         self.assertEqual(frappe.db.count("Stock Ledger Entry", ledger_filter), 2)
 
+    def test_incoming_putaway_hold_is_not_allocatable_until_native_transfer(self):
+        import re
+
+        from smartstock.access import require_company_access
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.orders import _allocate, _shelves
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.stock_reads import list_balances
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Incoming put-away rehearsal is limited to a disposable site.")
+        access = require_company_access(COMPANY_A)
+        company = access.erpnext_company
+        self.assertEqual(company, "Fixture Company A")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        product = create_product({"company_id": COMPANY_A, "sku": "NATIVE-INCOMING-HOLD",
+                                  "name": "Synthetic goods awaiting put-away", "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        uom = frappe.db.get_value("Item", item, "stock_uom")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+
+        def balance():
+            with acting_as(SINGLE_RECEIVER):
+                return list_balances(COMPANY_A, product_id=product, warehouse_id=WAREHOUSE_A1)["balances"][0]
+
+        def on_hand(native_warehouse):
+            return Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": native_warehouse}, "actual_qty") or 0))
+
+        def counts():
+            return tuple(frappe.db.count(dt, {"company": company}) for dt in ("Purchase Receipt", "Stock Entry", "Purchase Invoice"))
+
+        before = counts()
+        with _as_erpnext():
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": "Synthetic Incoming Put-away Hold",
+                                  "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic put-away supplier",
+                                       "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": currency, "conversion_rate": 1,
+                                      "items": [{"item_code": item, "qty": 4, "received_qty": 4, "rate": 10, "warehouse": hold.name,
+                                                 "uom": uom, "stock_uom": uom, "conversion_factor": 1}]})
+            receipt.flags.ignore_permissions = True
+            receipt.insert()
+            receipt.submit()
+
+        shelves = _shelves(COMPANY_A)
+        self.assertNotIn(hold.name, shelves)
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(4), Decimal(0)))
+        self.assertEqual(Decimal(balance()["available_quantity"]), Decimal(0))
+        self.assertEqual(_allocate(item, 4, shelves, {}), ([], 4))
+        expected = [ExpectedReceiptLine(product, 4, Decimal(10))]
+        evidence = (NativeReceiptLine(receipt.name, receipt.items[0].name, product, 4, Decimal(10)),)
+        self.assertEqual(verified_native_receipt_lines(access, receipt.name, supplier.name, hold.name, expected), evidence)
+
+        with _as_erpnext():
+            move = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": company,
+                                   "items": [{"item_code": item, "qty": 2, "s_warehouse": hold.name, "t_warehouse": shelf}]})
+            move.flags.ignore_permissions = True
+            move.insert()
+            move.submit()
+
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
+        saleable = balance()
+        self.assertEqual(Decimal(saleable["available_quantity"]), Decimal(2))
+        self.assertEqual([r["location_id"] for r in saleable["locations"]], [LOCATION_A1_A01])
+        self.assertEqual(_allocate(item, 4, shelves, {}), ([(shelf, 2)], 2))
+        self.assertEqual(verified_native_receipt_lines(access, receipt.name, supplier.name, hold.name, expected), evidence)
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 
