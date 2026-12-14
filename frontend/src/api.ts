@@ -57,6 +57,7 @@ export type ApiErrorCode =
   | "count_baseline_changed"
   | "count_baseline_superseded"
   | "count_attempt_exists"
+  | "count_recount_unavailable"
   | "count_guard_configuration"
   | "count_reservation_blocked"
   | "transfer_not_found"
@@ -131,6 +132,7 @@ const KNOWN: ApiErrorCode[] = [
   "count_baseline_changed",
   "count_baseline_superseded",
   "count_attempt_exists",
+  "count_recount_unavailable",
   "count_guard_configuration",
   "count_reservation_blocked",
   "transfer_not_found",
@@ -628,6 +630,8 @@ export const api = {
     call<{ state: "active" }>("POST", "resume_blind_count", body).then((r) => r.data),
   saveFirstBlindCount: (body: BlindCountSave) =>
     call<{ attempt_id: string }>("POST", "save_first_blind_count", body).then((r) => r.data),
+  saveBlindRecount: (body: BlindCountSave) =>
+    call<{ attempt_id: string }>("POST", "save_blind_recount", body).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
     call<StockCount>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),

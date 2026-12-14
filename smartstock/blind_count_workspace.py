@@ -5,7 +5,7 @@ import json
 import frappe
 
 from smartstock.access import AccessError, public_uuid
-from smartstock.blind_count_attempts import submit_first_count
+from smartstock.blind_count_attempts import submit_first_count, submit_recount
 from smartstock.blind_count_baseline import (
     BASELINE, _snapshot, baseline_has_successor, open_quantity_baseline, quantity_baseline_current,
 )
@@ -77,39 +77,56 @@ def start_count(payload: dict) -> dict:
     return {**opened, **lease}
 
 
-def _owned_workspace_baseline(company_id: str, baseline_id: str):
+def _workspace_baseline(company_id: str, baseline_id: str, *, owned: bool = False, with_snapshot: bool = False):
     access = _workspace_access(company_id, lock=True)
     baseline_id = public_uuid(baseline_id, "baseline_id")
-    baseline = frappe.db.get_value(
-        BASELINE, {"name": baseline_id, "company": access.company_id, "opened_by": access.actor},
-        ["location", "product"], as_dict=True, for_update=True,
-    )
+    filters = {"name": baseline_id, "company": access.company_id}
+    if owned:
+        filters["opened_by"] = access.actor
+    fields = ["location", "product"]
+    if with_snapshot:
+        fields.append("snapshot_json")
+    baseline = frappe.db.get_value(BASELINE, filters, fields, as_dict=True, for_update=True)
     if not baseline:
         raise AccessError("permission_denied", 403, "This count is not available to the signed-in counter.")
-    _scope_labels(access, baseline.location, baseline.product)
-    return access.company_id, baseline_id
+    scope = _scope_labels(access, baseline.location, baseline.product)
+    return access, baseline_id, baseline, scope
 
 
 def resume_count(payload: dict) -> dict:
     """Explicitly revalidate the private snapshot before restoring a lease."""
     if not isinstance(payload, dict) or set(payload) != {"company_id", "baseline_id"}:
         raise _invalid("baseline", "Choose an existing count to resume.")
-    company_id, baseline_id = _owned_workspace_baseline(payload["company_id"], payload["baseline_id"])
-    return refresh_quantity_count_lease(company_id, baseline_id)
+    access, baseline_id, _, _ = _workspace_baseline(payload["company_id"], payload["baseline_id"], owned=True)
+    return refresh_quantity_count_lease(access.company_id, baseline_id)
+
+
+def _require_submission(payload: dict) -> None:
+    fields = {"company_id", "baseline_id", "operation_reference", "quantity"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise _invalid("count", "Submit the observed quantity, baseline and operation reference.")
 
 
 def save_first_count(payload: dict) -> dict:
     """Record only observed units, preserving exact retries after the lease closes."""
-    fields = {"company_id", "baseline_id", "operation_reference", "quantity"}
-    if not isinstance(payload, dict) or set(payload) != fields:
-        raise _invalid("count", "Submit the observed quantity, baseline and operation reference.")
-    _owned_workspace_baseline(payload["company_id"], payload["baseline_id"])
+    _require_submission(payload)
+    _workspace_baseline(payload["company_id"], payload["baseline_id"], owned=True)
     return submit_first_count(payload, require_lease=True)
+
+
+def save_recount(payload: dict) -> dict:
+    """Record a fresh physical observation only; do not approve or post stock."""
+    _require_submission(payload)
+    _workspace_baseline(payload["company_id"], payload["baseline_id"])
+    # The recorder validates the discrepancy and current baseline for new evidence.
+    # It must see exact retries first, even after the recount has been recorded.
+    return submit_recount(payload)
 
 
 def count_status(company_id: str, baseline_id: str) -> dict:
     """Check freshness and timing without extending the lease or exposing stock."""
-    company_id, baseline_id = _owned_workspace_baseline(company_id, baseline_id)
+    access, baseline_id, _, _ = _workspace_baseline(company_id, baseline_id, owned=True)
+    company_id = access.company_id
     timing = quantity_count_lease_status(company_id, baseline_id)
     if timing["state"] == "closed":
         return timing
@@ -117,17 +134,10 @@ def count_status(company_id: str, baseline_id: str) -> dict:
         return {"state": "changed"}
     return timing
 
+
 def recount_status(company_id: str, baseline_id: str) -> dict:
     """Locate one assigned recount without revealing observed, expected or delta quantities."""
-    access = _workspace_access(company_id, lock=True)
-    baseline_id = public_uuid(baseline_id, "baseline_id")
-    baseline = frappe.db.get_value(
-        BASELINE, {"name": baseline_id, "company": access.company_id},
-        ["location", "product", "snapshot_json"], as_dict=True, for_update=True,
-    )
-    if not baseline:
-        raise AccessError("permission_denied", 403, "This count is not available for recount.")
-    scope = _scope_labels(access, baseline.location, baseline.product)
+    access, baseline_id, baseline, scope = _workspace_baseline(company_id, baseline_id, with_snapshot=True)
     if baseline_has_successor(access.company_id, baseline_id):
         return {"state": "superseded"}
 

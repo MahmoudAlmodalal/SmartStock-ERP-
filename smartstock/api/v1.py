@@ -658,6 +658,13 @@ def save_first_blind_count():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def save_blind_recount():
+    from smartstock.blind_count_workspace import save_recount
+
+    return _guard(lambda: save_recount(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def count_stock():
     return _guard(lambda: stock_count.count_stock(_body()))
 
