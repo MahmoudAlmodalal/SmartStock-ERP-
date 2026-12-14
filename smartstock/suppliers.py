@@ -508,16 +508,25 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
             require_stock_scope_clear(access.company_id, location.name, product_id)
     # A saved agreement remains binding even if the intake flag is later turned off.
     currency = getattr(order, "agreed_currency", None)
-    rates = _stored_agreements(order.name) if currency else {}
-    if currency and (set(rates) != set(dict(_lines(order.name, for_update=True)))
-                     or currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency")
-                     or access.erpnext_company != frappe.db.get_value("Warehouse", location.erpnext_warehouse, "company")):
-        raise AccessError("receipt_agreement_mismatch", 409, "The original line prices and receiving currency could not be verified.")
+    rates = {}
+    if currency:
+        from smartstock.supplier_order_pricing import effective_unit_rate
+
+        ordered = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": order.name, "parenttype": SUPPLIER_ORDER},
+                                       ["name", "product", "agreed_unit_rate", "price_revision", "effective_unit_rate", "approved_price_proposal"],
+                                       as_dict=True, for_update=True)
+        originals = _exact_agreements(ordered)
+        if (set(originals) != set(dict(_lines(order.name, for_update=True)))
+            or currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency")
+            or access.erpnext_company != frappe.db.get_value("Warehouse", location.erpnext_warehouse, "company")):
+            raise AccessError("receipt_agreement_mismatch", 409, "The original line prices and receiving currency could not be verified.")
+        rates = {line.product: effective_unit_rate(access, order.name, line.product, line, currency, for_update=True)
+                 for line in ordered if line.product in wanted}
     items = []
     for product_id, quantity in wanted.items():
         product = frappe.db.get_value(PRODUCT, product_id, ["item", "approved_rate", "sku"], as_dict=True)
         try:
-            rate = float(_agreed_rate(rates[product_id])) if currency else frappe.utils.flt(product.approved_rate)
+            rate = float(rates[product_id]) if currency else frappe.utils.flt(product.approved_rate)
         except Exception:
             rate = 0
         if not math.isfinite(rate) or rate <= 0:

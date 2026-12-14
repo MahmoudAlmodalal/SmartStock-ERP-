@@ -18,6 +18,7 @@ ROLE_CAPABILITIES = {
         "manage_company_profile",
         "manage_memberships",
         "manage_owner_assignments",
+        "review_supplier_price_proposals",
     ),
     "Administrator": (
         *READ_CAPABILITIES,
@@ -64,6 +65,7 @@ class CompanyContext(TypedDict):
     sales_billing_required: NotRequired[bool]
     blind_count_workspace: NotRequired[bool]
     blind_count_review: NotRequired[bool]
+    supplier_price_review: NotRequired[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +187,11 @@ def get_context(company_id: str | None) -> CompanyContext:
         role = next((c["role"] for c in context["companies"] if c["company_id"] == selection.company_id), "")
         context["blind_count_workspace"] = workspace_enabled(selection.company_id, role)
         context["blind_count_review"] = context["blind_count_workspace"] and role in REVIEWER_ROLES
+        if "review_supplier_price_proposals" in selection.capabilities:
+            from smartstock.supplier_amendment_reviews import supplier_reviews_enabled
+
+            if supplier_reviews_enabled(selection):
+                context["supplier_price_review"] = True
         context["sales_billing_required"] = (
             selection.company_id in (frappe.conf.get("smartstock_sales_billing") or {})
             or selection.company_id in (frappe.conf.get("smartstock_datev") or {})

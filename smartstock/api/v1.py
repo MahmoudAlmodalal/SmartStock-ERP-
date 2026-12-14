@@ -805,6 +805,18 @@ def supplier_outstanding_price(company_id: str, order_id: str, product_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def approve_supplier_price_proposal():
+    from smartstock.supplier_amendment_reviews import approve_supplier_proposal
+    return _guard(lambda: approve_supplier_proposal(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def review_supplier_price_proposal(company_id: str, proposal_id: str):
+    from smartstock.supplier_amendment_reviews import supplier_price_review
+    return _guard(lambda: supplier_price_review(company_id, proposal_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))
 

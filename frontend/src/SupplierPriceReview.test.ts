@@ -1,0 +1,68 @@
+import { createApp, nextTick, type App } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type SupplierPriceReview } from "./api";
+import Review from "./SupplierPriceReview.vue";
+
+const proposal = "11111111-1111-4111-8111-111111111111";
+const other = "22222222-2222-4222-8222-222222222222";
+const evidence: SupplierPriceReview = { proposal_id: proposal, order_id: "order-a", product_id: "item-a", sku: "RAM-001",
+  currency: "EUR", open_units: 4, current_unit_rate: "100", proposed_unit_rate: "110", price_revision: 1,
+  proposed_by: "buyer@example.invalid", reason: "Supplier updated quote", state: "pending" };
+let app: App;
+let host: HTMLDivElement;
+const field = (test: string) => host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-test="${test}"]`)!;
+const button = (test: string) => host.querySelector<HTMLButtonElement>(`[data-test="${test}"]`)!;
+const fill = (test: string, value: string) => {
+  field(test).value = value;
+  field(test).dispatchEvent(new Event("input"));
+};
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); await nextTick(); };
+
+describe("Independent supplier price review", () => {
+  beforeEach(() => {
+    host = document.createElement("div");
+    app = createApp(Review, { companyId: "scope-a" });
+    app.mount(host);
+  });
+  afterEach(() => { app.unmount(); vi.restoreAllMocks(); });
+
+  it("requires a reason and applies only the exact reviewed proposal", async () => {
+    const read = vi.spyOn(api, "reviewSupplierPriceProposal").mockResolvedValue(evidence);
+    const save = vi.spyOn(api, "approveSupplierPriceProposal").mockResolvedValue({ proposal_id: proposal, status: "approved", price_revision: 2 });
+    const receive = vi.spyOn(api, "receiveSupplierOrder");
+    fill("supplier-review-reference", proposal);
+    await flush();
+    button("supplier-review-load").click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("scope-a", proposal);
+    expect(host.textContent).toContain("100 → 110 EUR");
+    expect(button("supplier-review-approve").disabled).toBe(true);
+    fill("supplier-review-reason", "Independently checked");
+    await flush();
+    button("supplier-review-approve").click();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ company_id: "scope-a", proposal_id: proposal, review_reason: "Independently checked" });
+    expect(receive).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-test="supplier-review-approved"]')).not.toBeNull();
+  });
+
+  it("drops a late response after changing the reference and never offers approval for stale evidence", async () => {
+    let release!: (result: SupplierPriceReview) => void;
+    const delayed = new Promise<SupplierPriceReview>(resolve => { release = resolve; });
+    vi.spyOn(api, "reviewSupplierPriceProposal").mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce({ ...evidence, proposal_id: other, state: "unavailable" });
+    const submit = vi.spyOn(api, "approveSupplierPriceProposal");
+    fill("supplier-review-reference", proposal);
+    await flush();
+    button("supplier-review-load").click();
+    fill("supplier-review-reference", other);
+    release(evidence);
+    await flush();
+    expect(host.querySelector('[data-test="supplier-review-evidence"]')).toBeNull();
+    button("supplier-review-load").click();
+    await flush();
+    expect(host.querySelector('[data-test="supplier-review-unavailable"]')).not.toBeNull();
+    expect(host.querySelector('[data-test="supplier-review-approve"]')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+  });
+});

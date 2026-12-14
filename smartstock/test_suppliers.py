@@ -156,6 +156,47 @@ class TestSupplierOrders(IntegrationTestCase):
             self.assertEqual(code(self, lambda: propose_outstanding_price({**proposal, "operation_reference": str(uuid4())})), "stale_price_proposal")
             self.assertEqual(frappe.db.count(PROPOSAL, {"supplier_order": order}), 1)
 
+    def test_independent_price_approval_changes_only_future_receipts_and_replay_does_nothing(self):
+        from uuid import uuid4
+
+        from smartstock.fixture_data import OWNER
+        from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
+        from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal, supplier_price_review
+
+        flags = {SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True}, PROPOSAL_PROFILE: {COMPANY_A: True},
+                 APPROVED_PRICE_PROFILE: {COMPANY_A: True}}
+        with patch.dict(frappe.conf, flags):
+            order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                                          "operation_reference": str(uuid4()), "lines": [{"product_id": PRODUCT_A, "quantity": 10,
+                                                                                           "agreed_unit_rate": "100"}]})["order_id"]
+            receive = {"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01}
+            original = receive_supplier_order({**receive, "reference": "PRICE-ORIGINAL", "lines": [{"product_id": PRODUCT_A, "quantity": 6}]})
+            proposal = propose_outstanding_price({"company_id": COMPANY_A, "order_id": order, "product_id": PRODUCT_A,
+                "operation_reference": str(uuid4()), "expected_open_units": 4, "expected_price_revision": 1, "expected_currency": "EUR",
+                "expected_unit_rate": "100", "proposed_unit_rate": "110", "reason": "Later supplier offer"})
+            review = {"company_id": COMPANY_A, "proposal_id": proposal["proposal_id"], "review_reason": "Confirmed later lot rate independently"}
+            self.assertEqual(code(self, lambda: approve_supplier_proposal(review)), "permission_denied")
+            doctypes = ("Stock Entry", "Stock Ledger Entry", "Purchase Invoice", "GL Entry")
+            before = [frappe.db.count(doctype) for doctype in doctypes]
+            with acting_as(OWNER):
+                initial = supplier_price_review(COMPANY_A, proposal["proposal_id"])
+                self.assertEqual((initial["state"], initial["open_units"], initial["proposed_unit_rate"]), ("pending", 4, "110"))
+                approved = approve_supplier_proposal(review)
+                self.assertEqual(supplier_price_review(COMPANY_A, proposal["proposal_id"])["state"], "approved")
+                self.assertEqual(approve_supplier_proposal(review), approved)
+                self.assertEqual(code(self, lambda: approve_supplier_proposal({**review, "review_reason": "Different review"})), "idempotency_conflict")
+            self.assertEqual((approved["status"], approved["price_revision"]), ("approved", 2))
+            self.assertEqual([frappe.db.count(doctype) for doctype in doctypes], before)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_price_approved"}), 1)
+            # Disabling new approvals does not undo the price already authorized for the remaining units.
+            with patch.dict(frappe.conf, {APPROVED_PRICE_PROFILE: {COMPANY_A: False}}):
+                later = receive_supplier_order({**receive, "reference": "PRICE-LATER"})
+            head = frappe.db.get_value("SmartStock Supplier Order Line", {"parent": order},
+                                      ["agreed_unit_rate", "effective_unit_rate", "price_revision"], as_dict=True)
+            self.assertEqual((head.agreed_unit_rate, head.effective_unit_rate, head.price_revision), ("100", "110", 2))
+            rows = [frappe.get_doc("Stock Entry", r["receipt_stock_entry"]).items[0] for r in (original, later)]
+            self.assertEqual([(int(row.qty), Decimal(str(row.basic_rate))) for row in rows], [(6, Decimal(100)), (4, Decimal(110))])
+
 
 class TestSupplierReceipt(IntegrationTestCase):
     def setUp(self):

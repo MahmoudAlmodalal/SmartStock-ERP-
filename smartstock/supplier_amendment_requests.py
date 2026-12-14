@@ -8,6 +8,7 @@ from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.catalog import PRODUCT
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
+from smartstock.supplier_order_pricing import effective_unit_rate
 from smartstock.suppliers import SUPPLIER_ORDER, SUPPLIER_PRICE_PROPOSAL_PROFILE, _agreed_rate, _locked_order, _price_agreement_currency, _received
 
 PROPOSAL = "SmartStock Supplier Price Proposal"
@@ -29,18 +30,22 @@ def _proposal_currency(access):
     return currency
 
 
-def _open_price(access, order, product_id, currency, *, for_update):
+def _open_price(access, order, product_id, currency, *, for_update, expected_revision=None):
     if order.status not in {"draft", "partial"} or order.agreed_currency != currency:
         raise AccessError("stale_price_proposal", 409, "There is no current priced, outstanding order line to propose against.")
     lines = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": order.name, "parenttype": SUPPLIER_ORDER, "product": product_id},
-                                 ["name", "quantity", "agreed_unit_rate", "price_revision"], as_dict=True, for_update=for_update)
+                                 ["name", "quantity", "agreed_unit_rate", "price_revision", "effective_unit_rate", "approved_price_proposal"],
+                                 as_dict=True, for_update=for_update)
     if len(lines) != 1 or not frappe.db.exists(PRODUCT, {"name": product_id, "company": access.company_id}):
         raise AccessError("stale_price_proposal", 409, "The original priced order line could not be verified.")
     line = lines[0]
     open_units = int(line.quantity) - _received(order.name, for_update=for_update).get(product_id, 0)
-    if open_units < 1 or not line.agreed_unit_rate or int(line.price_revision or 1) < 1:
+    revision = int(line.price_revision or 1)
+    if open_units < 1 or not line.agreed_unit_rate or revision < 1:
         raise AccessError("stale_price_proposal", 409, "There is no current priced, outstanding order line to propose against.")
-    return line.name, open_units, _agreed_rate(line.agreed_unit_rate), int(line.price_revision or 1)
+    if expected_revision is not None and revision != expected_revision:
+        raise AccessError("stale_price_proposal", 409, "The pricing revision changed. Reload the order before reviewing it.")
+    return line.name, open_units, effective_unit_rate(access, order.name, product_id, line, currency, for_update=for_update), revision
 
 
 def supplier_price_snapshot(company_id, order_id, product_id):
@@ -61,7 +66,7 @@ def supplier_price_snapshot(company_id, order_id, product_id):
 
 def _pending_for_line(access, order_id, line_id, revision, open_units, *, for_update):
     reference = frappe.db.get_value(PROPOSAL, {"company": access.company_id, "supplier_order": order_id,
-                                    "order_line_id": line_id, "price_revision": revision, "open_units": open_units},
+                                    "order_line_id": line_id, "price_revision": revision, "open_units": open_units, "review_status": "pending"},
                                     "name", for_update=for_update)
     return reference if isinstance(reference, str) and reference else None
 
@@ -69,7 +74,8 @@ def _pending_for_line(access, order_id, line_id, revision, open_units, *, for_up
 def _row(doc):
     return {"proposal_id": doc.name, "order_id": doc.supplier_order, "product_id": doc.product,
             "currency": doc.currency, "open_units": doc.open_units, "current_unit_rate": doc.old_unit_rate,
-            "proposed_unit_rate": doc.new_unit_rate, "price_revision": doc.price_revision, "status": "pending"}
+            "proposed_unit_rate": doc.new_unit_rate, "price_revision": doc.price_revision,
+            "status": getattr(doc, "review_status", None) or "pending"}
 
 
 def propose_outstanding_price(payload):
@@ -102,7 +108,7 @@ def propose_outstanding_price(payload):
     order = _locked_order(access.company_id, order_id)
     existing = frappe.db.get_value(PROPOSAL, {"company": access.company_id, "operation_reference": reference},
                                    ["name", "supplier_order", "product", "open_units", "currency", "old_unit_rate",
-                                    "new_unit_rate", "reason", "proposed_by", "price_revision"], as_dict=True, for_update=True)
+                                    "new_unit_rate", "reason", "proposed_by", "price_revision", "review_status"], as_dict=True, for_update=True)
     if existing:
         if ((existing.supplier_order, existing.product, existing.open_units, existing.currency, existing.old_unit_rate,
              existing.new_unit_rate, existing.reason, existing.proposed_by, existing.price_revision)
@@ -111,7 +117,7 @@ def propose_outstanding_price(payload):
         return _row(existing)
 
     currency = _proposal_currency(access)
-    line_id, open_units, price, revision = _open_price(access, order, product_id, currency, for_update=True)
+    line_id, open_units, price, revision = _open_price(access, order, product_id, currency, for_update=True, expected_revision=revision_expected)
     if (open_units, revision, price, currency) != (open_expected, revision_expected, prior_price, currency_expected):
         raise AccessError("stale_price_proposal", 409, "The outstanding quantity or original price changed. Reload the order before proposing a change.")
     if _pending_for_line(access, order_id, line_id, revision, open_units, for_update=True):
@@ -120,7 +126,7 @@ def propose_outstanding_price(payload):
     doc = frappe.get_doc({"doctype": PROPOSAL, "company": access.company_id, "supplier_order": order_id,
                           "order_line_id": line_id, "product": product_id, "currency": currency, "operation_reference": reference,
                           "open_units": open_units, "old_unit_rate": prior_price, "new_unit_rate": proposed_price,
-                          "reason": reason, "proposed_by": access.actor, "price_revision": revision}).insert(ignore_permissions=True)
+                          "reason": reason, "proposed_by": access.actor, "price_revision": revision, "review_status": "pending"}).insert(ignore_permissions=True)
     _record_audit(access.company_id, access.membership, f"supplier order {order_id}", access.actor,
                   "supplier_price_proposed", {"unit_rate": prior_price}, {"proposal_id": doc.name, "proposed_unit_rate": proposed_price,
                     "currency": currency, "open_units": open_units, "reason": reason, "price_revision": doc.price_revision})

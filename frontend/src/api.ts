@@ -249,6 +249,7 @@ export interface Context {
   sales_billing_required?: boolean;
   blind_count_workspace?: boolean;
   blind_count_review?: boolean;
+  supplier_price_review?: boolean;
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
@@ -424,7 +425,10 @@ export interface SupplierPriceProposalRequest { company_id: string; order_id: st
   expected_currency: string; expected_open_units: number; expected_unit_rate: string; expected_price_revision: number;
   proposed_unit_rate: string; reason: string; }
 export interface SupplierPriceProposal { proposal_id: string; order_id: string; product_id: string; currency: string; open_units: number;
-  current_unit_rate: string; proposed_unit_rate: string; price_revision: number; status: "pending"; }
+  current_unit_rate: string; proposed_unit_rate: string; price_revision: number; status: "pending" | "approved"; }
+export interface SupplierPriceReview { proposal_id: string; order_id: string; product_id: string; sku?: string | null; currency: string;
+  open_units: number; current_unit_rate: string; proposed_unit_rate: string; price_revision: number;
+  reason: string; proposed_by: string; state: "pending" | "approved" | "unavailable"; }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };
@@ -675,6 +679,10 @@ export const api = {
     call<SupplierPriceSnapshot>("GET", "supplier_outstanding_price", { company_id, order_id, product_id }, "no-store").then((r) => r.data),
   proposeSupplierPrice: (body: SupplierPriceProposalRequest) =>
     call<SupplierPriceProposal>("POST", "propose_supplier_price", { ...body }, "no-store").then((r) => r.data),
+  reviewSupplierPriceProposal: (company_id: string, proposal_id: string) =>
+    call<SupplierPriceReview>("GET", "review_supplier_price_proposal", { company_id, proposal_id }, "no-store").then((r) => r.data),
+  approveSupplierPriceProposal: (body: {company_id: string; proposal_id: string; review_reason: string}) =>
+    call<{ proposal_id: string; status: "approved"; price_revision: number }>("POST", "approve_supplier_price_proposal", body, "no-store").then((r) => r.data),
   reorderRules: (company_id: string) =>
     call<{ rules: ReorderRule[] }>("GET", "reorder_rules", { company_id }).then((r) => r.data),
   setReorderRule: (body: { company_id: string; product_id: string; supplier_id: string | null; minimum?: number; target?: number; lead_days?: number }) =>

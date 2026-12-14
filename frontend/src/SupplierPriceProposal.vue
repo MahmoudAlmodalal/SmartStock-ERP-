@@ -16,6 +16,7 @@ const error = ref<"read" | "write" | "changed" | "storage" | null>(null);
 const loading = ref(false);
 const saving = ref(false);
 const saved = ref("");
+const alreadyApproved = ref(false);
 let lifetime = 0;
 onBeforeUnmount(() => { ++lifetime; });
 
@@ -58,7 +59,7 @@ async function send(request: SupplierPriceProposalRequest, retry: boolean) {
   try {
     const result = await api.proposeSupplierPrice(request);
     if (id !== lifetime) return;
-    if (result?.status !== "pending" || !result.proposal_id || result.order_id !== request.order_id || result.product_id !== request.product_id
+    if ((result?.status !== "pending" && result?.status !== "approved") || !result.proposal_id || result.order_id !== request.order_id || result.product_id !== request.product_id
       || result.currency !== request.expected_currency || result.open_units !== request.expected_open_units
       || result.price_revision !== request.expected_price_revision || !isUnitRate(result.proposed_unit_rate) || !isUnitRate(result.current_unit_rate)
       || Number(result.proposed_unit_rate) !== Number(request.proposed_unit_rate) || Number(result.current_unit_rate) !== Number(request.expected_unit_rate)) {
@@ -66,6 +67,7 @@ async function send(request: SupplierPriceProposalRequest, retry: boolean) {
     }
     clearAttempt(request);
     saved.value = result.proposal_id;
+    alreadyApproved.value = result.status === "approved";
   } catch (failure) {
     if (id !== lifetime) return;
     if (failure instanceof ApiError && ["stale_price_proposal", "idempotency_conflict", "supplier_price_proposal_exists"].includes(failure.code)) {
@@ -99,7 +101,7 @@ function submit() {
     <p>{{ t("supplierProposalOnly") }}</p>
     <p v-if="loading" role="status">{{ t("loading") }}</p>
     <p v-if="error" role="alert" data-test="supplier-proposal-error">{{ t({read: "supplierProposalReadError", write: "supplierProposalWriteError", changed: "supplierProposalChanged", storage: "supplierDraftStorageError"}[error]) }}</p>
-    <p v-if="saved" role="status" data-test="supplier-proposal-saved">{{ t("supplierProposalSaved") }} <bdi>{{ saved }}</bdi></p>
+    <p v-if="saved" role="status" data-test="supplier-proposal-saved">{{ t(alreadyApproved ? "supplierProposalApproved" : "supplierProposalSaved") }} <bdi>{{ saved }}</bdi></p>
     <template v-if="pending">
       <p data-test="supplier-proposal-pending">{{ t("supplierProposalUnconfirmed") }}
         <bdi dir="ltr">{{ pending.expected_open_units }} × {{ pending.proposed_unit_rate }} {{ pending.expected_currency }}</bdi>
