@@ -1266,11 +1266,24 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   try {
     await admin.route(url => url.pathname.endsWith(".build_completion_options"),
       route => route.fulfill({ json: { message: { serial_mode: "serial" } } }), { times: 1 });
-    await build.locator('[data-test="build-complete"]').click();
+    const openSerial = build.locator('[data-test="build-complete"]:enabled');
+    await openSerial.waitFor();
+    const initialListReads = [];
+    const watchListRead = request => {
+      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith(".list_orders")) initialListReads.push(true);
+    };
+    admin.on("request", watchListRead);
     const serialForm = build.locator('[data-test="build-serial-form"]');
     const scan = serialForm.locator('[data-test="build-serial-value"]');
     const confirmSerial = serialForm.locator('[data-test="build-serial-confirm"]');
-    await scan.fill("invalid serial");
+    try {
+      await openSerial.click();
+      await scan.fill("invalid serial");
+      check("opening the serial scan does not reload the order list or post a completion",
+        initialListReads.length === 0 && buildPostBodies.length === 0);
+    } finally {
+      admin.off("request", watchListRead);
+    }
     check("serial-tracked assembly asks for a valid label before sending completion",
       await confirmSerial.isDisabled() && buildPostBodies.length === 0);
     await scan.fill("FINISHED-FIXTURE-001");

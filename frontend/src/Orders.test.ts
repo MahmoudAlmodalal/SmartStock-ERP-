@@ -103,6 +103,36 @@ describe("order pick list selection", () => {
     expect(row("A").querySelector('[data-test="order-status"]')?.getAttribute("data-status")).toBe("confirmed");
   });
 
+  it("opens serialized build completion without a redundant order reload, then refreshes after the actual acknowledgement", async () => {
+    const buildOrder: Order = { ...order("A"), status: "assembling", work_order: "WO-A",
+      build: { work_order: "WO-A", status: "picked", can_cancel: true, components: [], shortages: [], failures: [] } };
+    const list = vi.spyOn(api, "orders").mockResolvedValueOnce({ orders: [buildOrder], total: 1 })
+      .mockRejectedValueOnce(new ApiError("network", 0, "List temporarily unavailable"));
+    vi.spyOn(api, "buildCompletionOptions").mockResolvedValue({ serial_mode: "serial" });
+    const complete = vi.spyOn(api, "completeBuild").mockResolvedValue({
+      work_order: "WO-A", device_serial: "SERIAL-01", status: "picked",
+    });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="build-complete"]')!.click();
+    await flush();
+    const input = row("A").querySelector<HTMLInputElement>('[data-test="build-serial-value"]')!;
+    expect(input.matches(":disabled")).toBe(false);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(complete).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).toBeNull();
+    input.value = "SERIAL-01";
+    input.dispatchEvent(new Event("input"));
+    await flush();
+    row("A").querySelector<HTMLFormElement>('[data-test="build-serial-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "fixture-company", work_order: "WO-A", device_serial: "SERIAL-01",
+    }));
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(row("A").querySelector('[data-test="build-serial-confirmed"]')?.textContent).toContain("SERIAL-01");
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
+  });
+
   it("keeps separate quantities when the same SKU is reserved twice on the same shelf", async () => {
     const line = pick("A").lines[0];
     vi.spyOn(api, "pickList").mockResolvedValue({ lines: [

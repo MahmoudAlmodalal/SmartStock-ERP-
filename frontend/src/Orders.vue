@@ -169,6 +169,7 @@ function filterOrderStatus(event: Event) {
   return retryLoad(1, appliedOrderQuery.value, selectedOrderStatus.value);
 }
 
+const READ_ONLY_ORDER_ACTION = Symbol("read-only order action");
 async function run(action: () => Promise<unknown>, refreshAfterImport?: () => boolean) {
   if (actionsBlocked.value) return;
   busy.value = true;
@@ -176,11 +177,11 @@ async function run(action: () => Promise<unknown>, refreshAfterImport?: () => bo
   dispatchInspectionOrder.value = "";
   try {
     try {
-      await action();
+      if (await action() === READ_ONLY_ORDER_ACTION) return;
     } catch (e) {
       error.value = e as ApiError;
     }
-    // The actions still show the old order state until the refresh settles.
+    // A write can leave the old order state visible until the refresh settles.
     if (refreshAfterImport?.()) {
       orderQuery.value = "";
       selectedOrderStatus.value = "";
@@ -485,7 +486,9 @@ const completeBuild = (o: Order) => run(async () => {
   const options = await api.buildCompletionOptions(scope.company_id, scope.work_order);
   if (options?.serial_mode === "serial") {
     buildSerialForm.value = { orderId: o.order_id, workOrder: o.work_order, serial: "" };
-    return;
+    // Looking up tracking options did not change the order. A failing unrelated
+    // list refresh must not leave this newly opened scan form disabled.
+    return READ_ONLY_ORDER_ACTION;
   }
   if (options?.serial_mode !== "none") throw new ApiError("build_serial_unsupported", 409, "This serial tracking setup is not supported.");
   buildSerialForm.value = null;
