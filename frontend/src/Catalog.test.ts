@@ -81,6 +81,12 @@ describe("catalog product editor", () => {
       set("order-product", "A", "change");
       set("order-qty", "6");
       await flush();
+      set("supplier-agreement-rate", "99.00");
+      set("order-product", "B", "change");
+      await flush();
+      expect(root.querySelector<HTMLInputElement>('[data-test="supplier-agreement-rate"]')!.value).toBe("");
+      set("order-product", "A", "change");
+      await flush();
       set("supplier-agreement-rate", "100.00001");
       submit();
       expect(request).not.toHaveBeenCalled();

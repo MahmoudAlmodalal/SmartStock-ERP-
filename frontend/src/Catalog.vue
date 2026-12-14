@@ -147,6 +147,7 @@ const orderUnitRate = ref("");
 const validAgreedRate = (value: unknown): value is string => typeof value === "string"
   && /^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?$/.test(value) && Number(value) > 0;
 const pricedDraftUnavailable = computed(() => !!agreedDraftCurrency.value && agreedDraftCurrency.value !== priceIntakeCurrency.value);
+watch(() => orderProduct.value?.product_id, () => { orderUnitRate.value = ""; }, { flush: "sync" });
 const orderInvalid = ref(false);
 type DraftLine = { product_id: string; quantity: number; sku: string; agreed_unit_rate?: string };
 const pendingLines = ref<DraftLine[]>([]);
@@ -1034,7 +1035,7 @@ const catalogColumns=computed(()=>[
             <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
           </label>
           <label v-if="agreedDraftCurrency" class="block"><span class="font-medium">{{ t("supplierAgreementUnitRate", { currency: agreedDraftCurrency }) }}</span>
-            <input v-model="orderUnitRate" dir="ltr" inputmode="decimal" maxlength="14" autocomplete="off" :disabled="!orderSupplier" :class="input"
+            <input v-model="orderUnitRate" dir="ltr" inputmode="decimal" maxlength="14" autocomplete="off" :disabled="!orderSupplier || !orderProduct" :class="input"
               :aria-invalid="orderInvalid && !validAgreedRate(orderUnitRate.trim())" data-test="supplier-agreement-rate" />
           </label>
           <div v-if="pricedDraftUnavailable" data-test="supplier-agreement-unavailable">
