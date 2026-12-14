@@ -63,6 +63,12 @@ export default {
   blindCountStorageError: "This tab cannot recover the count safely. Reload to retry; the count was not sent if saving the request failed.",
   blindCountChecking: "Checking count status…",
   blindCountClear: "Clear from this tab",
+  blindCountObserved: "Units you physically counted",
+  blindCountWholeUnits: "Enter a whole count from 0 to 1,000,000.",
+  blindCountSave: "Save first count",
+  blindCountRecorded: "First count recorded. Stock was not changed.",
+  blindCountSavePending: "Waiting for confirmation of your first count. Retry sends the same count.",
+  blindCountRetrySave: "Retry the same save",
   blindCountState: {
     active: "Ready to count.",
     idle_warning: "The hold is about to expire.",

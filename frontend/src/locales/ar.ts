@@ -65,6 +65,12 @@ const ar: typeof en = {
   blindCountStorageError: "التبويب ما بقدر يستعيد الجرد بأمان. حدّث الصفحة؛ إذا فشل حفظ الطلب بالتبويب، ما انبعت الطلب.",
   blindCountChecking: "جاري التحقق من حالة الجرد…",
   blindCountClear: "امسح من هالتبويب",
+  blindCountObserved: "عدد القطع اللي عدّيتها فعليًا",
+  blindCountWholeUnits: "أدخل عدد صحيح من ٠ إلى ١٬٠٠٠٬٠٠٠.",
+  blindCountSave: "احفظ العدّ الأول",
+  blindCountRecorded: "تسجّل العدّ الأول. ما تغيّر المخزون.",
+  blindCountSavePending: "بنستنى تأكيد حفظ العدّ الأول. إعادة المحاولة بتبعت نفس العدّ.",
+  blindCountRetrySave: "أعد نفس طلب الحفظ",
   blindCountState: {
     active: "الجرد جاهز للعدّ.",
     idle_warning: "الحجز قرب ينتهي.",

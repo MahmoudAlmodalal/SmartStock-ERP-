@@ -1,8 +1,21 @@
 import type { BlindCountStart } from "./api";
 
-export type BlindCountDraft = { request: BlindCountStart; baseline_id?: string };
+export type BlindCountDraft = {
+  request: BlindCountStart;
+  baseline_id?: string;
+  observed?: string;
+  pending_save?: { operation_reference: string; quantity: number };
+  attempt_id?: string;
+};
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isBlindCountId = (id: unknown): id is string => typeof id === "string" && UUID.test(id);
+
+export function observedUnits(text: string): number | null {
+  const normalized = text.trim().replace(/[٠-٩۰-۹]/g, char => String(char.charCodeAt(0) & 0xf));
+  if (!/^\d{1,7}$/.test(normalized)) return null;
+  const units = Number(normalized);
+  return units <= 1_000_000 ? units : null;
+}
 
 export const blindCountDraftKey = (companyId: string, login: string) =>
   "smartstock:blind-count:" + JSON.stringify([companyId, login]);
@@ -16,6 +29,14 @@ export function loadBlindCountDraft(storage: Storage, companyId: string, login: 
     || !isBlindCountId(req.operation_reference) || (value.baseline_id !== undefined && !isBlindCountId(value.baseline_id))) {
     throw new Error("Invalid blind count draft");
   }
+  const { observed, pending_save: pending, attempt_id: attempt } = value;
+  if ((observed !== undefined && (!value.baseline_id || typeof observed !== "string" || observed.length > 16))
+    || (attempt !== undefined && (!value.baseline_id || !isBlindCountId(attempt) || observed !== undefined || pending !== undefined))
+    || (pending !== undefined && (!value.baseline_id || !pending || !isBlindCountId(pending.operation_reference)
+      || pending.operation_reference === req.operation_reference || !Number.isInteger(pending.quantity)
+      || pending.quantity !== observedUnits(observed ?? "")))) {
+    throw new Error("Invalid blind count evidence draft");
+  }
   // Reconstruct the exact approved fields instead of forwarding stored extras.
   return {
     request: {
@@ -23,6 +44,9 @@ export function loadBlindCountDraft(storage: Storage, companyId: string, login: 
       operation_reference: req.operation_reference,
     },
     ...(value.baseline_id ? { baseline_id: value.baseline_id } : {}),
+    ...(observed !== undefined ? { observed } : {}),
+    ...(pending ? { pending_save: { operation_reference: pending.operation_reference, quantity: pending.quantity } } : {}),
+    ...(attempt ? { attempt_id: attempt } : {}),
   };
 }
 

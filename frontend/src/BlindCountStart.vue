@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type BlindCountScope, type BlindCountState } from "./api";
-import { blindCountDraftKey, isBlindCountId, loadBlindCountDraft, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
+import { blindCountDraftKey, isBlindCountId, loadBlindCountDraft, observedUnits, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
 import { t } from "./i18n";
 import { newOperationRef } from "./pending";
 
@@ -13,6 +13,7 @@ const timing = ref<BlindCountState | null>(null);
 const error = ref("");
 const storageError = ref(false);
 const busy = ref(false);
+const confirmedHere = ref("");
 const sessionVerified = ref(true);
 let current = true;
 let statusRevision = 0;
@@ -21,7 +22,12 @@ const recoveryScope = computed(() => draft.value?.request);
 const baseline = computed(() => draft.value?.baseline_id);
 const canResume = computed(() => timing.value !== null &&
   ["idle_warning", "expired", "not_acquired"].includes(timing.value));
-const canClear = computed(() => timing.value === "changed" || timing.value === "closed");
+const receipt = computed(() => confirmedHere.value || draft.value?.attempt_id);
+const pendingSave = computed(() => draft.value?.pending_save);
+const hasLiveLease = computed(() => timing.value === "active" || timing.value === "idle_warning");
+const canClear = computed(() => !pendingSave.value && (timing.value === "changed" || timing.value === "closed"));
+const observed = computed(() => draft.value?.observed ?? "");
+const quantity = computed(() => observedUnits(observed.value));
 
 function setDraft(value: BlindCountDraft | null) {
   draft.value = value;
@@ -82,7 +88,9 @@ async function start() {
     const result = await api.startBlindCount(saved.request);
     if (!current) return;
     if (!isBlindCountId(result.baseline_id)) throw new ApiError("unknown", 0, "Invalid baseline");
-    if (keep({ request: saved.request, baseline_id: result.baseline_id })) timing.value = result.state;
+    if (keep({ request: saved.request, baseline_id: result.baseline_id })) {
+      timing.value = result.state;
+    }
   } catch (e) {
     report(e);
     // Explicit validation/permission/lease conflicts roll back the start. Keep
@@ -105,7 +113,7 @@ async function start() {
 
 async function checkStatus() {
   const id = baseline.value;
-  if (!id || busy.value || !sessionVerified.value || document.hidden) return;
+  if (!id || receipt.value || busy.value || !sessionVerified.value || document.hidden) return;
   const revision = ++statusRevision;
   try {
     const { state } = await api.blindCountStatus({ company_id: props.companyId, baseline_id: id });
@@ -169,12 +177,65 @@ async function resume() {
   }
 }
 
+function changeObserved(event: Event) {
+  const saved = draft.value;
+  if (!saved?.baseline_id || receipt.value || pendingSave.value || !hasLiveLease.value || !canAct()) return;
+  const seen = (event.target as HTMLInputElement).value;
+  if (seen.length <= 16) keep({ ...saved, observed: seen });
+}
+
+function prepareSave() {
+  const saved = draft.value;
+  if (!saved?.baseline_id || receipt.value || pendingSave.value || !hasLiveLease.value || !canAct() || quantity.value === null) return;
+  try {
+    const reference = newOperationRef();
+    if (reference === saved.request.operation_reference) throw new Error("Duplicate local reference");
+    if (keep({ ...saved, pending_save: { operation_reference: reference, quantity: quantity.value } })) void sendSave();
+  } catch {
+    storageError.value = true;
+  }
+}
+
+async function sendSave() {
+  const saved = draft.value;
+  if (!saved?.baseline_id || !saved.pending_save || receipt.value || !canAct()) return;
+  ++statusRevision;
+  busy.value = true;
+  error.value = "";
+  try {
+    const result = await api.saveFirstBlindCount({
+      company_id: props.companyId, baseline_id: saved.baseline_id,
+      operation_reference: saved.pending_save.operation_reference, quantity: saved.pending_save.quantity,
+    });
+    if (!current) return;
+    if (!isBlindCountId(result.attempt_id)) throw new ApiError("unknown", 0, "Invalid count receipt");
+    confirmedHere.value = result.attempt_id;
+    timing.value = "closed";
+    keep({ request: saved.request, baseline_id: saved.baseline_id, attempt_id: result.attempt_id });
+  } catch (e) {
+    if (current && e instanceof ApiError) {
+      if (e.code === "count_lease_expired") timing.value = "expired";
+      if (e.code === "count_lease_required") timing.value = "not_acquired";
+      if (e.code === "count_baseline_changed" || e.code === "count_baseline_superseded") {
+        // The server checks a previously recorded exact save before rejecting a stale baseline.
+        timing.value = "changed";
+        const { pending_save: _, ...unsent } = saved;
+        keep(unsent);
+      }
+    }
+    report(e);
+  } finally {
+    if (current) busy.value = false;
+  }
+}
+
 function clearFinished() {
-  if (!canAct() || !canClear.value) return;
+  if (!canAct() || (!canClear.value && !receipt.value)) return;
   try {
     sessionStorage.removeItem(blindCountDraftKey(props.companyId, props.login));
     ++statusRevision;
     setDraft(null);
+    confirmedHere.value = "";
     timing.value = null;
     savedScope.value = null;
     error.value = "";
@@ -220,17 +281,34 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="space-y-3" data-test="blind-count-start-panel">
+    <p v-if="receipt && sessionVerified" role="status" data-test="blind-count-recorded">{{ t("blindCountRecorded") }}</p>
     <p v-if="storageError" role="alert" data-test="blind-count-storage-error">{{ t("blindCountStorageError") }}</p>
     <template v-else-if="!sessionVerified">
       <button type="button" :class="buttonClass" @click="checkSession">{{ t("blindCountVerifySession") }}</button>
     </template>
     <template v-else-if="draft">
       <p v-if="savedScope" data-test="blind-count-recovery-scope">{{ savedScope.location_code }} · {{ savedScope.sku }}</p>
-      <template v-if="baseline">
+      <template v-if="receipt">
+        <button type="button" :class="buttonClass" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
+      </template>
+      <template v-else-if="baseline">
         <p role="status" data-test="blind-count-state">{{ t(timing ? "blindCountState." + timing : "blindCountChecking") }}</p>
         <button v-if="canResume" type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-resume" @click="resume">{{ t("blindCountResume") }}</button>
         <button v-else-if="canClear" type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
         <button v-else-if="!timing && error" type="button" :class="buttonClass" data-test="blind-count-check" @click="checkStatus">{{ t("retry") }}</button>
+        <form v-if="hasLiveLease && !pendingSave" class="space-y-3" @submit.prevent="prepareSave">
+          <label class="block">{{ t("blindCountObserved") }}
+            <input :value="observed" type="text" inputmode="numeric" maxlength="16" autocomplete="off"
+              class="mt-1 block min-h-11 rounded border border-slate-400 px-3 dark:bg-slate-800"
+              data-test="blind-count-observed" :disabled="busy" @input="changeObserved">
+          </label>
+          <p v-if="observed && quantity === null" role="alert">{{ t("blindCountWholeUnits") }}</p>
+          <button type="submit" :class="buttonClass" :disabled="busy || quantity === null" data-test="blind-count-save">{{ t("blindCountSave") }}</button>
+        </form>
+        <div v-else-if="pendingSave" class="space-y-2">
+          <p role="status">{{ t("blindCountSavePending") }}</p>
+          <button type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-retry-save" @click="sendSave">{{ t("blindCountRetrySave") }}</button>
+        </div>
       </template>
       <template v-else>
         <p role="status">{{ t("blindCountStartPending") }}</p>

@@ -65,6 +65,12 @@ const de: typeof en = {
   blindCountStorageError: "Dieser Tab kann die Zählung nicht sicher wiederherstellen. Lade die Seite neu. Falls die Anfrage nicht gespeichert wurde, wurde sie nicht gesendet.",
   blindCountChecking: "Zählstatus wird geprüft…",
   blindCountClear: "Aus diesem Tab entfernen",
+  blindCountObserved: "Tatsächlich gezählte Stückzahl",
+  blindCountWholeUnits: "Gib eine ganze Zahl zwischen 0 und 1.000.000 ein.",
+  blindCountSave: "Erstzählung speichern",
+  blindCountRecorded: "Erstzählung erfasst. Der Bestand wurde nicht geändert.",
+  blindCountSavePending: "Die Bestätigung fehlt noch. Beim Wiederholen wird dieselbe Zählung gesendet.",
+  blindCountRetrySave: "Denselben Speicherversuch wiederholen",
   blindCountState: {
     active: "Bereit zum Zählen.",
     idle_warning: "Die Reservierung läuft bald ab.",

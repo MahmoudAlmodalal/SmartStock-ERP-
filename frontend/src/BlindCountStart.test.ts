@@ -10,6 +10,8 @@ const p = "a0000000-0000-4000-8002-000000000001";
 const baseline = "a0000000-0000-4000-8002-000000000003";
 const token = "a0000000-0000-4000-8002-000000000004";
 const scope = { location_id: l, product_id: p, location_code: "A-01", warehouse_id: "w", location_label: "", sku: "RAM", unit_code: "pcs" as const };
+const attempt = "a0000000-0000-4000-8002-000000000005";
+const saveToken = "a0000000-0000-4000-8002-000000000006";
 const request = { company_id: company, location_id: l, product_id: p, operation_reference: token };
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -93,5 +95,84 @@ describe("blind start recovery", () => {
     expect(start).not.toHaveBeenCalled();
     expect(host.querySelector('[data-test="blind-count-storage-error"]')).not.toBeNull();
     expect(sessionStorage.getItem(blindCountDraftKey(company, "counter"))).toBeNull();
+  });
+});
+
+function enterCount(value: string) {
+  const input = host.querySelector<HTMLInputElement>('[data-test="blind-count-observed"]')!;
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+}
+
+describe("blind first count save", () => {
+  it("persists an unsent physical zero, then retries the same save after a lost reply and closure", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(saveToken);
+    vi.spyOn(api, "previewBlindCount").mockResolvedValue(scope);
+    vi.spyOn(api, "blindCountStatus").mockResolvedValueOnce({ state: "active" })
+      .mockResolvedValueOnce({ state: "active" }).mockResolvedValue({ state: "closed" });
+    const save = vi.spyOn(api, "saveFirstBlindCount")
+      .mockRejectedValueOnce(new ApiError("network", 0, "Lost response"))
+      .mockResolvedValueOnce({ attempt_id: attempt });
+    storeBlindCountDraft(sessionStorage, "counter", { request, baseline_id: baseline });
+    mount("counter");
+    await settle();
+    expect(button("blind-count-save")?.disabled).toBe(true);
+    enterCount("١.٥");
+    await settle();
+    expect(button("blind-count-save")?.disabled).toBe(true);
+    enterCount("٠");
+    await settle();
+    expect(save).not.toHaveBeenCalled();
+    unmount();
+    mount("counter");
+    await settle();
+    expect(host.querySelector<HTMLInputElement>('[data-test="blind-count-observed"]')?.value).toBe("٠");
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(loadBlindCountDraft(sessionStorage, company, "counter")?.pending_save).toEqual({ operation_reference: saveToken, quantity: 0 });
+    unmount();
+    mount("counter");
+    await settle();
+    expect(button("blind-count-clear")).toBeNull();
+    button("blind-count-retry-save")!.click();
+    await settle();
+    const payload = { company_id: company, baseline_id: baseline, operation_reference: saveToken, quantity: 0 };
+    expect(save.mock.calls).toEqual([[payload], [payload]]);
+    expect(host.querySelector('[data-test="blind-count-recorded"]')).not.toBeNull();
+    expect(loadBlindCountDraft(sessionStorage, company, "counter")).toEqual({ request, baseline_id: baseline, attempt_id: attempt });
+  });
+
+  it("keeps typed units but prevents sending an expired draft until explicit revalidation", async () => {
+    vi.spyOn(api, "previewBlindCount").mockResolvedValue(scope);
+    vi.spyOn(api, "blindCountStatus").mockResolvedValue({ state: "expired" });
+    const resume = vi.spyOn(api, "resumeBlindCount").mockResolvedValue({ state: "active" });
+    const save = vi.spyOn(api, "saveFirstBlindCount");
+    storeBlindCountDraft(sessionStorage, "counter", { request, baseline_id: baseline, observed: "3" });
+    mount("counter");
+    await settle();
+    expect(button("blind-count-save")).toBeNull();
+    expect(resume).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    button("blind-count-resume")!.click();
+    await settle();
+    expect(host.querySelector<HTMLInputElement>('[data-test="blind-count-observed"]')?.value).toBe("3");
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("requires a different count after a stale baseline rejected an exact save retry", async () => {
+    vi.spyOn(api, "previewBlindCount").mockResolvedValue(scope);
+    vi.spyOn(api, "blindCountStatus").mockResolvedValue({ state: "changed" });
+    const save = vi.spyOn(api, "saveFirstBlindCount").mockRejectedValue(new ApiError("count_baseline_changed", 409, "Changed"));
+    storeBlindCountDraft(sessionStorage, "counter", { request, baseline_id: baseline, observed: "3",
+      pending_save: { operation_reference: saveToken, quantity: 3 } });
+    mount("counter");
+    await settle();
+    expect(button("blind-count-clear")).toBeNull();
+    button("blind-count-retry-save")!.click();
+    await settle();
+    expect(save).toHaveBeenCalledWith({ company_id: company, baseline_id: baseline, operation_reference: saveToken, quantity: 3 });
+    expect(button("blind-count-retry-save")).toBeNull();
+    expect(button("blind-count-save")).toBeNull();
+    expect(button("blind-count-clear")).not.toBeNull();
   });
 });
