@@ -73,12 +73,12 @@ def posted_receipt_total(access, receipts, *, for_update=True):
     return sum((row["qty"] * row["rate"] for row in posted_receipt_bill_lines(access, receipts, for_update=for_update)), Decimal(0)).quantize(CENT)
 
 
-def _bill_lot_records(access, order, bill, paired, currency):
+def _bill_lot_records(access, order, bill, paired, currency, supplier):
     """Check each exact submitted child before any immutable link is inserted."""
     def invalid():
         return AccessError("invoice_reconciliation_pending", 409, "Could not verify the native invoice allocations against their receipts.")
 
-    if (not currency or bill.company != access.erpnext_company or bill.currency != currency
+    if (not currency or not supplier or bill.company != access.erpnext_company or bill.currency != currency or bill.supplier != supplier
         or bill.docstatus != 1 or bill.update_stock or bill.is_return or not bill.name
         or len(paired) != len(bill.items) or not paired):
         raise invalid()
@@ -126,7 +126,9 @@ def post_bill(access, order, receipts, amount, reference):
             "remarks": f"SmartStock supplier order {order.name}", "items": items,
         })
         # Preserve the exact children created from each receipt before ERPNext processing.
-        paired = tuple(zip(bill.items, receipt_rows, strict=True)) if record_lots else ()
+        if record_lots and len(bill.items) != len(receipt_rows):
+            raise AccessError("invoice_reconciliation_pending", 409, "The native draft does not contain exactly the posted receipt lines.")
+        paired = tuple(zip(bill.items, receipt_rows)) if record_lots else ()
         if template_name:
             from erpnext.controllers.accounts_controller import get_taxes_and_charges
 
@@ -139,7 +141,7 @@ def post_bill(access, order, receipts, amount, reference):
         bill.submit()
         if record_lots:
             currency = frappe.db.get_value("Company", company, "default_currency")
-            for row in _bill_lot_records(access, order, bill, paired, currency):
+            for row in _bill_lot_records(access, order, bill, paired, currency, supplier):
                 frappe.get_doc(row).insert(ignore_permissions=True)
     return bill.name
 
