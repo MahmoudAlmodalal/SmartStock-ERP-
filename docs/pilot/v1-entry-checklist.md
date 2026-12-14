@@ -8,9 +8,11 @@ The first target is a Palestinian PC retailer, one warehouse, at least 20 orders
 
 Pinned-main CI: [230 Frappe tests, 124/124 ERPNext browser checks and a second-site restore](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49114270343) using disposable fixture sites. A clean local export also passed 32/32 migration tests. These results do not prove a retailer's workflows, destination ledger, operating load, recovery plan, or acceptance.
 
-[Synthetic reference sales and expected stock](fixtures/README.md) are available for isolated walkthroughs. Offline validation passes; their full ERPNext walkthroughs remain unrun.
+[Synthetic reference sales and expected stock](fixtures/README.md) are available for isolated walkthroughs. The description below records the original pinned-main review, not the current development branch.
 
-## Before opening customer writes
+On the development branch, [the latest verified synthetic build](acceptance-evidence.md#latest-verified-development-build) exercises both reference sale paths, prints in Arabic, English and German, restores a disposable site, and checks selected supplier and freight workflows. These results address parts of the earlier engineering findings in the table but do not change the entry or paid-release decision. Use the retailer's observed workflows, physical printouts, accounting records and named sign-offs to close the gates on an exact approved candidate.
+
+## Before opening customer writes: original pinned-main findings
 
 | Gate | Required evidence | Decision owner | Status |
 |---|---|---|---|

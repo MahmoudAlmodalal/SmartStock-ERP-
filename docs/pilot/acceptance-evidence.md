@@ -4,9 +4,19 @@
 
 ## Latest verified development build
 
-[`7ec8faf` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49290112942) passed 317 server tests, 180 of 180 real-browser checks and a restore onto a second disposable site on December 14, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
+[`cc1e696` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49352985745) passed 329 server tests, 190 of 190 real-browser checks and a restore onto a second disposable site on December 14, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. It also preserved the two original links from one native supplier invoice to its receipt lines and a price-proposal record. No supplier payment was posted by the backup exercise, and no live Finance system was contacted.
 
 The same run exported 18 synthetic order PDFs spanning Arabic, English and German. Identifiers passed in all 18, and net, tax and total matched the posted synthetic values in all six invoices. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+
+### Supplier purchasing and freight
+
+| Verified on disposable ERPNext fixtures | Not established for the retailer |
+|---|---|
+| [Price approval](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49326970726) by someone other than the requester changed the rate only on a later receipt. [Quantity preview](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49336659279) showed one of two received units at EUR 10.00 without posting a bill or moving stock. | Approved supplier master data and accounting destination, full partial-bill and credit workflow, and a trial using real redacted supplier documents. |
+| [Native receipt valuation before dispatch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49350323499) allocated EUR 60 as EUR 36 and EUR 24. Stock rose from EUR 1,040 to EUR 1,100, with ten units and original receipt amounts unchanged. | The existing Material Receipt and non-stock invoice are not compatible voucher targets. The native Purchase Receipt exercise did not change the operational route or approve a workaround for historical receipts. |
+| [Late freight after a FIFO dispatch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49352985745) reconciled the posted delivery after its native valuation reposts completed. Cost of goods sold rose from EUR 200 to EUR 212, and eight remaining units from EUR 840 to EUR 888. The isolated test created no purchase invoice or payment. | Live valuation policy, physical lot traceability, independent Finance approval, and atomic duplicate protection covering a lost response and simultaneous submissions. |
+
+These are engineering checks, not pilot sign-offs. The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
 ### Order import and operator recovery
 
