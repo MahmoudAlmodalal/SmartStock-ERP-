@@ -169,7 +169,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None) -> dict[str, Any]:
-    from smartstock import shipments
+    from smartstock import assembly_parts, shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
     filters = {"company": access.company_id}
@@ -207,6 +207,7 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
         by_order.setdefault(row.order, []).append(shipments.public(row))
+    builds = assembly_parts.for_orders(access, [row.work_order for row in rows if row.work_order])
     out = []
     for doc in rows:
         out.append(
@@ -223,6 +224,7 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
                 "shipping_address": doc.shipping_address or "",
                 "sales_order": doc.sales_order or None,
                 "work_order": doc.work_order or None,
+                "build": builds.get(doc.work_order),
                 "sales_invoice": doc.sales_invoice or None,
                 "credit_note": doc.credit_note or None,
                 "delivery_return": doc.delivery_return or None,

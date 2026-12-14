@@ -117,6 +117,10 @@ def inspection_quantities(row):
         return [{"qty": abs(row.get("stock_qty") or row.qty)}]
     entries = frappe.get_all("Serial and Batch Entry", {"parent": row.serial_and_batch_bundle}, ["serial_no", "batch_no", "qty"],
                              order_by="idx asc")
+    return split_batches(entries)
+
+
+def split_batches(entries):
     batches = {}
     for entry in entries:
         line = batches.setdefault(entry.batch_no, {"qty": 0, "serials": []})

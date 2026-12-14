@@ -170,17 +170,17 @@ def _document(account_id, order_id, shipment_id=None):
     return order, shipment, company, customer
 
 
-def document(account_id, order_id, kind, shipment_id=None, format="html"):
+def document(account_id, order_id, kind, shipment_id=None, format="html", locale="de"):
     order, shipment, company, customer = _document(account_id, order_id, shipment_id)
     source = shipment or order
     if kind == "delivery_note":
-        return picking.render_delivery_note(order, shipment, format)
+        return picking.render_delivery_note(order, shipment, format, locale)
     if kind != "invoice" or not source.sales_invoice or not frappe.db.exists("Sales Invoice", {
         "name": source.sales_invoice, "company": company, "customer": customer, "docstatus": 1, "is_return": 0,
     }):
         raise _not_found()
     native_invoice = frappe.get_doc("Sales Invoice", source.sales_invoice)
-    return invoice.render_invoice(invoice._view(order, native_invoice, shipment), shipment_id, format)
+    return invoice.render_invoice(invoice._view(order, native_invoice, shipment), shipment_id, format, locale=locale)
 
 
 def warranties(account_id, order_id, shipment_id=None):

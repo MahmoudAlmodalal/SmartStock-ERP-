@@ -241,12 +241,13 @@ def print_quote(company_id, quote_id, format="html"):
     quote = _scoped(QUOTE, access.company_id, quote_id, "quote_id")
     view = _quote_view(quote)
     from smartstock.orders import _address_html
-    from smartstock.picking import _document, _page
+    from smartstock.picking import _document
+    from smartstock.printouts import page
 
     rows = [[line["sku"], line["quantity"], line["unit_price"], f"{Decimal(line['unit_price']) * line['quantity']:.2f}"]
             for line in view["lines"]]
     rows.append(["Gesamt netto", "", view["currency"], view["total"]])
     details = f"<p>{_address_html(quote.shipping_address)}</p>"
-    html = _page("Angebot", f"{access.erpnext_company} · {view['quote_id']} · Gültig bis {view['valid_until']}",
+    html = page("Angebot", f"{access.erpnext_company} · {view['quote_id']} · Gültig bis {view['valid_until']}",
                  ["Artikelnummer", "Menge", "Nettopreis", "Betrag"], rows, details)
     return _document(quote.name, "quote", html, format)

@@ -23,6 +23,18 @@ async function open(user, locale = "en", reset = true) {
   await page.waitForSelector("h2");
   return page;
 }
+async function checkPrintLocales(page, button, titles) {
+  for (const locale of ["ar", "de", "en"]) {
+    await page.selectOption('[data-test="locale"]', locale);
+    const [printout] = await Promise.all([page.context().waitForEvent("page"), button.click()]);
+    const title = await printout.locator("h1").innerText();
+    check(`${locale} print opens ${titles[locale]} in the correct direction`,
+      title === titles[locale] && (await printout.locator("html").getAttribute("lang")) === locale &&
+      (await printout.locator("html").getAttribute("dir")) === (locale === "ar" ? "rtl" : "ltr"));
+    await printout.close();
+  }
+}
+
 const shot = (page, name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
 
 async function receive(page, shelfSearch, shelfText, qty) {
@@ -1171,10 +1183,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="picked-line"]');
   check("the partly picked order shows what is in staging and what is left", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
   await shot(admin, "erp-orders-short-pick");
-  const [printout] = await Promise.all([admin.context().waitForEvent("page"), open2.locator('[data-test="order-print-picklist"]').click()]);
-  await printout.waitForLoadState();
-  check("the pick list print opens the Kommissionierliste", (await printout.content()).includes("Kommissionierliste"));
-  await printout.close();
+  await checkPrintLocales(admin, open2.locator('[data-test="order-print-picklist"]'), { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" });
   await open2.locator('[data-test="order-pick"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-status="picked"]'));
   check("a picked order offers dispatch, not another pick", (await open2.locator('[data-test="order-dispatch"]').count()) === 1 && (await open2.locator('[data-test="order-pick"]').count()) === 0);
@@ -1200,16 +1209,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const build = admin.locator('[data-test="order"]').filter({ hasText: "300-2" });
   await build.locator('[data-test="order-assemble"]').click();
   await admin.waitForSelector('[data-status="assembling"]');
-  check("an order being assembled offers pick and complete, not confirm", (await build.locator('[data-test="build-pick"]').count()) === 1 && (await build.locator('[data-test="order-confirm"]').count()) === 0);
-  await build.locator('[data-test="build-complete"]').click();
-  await admin.waitForSelector('[data-test="orders-error"]');
-  check("completing before the parts are picked is refused with a message", (await admin.locator('[data-test="orders-error"]').innerText()).includes("cannot take that step"));
-  const [parts] = await Promise.all([admin.context().waitForEvent("page"), build.locator('[data-test="build-print"]').click()]);
-  await parts.waitForLoadState();
-  check("the parts list print opens the Kommissionierliste Montage", (await parts.content()).includes("Kommissionierliste Montage"));
-  await parts.close();
+  check("an unpicked build offers picking only", (await build.locator('[data-test="build-pick"]').count()) === 1 && (await build.locator('[data-test="order-confirm"], [data-test="build-complete"]').count()) === 0);
+  check("the shortage identifies the missing part and count", (await short.locator('[data-test="build-short"]').innerText()).includes("RAM-001 × 1"));
+  await checkPrintLocales(admin, build.locator('[data-test="build-print"]'), { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" });
   await shot(admin, "erp-orders-assembling");
-  await build.locator('[data-test="build-pick"]').click();
+  async function pauseBuild(row) {
+    const scans = row.locator('[data-test="build-scans"]');
+    await scans.fill("GPU-WRONG");
+    check("a different serial cannot be picked", await row.locator('[data-test="build-pick"]').isDisabled());
+    await scans.fill("GPU-S1");
+    await row.locator('[data-test="build-pick"]').click();
+    await row.locator('[data-test="build-fault"]').click();
+    await row.locator('[data-test="build-part"]').selectOption("GPU-001");
+    await row.locator('[data-test="build-serial"]').selectOption("GPU-S1");
+    await row.locator('[data-test="build-reason"]').fill("Failed inspection");
+    await row.locator('[data-test="build-quarantine"]').click();
+    await row.locator('[data-test="build-paused"]').waitFor();
+    check("quarantine pauses completion and retains the failed serial", (await row.innerText()).includes("GPU-S1") && !(await row.locator('[data-test="build-complete"]').count()));
+  }
+  await pauseBuild(build);
+  await build.locator('[data-test="build-replacement"]').fill("GPU-S2");
+  await build.locator('[data-test="build-resume"]').click();
   const buildPostBodies = [];
   const watchBuildPost = request => { if (isFixturePost(request, "complete_build")) buildPostBodies.push(request.postDataJSON()); };
   admin.on("request", watchBuildPost);
@@ -1353,6 +1373,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await buildShipment.locator("input").inputValue() === "1"
       && (await admin.locator('[data-test="shipment-pending"]').count()) === 0
       && (await build.locator('[data-test="order-shipment"]').count()) === 0);
+  check("the replacement serial follows the completed build", (await build.innerText()).includes("GPU-S2"));
+  await admin.fill('[data-test="import-file"]', [H, "300-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
+  await admin.click('[data-test="import-run"]');
+  const stopped = admin.locator('[data-test="order"]').filter({ hasText: "300-3" });
+  await stopped.locator('[data-test="order-assemble"]').click();
+  await pauseBuild(stopped);
+  await stopped.locator('[data-test="build-cancel"]').click();
+  await stopped.locator('[data-test="build-cancel-confirm"]').click();
+  const returnParts = stopped.locator('[data-test="build-return"]');
+  await returnParts.waitFor();
+  check("supervisor must inspect parts before returning them", await returnParts.isDisabled());
+  await stopped.locator('[data-test="build-fault"]').click();
+  await stopped.locator('[data-test="build-part"]').selectOption("RAM-001");
+  await stopped.locator('[data-test="build-reason"]').fill("Damage during removal");
+  await stopped.locator('[data-test="build-quarantine"]').click();
+  await stopped.getByText("Damage during removal", { exact: true }).waitFor();
+  check("new damage stays separate during inspection", await returnParts.isDisabled());
+  await stopped.locator('[data-test="build-inspect"]').check();
+  await returnParts.click();
+  await stopped.locator('[data-status="cancelled"]').waitFor();
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
   for (const ref of ["400-1", "400-2", "400-3"]) {
@@ -1370,10 +1410,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="invoice-panel"]');
   check("the invoice shows its number, total and that it waits for accounting", (await sold.locator('[data-test="invoice-panel"]').innerText()).includes("20.00") && (await sold.locator('[data-test="invoice-sync"]').innerText()).includes("Waiting"));
   await shot(admin, "erp-orders-invoice");
-  const [bill] = await Promise.all([admin.context().waitForEvent("page"), sold.locator('[data-test="invoice-print"]').click()]);
-  await bill.waitForLoadState();
-  check("the invoice print opens the Rechnung", (await bill.content()).includes("Rechnung"));
-  await bill.close();
+  await checkPrintLocales(admin, sold.locator('[data-test="invoice-print"]'), { de: "Rechnung", en: "Invoice", ar: "فاتورة" });
+  await checkPrintLocales(admin, sold.locator('[data-test="order-print-delivery"]'), { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" });
   await sold.locator('[data-test="transfer-retry"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-test="invoice-sync"]')?.textContent.includes("Sent to accounting"));
   check("retrying a pending transfer shows it as sent with the accounting reference", (await sold.locator('[data-test="invoice-external"]').innerText()).includes("MOCK-EXT-1") && (await sold.locator('[data-test="transfer-retry"]').count()) === 0);

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
+import BuildExceptions from "./BuildExceptions.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
@@ -435,13 +436,12 @@ async function printInvoice(o: Order, shipmentId?: string) {
     error.value = e as ApiError;
   }
 }
-const buildShort = ref<{ order_id: string; count: number } | null>(null);
+const buildShort = ref<Record<string, { item_code: string; missing: number }[]>>({});
 const assemble = (o: Order) =>
   run(async () => {
     const r = await api.assembleOrder({ company_id: props.companyId, order_id: o.order_id });
-    buildShort.value = r.shortages.length ? { order_id: o.order_id, count: r.shortages.reduce((n, s) => n + s.missing, 0) } : null;
+    buildShort.value[o.order_id] = r.shortages.map((s) => ({ ...s, item_code: r.skus?.[s.item_code] ?? s.item_code }));
   });
-const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
 type TrackedCompletion = { orderId: string; request: Parameters<typeof api.completeBuild>[0] & { device_serial: string } };
 const buildCompletionKey = "smartstock:pending-tracked-completion:" + JSON.stringify([props.companyId, props.userLogin]);
 const finishedSerialPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
@@ -760,7 +760,7 @@ onMounted(() => {
         <p v-if="fileReadError" role="alert" class="text-sm text-red-900 dark:text-red-300" data-test="import-read-error">{{ t(fileReadError) }}</p>
         <div>
           <label class="block"><span class="font-medium">{{ t("importFile") }}</span>
-            <textarea v-model="fileText" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
+            <textarea dir="ltr" v-model="fileText" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
           </label>
           <p v-if="importFieldErrors.file_text" id="orders-import-file-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ importFieldErrors.file_text }}</p>
         </div>
@@ -841,8 +841,7 @@ onMounted(() => {
                 <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingTrackedCompletion || buildSerialForm?.orderId === o.order_id" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="o.status === 'assembling' && o.build?.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingTrackedCompletion || buildSerialForm?.orderId === o.order_id" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
                 <button v-if="o.work_order" type="button" :class="[button, 'me-1 border border-slate-500']"
                   :aria-expanded="inspectionTarget === o.order_id" data-test="assembly-inspection-open"
                   @click="inspectionTarget = inspectionTarget === o.order_id ? '' : o.order_id">{{ t("buildInspectionTitle") }}</button>
@@ -904,7 +903,7 @@ onMounted(() => {
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
-                <span>{{ line.sku }} · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
+                <span><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
                 <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
               </label>
               <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
@@ -952,7 +951,7 @@ onMounted(() => {
             <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
               <p v-if="returnSelection.shipment" class="code">{{ returnSelection.shipment.delivery_note }}</p>
               <fieldset v-for="line in returnSelection.lines" :key="line.item_code" class="rounded border border-slate-300 p-2 dark:border-slate-600">
-                <legend class="px-1">{{ line.sku }} · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
+                <legend class="px-1"><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
                 <div v-if="line.tracking === 'serial'" class="flex max-h-40 flex-wrap gap-2 overflow-auto">
                   <label v-for="serial in line.serial_numbers" :key="serial" class="flex min-h-11 items-center gap-2 px-2">
                     <input v-model="line.selectedSerials" :value="serial" type="checkbox">
@@ -1001,7 +1000,7 @@ onMounted(() => {
               <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3">
                   <label v-if="l.requires_serials">{{ t("pickScanSerials") }}
-                    <textarea v-model="collectSerials[lineKey(l)]" rows="2" :class="input" :aria-invalid="invalidCollected(l)" data-test="pick-scan-serials"></textarea>
+                    <textarea dir="ltr" v-model="collectSerials[lineKey(l)]" rows="2" :class="input" :aria-invalid="invalidCollected(l)" data-test="pick-scan-serials"></textarea>
                     <span>{{ scans(l).length }} / {{ l.quantity }}</span>
                   </label>
                   <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
@@ -1013,7 +1012,7 @@ onMounted(() => {
             <p v-if="picklist?.order_id === o.order_id && !hasCollected" class="mt-2 text-sm">{{ t("pickAtLeastOne") }}</p>
             <button v-if="picklist?.order_id === o.order_id" type="button" :class="[button, 'mt-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !canConfirmCollected" data-test="pick-collected" @click="pickCollected(o)">{{ t("orderConfirmCollected") }}</button>
             <div v-if="invoicePanel?.order_id === o.order_id" class="mt-2 text-sm" data-test="invoice-panel">
-              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · {{ invoicePanel.data.total }} {{ invoicePanel.data.currency }} · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
+              <p><span v-if="invoicePanel.shipmentId" class="code">{{ invoicePanel.data.delivery_note }} · </span><span class="code" data-test="invoice-number">{{ invoicePanel.data.invoice }}</span> · <bdi dir="ltr">{{ invoicePanel.data.total }} {{ invoicePanel.data.currency }}</bdi> · <span role="status" data-test="invoice-sync">{{ t("sync." + invoicePanel.data.synchronization.status) }}</span></p>
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
               <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="actionsBlocked" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
@@ -1027,13 +1026,18 @@ onMounted(() => {
                 <button type="button" :class="[button, 'ms-1 border border-slate-500']" :disabled="actionsBlocked || !canRetryTransfer" data-test="transfer-retry" @click="retryTransfer">{{ t("syncRetry") }}</button>
               </div>
               <div v-for="(line, index) in invoicePanel.data.lines" :key="index">
-                <p>{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</p>
+                <p><bdi dir="ltr">{{ line.quantity }} × {{ line.rate }} = {{ line.amount }}</bdi></p>
                 <p v-if="line.serial_numbers?.length" class="break-words">{{ t("trackingSerialNumber") }} · <span class="code">{{ line.serial_numbers.join(", ") }}</span></p>
                 <p v-if="line.batch_numbers?.length" class="break-words">{{ t("trackingBatchNumber") }} · <span class="code">{{ line.batch_numbers.join(", ") }}</span></p>
               </div>
             </div>
             <p v-if="o.status === 'returned' && o.credit_note" class="mt-2 text-sm" data-test="credit-note">{{ t("creditNote") }}: <span class="code">{{ o.credit_note }}</span></p>
-            <p v-if="buildShort?.order_id === o.order_id && o.status !== 'assembling'" role="status" class="mt-2 text-sm" data-test="build-short">! {{ t("buildShort") }}: {{ buildShort.count }}</p>
+            <BuildExceptions v-if="o.build && (o.status === 'assembling' || o.build.failures.length || o.build.finished_serials?.length)"
+              :key="o.build.work_order + o.build.status + o.build.failures.length" :company-id="companyId" :build="o.build" :busy="actionsBlocked" :run="run" />
+            <div v-if="buildShort[o.order_id]?.length && ['imported', 'shortage'].includes(o.status)" role="status" class="mt-2 text-sm" data-test="build-short">
+              {{ t("buildShort") }}
+              <p v-for="s in buildShort[o.order_id]" :key="s.item_code"><bdi dir="ltr">{{ s.item_code }} × {{ s.missing }}</bdi></p>
+            </div>
             <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
           </li>

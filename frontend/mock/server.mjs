@@ -3,6 +3,13 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 
+function printPage(query, titles, text) {
+  const locale = query.get("locale") || "de";
+  const direction = locale === "ar" ? "rtl" : "ltr";
+  if (!["ar", "de", "en"].includes(locale)) throw new Error("Unexpected print locale");
+  return `<html lang="${locale}" dir="${direction}"><meta charset="utf-8"><h1>${titles[locale]}</h1><p>${text}</p></html>`;
+}
+
 const A = "a0000000-0000-4000-8000-000000000001";
 const B = "a0000000-0000-4000-8000-000000000002";
 const W1 = "a0000000-0000-4000-8001-000000000001";
@@ -738,6 +745,10 @@ createServer(async (req, res) => {
       if (!state.orders.some(order => order.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
       return send(res, 200, { message: { serial_mode: "none" } });
     }
+    case "fail_build_component":
+    case "replace_build_component":
+    case "cancel_build":
+    case "confirm_build_return":
     case "assemble_order":
     case "pick_build":
     case "complete_build": {
@@ -750,6 +761,7 @@ createServer(async (req, res) => {
         const need = o.lines.reduce((n, l) => n + l.quantity, 0) * 2;
         if (need > 5) return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: null, shortages: [{ item_code: "RAM-001", missing: need - 5 }] } });
         o.status = "assembling"; o.work_order = "MFG-WO-MOCK-" + (state.orders.indexOf(o) + 1);
+        o.build = { work_order: o.work_order, status: "released", reserved_serials: ["GPU-S1"], can_cancel: true, components: [], failures: [], shortages: [] };
         return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: o.work_order, shortages: [] } });
       }
       if (m[1] === "complete_build" && o.build_completion) {
@@ -757,8 +769,50 @@ createServer(async (req, res) => {
         return send(res, 200, { message: o.build_completion });
       }
       if (o.status !== "assembling") return fail(res, 409, "work_order_state", "Not allowed in this state.");
-      if (m[1] === "pick_build") { o.parts = true; return send(res, 200, { message: { work_order: o.work_order, status: "picked" } }); }
-      if (!o.parts) return fail(res, 409, "work_order_state", "Not allowed in this state.");
+      const build = o.build;
+      const badState = () => fail(res, 409, "work_order_state", "Invalid build action.");
+      const result = () => send(res, 200, { message: build });
+      if (m[1] === "pick_build") {
+        if (build.status !== "released" || body.serial_numbers?.length !== 1 || body.serial_numbers[0] !== "GPU-S1") return badState();
+        build.reserved_serials = [];
+        build.status = "picked";
+        build.components = [
+          { item_code: "RAM-001", quantity: 2, serials: [] },
+          { item_code: "GPU-001", quantity: 1, serials: ["GPU-S1"] },
+        ];
+        return result();
+      }
+      if (m[1] === "fail_build_component") {
+        const part = build.components.find((part) => part.item_code === body.item_code);
+        if (!["picked", "return_pending"].includes(build.status) || !part?.quantity || !body.reason || (part.serials.length && !part.serials.includes(body.serial))) return badState();
+        part.serials = part.serials.filter((s) => s !== body.serial);
+        part.quantity--;
+        build.failures.push({ item_code: body.item_code, serial: body.serial, reason: body.reason, replacement_serial: null });
+        if (build.status === "return_pending") return result();
+        build.shortages = [{ item_code: body.item_code, missing: 1 }];
+        build.status = "paused";
+        return result();
+      }
+      if (m[1] === "replace_build_component") {
+        const failure = build.failures.at(-1);
+        if (build.status !== "paused" || body.item_code !== failure.item_code ||
+            (failure.serial && (!body.serial || body.serial === failure.serial))) return badState();
+        const part = build.components.find((part) => part.item_code === body.item_code);
+        if (body.serial) part.serials.push(body.serial);
+        part.quantity++;
+        failure.replacement_serial = body.serial;
+        build.shortages = [];
+        build.status = "picked";
+        return result();
+      }
+      if (m[1] === "cancel_build" || m[1] === "confirm_build_return") {
+        if (m[1] === "confirm_build_return" && (!body.inspected || build.status !== "return_pending")) return badState();
+        if (m[1] === "cancel_build" && build.status !== "released") build.status = "return_pending";
+        else o.status = build.status = "cancelled";
+        return result();
+      }
+      if (build.status !== "picked") return badState();
+      build.status = "completed";
       o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
       o.build_completion = { work_order: o.work_order, status: "completed", device_serial: body.device_serial };
       return send(res, 200, { message: o.build_completion });
@@ -767,7 +821,7 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       if (!state.orders.some((x) => x.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
-      return send(res, 200, { message: { document: "build_pick_list", html: "<h1>Kommissionierliste Montage</h1><p>A-01 RAM-001 2</p>" } });
+      return send(res, 200, { message: { document: "build_pick_list", html: printPage(q, { de: "Kommissionierliste Montage", en: "Parts list", ar: "قائمة القطع" }, "A-01 RAM-001 2") } });
     }
     case "stock_report_csv": {
       if (company(companyId) !== true) return;
@@ -965,7 +1019,7 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
-      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: "<h1>Rechnung</h1><p>" + o.sales_invoice + "</p>" } });
+      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, o.sales_invoice) } });
       return send(res, 200, { message: inv() });
     }
     case "get_pick_list": {
@@ -985,7 +1039,7 @@ createServer(async (req, res) => {
     case "print_delivery_note": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? "<h1>Kommissionierliste</h1><p>A-01 RAM-001</p>" : "<h1>Lieferschein</h1><p>RAM-001</p>" } });
+      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001") : printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001") } });
     }
     case "shipment_options": {
       if (company(companyId) !== true) return;

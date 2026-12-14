@@ -8,6 +8,7 @@ from smartstock import assembly_inspections, notifications, pick_serials, shipme
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.members import _record_audit
+from smartstock.printouts import identifier, labels, page
 from smartstock.receipt_rules import serial_numbers
 from smartstock.orders import (
     ORDER,
@@ -387,17 +388,6 @@ def confirm_return(payload: dict[str, Any]) -> dict[str, Any]:
     return {"order_id": order.name, "status": "cancelled"}
 
 
-def _page(title: str, reference: str, head: list[str], rows: list[list[str]], details: str = "") -> str:
-    esc = frappe.utils.escape_html
-    cells = "".join(f"<th>{esc(h)}</th>" for h in head)
-    body = "".join("<tr>" + "".join(f"<td>{esc(str(c))}</td>" for c in row) + "</tr>" for row in rows)
-    return (
-        f"<!doctype html><meta charset=utf-8><title>{esc(title)}</title>"
-        "<style>body{font-family:sans-serif}table{border-collapse:collapse}td,th{border:1px solid #555;padding:4px 8px;text-align:left}</style>"
-        f"<h1>{esc(title)}</h1><p>{esc(reference)}</p>{details}<table><tr>{cells}</tr>{body}</table>"
-    )
-
-
 def _document(order_id: str, document: str, html: str, format: str) -> dict[str, Any]:
     if format == "html":
         return {"order_id": order_id, "document": document, "html": html}
@@ -422,23 +412,29 @@ def _document(order_id: str, document: str, html: str, format: str) -> dict[str,
     return {"order_id": order_id, "document": document, "pdf_base64": base64.b64encode(pdf).decode()}
 
 
-def print_pick_list(company_id: str, order_id: str, format: str = "html") -> dict[str, Any]:
+def print_pick_list(company_id: str, order_id: str, format: str = "html", locale: str = "de") -> dict[str, Any]:
     """The internal Kommissionierliste. Reads only: it changes no stock."""
     data = get_pick_list(company_id, order_id)
-    rows = [[l["location_code"], l["sku"], l["name"], l["quantity"]] for l in data["lines"]]
-    html = _page("Kommissionierliste", f"Bestellung {data['external_order_id']}", ["Lagerplatz", "Artikelnummer", "Bezeichnung", "Menge"], rows)
+    t = labels(locale)
+    rows = [
+        [identifier(line["location_code"], locale), identifier(line["sku"], locale), line["name"], line["quantity"]]
+        for line in data["lines"]
+    ]
+    html = page(t["pick"], f"{t['order']} {identifier(data['external_order_id'], locale)}",
+                [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
     return _document(data["order_id"], "pick_list", html, format)
 
 
-def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None) -> dict[str, Any]:
+def print_delivery_note(company_id: str, order_id: str, format: str = "html", shipment_id=None, locale: str = "de") -> dict[str, Any]:
     """The customer Lieferschein, built from the Delivery Note and without shelf codes. Reads only."""
     access = _manager(public_uuid(company_id, "company_id"))
     order, _status = _locked_order(access, order_id)
     shipment = shipments.locate(order, shipment_id)
-    return render_delivery_note(order, shipment, format)
+    return render_delivery_note(order, shipment, format, locale)
 
 
-def render_delivery_note(order, shipment, format):
+def render_delivery_note(order, shipment, format, locale="de"):
+    t = labels(locale)
     reference = (shipment or order).delivery_note
     if not reference:
         raise AccessError("order_state", 409, "Only a dispatched order has a Lieferschein.")
@@ -449,16 +445,18 @@ def render_delivery_note(order, shipment, format):
         totals[row.item_code] = totals.get(row.item_code, 0) + int(row.qty)
         names[row.item_code] = row.item_name
     skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": order.company, "item": i}, "sku") for i in totals}
-    rows = [[skus[i], names[i], totals[i]] for i in totals]
+    rows = [[identifier(skus[i], locale), names[i], totals[i]] for i in totals]
     details = ""
     if order.shipping_address:
-        lines = "".join(f"<div>{frappe.utils.escape_html(line)}</div>" for line in order.shipping_address.splitlines() if line.strip())
-        details = f"<h2>Lieferadresse</h2>{lines}"
+        lines = "".join(f'<div dir="auto">{frappe.utils.escape_html(line)}</div>' for line in order.shipping_address.splitlines() if line.strip())
+        details = f"<h2>{t['address']}</h2>{lines}"
     from smartstock.carrier_labels import tracking_for_delivery
 
     tracking = tracking_for_delivery(order.company, note.name)
     if tracking:
-        label = "Test-Sendungsnummer" if tracking.credential_id == "test" else "Sendungsnummer"
-        details += f"<p>{label} {frappe.utils.escape_html(tracking.carrier)} · {frappe.utils.escape_html(tracking.tracking_number)}</p>"
-    html = _page("Lieferschein", f"Bestellung {order.external_order_id} · {note.posting_date}", ["Artikelnummer", "Bezeichnung", "Menge"], rows, details)
+        label = t["test_tracking" if tracking.credential_id == "test" else "tracking"]
+        number = identifier(tracking.tracking_number, locale)
+        details += f"<p>{label} {frappe.utils.escape_html(tracking.carrier)} · {frappe.utils.escape_html(number)}</p>"
+    reference = f"{t['order']} {identifier(order.external_order_id, locale)} · {identifier(note.posting_date, locale)}"
+    html = page(t["delivery"], reference, [t["sku"], t["description"], t["quantity"]], rows, details, locale=locale)
     return _document(shipment.name if shipment else order.name, "delivery_note", html, format)

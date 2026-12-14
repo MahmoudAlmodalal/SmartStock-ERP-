@@ -19,7 +19,8 @@ class OrderListReads(unittest.TestCase):
         self.get_all = self.enterContext(patch(frappe + "get_all", create=True))
         self.get_doc = self.enterContext(patch(frappe + "get_doc", side_effect=AssertionError("per-order load"), create=True))
         self.enterContext(patch(frappe + "parse_json", json.loads, create=True))
-        self.enterContext(patch("smartstock.orders._manager", return_value=SimpleNamespace(company_id=COMPANY_A)))
+        self.enterContext(patch("smartstock.orders._manager", return_value=SimpleNamespace(
+            company_id=COMPANY_A, erpnext_company="Fixture", capabilities=[])))
 
     def test_full_page_batches_lines_for_only_the_scoped_parent_rows(self):
         names = [f"order-{i}" for i in range(100)]
@@ -72,3 +73,35 @@ class OrderListReads(unittest.TestCase):
         self.assertEqual(list_orders(COMPANY_A), {"orders": [], "page": 1, "page_size": 25, "total": 0})
         self.assertEqual(self.get_all.call_count, 1)
         self.get_doc.assert_not_called()
+
+    def test_assembly_reads_are_bounded_and_do_not_mix_serials(self):
+        from smartstock.members import AUDIT
+        from smartstock.stock_reads import PRODUCT
+
+        for count in (1, 100):
+            names = [f"WO-{i}" for i in range(count)]
+            orders = [SimpleNamespace(name=f"O-{wo}", work_order=wo, channel="direct", seller_account="",
+                      marketplace="", external_order_id=wo, marketplace_hold="", status="assembling",
+                      source_ref="", recipient_name="", shipping_address="", sales_order=None, sales_invoice=None,
+                      credit_note=None, delivery_return=None, partial_return_id=None, shortage=None) for wo in names]
+            data = {
+                ORDER: orders, "SmartStock Order Line": [], SHIPMENT: [], AUDIT: [],
+                "Work Order": [SimpleNamespace(name=n, docstatus=1, description="", qty=1, produced_qty=0,
+                               material_transferred_for_manufacturing=1) for n in names],
+                "Work Order Item": [SimpleNamespace(parent=n, item_code="GPU") for n in names],
+                PRODUCT: [SimpleNamespace(item="GPU", sku="GPU-001")],
+                "Stock Entry": [SimpleNamespace(name=n, work_order=n, purpose="Material Transfer for Manufacture")
+                                for n in names],
+                "Stock Entry Detail": [SimpleNamespace(parent=n, item_code="GPU", s_warehouse="Shelf",
+                                       serial_and_batch_bundle=n, qty=1) for n in names],
+                "Serial and Batch Entry": [SimpleNamespace(parent=n, serial_no="SN-"+n, batch_no=None, qty=1)
+                                           for n in names],
+            }
+            self.get_all.reset_mock()
+            self.get_all.side_effect = lambda doctype, *args, **kwargs: data[doctype]
+            self.db.count.return_value = count
+            result = list_orders(COMPANY_A, page_size=100)
+            self.assertEqual(self.get_all.call_count, len(data))
+            self.get_doc.assert_not_called()
+            for order in result["orders"]:
+                self.assertEqual(order["build"]["components"][0]["serials"], ["SN-" + order["work_order"]])
