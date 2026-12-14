@@ -10,8 +10,10 @@ import { api, ApiError, type Product, type ShelfRow, type StockCount, type Suppl
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
+import SupplierPriceProposal from "./SupplierPriceProposal.vue";
 import { t } from "./i18n";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
+import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
 
 const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
@@ -83,6 +85,14 @@ const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
 const supplierOrders = ref<SupplierOrder[]>([]);
+const supplierProposalsEnabled = ref(false);
+const proposalTarget = ref<{orderId: string; productId: string; sku: string} | null>(null);
+function canProposePrice(order: SupplierOrder, line: SupplierOrder["lines"][number]) {
+  if (!supplierProposalsEnabled.value || !order.agreed_currency || !line.agreed_unit_rate) return false;
+  return (['draft', 'partial'].includes(order.status) && remainingFor(line) > 0)
+    || !!loadPriceProposal(priceProposalKey(props.companyId, props.userLogin, order.order_id, line.product_id),
+      props.companyId, order.order_id, line.product_id);
+}
 type VerifiedInvoiceLots = Extract<SupplierInvoiceLotEvidence, { status: "verified" }>;
 const invoiceEvidence = ref<{ order: string; invoice: string; state: "loading" | "unverified" | "error" | "ready"; value?: VerifiedInvoiceLots } | null>(null);
 let invoiceEvidenceRevision = 0;
@@ -231,6 +241,8 @@ async function loadSupplierOrders() {
   const result = await api.supplierOrders(props.companyId);
   supplierOrders.value = result.orders;
   priceIntakeCurrency.value = /^[A-Z]{3}$/.test(result.pricing_currency ?? "") ? result.pricing_currency! : "";
+  supplierProposalsEnabled.value = result.amendment_proposals === true;
+  if (!supplierProposalsEnabled.value) proposalTarget.value = null;
 }
 async function refreshSupplierOrders() {
   supplierOrdersRefreshing.value = true;
@@ -955,12 +967,17 @@ const catalogColumns=computed(()=>[
               <ul class="flex flex-wrap gap-3">
                 <li v-for="line in supplierLines(o).filter(line => line.agreed_unit_rate)" :key="line.product_id">
                   <bdi>{{ supplierSku(line) }}</bdi> · <bdi dir="ltr">{{ line.agreed_unit_rate }} {{ o.agreed_currency }}</bdi>
+                  <button v-if="canProposePrice(o, line)" type="button" :class="button" data-test="supplier-proposal-open"
+                    @click="proposalTarget = { orderId: o.order_id, productId: line.product_id, sku: supplierSku(line) }">{{ t("supplierProposalOpen") }}</button>
                 </li>
               </ul>
             </div>
             <p v-else-if="o.agreement_unavailable" class="basis-full" data-test="supplier-saved-agreement-unavailable">
               {{ t("supplierSavedAgreementUnavailable") }}
             </p>
+            <SupplierPriceProposal v-if="proposalTarget?.orderId === o.order_id" :key="proposalTarget.orderId + ':' + proposalTarget.productId"
+              :company-id="companyId" :user-login="userLogin" :order-id="proposalTarget.orderId" :product-id="proposalTarget.productId"
+              :sku="proposalTarget.sku" :input="input" :button="button" @close="proposalTarget = null" />
             <template v-if="o.status === 'draft' || o.status === 'partial'">
               <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>

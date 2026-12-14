@@ -793,6 +793,18 @@ def supplier_invoice_lot_evidence(company_id: str, order_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def propose_supplier_price():
+    from smartstock.supplier_amendment_requests import propose_outstanding_price
+    return _guard(lambda: propose_outstanding_price(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def supplier_outstanding_price(company_id: str, order_id: str, product_id: str):
+    from smartstock.supplier_amendment_requests import supplier_price_snapshot
+    return _guard(lambda: supplier_price_snapshot(company_id, order_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))
 

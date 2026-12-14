@@ -54,6 +54,7 @@ bench --site "$1" set-config -p smartstock_require_assembly_inspection '{"a00000
 # Rehearse the read-only Finance screen only in fixture A, not in operational sites.
 bench --site "$1" set-config -p smartstock_supplier_bill_preview '{"a0000000-0000-4000-8000-000000000001":True}'
 bench --site "$1" set-config -p smartstock_supplier_price_agreement '{"a0000000-0000-4000-8000-000000000001":True}'
+bench --site "$1" set-config -p smartstock_supplier_amendment_proposals '{"a0000000-0000-4000-8000-000000000001":True}'
 """
 
 

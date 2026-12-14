@@ -119,6 +119,43 @@ class TestSupplierOrders(IntegrationTestCase):
         rows = [frappe.get_doc("Stock Entry", receipt["receipt_stock_entry"]).items[0] for receipt in (receipt1, receipt2)]
         self.assertEqual([(int(row.qty), Decimal(str(row.basic_rate))) for row in rows], [(6, Decimal(100)), (4, Decimal(100))])
 
+    def test_proposed_supplier_price_is_pending_and_only_for_verified_open_units(self):
+        from uuid import uuid4
+
+        from smartstock.supplier_amendment_requests import PROPOSAL, PROPOSAL_PROFILE, propose_outstanding_price, supplier_price_snapshot
+
+        flags = {SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True}, PROPOSAL_PROFILE: {COMPANY_A: True}}
+        with patch.dict(frappe.conf, flags):
+            draft = {"company_id": COMPANY_A, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                     "operation_reference": str(uuid4()), "lines": [{"product_id": PRODUCT_A, "quantity": 10, "agreed_unit_rate": "100"}]}
+            order = create_supplier_order(draft)["order_id"]
+            received = {"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01,
+                        "reference": "PROPOSE-FIRST", "lines": [{"product_id": PRODUCT_A, "quantity": 6}]}
+            receive_supplier_order(received)
+            snapshot = supplier_price_snapshot(COMPANY_A, order, PRODUCT_A)
+            self.assertEqual((snapshot["open_units"], snapshot["unit_rate"], snapshot["price_revision"]), (4, "100", 1))
+            proposal = {"company_id": COMPANY_A, "order_id": order, "product_id": PRODUCT_A,
+                        "operation_reference": str(uuid4()), "expected_open_units": snapshot["open_units"],
+                        "expected_price_revision": snapshot["price_revision"], "expected_currency": snapshot["currency"],
+                        "expected_unit_rate": snapshot["unit_rate"], "proposed_unit_rate": "110", "reason": "Supplier advised new offer"}
+            native = ("Stock Entry", "Stock Ledger Entry", "Purchase Invoice", "GL Entry")
+            before = [frappe.db.count(doctype) for doctype in native]
+            pending = propose_outstanding_price(proposal)
+            self.assertEqual((pending["status"], pending["open_units"], pending["proposed_unit_rate"]), ("pending", 4, "110"))
+            self.assertEqual(propose_outstanding_price(proposal), pending)
+            self.assertEqual(supplier_price_snapshot(COMPANY_A, order, PRODUCT_A)["pending_proposal_id"], pending["proposal_id"])
+            self.assertEqual(code(self, lambda: propose_outstanding_price({**proposal, "operation_reference": str(uuid4())})), "supplier_price_proposal_exists")
+            self.assertEqual([frappe.db.count(doctype) for doctype in native], before)
+            self.assertEqual(frappe.db.count(PROPOSAL, {"supplier_order": order}), 1)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_price_proposed"}), 1)
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: supplier_price_snapshot(COMPANY_A, order, PRODUCT_A)), "permission_denied")
+            later = receive_supplier_order({**received, "reference": "PROPOSE-LATER", "lines": [{"product_id": PRODUCT_A, "quantity": 1}]})
+            self.assertEqual(Decimal(str(frappe.get_doc("Stock Entry", later["receipt_stock_entry"]).items[0].basic_rate)), Decimal(100))
+            self.assertEqual(propose_outstanding_price(proposal), pending)
+            self.assertEqual(code(self, lambda: propose_outstanding_price({**proposal, "operation_reference": str(uuid4())})), "stale_price_proposal")
+            self.assertEqual(frappe.db.count(PROPOSAL, {"supplier_order": order}), 1)
+
 
 class TestSupplierReceipt(IntegrationTestCase):
     def setUp(self):

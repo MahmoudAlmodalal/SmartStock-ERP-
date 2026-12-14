@@ -190,6 +190,65 @@ describe("catalog product editor", () => {
     expect(posting).not.toHaveBeenCalled();
   });
 
+  it("resumes an unconfirmed pending price proposal without changing the original price", async () => {
+    const order: SupplierOrder = { order_id: "open-priced-order", supplier_id: "s", supplier: "Supplier", product_id: "A", quantity: 10,
+      status: "partial", agreed_currency: "EUR", location_id: null, stock_entry: "R1", invoice_amount: null, invoice_reference: null,
+      lines: [{ product_id: "A", quantity: 10, remaining_quantity: 4, received_quantity: 6, agreed_unit_rate: "100" }] };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order], pricing_currency: "EUR", amendment_proposals: true });
+    const snapshot = vi.spyOn(api, "supplierOutstandingPrice").mockResolvedValue({ order_id: order.order_id, product_id: "A",
+      currency: "EUR", open_units: 4, unit_rate: "100", price_revision: 1 });
+    const request = vi.spyOn(api, "proposeSupplierPrice").mockRejectedValueOnce(new ApiError("network", 0, "simulated no acknowledgement"))
+      .mockResolvedValueOnce({ proposal_id: "PENDING-1", order_id: order.order_id, product_id: "A", status: "pending", currency: "EUR",
+        open_units: 4, current_unit_rate: "100", proposed_unit_rate: "110", price_revision: 1 });
+    const receipt = vi.spyOn(api, "receiveSupplierOrder");
+    const payment = vi.spyOn(api, "recordSupplierInvoice");
+    const reload = async () => {
+      app.unmount();
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    };
+    const button = (test: string) => root.querySelector<HTMLButtonElement>(`[data-test="${test}"]`)!;
+    const set = (test: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    const key = 'smartstock:supplier-price-proposal:' + JSON.stringify(["company", "admin", order.order_id, "A"]);
+    try {
+      await reload();
+      button("supplier-proposal-open").click();
+      await flush();
+      expect(button("supplier-proposal-submit").disabled).toBe(true);
+      set("supplier-proposal-rate", "110.00");
+      set("supplier-proposal-reason", "New price offered by supplier");
+      await flush();
+      button("supplier-proposal-submit").click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-proposal-pending"]')?.textContent).toContain("4 × 110.00 EUR");
+      await reload();
+      button("supplier-proposal-open").click();
+      await flush();
+      expect(snapshot).toHaveBeenCalledTimes(1);
+      button("supplier-proposal-retry").click();
+      await flush();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[0][0]).toEqual(request.mock.calls[1][0]);
+      expect(root.querySelector('[data-test="supplier-proposal-saved"]')?.textContent).toContain("PENDING-1");
+      expect(root.querySelector('[data-test="supplier-saved-agreement"]')?.textContent).toContain("100 EUR");
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(receipt).not.toHaveBeenCalled();
+      expect(payment).not.toHaveBeenCalled();
+      snapshot.mockResolvedValue({ order_id: order.order_id, product_id: "A", currency: "EUR", open_units: 4,
+        unit_rate: "100", price_revision: 1, pending_proposal_id: "PENDING-1" });
+      await reload();
+      button("supplier-proposal-open").click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-proposal-saved"]')?.textContent).toContain("PENDING-1");
+      expect(root.querySelector('[data-test="supplier-proposal-submit"]')).toBeNull();
+    } finally { sessionStorage.removeItem(key); }
+  });
+
   it("previews the exact receipt lines without billing, and discards a preview after closing history", async () => {
     const listed: SupplierOrder = {
       order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",

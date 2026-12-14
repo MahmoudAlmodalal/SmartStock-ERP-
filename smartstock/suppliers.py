@@ -74,6 +74,9 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
         raise AccessError("permission_denied", 403, "Not allowed.")
     currency = _price_agreement_currency(access)
     options = {"pricing_currency": currency} if currency else {}
+    proposal_profile = frappe.conf.get(SUPPLIER_PRICE_PROPOSAL_PROFILE)
+    if currency and isinstance(proposal_profile, dict) and proposal_profile.get(access.company_id) is True:
+        options["amendment_proposals"] = True
     with_finance = "manage_invoices" in access.capabilities
     named = frappe.get_all(SUPPLIER_ORDER, filters={"company": access.company_id},
                            fields=["name", "agreed_currency"] if with_finance else ["name"], order_by="creation asc")
@@ -118,6 +121,7 @@ def _add_line_labels(company_id: str, orders: list[dict[str, Any]]) -> None:
 
 MAX_ORDER_LINES = 20
 SUPPLIER_PRICE_AGREEMENT_PROFILE = "smartstock_supplier_price_agreement"
+SUPPLIER_PRICE_PROPOSAL_PROFILE = "smartstock_supplier_amendment_proposals"
 ORDER_RATE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?")
 
 

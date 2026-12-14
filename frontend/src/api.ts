@@ -11,6 +11,8 @@ export type ApiErrorCode =
   | "receipt_rate_missing"
   | "receipt_exceeds_order"
   | "supplier_order_changed"
+  | "stale_price_proposal"
+  | "supplier_price_proposal_exists"
   | "stock_in_use"
   | "unit_mismatch"
   | "idempotency_conflict"
@@ -101,6 +103,8 @@ export class ApiError extends Error {
 }
 
 const KNOWN: ApiErrorCode[] = [
+  "stale_price_proposal",
+  "supplier_price_proposal_exists",
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
@@ -415,6 +419,12 @@ export type SupplierInvoiceLotEvidence = { order_id: string; scope: "linked_invo
   { status: "unverified" | "no_native_invoice" }
   | { status: "verified"; purchase_invoice: string; currency: string;
       lines: { receipt_line_id: string; stock_entry: string; item_code: string; quantity: number; unit_rate: string }[] });
+export interface SupplierPriceSnapshot { order_id: string; product_id: string; currency: string; open_units: number; unit_rate: string; price_revision: number; pending_proposal_id?: string; }
+export interface SupplierPriceProposalRequest { company_id: string; order_id: string; product_id: string; operation_reference: string;
+  expected_currency: string; expected_open_units: number; expected_unit_rate: string; expected_price_revision: number;
+  proposed_unit_rate: string; reason: string; }
+export interface SupplierPriceProposal { proposal_id: string; order_id: string; product_id: string; currency: string; open_units: number;
+  current_unit_rate: string; proposed_unit_rate: string; price_revision: number; status: "pending"; }
 export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };
@@ -659,8 +669,12 @@ export const api = {
     call<SupplierBillPreview>("POST", "preview_supplier_bill", body, "no-store").then((r) => r.data),
   supplierInvoiceLotEvidence: (company_id: string, order_id: string) =>
     call<SupplierInvoiceLotEvidence>("GET", "supplier_invoice_lot_evidence", { company_id, order_id }, "no-store").then((r) => r.data),
-  supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string }> =>
-    call<{ orders: SupplierOrder[]; pricing_currency?: string }>("GET", "list_supplier_orders", { company_id }, "no-store").then((r) => r.data),
+  supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }> =>
+    call<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }>("GET", "list_supplier_orders", { company_id }, "no-store").then((r) => r.data),
+  supplierOutstandingPrice: (company_id: string, order_id: string, product_id: string) =>
+    call<SupplierPriceSnapshot>("GET", "supplier_outstanding_price", { company_id, order_id, product_id }, "no-store").then((r) => r.data),
+  proposeSupplierPrice: (body: SupplierPriceProposalRequest) =>
+    call<SupplierPriceProposal>("POST", "propose_supplier_price", { ...body }, "no-store").then((r) => r.data),
   reorderRules: (company_id: string) =>
     call<{ rules: ReorderRule[] }>("GET", "reorder_rules", { company_id }).then((r) => r.data),
   setReorderRule: (body: { company_id: string; product_id: string; supplier_id: string | null; minimum?: number; target?: number; lead_days?: number }) =>

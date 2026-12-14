@@ -366,6 +366,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(replay.body, firstPart.body);
     check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
+    await two.locator('[data-test="supplier-proposal-open"]').first().click();
+    const proposalPanel = two.locator('[data-test="supplier-proposal-panel"]');
+    const beforeProposal = await proposalPanel.locator('[data-test="supplier-proposal-snapshot"]').innerText();
+    await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("11");
+    await proposalPanel.locator('[data-test="supplier-proposal-reason"]').fill("Synthetic supplier proposal in fixture");
+    const proposedRate = await fixturePostReply(admin, "propose_supplier_price", () => proposalPanel.locator('[data-test="supplier-proposal-submit"]').click());
+    await proposalPanel.locator('[data-test="supplier-proposal-saved"]').waitFor();
+    check("real: Finance proposes 11 for only the three outstanding units and the old agreed price remains unchanged",
+      beforeProposal.includes("3 × 10 EUR") && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
+      proposedRate.data.proposed_unit_rate === "11" && (await two.locator('[data-test="supplier-saved-agreement"]').innerText()).includes("10 EUR"));
+    await proposalPanel.locator('[data-test="supplier-proposal-close"]').click();
     const previewHistory = two.locator('[data-test="supplier-receipt-history"]');
     await previewHistory.click();
     const previewLot = two.locator('[data-test="supplier-receipt-row"]').filter({ hasText: firstPart.data.stock_entry });
