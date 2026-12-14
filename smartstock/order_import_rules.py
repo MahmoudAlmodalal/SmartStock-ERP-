@@ -11,7 +11,9 @@ import csv
 import hashlib
 import io
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date, time
 
 REQUIRED = ("order-id", "order-item-id", "purchase-date", "sku", "quantity-purchased")
 ADDRESS = {
@@ -39,7 +41,10 @@ MAX_BYTES = 1_000_000
 MAX_ROWS = 2000
 ORDER_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_.]{0,59}$")
 ITEM_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_.]{0,59}$")
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?)?$")
+DATE = re.compile(
+    r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})"
+    r"(?:T(?P<time>[0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?)?"
+)
 CHANNEL = "amazon"
 MARKETPLACE = re.compile(r"^[A-Z0-9]{2,20}$")
 SELLER = re.compile(r"^[0-9A-Za-z][0-9A-Za-z\-_. ]{0,59}$")
@@ -127,12 +132,32 @@ def _recipient(cells: list[str], address_index: dict[str, list[tuple[str, int]]]
     return Recipient(**values), None
 
 
+def _valid_purchase_date(value: str) -> bool:
+    # Preserve seller text (and its offset); validate rather than converting it.
+    matched = DATE.fullmatch(value)
+    if not matched:
+        return False
+    try:
+        date.fromisoformat(matched["date"])
+        if clock := matched["time"]:
+            time.fromisoformat(clock)
+    except ValueError:
+        return False
+    return True
+
+
+def _records(text: str) -> Iterator[list[str]]:
+    first = text.split("\n", 1)[0]
+    try:
+        yield from csv.reader(io.StringIO(text, newline=""), delimiter="\t" if "\t" in first else ",", strict=True)
+    except csv.Error:
+        raise FileError("The file could not be read as CSV or TSV.") from None
+
+
 def parse(text: str) -> ParsedFile:
     if len(text.encode()) > MAX_BYTES:
         raise FileError("The file is larger than 1 MB.")
-    text = text.lstrip("\ufeff")
-    first = text.split("\n", 1)[0]
-    reader = csv.reader(io.StringIO(text), delimiter="\t" if "\t" in first else ",")
+    reader = _records(text.lstrip("\ufeff"))
     try:
         header = [h.strip().lower() for h in next(reader)]
     except StopIteration:
@@ -140,17 +165,25 @@ def parse(text: str) -> ParsedFile:
     missing = [c for c in REQUIRED if c not in header]
     if missing:
         raise FileError("Missing columns: " + ", ".join(missing))
+    duplicates = [c for c in REQUIRED if header.count(c) > 1]
+    if duplicates:
+        raise FileError("Duplicate required columns: " + ", ".join(duplicates))
     index = {c: header.index(c) for c in REQUIRED}
     address_index = _address_index(header)
     parsed = ParsedFile()
+    item_rows: dict[tuple[str, str], int] = {}
     for number, cells in enumerate(reader, start=1):
         if not any(c.strip() for c in cells):
             continue
         parsed.rows += 1
         if parsed.rows > MAX_ROWS:
             raise FileError(f"The file has more than {MAX_ROWS} rows.")
-        if len(cells) < len(header):
-            parsed.malformed.append((number, "", "The row has too few columns."))
+        if len(cells) != len(header):
+            # Keep a recognizable order reference so the importer cannot save only its other lines.
+            position = index["order-id"]
+            order_id = cells[position].strip() if position < len(cells) else ""
+            detail = "The row has too few columns." if len(cells) < len(header) else "The row has too many columns."
+            parsed.malformed.append((number, order_id if ORDER_ID.fullmatch(order_id) else "", detail))
             continue
         value = {c: cells[i].strip() for c, i in index.items()}
         order_id = value["order-id"]
@@ -159,8 +192,8 @@ def parse(text: str) -> ParsedFile:
             problem, order_id = "The order ID is missing or not valid.", ""
         elif not ITEM_ID.match(value["order-item-id"]):
             problem = "The order item ID is missing or not valid."
-        elif not DATE.match(value["purchase-date"]):
-            problem = "The purchase date is not an ISO date."
+        elif not _valid_purchase_date(value["purchase-date"]):
+            problem = "The purchase date is not a valid ISO date or time."
         elif not value["sku"] or len(value["sku"]) > 64:
             problem = "The SKU is missing or longer than 64 characters."
         elif not re.fullmatch(r"[1-9]\d{0,5}", value["quantity-purchased"]):
@@ -171,12 +204,17 @@ def parse(text: str) -> ParsedFile:
         if problem:
             parsed.malformed.append((number, order_id, problem))
             continue
+        item_id = value["order-item-id"]
+        first_item_row = item_rows.setdefault((order_id, item_id), number)
+        if first_item_row != number:
+            parsed.malformed.append((number, order_id, f"This order item ID repeats data row {first_item_row}."))
+            continue
         rows = parsed.orders.setdefault(order_id, [])
         known = next((r.recipient for r in rows if r.recipient), None)
         if known and recipient and known != recipient:
             parsed.malformed.append((number, order_id, "The recipient address differs from another line of the same order."))
             continue
         rows.append(
-            OrderRow(number, order_id, value["order-item-id"], value["purchase-date"], value["sku"], int(value["quantity-purchased"]), recipient)
+            OrderRow(number, order_id, item_id, value["purchase-date"], value["sku"], int(value["quantity-purchased"]), recipient)
         )
     return parsed

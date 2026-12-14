@@ -24,6 +24,8 @@ Relative reduction = (baseline − pilot) / baseline. For zero baseline errors o
 |---|---|---|---|---|
 | | | | | |
 
+Start with the [verified fixture results and offline file checks](acceptance-evidence.md#latest-verified-development-build). Use a copy of the [pilot acceptance record](acceptance-evidence.md#run-record) to record the actual candidate, inputs and sign-offs. The fixture build is not yet approved for the pilot.
+
 ## Inputs the pilot needs from people
 
 | Input | Owner | Status |
@@ -54,7 +56,7 @@ Relative reduction = (baseline − pilot) / baseline. For zero baseline errors o
 Run each order end to end with the operator and the accountant present. Use the order screen and keep the order reference.
 
 1. **Stocked order, five lines and nine units.** Pick two Logitech mice, one mechanical keyboard, two 1 TB SSDs, three HDMI cables and one 27-inch monitor from multiple locations. Import, reserve, print the pick list, confirm picking, print the delivery note, dispatch, invoice and verify accounting transfer.
-2. **Custom gaming PC, eight component lines and nine units.** Use one each of CPU, motherboard, graphics card, SSD, power supply, case and CPU cooler plus two RAM modules. Import, reserve all parts, start the build, print the parts list and pick. Verify component consumption and one finished PC with its own serial linked to installed serialized parts. Confirm picking, issue the delivery note, dispatch one PC, invoice and verify accounting transfer.
+2. **Custom gaming PC, eight component lines and nine units.** Use one each of CPU, motherboard, graphics card, SSD, power supply, case and CPU cooler plus two RAM modules. Import, reserve all parts, start the build, print the parts list and scan each reserved serial during collection. Use one Work Order per serialized PC. Verify component consumption and one finished PC with its own serial linked to installed serialized parts. Confirm picking, issue the delivery note, dispatch one PC, invoice and verify accounting transfer.
 
 For each order record:
 

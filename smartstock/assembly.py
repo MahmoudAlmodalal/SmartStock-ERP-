@@ -5,7 +5,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import assembly_parts, pick_serials
+from smartstock import assembly_parts, assembly_posting, pick_serials
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
 from smartstock.orders import (
@@ -18,6 +18,7 @@ from smartstock.orders import (
     _shelves,
     require_marketplace_clearance,
 )
+from smartstock.receipt_rules import serial_numbers
 
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
@@ -53,6 +54,13 @@ def release_build(payload: dict[str, Any]) -> dict[str, Any]:
     return _release(access, payload.get("bom"), payload.get("quantity"))
 
 
+def _check_traceability(wo):
+    if wo.qty > 1 and frappe.db.exists("Item", {
+        "name": ["in", [wo.production_item, *(row.item_code for row in wo.required_items)]], "has_serial_no": 1,
+    }):
+        raise _invalid("quantity", "Use one finished unit per Work Order for serialized builds.")
+
+
 def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[str, Any]:
     if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= MAX_BUILD:
         raise _invalid("quantity", f"Use a whole number from 1 to {MAX_BUILD}.")
@@ -71,6 +79,7 @@ def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[s
         wo.set_required_items()
     if not wo.required_items:
         raise AccessError("bom_not_approved", 409, "The bill of materials has no stock components to reserve.")
+    _check_traceability(wo)
     shelves = _shelves(access.company_id)
     plan, shortages, taken = [], [], {}
     for component in wo.required_items:
@@ -103,15 +112,30 @@ def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[s
         reserved = []
         for row, (item, _, picks) in zip(wo.required_items, plan, strict=True):
             for warehouse, qty in picks:
-                _reserve_for_work_order(access, wo, row, warehouse, qty)
+                _reserve_shelf(access, wo, row, warehouse, qty)
                 reserved.append({"item_code": item, "warehouse": warehouse, "quantity": qty})
     _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_released", {}, {"work_order": wo.name, "quantity": quantity})
     return {"bom_item": bom.item, "work_order": wo.name, "status": "released", "shortages": [], "reservations": reserved}
 
 
+def _reserve_shelf(access, wo, row, warehouse, qty):
+    from collections import defaultdict
+
+    item = row.item_code
+    if not frappe.get_cached_value("Item", item, "has_serial_no"):
+        return _reserve_for_work_order(access, wo, row, warehouse, qty)
+    available = assembly_parts.available_serials(item, warehouse)
+    if len(available) < qty:
+        raise assembly_parts.conflict("Insufficient available serials for the build.")
+    batches = defaultdict(list)
+    for serial, batch in list(available.items())[:qty]:
+        batches[batch].append(serial)
+    for batch, serials in batches.items():
+        _reserve_for_work_order(access, wo, row, warehouse, len(serials), serials, batch)
+
+
 def _reserve_for_work_order(access, wo, row, warehouse: str, quantity: int, serials=(), batch=None) -> None:
     sre = frappe.new_doc("Stock Reservation Entry")
-    sre.flags.ignore_permissions = True
     sre.item_code = row.item_code
     sre.warehouse = warehouse
     sre.voucher_type = "Work Order"
@@ -190,23 +214,32 @@ def _view(wo) -> dict[str, Any]:
 
 def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     """Move the reserved components to the assembly warehouse and keep them reserved there."""
-    access, wo = _order_lock(payload, {"operation_reference"})
+    access, wo = _order_lock(payload, {"operation_reference", "serial_numbers"})
     ref = _reference(payload)
     state = _state(wo)
     if state == "picked":
         return assembly_parts.view(access, wo)
     if state != "released":
         raise AccessError("work_order_state", 409, f"A {state.replace('_', ' ')} build cannot be picked.")
+    _check_traceability(wo)
     from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
     wip = wo.wip_warehouse
     entries = _reservations(wo)
     if not entries:
         raise AccessError("reservation_failed", 409, "The build has no reservations to pick.")
+    reserved_units = assembly_parts.reservation_units(entries)
+    for entry in entries:
+        if (frappe.get_cached_value("Item", entry.item_code, "has_serial_no")
+                and len(reserved_units[entry.name]) != entry.reserved_qty):
+            raise assembly_parts.conflict("The serialized reservation is incomplete. Release a new build.")
+    expected = sorted(serial for units in reserved_units.values() for serial, _ in units)
+    scans = payload.get("serial_numbers", [])
+    if (serial_numbers(scans) if scans != [] else []) != expected:
+        raise _invalid("serial_numbers", "Scan exactly the serials reserved for this build.")
     with _as_erpnext():
         draft = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty))
         template = {r.item_code: r for r in draft.items}
-        reserved_units = {e.name: pick_serials.select(e, int(e.reserved_qty), None) for e in entries}
         for e in entries:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
         draft.items = []
@@ -244,6 +277,7 @@ def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
     lines, _ = assembly_parts.parts(wo, events)
     reservations = _reservations(wo)
     assembly_parts.verify_reserved(wo, lines, reservations)
+    _check_traceability(wo)
     from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
     with _as_erpnext():
@@ -312,7 +346,7 @@ def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     lines, _ = assembly_parts.parts(wo, assembly_parts.history(access, wo))
     reservations = _reservations(wo)
     assembly_parts.verify_reserved(wo, lines, reservations)
-    with _as_erpnext():
+    with assembly_posting.posting(wo):
         for e in reservations:
             frappe.get_doc("Stock Reservation Entry", e.name).cancel()
         back = assembly_parts.return_parts(access, wo, lines)
@@ -424,18 +458,24 @@ def print_build_pick_list(company_id: str, work_order: str, format: str = "html"
     shelf_of = _shelves(access.company_id)
     state = _state(wo)
     if state == "released":
-        source = [(e.item_code, e.warehouse, int(e.reserved_qty)) for e in _reservations(wo)]
+        reservations = _reservations(wo)
+        units = assembly_parts.reservation_units(reservations)
+        source = [(e.item_code, e.warehouse, int(e.reserved_qty), [sn for sn, _ in units[e.name]])
+                  for e in reservations]
     else:
         events = assembly_parts.history(access, wo)
         parts, failures = assembly_parts.parts(wo, events)
-        source = [(part["item_code"], part["source"], part["quantity"]) for part in parts]
+        source = [(part["item_code"], part["source"], part["quantity"], part["serials"]) for part in parts]
         if state == "picked" and events and events[-1][0] == assembly_parts.FAILED:
-            source.append((failures[-1]["item_code"], None, 1))
+            source.append((failures[-1]["item_code"], None, 1, []))
     rows = []
-    for item, shelf, qty in source:
+    for item, shelf, qty, serials in source:
         sku = frappe.db.get_value("SmartStock Company Product", {"company": access.company_id, "item": item}, "sku") or item
         location = identifier(shelf_of.get(shelf, {}).get("code", shelf), locale) if shelf else t["missing"]
-        rows.append([location, identifier(sku, locale), frappe.db.get_value("Item", item, "item_name"), qty])
+        description = frappe.db.get_value("Item", item, "item_name")
+        if serials:
+            description += f" · {t['serials']} " + ", ".join(identifier(sn, locale) for sn in serials)
+        rows.append([location, identifier(sku, locale), description, qty])
     product = frappe.db.get_value("Item", wo.production_item, "item_name")
     separator = "\u200f × " if locale == "ar" else " × "
     reference = f"{t['work_order']} {identifier(wo.name, locale)}, {product}{separator}{int(wo.qty)}"

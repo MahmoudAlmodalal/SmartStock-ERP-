@@ -7,7 +7,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [ci-smoke-erp-002, phase-05-app-foundation, phase-06-memberships, phase-07-catalog-locations, phase-08-order-import, phase-09-picking, phase-10-assembly, phase-11-invoicing, phase-12-connector, phase-13-migration, phase-14-pilot-prep, phase-15-stock-count, phase-15-stock-report, phase-15-notifications, phase-15-settings, phase-15-notifications-ui, phase-15-settings-ui, phase-15-review-ui, phase-15-review-resolve, phase-15-suppliers, phase-15-suppliers-ui, phase-15-supplier-orders, phase-15-supplier-orders-ui, phase-15-supplier-receive, phase-15-supplier-receive-ui, phase-15-supplier-invoice, phase-15-supplier-invoice-ui, phase-15-release-audit, main, prod-real-backend-e2e, prod-supplier-return, prod-release-docs, prod-restore-rehearsal, prod-monitoring-doc, prod-supplier-return-ui, prod-matrix-update, prod-real-catalog-fix, prod-multiline-orders, prod-multiline-ui, prod-partial-receipts, prod-partial-ui, prod-reverse-invoiced, prod-reverse-invoiced-ui, prod-real-partial-smoke, prod-catalog-reload, prod-print-check, prod-real-invoice-smoke, prod-triage, prod-real-members-smoke, prod-real-count-smoke, prod-matrix-real, prod-real-settings-smoke, prod-real-reports, prod-real-roles, prod-real-transfer, prod-real-owner, prod-real-failure-paths]
+    branches: [ci-smoke-erp-002, phase-05-app-foundation, phase-06-memberships, phase-07-catalog-locations, phase-08-order-import, phase-09-picking, phase-10-assembly, phase-11-invoicing, phase-12-connector, phase-13-migration, phase-14-pilot-prep, phase-15-stock-count, phase-15-stock-report, phase-15-notifications, phase-15-settings, phase-15-notifications-ui, phase-15-settings-ui, phase-15-review-ui, phase-15-review-resolve, phase-15-suppliers, phase-15-suppliers-ui, phase-15-supplier-orders, phase-15-supplier-orders-ui, phase-15-supplier-receive, phase-15-supplier-receive-ui, phase-15-supplier-invoice, phase-15-supplier-invoice-ui, phase-15-release-audit, main, prod-real-backend-e2e, prod-supplier-return, prod-release-docs, prod-restore-rehearsal, prod-monitoring-doc, prod-supplier-return-ui, prod-matrix-update, prod-real-catalog-fix, prod-multiline-orders, prod-multiline-ui, prod-partial-receipts, prod-partial-ui, prod-reverse-invoiced, prod-reverse-invoiced-ui, prod-real-partial-smoke, prod-catalog-reload, prod-print-check, prod-real-invoice-smoke, prod-triage, prod-real-members-smoke, prod-real-count-smoke, prod-matrix-real, prod-real-settings-smoke, prod-real-reports, prod-real-roles, prod-real-transfer, prod-real-owner, prod-real-failure-paths, dot/smartstock-hardening]
 
 permissions:
   contents: read
@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   frontend-and-unit:
+    if: github.ref_name != 'dot/smartstock-hardening' || github.event_name != 'push' || contains(github.event.head_commit.message, '[erpnext-ci]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -56,6 +57,7 @@ jobs:
           if-no-files-found: ignore
 
   erpnext-smoke:
+    if: github.ref_name != 'dot/smartstock-hardening' || github.event_name != 'push' || contains(github.event.head_commit.message, '[erpnext-ci]')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -73,6 +75,7 @@ jobs:
           runtime/compose config --quiet
           runtime/compose up -d --wait
       - name: Provision the fixture sites
+        id: fixtures
         run: |
           runtime/setup-tenant-fixtures "$RUN_ID"
           runtime/verify-tenant-fixtures "$RUN_ID"
@@ -84,12 +87,14 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
       - name: Receiving API and /smartstock over HTTPS
+        id: receiving
         if: always()
         run: |
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             clear-cache
           python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
       - name: Browser smoke against the real backend
+        timeout-minutes: 15
         working-directory: frontend
         env:
           CHROME: /usr/bin/google-chrome
@@ -100,10 +105,9 @@ jobs:
           npm ci --no-audit --no-fund
           export PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
           export PASSWORD_FILE=../runtime/.local/tenant-fixtures/"$RUN_ID"/password
-          # The membership checks above leave the fixture administrator without an active role.
-          # Put the disposable fixture site back to its seeded state for the catalog flow.
-          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" execute frappe.db.set_value \
-            --kwargs '{"dt": "SmartStock Company Membership", "dn": {"user": "administrator@smartstock.example.com", "company": "a0000000-0000-4000-8000-000000000001"}, "field": {"role": "Administrator", "active": 1}}'
+          # The HTTPS race deactivates either the fixture owner or administrator.
+          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            execute smartstock.fixtures.reset_browser_memberships
           node e2e/real-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
@@ -112,6 +116,9 @@ jobs:
           path: ${{ runner.temp }}/shots-real
           if-no-files-found: ignore
       - name: Backup and restore rehearsal on a second site
+        # A browser failure still fails the job, but it must not hide whether restore works.
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
+        timeout-minutes: 10
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
       - name: Collect logs on failure
         if: failure()

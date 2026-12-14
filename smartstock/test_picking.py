@@ -67,6 +67,27 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(get_pick_list(COMPANY_A, order)["lines"], result["lines"])
             self.assertEqual(cancel_order({"company_id": COMPANY_A, "order_id": order})["status"], "return_pending")
 
+    def test_repeated_sku_on_one_shelf_can_be_picked_by_distinct_reservations(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("P-DUP\ti1\t2026-12-01\tRAM-001\t2", "P-DUP\ti2\t2026-12-01\tRAM-001\t3")
+            base = {"company_id": COMPANY_A, "order_id": order}
+            first, second = sorted(get_pick_list(COMPANY_A, order)["lines"], key=lambda line: line["quantity"])
+            keys = ("location_id", "sku", "reservation_id")
+            self.assertEqual((first["location_id"], second["location_id"]), (LOCATION_A1_A01, LOCATION_A1_A01))
+            self.assertNotEqual(first["reservation_id"], second["reservation_id"])
+            legacy = {"location_id": LOCATION_A1_A01, "sku": "RAM-001", "quantity": 1}
+            self.assertEqual(code(self, lambda: confirm_pick({**base, "picked": [legacy]})), "validation_error")
+            self.assertEqual(staging_bin(), (0, 0))
+            draft = [{**{key: line[key] for key in keys}, "quantity": qty} for line, qty in ((first, 1), (second, 3))]
+            result = confirm_pick({**base, "picked": draft})
+            self.assertEqual(result["status"], "picking")
+            self.assertEqual(staging_bin(), (4, 4))
+            (remaining,) = get_pick_list(COMPANY_A, order)["lines"]
+            self.assertEqual(remaining["quantity"], 1)
+            self.assertNotEqual(remaining["reservation_id"], first["reservation_id"])
+            self.assertEqual(confirm_pick({**base, "picked": [{**{key: remaining[key] for key in keys}, "quantity": 1}]})["status"], "picked")
+            self.assertEqual(staging_bin(), (5, 5))
+
     def test_an_unreserved_order_cannot_be_picked(self):
         with signed_in_as(ADMINISTRATOR):
             frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)

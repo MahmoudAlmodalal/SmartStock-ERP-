@@ -62,6 +62,8 @@ def _view(order, status: str, rows: list[dict], picked: list[dict] | None = None
 
 def _public_line(row):
     result = {key: row[key] for key in PUBLIC}
+    if row.get("reservation_id"):
+        result["reservation_id"] = row["reservation_id"]
     if row.get("requires_serials"):
         result["requires_serials"] = True
     if row.get("picked_serials"):
@@ -76,6 +78,7 @@ def _line(access, shelf_of: dict, e) -> dict[str, Any]:
         "name": item.item_name,
         "location_code": shelf_of[e.warehouse]["code"],
         "location_id": shelf_of[e.warehouse]["location_id"],
+        "reservation_id": e.name,
         "quantity": int(e.reserved_qty),
         "item_code": e.item_code,
         "shelf": e.warehouse,
@@ -137,14 +140,20 @@ def _chosen(payload: dict[str, Any], lines: list[dict]):
     out = [(0, None)] * len(lines)
     seen = set()
     for item in picked:
-        if not isinstance(item, dict) or set(item) - {"location_id", "sku", "quantity", "serial_numbers"}:
+        if not isinstance(item, dict) or set(item) - {"location_id", "sku", "quantity", "serial_numbers", "reservation_id"}:
             raise _invalid("picked", "Each line needs location_id, sku and quantity.")
         key = (item.get("location_id"), str(item.get("sku", "")).upper())
         quantity = item.get("quantity")
-        index = next((i for i, line in enumerate(lines) if (line["location_id"], line["sku"]) == key), None)
-        if index is None or key in seen or isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 <= quantity <= lines[index]["quantity"]:
+        if "reservation_id" in item and (not isinstance(item["reservation_id"], str) or not item["reservation_id"]):
+            raise _invalid("picked", "Choose an open reservation from this pick list.")
+        matches = [i for i, line in enumerate(lines) if (line["location_id"], line["sku"]) == key
+                   and ("reservation_id" not in item or line.get("reservation_id") == item["reservation_id"])]
+        if len(matches) != 1:
+            raise _invalid("picked", "Refresh the pick list and choose a distinct open reservation for each picked line.")
+        index = matches[0]
+        if index in seen or type(quantity) is not int or not 0 <= quantity <= lines[index]["quantity"]:
             raise _invalid("picked", "Use each open line once, with a whole quantity from 0 to the reserved quantity.")
-        seen.add(key)
+        seen.add(index)
         serials = serial_numbers(item["serial_numbers"]) if "serial_numbers" in item else None
         if serials is not None and len(serials) != quantity:
             raise _invalid("serial_numbers", "Scan one serial number for each picked unit.")

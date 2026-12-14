@@ -50,6 +50,20 @@ class TestAssembly(IntegrationTestCase):
     def setUp(self):
         frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
 
+    def test_exception_posting_account_is_scoped_to_assembly(self):
+        from smartstock import assembly_posting
+
+        assembly_posting.check_identity()
+        for doctype, action in (("Item", "write"), ("Stock Entry", "cancel"), ("Sales Order", "submit")):
+            self.assertFalse(frappe.has_permission(doctype, action, user=assembly_posting.USER))
+        previous = frappe.session.user
+        wo = frappe._dict(name="WO", company="Fixture", wip_warehouse="Assembly")
+        with self.assertRaises(frappe.PermissionError), assembly_posting.posting(wo):
+            self.assertEqual(frappe.session.user, assembly_posting.USER)
+            assembly_posting.restrict(frappe._dict(doctype="Stock Entry", company="Fixture",
+                                                   stock_entry_type="Material Receipt"), "before_validate")
+        self.assertEqual(frappe.session.user, previous)
+
     def test_release_reserves_every_component_and_a_shortage_reserves_nothing(self):
         with signed_in_as(ADMINISTRATOR):
             put_stock(5)
@@ -209,6 +223,25 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertEqual(code(self, lambda: cancel_build(build)), "permission_denied")
             self.assertEqual(code(self, lambda: change_component(fail, FAILED)), "permission_denied")
 
+    def test_damage_found_during_return_is_quarantined_once(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(2)
+            order, bom, _ = self.device_order()
+            wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
+            build = {"company_id": COMPANY_A, "work_order": wo}
+            pick_build({**build, "operation_reference": "pick"})
+            cancel_build(build)
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            failure = {**build, "item_code": item, "reason": "damaged on removal", "operation_reference": "inspection"}
+            for _ in range(2):
+                result = change_component(failure, FAILED)
+                self.assertEqual(result["status"], "return_pending")
+                self.assertEqual(len(result["failures"]), 1)
+            self.assertEqual(shelf_and_wip(wo), (1, 1))
+            confirm_build_return({**build, "inspected": True})
+            self.assertEqual(balance(), ("1", "0", "1"))
+            self.assertEqual(shelf_and_wip(wo), (0, 0))
+
     def test_failed_gpu_replaced_by_serial_and_consumed_once(self):
         from uuid import uuid4
 
@@ -249,7 +282,14 @@ class TestAssemblyToOrder(IntegrationTestCase):
             order = list_orders(COMPANY_A)["orders"][0]["order_id"]
             wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom.name})["work_order"]
             build = {"company_id": COMPANY_A, "work_order": wo}
-            pick_build({**build, "operation_reference": "pick"})
+            self.assertEqual(code(self, lambda: release_build({"company_id": COMPANY_A, "bom": bom.name,
+                                                               "quantity": 2})), "validation_error")
+            self.assertIn("GPU-OLD", print_build_pick_list(COMPANY_A, wo)["html"])
+            self.assertEqual(list_orders(COMPANY_A)["orders"][0]["build"]["reserved_serials"], ["GPU-OLD"])
+            pick = {**build, "operation_reference": "pick"}
+            for scans in ([], ["GPU-WRONG"], ["GPU-OLD", "GPU-OLD"]):
+                self.assertEqual(code(self, lambda: pick_build({**pick, "serial_numbers": scans})), "validation_error")
+            pick_build({**pick, "serial_numbers": ["GPU-OLD"]})
             fail = {**build, "item_code": item, "serial": "GPU-OLD", "reason": "bad port", "operation_reference": "fail"}
             foreign = {**fail, "company_id": COMPANY_B}
             self.assertEqual(code(self, lambda: change_component(foreign, FAILED)), "permission_denied")

@@ -36,6 +36,8 @@ def commit() -> None:
 
 
 def _destination():
+    if frappe.conf.get("smartstock_migration_target"):
+        return None
     path = frappe.conf.get("smartstock_accounting_destination")
     return frappe.get_attr(path) if path else None
 
@@ -108,12 +110,16 @@ def scan() -> dict[str, int]:
 
 
 def enqueue_after_commit(key: str) -> None:
+    if frappe.conf.get("smartstock_migration_target"):
+        return
     frappe.enqueue("smartstock.accounting.deliver", key=key, queue="short", enqueue_after_commit=True)
 
 
 def retry_transfer(payload: dict[str, Any]) -> dict[str, Any]:
     """Authorized retry from the existing record. After an unclear outcome Finance states what happened first."""
     access = _finance(public_uuid(payload.get("company_id"), "company_id"))
+    if frappe.conf.get("smartstock_migration_target"):
+        raise AccessError("transfer_rehearsal_disabled", 409, "Accounting delivery is disabled on a migration rehearsal target.")
     ref = _reference(payload)
     invoice = payload.get("invoice")
     if not isinstance(invoice, str) or not invoice:

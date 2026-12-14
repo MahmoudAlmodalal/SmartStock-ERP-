@@ -27,6 +27,12 @@ const joined = ref(false);
 const expired = ref(false);
 const booting = ref(true);
 const authError = ref(false);
+const loadingCompany = ref(false);
+const reportPending = ref(false);
+const reportFailed = ref(false);
+let companyEpoch = 0;
+const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
+const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
 const products = ref<Product[]>([]);
 const locations = ref<Location[]>([]);
 const balances = ref<Balance[]>([]);
@@ -45,6 +51,8 @@ const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean
 const result = ref<ReceiptResult | null>(null);
 const replayed = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
+const receiptStorageError = ref(false);
+const receiptDiscardError = ref(false);
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const canManageMembers = computed(() => caps.value.includes("manage_memberships") || caps.value.includes("manage_non_owner_memberships"));
@@ -94,24 +102,49 @@ async function boot() {
 }
 
 async function loadCompany() {
-  const selected = await api.context(companyId.value);
-  ctx.value = { ...ctx.value!, ...selected };
-  localStorage.setItem("smartstock:company", companyId.value);
-  syncHash();
-  productId.value = locationId.value = quantity.value = shelfSearch.value = "";
+  const id = companyId.value;
+  const epoch = ++companyEpoch;
+  loadingCompany.value = true;
+  reportPending.value = reportFailed.value = false;
+  productId.value = locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
+  products.value = [];
+  locations.value = [];
+  balances.value = [];
+  movements.value = [];
   step.value = "form";
   result.value = null;
   error.value = null;
   fieldErrors.value = {};
-  pending.value = loadPending(localStorage, key.value);
-  await refresh();
+  pending.value = null;
+  receiptStorageError.value = receiptDiscardError.value = false;
+
+  try {
+    const selected = await api.context(id);
+    if (!isCurrentCompany(id, epoch)) return;
+    if (selected.company_id !== id) throw new ApiError("permission_denied", 403, "Company context did not match");
+    ctx.value = selected;
+    localStorage.setItem("smartstock:company", id);
+    syncHash();
+    pending.value = loadPending(localStorage, key.value);
+    await refresh();
+  } catch (e) {
+    if (isCurrentCompany(id, epoch)) {
+      noteSession(e);
+      error.value = e as ApiError;
+    }
+  } finally {
+    if (isCurrentCompany(id, epoch)) loadingCompany.value = false;
+  }
 }
 
 async function refreshCapabilities() {
+  const id = companyId.value;
+  const epoch = companyEpoch;
   try {
-    ctx.value = { ...ctx.value!, ...(await api.context(companyId.value)) };
+    const selected = await api.context(id);
+    if (isCurrentCompany(id, epoch) && selected.company_id === id) ctx.value = selected;
   } catch (e) {
-    noteSession(e);
+    if (isCurrentCompany(id, epoch)) noteSession(e);
   }
 }
 
@@ -158,17 +191,20 @@ async function signOut() {
 
 async function refresh() {
   const id = companyId.value;
+  const epoch = companyEpoch;
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     api.locations(id),
     api.balances(id),
     api.movements(id),
   ]).catch((e) => {
-    noteSession(e);
-    error.value = e as ApiError;
+    if (isCurrentCompany(id, epoch)) {
+      noteSession(e);
+      error.value = e as ApiError;
+    }
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value }, { movements: movements.value }] as const;
   });
-  if (id !== companyId.value) return; // the user switched company meanwhile
+  if (!isCurrentCompany(id, epoch)) return;
   products.value = p.products;
   locations.value = l.locations;
   balances.value = b.balances;
@@ -177,16 +213,26 @@ async function refresh() {
 }
 
 async function downloadReport() {
+  if (!companyReady.value || expired.value || reportPending.value) return;
+  const id = companyId.value;
+  const epoch = companyEpoch;
+  reportPending.value = true;
+  reportFailed.value = false;
   try {
-    const r = await api.stockReport(companyId.value);
+    const r = await api.stockReport(id);
+    if (!isCurrentCompany(id, epoch) || expired.value) return;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\ufeff" + r.csv], { type: "text/csv" }));
     link.download = r.filename;
     link.click();
     URL.revokeObjectURL(link.href);
   } catch (e) {
-    noteSession(e);
-    error.value = e as ApiError;
+    if (isCurrentCompany(id, epoch)) {
+      noteSession(e);
+      reportFailed.value = true;
+    }
+  } finally {
+    if (isCurrentCompany(id, epoch)) reportPending.value = false;
   }
 }
 
@@ -204,18 +250,30 @@ function validate(): boolean {
 }
 
 function toReview() {
-  if (expired.value) return;
+  if (expired.value || busy.value || pending.value || !companyReady.value) return;
   error.value = null;
+  receiptStorageError.value = false;
   if (validate()) step.value = "review";
 }
 
+function clearSettledReceipt(receiptKey: string, operationRef: string) {
+  try {
+    clearPending(localStorage, receiptKey, operationRef);
+  } catch {
+    // Browser cleanup cannot change the server's answer. A retained reference can be replayed.
+  }
+}
+
 async function send(request: ReceiptRequest) {
-  if (expired.value) return;
+  if (expired.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
+  const receiptKey = key.value;
+  const isCurrentReceipt = () => companyReady.value && key.value === receiptKey && pending.value?.operation_ref === request.operation_ref;
   busy.value = true;
   error.value = null;
   try {
     const { status, data } = await api.postReceipt(request);
-    clearPending(localStorage, key.value);
+    clearSettledReceipt(receiptKey, request.operation_ref);
+    if (!isCurrentReceipt()) return;
     pending.value = null;
     result.value = data;
     replayed.value = status === 200;
@@ -223,6 +281,8 @@ async function send(request: ReceiptRequest) {
     await refresh();
   } catch (e) {
     const failure = e as ApiError;
+    if (!failure.uncertain && failure.code !== "authentication_required") clearSettledReceipt(receiptKey, request.operation_ref);
+    if (!isCurrentReceipt()) return;
     error.value = failure;
     noteSession(failure);
     if (failure.code === "authentication_required") {
@@ -231,7 +291,6 @@ async function send(request: ReceiptRequest) {
     } else if (failure.uncertain) {
       step.value = "form";
     } else {
-      clearPending(localStorage, key.value);
       pending.value = null;
       step.value = failure.code === "unit_mismatch" ? "form" : "review";
       if (failure.code === "unit_mismatch") await refresh();
@@ -242,6 +301,7 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
+  if (expired.value || busy.value || pending.value || !companyReady.value) return;
   const request: ReceiptRequest = {
     company_id: companyId.value,
     product_id: productId.value,
@@ -254,16 +314,32 @@ function confirm() {
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
   };
   // Keep the reference before sending so a reload can retry the same one.
-  savePending(localStorage, key.value, request);
+  receiptStorageError.value = false;
+  try {
+    savePending(localStorage, key.value, request);
+  } catch {
+    receiptStorageError.value = true;
+    return;
+  }
   pending.value = request;
   return send(request);
 }
 
-const retryPending = () => pending.value && send(pending.value);
+function retryPending() {
+  receiptDiscardError.value = false;
+  if (pending.value) return send(pending.value);
+}
 function discardPending() {
-  clearPending(localStorage, key.value);
+  if (busy.value || !pending.value) return;
+  try {
+    clearPending(localStorage, key.value, pending.value.operation_ref);
+  } catch {
+    receiptDiscardError.value = true;
+    return;
+  }
   pending.value = null;
-  error.value = null;
+  receiptDiscardError.value = false;
+  again();
 }
 function again() {
   step.value = "form";
@@ -304,7 +380,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
           <option v-for="c in ctx.companies" :key="c.company_id" :value="c.company_id">{{ c.name }}</option>
         </select>
       </label>
-      <nav v-if="ctx && companyId" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
+      <nav v-if="companyReady" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
         <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (!['orders', 'quotes', 'repairs'].includes(x) || canManageOrders) && (x !== 'finance' || canManageFinance))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
@@ -332,7 +408,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
     </header>
 
     <main id="main" tabindex="-1" class="mx-auto max-w-3xl space-y-6 p-4">
-      <p v-if="booting" role="status">{{ t("loading") }}</p>
+      <p v-if="booting || loadingCompany" role="status">{{ t("loading") }}</p>
 
       <div v-if="expired && ctx" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="expired">
         <p class="font-semibold">{{ t("sessionExpiredTitle") }}</p>
@@ -351,19 +427,23 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <p v-else-if="ctx && !ctx.companies.length" role="alert">{{ t("noCompanies") }}</p>
 
-      <template v-else-if="ctx">
+      <p v-else-if="ctx && companyId && !companyReady && !loadingCompany && error" role="alert" data-test="company-load-error">{{ t("errors." + error.code) }}</p>
+
+      <template v-else-if="ctx && companyReady">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
-        <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
         <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes v-if="view === 'quotes'" :key="companyId" :company-id="companyId" />
         <Repairs v-if="view === 'repairs' && canManageOrders" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
-        <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" />
+        <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" />
         <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
+          <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
+          <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-3 flex gap-3">
             <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
@@ -434,7 +514,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
@@ -443,8 +523,9 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
               </p>
               <p v-if="needsBatch" class="text-sm">{{ t("trackingBatchNumber") }} · <span class="code">{{ batchNumber }}</span></p>
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
+              <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired || !!pending" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
@@ -453,7 +534,8 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
-          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
           <p v-if="!balances.length" class="text-sm">{{ t("noBalances") }}</p>
           <div v-for="b in balances" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="font-medium"><span class="code">{{ b.sku }}</span> · {{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</p>

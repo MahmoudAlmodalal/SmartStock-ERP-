@@ -25,7 +25,8 @@
       "fieldname": "dedupe_key",
       "fieldtype": "Data",
       "label": "Dedupe key",
-      "length": 64
+      "length": 64,
+      "search_index": 1
     },
     {
       "fieldname": "external_order_id",

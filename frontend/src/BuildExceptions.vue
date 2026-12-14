@@ -9,6 +9,12 @@ const props = defineProps<{
   busy: boolean;
   run: (action: () => Promise<unknown>) => Promise<void>;
 }>();
+const scans = ref("");
+const scanned = computed(() => scans.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+const matches = computed(() => {
+  const expected = [...(props.build.reserved_serials ?? [])].sort();
+  return expected.length === scanned.value.length && [...scanned.value].sort().every((s, i) => s === expected[i]);
+});
 const selected = ref("");
 const serial = ref("");
 const reason = ref("");
@@ -18,6 +24,9 @@ const part = computed(() => props.build.components.find((c) => c.item_code === s
 const failed = computed(() => props.build.failures.at(-1));
 const sku = (item: string) => props.build.skus?.[item] ?? item;
 const request = () => ({ company_id: props.companyId, work_order: props.build.work_order });
+const pick = () => props.run(() => api.pickBuild({
+  ...request(), serial_numbers: scanned.value, operation_reference: crypto.randomUUID(),
+}));
 const quarantine = () => props.run(() => api.failBuildComponent({
   ...request(), item_code: selected.value, serial: serial.value, reason: reason.value.trim(),
   operation_reference: crypto.randomUUID(),
@@ -47,13 +56,20 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
       · <bdi>{{ failure.reason }}</bdi>
       <template v-if="failure.replacement_serial"> · {{ t("buildReplacement") }} <bdi dir="ltr">{{ failure.replacement_serial }}</bdi></template>
     </p>
-    <details v-if="build.status === 'picked'">
+    <form v-if="build.status === 'released'" class="space-y-2" @submit.prevent="pick">
+      <label v-if="build.reserved_serials?.length" class="block">
+        {{ t("pickScanSerials") }} · <bdi dir="ltr">{{ build.reserved_serials.join(", ") }}</bdi>
+        <textarea v-model="scans" dir="ltr" :class="input" rows="2" required :aria-invalid="!!scans && !matches" data-test="build-scans"></textarea>
+      </label>
+      <button :class="button" :disabled="busy || !matches" data-test="build-pick">{{ t("buildPick") }}</button>
+    </form>
+    <details v-if="build.components.length && (build.status === 'picked' || (build.can_cancel && build.status === 'return_pending'))">
       <summary class="cursor-pointer py-2 font-medium" data-test="build-fault">{{ t("buildFault") }}</summary>
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="quarantine">
         <label>{{ t("buildPart") }}
           <select v-model="selected" required :class="input" data-test="build-part" dir="ltr" @change="serial = ''">
             <option disabled value="">—</option>
-            <option v-for="c in build.components" :key="sku(c.item_code)" :value="c.item_code">{{ c.item_code }} × {{ c.quantity }}</option>
+            <option v-for="c in build.components" :key="sku(c.item_code)" :value="c.item_code">{{ sku(c.item_code) }} × {{ c.quantity }}</option>
           </select>
         </label>
         <label v-if="part?.serials.length">{{ t("trackingSerialNumber") }}

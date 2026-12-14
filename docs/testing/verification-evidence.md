@@ -2,6 +2,10 @@
 
 The custom Frappe runtime passed local qualification at `f31f870`. The persistent development site is available for phase 02. [ERP-002A qualification record](erp-002a.md)
 
+## Warehouse pilot integration
+
+The [14 December 2026 pilot verification](../pilot/verification.md#integrated-review-fixes) records the merged baseline, isolated site, commands, automated results and outstanding warehouse acceptance.
+
 ## Source recovery checkpoint
 
 On 7 December 2026 a local Git bundle was created at `.local/archive/django-next-baseline-2026-12-07.bundle`. It contains branch `archive/django-next-baseline` at commit `6b7f7df4128cb89fc64b3121c6f5cff10e9285d2`, based on working repository HEAD `ee067c3b0441bf6e70bc02c76a8ee610ee53ccbb`. It captures the existing source, legacy documentation, and user changes present in tracked and untracked files. The bundle was verified and cloned into a clean checkout. The restored tracked file list and all 138 file SHA-256 hashes matched the capture. The bundle is local and Git-ignored. It preserves source and history. Customer database backup and restore require separate verification before cutover.

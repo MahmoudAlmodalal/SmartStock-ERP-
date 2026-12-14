@@ -6,10 +6,11 @@ from uuid import uuid4
 import frappe
 
 from smartstock.access import AccessError
+from smartstock.assembly_posting import posting
 from smartstock.members import AUDIT, _record_audit
-from smartstock.orders import _allocate, _as_erpnext, _invalid, _shelves
+from smartstock.orders import _allocate, _invalid, _shelves
 from smartstock.receipt_rules import stock_identity
-from smartstock.shipment_returns import inspection_quantities
+from smartstock.shipment_returns import split_batches
 from smartstock.stock_reads import LOCATION, PRODUCT, QUARANTINE
 
 FAILED = "build_component_failed"
@@ -20,27 +21,71 @@ def conflict(message):
     return AccessError("work_order_state", 409, message)
 
 
+def histories(access, names):
+    grouped = defaultdict(list)
+    for event in frappe.get_all(
+        AUDIT, {"company": access.company_id, "membership": ["in", names], "action": ["in", [FAILED, REPLACED]]},
+        ["membership", "action", "after"], order_by="creation asc, name asc",
+    ):
+        grouped[event.membership].append((event.action, frappe.parse_json(event.after)))
+    return grouped
+
+
 def history(access, wo):
-    events = frappe.get_all(
-        AUDIT, {"company": access.company_id, "membership": wo.name, "action": ["in", [FAILED, REPLACED]]},
-        ["action", "after"], order_by="creation asc, name asc",
-    )
-    return [(event.action, frappe.parse_json(event.after)) for event in events]
+    return histories(access, [wo.name])[wo.name]
+
+
+def movements(names, purposes):
+    """Load a page of submitted movements and their serials in three bounded queries."""
+    entries = frappe.get_all("Stock Entry", {"work_order": ["in", names], "docstatus": 1,
+                             "purpose": ["in", purposes]}, ["name", "work_order", "purpose"],
+                             order_by="creation asc, name asc")
+    grouped = defaultdict(list)
+    if not entries:
+        return grouped
+    details = defaultdict(list)
+    bundles = set()
+    for row in frappe.get_all("Stock Entry Detail", {"parent": ["in", [e.name for e in entries]],
+                              "parenttype": "Stock Entry", "parentfield": "items"},
+                              ["parent", "item_code", "s_warehouse", "qty", "serial_and_batch_bundle",
+                               "is_finished_item"], order_by="parent asc, idx asc"):
+        if row.serial_and_batch_bundle:
+            bundles.add(row.serial_and_batch_bundle)
+        details[row.parent].append(row)
+    units = defaultdict(list)
+    if bundles:
+        for unit in frappe.get_all("Serial and Batch Entry", {"parent": ["in", list(bundles)],
+                                   "parenttype": "Serial and Batch Bundle", "parentfield": "entries"},
+                                   ["parent", "serial_no", "batch_no", "qty"], order_by="parent asc, idx asc"):
+            units[unit.parent].append(unit)
+    for entry in entries:
+        for row in details[entry.name]:
+            if entry.purpose == "Manufacture" and not row.is_finished_item:
+                continue
+            bundle = row.serial_and_batch_bundle
+            for split in split_batches(units[bundle]) if bundle else [{"qty": abs(row.qty)}]:
+                grouped[entry.work_order, entry.purpose].append({
+                    "item_code": row.item_code, "source": row.s_warehouse, "quantity": int(split["qty"]),
+                    "batch": split.get("batch_no"), "serials": (split.get("serial_no") or "").splitlines(),
+                })
+    return grouped
+
+
+TRANSFER = "Material Transfer for Manufacture"
+
+
+def replacement_line(request, source, batch):
+    return {"item_code": request["item_code"], "source": source, "quantity": 1, "batch": batch,
+            "serials": [request["serial"]] if request["serial"] else []}
 
 
 def parts(wo, events):
     """One row per source shelf and batch. Never infer a build's units from the shared WIP bin."""
-    from smartstock.assembly import _entry
+    return replay(movements([wo.name], [TRANSFER])[wo.name, TRANSFER], events)
 
-    lines, failures = [], []
-    for name in _entry(wo.name, "Material Transfer for Manufacture"):
-        for row in frappe.get_all("Stock Entry Detail", {"parent": name}, [
-            "item_code", "s_warehouse", "qty", "serial_and_batch_bundle",
-        ], order_by="idx asc"):
-            for split in inspection_quantities(row):
-                lines.append({"item_code": row.item_code, "source": row.s_warehouse,
-                              "quantity": int(split["qty"]), "batch": split.get("batch_no"),
-                              "serials": (split.get("serial_no") or "").splitlines()})
+
+def replay(lines, events):
+    failures = []
     for action, event in events:
         request = event["request"]
         if action == FAILED:
@@ -48,8 +93,7 @@ def parts(wo, events):
             failures.append({**request, "replacement_serial": None})
         else:
             failures[-1]["replacement_serial"] = request["serial"]
-            lines.append({"item_code": request["item_code"], "source": event["source"], "quantity": 1,
-                          "batch": event["batch"], "serials": [request["serial"]] if request["serial"] else []})
+            lines.append(replacement_line(request, event["source"], event["batch"]))
     return lines, failures
 
 
@@ -76,13 +120,59 @@ def skus(access, items):
     )}
 
 
+def for_orders(access, names):
+    if not names:
+        return {}
+    orders = frappe.get_all("Work Order", {"company": access.erpnext_company, "name": ["in", names]},
+                            ["name", "company", "description", "docstatus", "qty", "produced_qty",
+                             "material_transferred_for_manufacturing", "production_item"])
+    if len(orders) != len(set(names)):
+        raise AccessError("work_order_not_found", 404, "The Work Order was not found in this company.")
+    required = defaultdict(list)
+    for row in frappe.get_all("Work Order Item", {"parent": ["in", names], "parenttype": "Work Order",
+                              "parentfield": "required_items"}, ["parent", "item_code"]):
+        required[row.parent].append(row.item_code)
+    codes = skus(access, {item for items in required.values() for item in items})
+    events = histories(access, names)
+    moves = movements(names, [TRANSFER, "Manufacture"])
+    from smartstock.assembly import _state
+
+    released = [wo.name for wo in orders if _state(wo) == "released"]
+    reserved = defaultdict(list)
+    if released:
+        entries = frappe.get_all("Stock Reservation Entry", {"voucher_type": "Work Order",
+                                 "voucher_no": ["in", released], "docstatus": 1},
+                                 ["name", "voucher_no"], order_by="creation asc, name asc")
+        serials = reservation_units(entries)
+        for entry in entries:
+            reserved[entry.voucher_no].extend(serial for serial, _ in serials[entry.name])
+    return {wo.name: summary_view(access, wo, events[wo.name], moves,
+                                  {i: codes[i] for i in required[wo.name] if i in codes}, reserved[wo.name])
+            for wo in orders}
+
+
+def reservation_units(entries):
+    units = defaultdict(list)
+    if entries:
+        for row in frappe.get_all("Serial and Batch Entry", {
+            "parent": ["in", [e.name for e in entries]], "parenttype": "Stock Reservation Entry",
+            "parentfield": "sb_entries",
+        }, ["parent", "serial_no", "batch_no"], order_by="parent asc, idx asc"):
+            if row.serial_no:
+                units[row.parent].append((row.serial_no, row.batch_no))
+    return units
+
+
 def view(access, wo, events=None):
+    events = history(access, wo) if events is None else events
+    moves = movements([wo.name], [TRANSFER, "Manufacture"])
+    return summary_view(access, wo, events, moves, skus(access, [r.item_code for r in wo.required_items]), [])
+
+
+def summary_view(access, wo, events, moves, codes, reserved):
     from smartstock.assembly import _view
 
-    if wo.company != access.erpnext_company:
-        raise AccessError("work_order_not_found", 404, "The Work Order was not found in this company.")
-    events = history(access, wo) if events is None else events
-    lines, failures = parts(wo, events)
+    lines, failures = replay(moves[wo.name, TRANSFER], events)
     summary = {}
     for line in lines:
         item = line["item_code"]
@@ -94,24 +184,18 @@ def view(access, wo, events=None):
     if result["status"] == "picked" and events and events[-1][0] == FAILED:
         result["status"] = "paused"
         shortages.append({"item_code": failures[-1]["item_code"], "missing": 1})
-    finished = finished_units(wo) if result["status"] == "completed" else []
+    finished = finished_units(wo, moves) if result["status"] == "completed" else []
     return {**result, "can_cancel": "manage_stock_counts" in access.capabilities,
-            "skus": skus(access, [row.item_code for row in wo.required_items]),
+            "skus": codes, "reserved_serials": reserved,
             "finished_serials": [serial for serial, _batch in finished],
             "components": list(summary.values()), "failures": failures, "shortages": shortages}
 
 
-def finished_units(wo):
-    from smartstock.assembly import _entry
-
-    units = []
-    for name in _entry(wo.name, "Manufacture"):
-        rows = frappe.get_all("Stock Entry Detail", {"parent": name, "item_code": wo.production_item,
-                                                       "is_finished_item": 1}, ["qty", "serial_and_batch_bundle"])
-        for row in rows:
-            for split in inspection_quantities(row):
-                units.extend((serial, split.get("batch_no")) for serial in (split.get("serial_no") or "").splitlines())
-    return units
+def finished_units(wo, moves=None):
+    if moves is None:
+        moves = movements([wo.name], ["Manufacture"])
+    return [(serial, line["batch"]) for line in moves[wo.name, "Manufacture"]
+            if line["item_code"] == wo.production_item for serial in line["serials"]]
 
 
 def transfer(access, wo, rows, purpose):
@@ -121,7 +205,6 @@ def transfer(access, wo, rows, purpose):
         "doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": access.erpnext_company,
         "remarks": f"SmartStock {purpose} of {wo.name} by {access.actor}", "items": rows,
     })
-    entry.flags.ignore_permissions = True
     entry.insert()
     entry.submit()
     return entry.name
@@ -141,14 +224,19 @@ def return_parts(access, wo, lines):
     ], "return")
 
 
-def _replacement(access, item, serial):
+def available_serials(item, warehouse):
     from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
         get_available_serial_nos_to_reserve,
     )
 
+    has_batch = bool(frappe.get_cached_value("Item", item, "has_batch_no"))
+    return {row[0]: row[2] if has_batch else None
+            for row in get_available_serial_nos_to_reserve(item, warehouse, has_batch) or []}
+
+
+def _replacement(access, item, serial):
     shelves = _shelves(access.company_id)
-    flags = frappe.get_cached_value("Item", item, ["has_serial_no", "has_batch_no"], as_dict=True)
-    if bool(flags.has_serial_no) != bool(serial):
+    if bool(frappe.get_cached_value("Item", item, "has_serial_no")) != bool(serial):
         raise _invalid("serial", "Supply a serial only for a serialized replacement.")
     if serial:
         warehouse = frappe.db.get_value("Serial No", {"item_code": item, "name": serial}, "warehouse")
@@ -159,8 +247,7 @@ def _replacement(access, item, serial):
     source = picks[0][0]
     batch = None
     if serial:
-        available = {row[0]: row[2] if flags.has_batch_no else None
-                     for row in get_available_serial_nos_to_reserve(item, source, bool(flags.has_batch_no)) or []}
+        available = available_serials(item, source)
         if serial not in available:
             raise conflict("The replacement serial is unavailable.")
         batch = available[serial]
@@ -227,10 +314,15 @@ def change_component(payload, action):
             if prior != action or event["request"] != request:
                 raise conflict("This operation reference was already used for a different request.")
             return view(access, wo, events)
-    if _state(wo) != "picked":
+    inspecting = _state(wo) == "return_pending" and action == FAILED
+    if inspecting:
+        from smartstock.assembly import _require_supervisor
+
+        _require_supervisor(access)
+    elif _state(wo) != "picked":
         raise conflict("Only an in-progress build accepts component changes.")
     pending = bool(events and events[-1][0] == FAILED)
-    if pending != (action == REPLACED):
+    if not inspecting and pending != (action == REPLACED):
         raise conflict("Resolve the pending failure before reporting another, and replace only a failed unit.")
     lines, failures = parts(wo, events)
     lines = [line for line in lines if line["item_code"] == item]
@@ -244,9 +336,8 @@ def change_component(payload, action):
             raise _invalid("item_code", "The replacement must match the failed component.")
         source, batch = _replacement(access, item, serial)
         target = wo.wip_warehouse
-        lines.append({"item_code": item, "source": source, "quantity": 1, "batch": batch,
-                      "serials": [serial] if serial else []})
-    with _as_erpnext():
+        lines.append(replacement_line(request, source, batch))
+    with posting(wo):
         for entry in reservations:
             frappe.get_doc("Stock Reservation Entry", entry.name).cancel()
         stock_entry = transfer(access, wo, [{

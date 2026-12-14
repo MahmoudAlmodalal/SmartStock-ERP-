@@ -57,9 +57,12 @@ class PrintoutTests(unittest.TestCase):
             patch.object(
                 assembly,
                 "_reservations",
-                return_value=[Record(item_code="gpu", warehouse="warehouse", reserved_qty=2)],
+                return_value=[Record(name="SRE-1", item_code="gpu", warehouse="warehouse", reserved_qty=2)],
             )
         )
+        self.use(patch.object(assembly.assembly_parts, "reservation_units", return_value={
+            "SRE-1": [("09-GPU-1", None), ("09-GPU-2", None)],
+        }))
         order = Record(
             name="1",
             company="company",
@@ -117,6 +120,8 @@ class PrintoutTests(unittest.TestCase):
             with self.subTest(locale=locale):
                 pick = picking.print_pick_list("company", "1", locale=locale)["html"]
                 parts = assembly.print_build_pick_list("company", "WO-1", locale=locale)["html"]
+                self.assertIn(serials, parts)
+                self.assertIn("09-GPU-2", parts)
                 delivery = picking.render_delivery_note(order, None, "html", locale)["html"]
                 bill = invoice.render_invoice(data, None, "html", locale=locale)["html"]
                 for kind, doc, title in zip(

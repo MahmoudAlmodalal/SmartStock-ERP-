@@ -12,9 +12,15 @@ from smartstock.members import _record_audit
 from smartstock.receipt_rules import page_window
 
 ORDER = "SmartStock Order"
+ORDER_LINE = "SmartStock Order Line"
 REVIEW = "SmartStock Import Review"
 PRODUCT = "SmartStock Company Product"
 REVIEW_LIMIT = 100
+PREVIEW_KEY_BATCH = 200
+ORDER_STATUSES = frozenset({
+    "imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending",
+    "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled",
+})
 
 
 def _invalid(field: str, message: str) -> AccessError:
@@ -44,13 +50,22 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     text = payload.get("file_text")
     if not isinstance(text, str):
         raise _invalid("file_text", "Send the file text.")
-    dry_run = str(payload.get("dry_run", "0")) in ("1", "true", "True")
+    mode = payload.get("dry_run", "0")
+    normalized = str(mode).strip().lower() if isinstance(mode, (str, int)) else ""
+    if normalized not in ("0", "1", "false", "true"):
+        raise _invalid("dry_run", "Use true for a preview or false to save orders.")
+    dry_run = normalized in ("1", "true")
     try:
         parsed = rules.parse(text)
     except rules.FileError as problem:
         raise _invalid("file_text", str(problem)) from None
+    if not parsed.rows:
+        message = "Add at least one order row below the column headers."
+        raise AccessError("import_empty_rows", 400, message, {"file_text": message})
     access = _manager(company_id)
-    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+    # Only a save needs to serialize duplicate checks and writes with other imports.
+    if not dry_run:
+        frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     limit = int(frappe.db.get_value(COMPANY, access.company_id, "max_line_quantity") or 0)
 
     products: dict[str, tuple[str, bool]] = {
@@ -64,11 +79,25 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         problems.append({"row": number, "order_id": order_id, "key": key, "reason": "malformed", "detail": detail})
         if key:
             blocked.add(key)
+    order_keys = {order_id: rules.dedupe_key(access.company_id, seller, marketplace, order_id) for order_id in parsed.orders}
+    existing_preview_keys: set[str] = set()
+    if dry_run:
+        keys = list(order_keys.values())
+        for start in range(0, len(keys), PREVIEW_KEY_BATCH):
+            existing_preview_keys.update(frappe.get_all(
+                ORDER, {"company": access.company_id, "dedupe_key": ["in", keys[start:start + PREVIEW_KEY_BATCH]]},
+                pluck="dedupe_key",
+            ))
     new = duplicate = 0
     lines_new = 0
     for order_id, rows in parsed.orders.items():
-        key = rules.dedupe_key(access.company_id, seller, marketplace, order_id)
-        if frappe.db.exists(ORDER, {"dedupe_key": key}):
+        key = order_keys[order_id]
+        # A waiter may have opened its snapshot during the permission check,
+        # before the previous importer committed. A save must still read current rows.
+        existing = key in existing_preview_keys if dry_run else frappe.db.get_value(
+            ORDER, {"company": access.company_id, "dedupe_key": key}, "name", for_update=True,
+        )
+        if existing:
             duplicate += 1
             continue
         found, bad = [], False
@@ -110,13 +139,12 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
                     "lines": [{"product": p, "seller_sku": r.sku.upper(), "quantity": r.quantity} for p, r in found],
                 }
             ).insert(ignore_permissions=True)
-            for name in frappe.get_all(REVIEW, {"company": access.company_id, "dedupe_key": key, "status": "open"}, pluck="name"):
-                frappe.db.set_value(REVIEW, name, "status", "resolved")
+            frappe.db.set_value(REVIEW, {"company": access.company_id, "dedupe_key": key, "status": "open"}, "status", "resolved")
     review_orders = len(blocked)
     if not dry_run:
         for item in problems:
             filters = {"company": access.company_id, "dedupe_key": item["key"], "row_number": item["row"], "reason": item["reason"], "detail": item["detail"], "status": "open"}
-            if frappe.db.exists(REVIEW, filters):
+            if frappe.db.get_value(REVIEW, filters, "name", for_update=True):
                 continue
             frappe.get_doc(
                 {"doctype": REVIEW, **filters, "external_order_id": item["order_id"], "source_ref": batch}
@@ -138,18 +166,48 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None) -> dict[str, Any]:
     from smartstock import assembly_parts, shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
-    total = frappe.db.count(ORDER, {"company": access.company_id})
-    names = frappe.get_all(ORDER, {"company": access.company_id}, pluck="name", order_by="creation desc, name asc", limit_start=offset, limit_page_length=size)
+    filters = {"company": access.company_id}
+    if order_reference is not None:
+        if not isinstance(order_reference, str) or len(order_reference.strip()) > 60:
+            raise _invalid("order_reference", "Enter an order reference of at most 60 characters.")
+        reference = order_reference.strip()
+        if reference:
+            filters["external_order_id"] = reference
+    if status is not None and status != "":
+        if not isinstance(status, str) or status not in ORDER_STATUSES:
+            raise _invalid("status", "Choose a valid order status.")
+        filters["status"] = status
+    total = frappe.db.count(ORDER, filters)
+    rows = frappe.get_all(
+        ORDER, filters,
+        [
+            "name", "channel", "seller_account", "marketplace", "external_order_id", "marketplace_hold", "status",
+            "source_ref", "recipient_name", "shipping_address", "sales_order", "work_order", "sales_invoice",
+            "credit_note", "delivery_return", "partial_return_id", "shortage",
+        ],
+        order_by="creation desc, name asc", limit_start=offset, limit_page_length=size,
+    )
+    names = [row.name for row in rows]
+    lines_by_order = {}
+    if names:
+        # Scope children to the selected company's page, and keep each order's original line order.
+        for line in frappe.get_all(
+            ORDER_LINE, {"parent": ["in", names], "parenttype": ORDER, "parentfield": "lines"},
+            ["parent", "product", "seller_sku", "quantity"], order_by="parent asc, idx asc",
+        ):
+            lines_by_order.setdefault(line.parent, []).append(
+                {"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity}
+            )
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
         by_order.setdefault(row.order, []).append(shipments.public(row))
+    builds = assembly_parts.for_orders(access, [row.work_order for row in rows if row.work_order])
     out = []
-    for name in names:
-        doc = frappe.get_doc(ORDER, name)
+    for doc in rows:
         out.append(
             {
                 "order_id": doc.name,
@@ -164,29 +222,34 @@ def list_orders(company_id: str, page=None, page_size=None) -> dict[str, Any]:
                 "shipping_address": doc.shipping_address or "",
                 "sales_order": doc.sales_order or None,
                 "work_order": doc.work_order or None,
-                "build": assembly_parts.view(access, frappe.get_doc("Work Order", doc.work_order)) if doc.work_order else None,
+                "build": builds.get(doc.work_order),
                 "sales_invoice": doc.sales_invoice or None,
                 "credit_note": doc.credit_note or None,
                 "delivery_return": doc.delivery_return or None,
                 "partial_return_id": doc.partial_return_id or None,
                 "shipments": by_order.get(doc.name, []),
                 "shortages": frappe.parse_json(doc.shortage) if doc.shortage else [],
-                "lines": [{"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity} for line in doc.lines],
+                "lines": lines_by_order.get(doc.name, []),
             }
         )
     return {"orders": out, "page": page, "page_size": size, "total": total}
 
 
-def list_import_reviews(company_id: str, status: str = "open") -> dict[str, Any]:
+def list_import_reviews(company_id: str, status: str = "open", page=None, page_size=None) -> dict[str, Any]:
     access = _manager(public_uuid(company_id, "company_id"))
     if status not in ("open", "resolved"):
         raise _invalid("status", "Use open or resolved.")
+    page, size, offset = page_window(page, REVIEW_LIMIT if page_size in (None, "") else page_size)
+    filters = {"company": access.company_id, "status": status}
+    total = frappe.db.count(REVIEW, filters)
     rows = frappe.get_all(
-        REVIEW, {"company": access.company_id, "status": status},
-        ["name", "external_order_id", "row_number", "reason", "detail", "source_ref"],
-        order_by="creation desc, name asc", limit_page_length=REVIEW_LIMIT,
+        REVIEW, filters, ["name", "external_order_id", "row_number", "reason", "detail", "source_ref"],
+        order_by="creation desc, name asc", limit_start=offset, limit_page_length=size,
     )
-    return {"reviews": [{"review_id": r.name, "external_order_id": r.external_order_id or "", "row": r.row_number, "reason": r.reason, "detail": r.detail or "", "source_ref": r.source_ref} for r in rows]}
+    return {
+        "reviews": [{"review_id": r.name, "external_order_id": r.external_order_id or "", "row": r.row_number, "reason": r.reason, "detail": r.detail or "", "source_ref": r.source_ref} for r in rows],
+        "page": page, "page_size": size, "total": total,
+    }
 
 
 def resolve_import_review(payload: dict[str, Any]) -> dict[str, Any]:
