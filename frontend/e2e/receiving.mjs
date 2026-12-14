@@ -2226,6 +2226,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await route.fulfill({ response, json: { message: {
       ...message,
       repair_history: { has_more: true, visits: [{ repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
+      latest_component_check: { component_check_id: "FIXTURE-SLOT-CHECK", repair_id: "FIXTURE-REPAIR-001",
+        checked_at: "2026-12-14 08:12:00", observed_slots: [{ slot: "MEMORY-2", product_id: "FIXTURE-MEMORY",
+          sku: "FIXTURE-MEMORY", part_serial: "FIXTURE-OBSERVED-PART-2" }] },
       installation_history: { has_more: false, checks: [
         { installation_id: "FIXTURE-CHECK-001", repair_id: "FIXTURE-REPAIR-001", part_serial: "FIXTURE-REPLACEMENT-001",
           stock_entry: "FIXTURE-ISSUE-001", recorded_date: "2026-12-14", stock_issue_state: "cancelled" },
@@ -2257,10 +2260,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     (await installPanel.innerText()).includes("FIXTURE-REPLACEMENT-001")
       && (await installPanel.innerText()).includes("They do not list all parts currently installed.")
       && !(await originalPanel.innerText()).includes("FIXTURE-REPLACEMENT-001"));
+  const componentPanel = trace.locator('[data-test="trace-component-check"]');
+  await componentPanel.getByText("FIXTURE-OBSERVED-PART-2", { exact: true }).waitFor();
+  check("the latest physical check lists only observed slots and does not infer parts from older evidence",
+    (await componentPanel.locator('[data-test="trace-observed-slot"]').count()) === 1
+      && (await componentPanel.innerText()).includes("Other slots are unknown, not empty.")
+      && !(await componentPanel.innerText()).includes("FIXTURE-BOARD-201"));
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
   check("editing a serial lookup clears original parts, service visits and movements",
     (await originalPanel.count()) === 0 && (await visitPanel.count()) === 0 && (await installPanel.count()) === 0
-      && (await trace.locator('[data-test="trace-result"]').count()) === 0
+      && (await componentPanel.count()) === 0 && (await trace.locator('[data-test="trace-result"]').count()) === 0
       && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.locator('[data-test="trace-result"]').filter({ hasText: "TEST-A" }).waitFor();

@@ -228,9 +228,16 @@ export interface OriginalAssembly {
     batch_numbers: string[];
   }[];
 }
+export interface ObservedComponentSlots {
+  component_check_id: string;
+  repair_id: string;
+  checked_at: string;
+  observed_slots: { slot: string; product_id: string; sku: string | null; part_serial: string }[];
+}
 export interface InventoryTrace {
   sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
   original_assembly?: OriginalAssembly | null;
+  latest_component_check?: ObservedComponentSlots | null;
   repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
   installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; recorded_date: string })[];
     has_more: boolean } | null;

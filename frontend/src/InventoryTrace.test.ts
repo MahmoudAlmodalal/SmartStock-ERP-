@@ -51,6 +51,11 @@ const original = {
   ],
 };
 const originalPanel = () => root.querySelector('[data-test="trace-original-assembly"]');
+const componentCheck = {
+  component_check_id: "CHECK-SLOTS-001", repair_id: "REPAIR-001", checked_at: "2026-12-14 09:30:00",
+  observed_slots: [{ slot: "MEMORY-2", product_id: "MEMORY-PRODUCT", sku: "MEMORY", part_serial: "OBSERVED-PART-2" }],
+};
+const componentPanel = () => root.querySelector('[data-test="trace-component-check"]');
 
 describe("inventory trace search", () => {
   afterEach(() => { app?.unmount(); locale.value = "de"; vi.restoreAllMocks(); });
@@ -90,11 +95,12 @@ describe("inventory trace search", () => {
     ]);
     current.resolve(trace("CURRENT"));
     await flush();
-    old.resolve({ ...trace("OLD"), original_assembly: original });
+    old.resolve({ ...trace("OLD"), original_assembly: original, latest_component_check: componentCheck });
     await flush();
     expect(result()).toContain("CURRENT");
     expect(result()).not.toContain("OLD");
     expect(originalPanel()).toBeNull();
+    expect(componentPanel()).toBeNull();
   });
 
   it("shows original posted parts separately from current history and clears them when the serial changes", async () => {
@@ -135,6 +141,27 @@ describe("inventory trace search", () => {
     await submit();
     expect(result()).toContain("SECOND");
     expect(originalPanel()).toBeNull();
+  });
+
+  it("shows only slots in the latest physical observation and clears it on a different serial", async () => {
+    locale.value = "en";
+    vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("CHECKED"), original_assembly: original, latest_component_check: componentCheck })
+      .mockResolvedValueOnce({ ...trace("UNCHECKED"), original_assembly: original, latest_component_check: null });
+    await setup();
+    await edit("CHECKED");
+    await submit();
+    const panel = componentPanel();
+    expect(panel?.textContent).toContain("2026-12-14 09:30:00");
+    expect(panel?.textContent).toContain("OBSERVED-PART-2");
+    expect(panel?.textContent).toContain("Other slots are unknown, not empty.");
+    expect(panel?.textContent).not.toContain("PART-SERIAL-1");
+    expect(panel?.querySelectorAll('[data-test="trace-observed-slot"]')).toHaveLength(1);
+    await edit("UNCHECKED");
+    expect(componentPanel()).toBeNull();
+    await submit();
+    expect(componentPanel()).toBeNull();
+    expect(root.querySelector('[data-test="trace-no-component-check"]')?.textContent).toContain("No physical slot check");
   });
 
   it("clears a completed lookup when edited and keeps page reads scoped to the submitted criteria", async () => {

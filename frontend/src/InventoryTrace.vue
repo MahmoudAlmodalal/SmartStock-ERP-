@@ -94,6 +94,25 @@ async function search(page?: number) {
           </li>
         </ul>
       </section>
+      <section v-if="query?.kind === 'serial' && result.latest_component_check"
+        class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-component-check" aria-labelledby="trace-component-check-heading">
+        <h3 id="trace-component-check-heading" class="font-semibold">{{ t("trackingLatestComponentCheck") }}</h3>
+        <p class="text-sm">{{ t("trackingComponentCheckLimit") }}</p>
+        <p class="text-sm">
+          {{ t("trackingComponentCheckedAt") }} <bdi>{{ result.latest_component_check.checked_at }}</bdi> ·
+          {{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ result.latest_component_check.repair_id }}</bdi>
+        </p>
+        <dl class="grid gap-2 sm:grid-cols-[auto_1fr] text-sm">
+          <template v-for="row in result.latest_component_check.observed_slots" :key="row.slot">
+            <dt class="font-medium" data-test="trace-observed-slot"><bdi>{{ row.slot }}</bdi></dt>
+            <dd><bdi class="code break-all">{{ row.sku ?? row.product_id }}</bdi> ·
+              {{ t("trackingSerialNumber") }}: <bdi class="code break-all">{{ row.part_serial }}</bdi></dd>
+          </template>
+        </dl>
+      </section>
+      <p v-else-if="query?.kind === 'serial' && result.original_assembly && result.latest_component_check === null"
+        class="text-sm" data-test="trace-no-component-check">{{ t("trackingComponentCheckNone") }}</p>
       <section v-if="query?.kind === 'serial' && result.repair_history?.visits.length"
         class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
         data-test="trace-device-repairs" aria-labelledby="trace-repairs-heading">
