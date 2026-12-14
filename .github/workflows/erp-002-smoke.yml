@@ -108,6 +108,8 @@ jobs:
           # The HTTPS race deactivates either the fixture owner or administrator.
           ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             execute smartstock.fixtures.reset_browser_memberships
+          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            execute smartstock.fixtures.enable_browser_blind_count
           node e2e/real-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()

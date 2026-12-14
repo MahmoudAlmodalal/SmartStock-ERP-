@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execSync as runCommand } from "node:child_process";
 import assert from "node:assert/strict";
+import { runBlindCountSmoke } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
@@ -2405,6 +2406,16 @@ function setCompanyBFixtureMembership(enabled) {
   } finally {
     try { await ctx.close(); } finally { if (granted) setCompanyBFixtureMembership(false); }
   }
+}
+
+try {
+  await runBlindCountSmoke({ context, stockObserver: page, base: BASE, check, shots: SHOTS, verifyEvidence: (baseline, attempt) => {
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.verify_browser_blind_count_evidence --kwargs '${JSON.stringify({ baseline_id: baseline, attempt_id: attempt })}'`,
+      { stdio: "pipe", timeout: 60000 });
+  } });
+} catch (error) {
+  console.log("real blind count failed:", String(error).slice(0, 500));
+  check("real: blind count start and save recovery", false);
 }
 
 await browser.close();

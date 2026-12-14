@@ -321,6 +321,47 @@ def _require_browser_fixture():
         raise ValueError("Browser setup requires a disposable Company A fixture site.")
 
 
+def enable_browser_blind_count():
+    """Enable only the two workspace flags on the isolated browser fixture."""
+    import json
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    from smartstock.blind_count_profiles import REHEARSAL_PROFILE, WORKSPACE_PROFILE
+
+    _require_browser_fixture()
+    path = Path(frappe.get_site_path("site_config.json"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    for key in (REHEARSAL_PROFILE, WORKSPACE_PROFILE):
+        config[key] = {data.COMPANY_A: True}
+    # Keep credentials out of CI output. Swap atomically while the web stack runs.
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def verify_browser_blind_count_evidence(baseline_id: str, attempt_id: str):
+    """Verify one exact synthetic observation without printing its stored stock baseline."""
+    from smartstock.access import public_uuid
+    from smartstock.blind_count_discrepancies import ATTEMPT
+
+    _require_browser_fixture()
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    attempt_id = public_uuid(attempt_id, "attempt_id")
+    saved = frappe.get_all(
+        ATTEMPT, filters={"company": data.COMPANY_A, "baseline": baseline_id, "phase": "first"},
+        fields=["name", "observed_quantity"], limit=2,
+    )
+    if len(saved) != 1 or saved[0].name != attempt_id or saved[0].observed_quantity != 0:
+        raise ValueError("Expected exactly one recorded zero-quantity first observation.")
+
+
 def reset_browser_memberships():
     """Restore whichever scoped membership was deactivated by the preceding HTTPS race."""
     _require_browser_fixture()
