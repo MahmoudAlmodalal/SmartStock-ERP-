@@ -13,6 +13,7 @@ from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf,
 from smartstock.blind_count_discrepancies import ATTEMPT
 from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
 from smartstock.blind_count_profiles import WORKSPACE_PROFILE, enabled_for_company
+from smartstock.blind_count_review import preview_quantity_review
 from smartstock.orders import _invalid
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE
 
@@ -160,6 +161,7 @@ def _recount_status(access, baseline_id, baseline, scope):
         return {"state": "changed"}
     return {"state": "required", "scope": scope}
 
+
 def find_recount(company_id: str, location_id: str, product_id: str) -> dict:
     """Find the current recount for an assigned exact shelf/SKU, without another worker's evidence."""
     access = _workspace_access(company_id, lock=True)
@@ -196,4 +198,22 @@ def find_recount(company_id: str, location_id: str, product_id: str) -> dict:
     result = _recount_status(access, baseline_id, baseline, scope)
     if result["state"] == "required":
         return {**result, "baseline_id": baseline_id}
+    return result
+
+def review_count(company_id: str, baseline_id: str) -> dict:
+    """Return only the current paired observations to an assigned independent reviewer."""
+    access = _workspace_access(company_id, lock=True)
+    proof = preview_quantity_review(access.company_id, baseline_id)
+    state = proof["state"]
+    if state not in {"independent_review", "investigation_required"}:
+        return {"state": state}
+    result = {
+        "state": state,
+        "scope": _scope_labels(access, proof["location_id"], proof["product_id"]),
+        "expected_quantity": proof["expected_quantity"],
+        "first_quantity": proof["first"]["quantity"],
+        "recount_quantity": proof["recount"]["quantity"],
+    }
+    if "final" in proof:
+        result["final_quantity"] = proof["final"]["quantity"]
     return result

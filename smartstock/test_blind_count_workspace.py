@@ -12,9 +12,9 @@ from smartstock.blind_count_attempts import submit_first_count, submit_recount
 from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_discrepancies import ATTEMPT
-from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, find_recount, preview_scope, recount_status, resume_count, save_first_count, save_recount, start_count
+from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, find_recount, preview_scope, recount_status, resume_count, review_count, save_first_count, save_recount, start_count
 from smartstock.fixture_data import (
-    ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, OWNER, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
+    ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, OWNER, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
 )
 from smartstock.test_blind_count_attempts import attempt_request
 from smartstock.test_blind_count_baseline import baseline_request
@@ -315,3 +315,52 @@ class TestBlindCountWorkspace(IntegrationTestCase):
                 expected = {"state": "required", "baseline_id": fresh, "scope": preview_scope(*scope)}
                 self.assertEqual(find_recount(*scope), expected)
             self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), before)
+
+    def test_workspace_review_limits_paired_evidence_to_independent_assigned_supervisor(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles), patch(CLOCK, return_value=START):
+            put_stock(5)
+            stock_before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            expected = int(balance()[0])
+            with acting_as(SINGLE_RECEIVER):
+                first = start_count(baseline_request())["baseline_id"]
+                save_first_count(attempt_request(first, expected - 1))
+            with acting_as(OWNER):
+                self.assertEqual(review_count(COMPANY_A, first), {"state": "recount_required"})
+            with acting_as(BOTH_RECEIVER):
+                save_recount(attempt_request(first, expected - 1))
+                self.assertEqual(code(self, lambda: review_count(COMPANY_A, first)), "permission_denied")
+            self.assertEqual(code(self, lambda: review_count(COMPANY_A, first)), "permission_denied")
+            with acting_as(OWNER):
+                with patch.dict(frappe.conf, {WORKSPACE_PROFILE: {}}):
+                    self.assertEqual(code(self, lambda: review_count(COMPANY_A, first)), "permission_denied")
+                self.assertEqual(code(self, lambda: review_count(COMPANY_B, first)), "permission_denied")
+                self.assertEqual(review_count(COMPANY_A, first), {
+                    "state": "independent_review", "scope": preview_scope(COMPANY_A, LOCATION_A1_A01, PRODUCT_A),
+                    "expected_quantity": expected, "first_quantity": expected - 1, "recount_quantity": expected - 1,
+                })
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), stock_before)
+
+    def test_workspace_review_denies_the_supervisor_who_recounted_and_hides_stale_evidence(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles), patch(CLOCK, return_value=START):
+            put_stock(5)
+            expected = int(balance()[0])
+            with acting_as(SINGLE_RECEIVER):
+                first = start_count(baseline_request())["baseline_id"]
+                save_first_count(attempt_request(first, expected - 1))
+            with acting_as(OWNER):
+                save_recount(attempt_request(first, expected - 2))
+                self.assertEqual(code(self, lambda: review_count(COMPANY_A, first)), "permission_denied")
+            # A separate synthetic Supervisor is granted only this test warehouse.
+            membership = frappe.db.get_value("SmartStock Company Membership",
+                                              {"company": COMPANY_A, "user": ADMINISTRATOR}, "name")
+            warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "warehouse")
+            frappe.get_doc({"doctype": "SmartStock Warehouse Assignment", "membership": membership,
+                            "warehouse": warehouse}).insert(ignore_permissions=True)
+            proof = review_count(COMPANY_A, first)
+            self.assertEqual(proof["state"], "investigation_required")
+            self.assertEqual(proof["scope"]["warehouse_id"], warehouse)
+            self.assertEqual(set(proof), {"state", "scope", "expected_quantity", "first_quantity", "recount_quantity"})
+            put_stock(1)
+            self.assertEqual(review_count(COMPANY_A, first), {"state": "baseline_changed"})

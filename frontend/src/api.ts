@@ -405,6 +405,10 @@ export type BlindRecountReadiness =
 export type BlindRecountLookup =
   | { state: "required"; scope: BlindCountScope; baseline_id: string }
   | Exclude<BlindRecountReadiness, { state: "required" }>;
+export type BlindCountReview =
+  | { state: "independent_review" | "investigation_required"; scope: BlindCountScope;
+      expected_quantity: number; first_quantity: number; recount_quantity: number; final_quantity?: number }
+  | { state: "first_count_required" | "recount_required" | "matched" | "baseline_changed" };
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -637,6 +641,8 @@ export const api = {
     call<{ state: "active" }>("POST", "resume_blind_count", body).then((r) => r.data),
   saveFirstBlindCount: (body: BlindCountSave) =>
     call<{ attempt_id: string }>("POST", "save_first_blind_count", body).then((r) => r.data),
+  previewBlindCountReview: (scope: BlindCountBaseline) =>
+    call<BlindCountReview>("GET", "preview_blind_count_review", scope, "no-store").then((r) => r.data),
   saveBlindRecount: (body: BlindCountSave) =>
     call<{ attempt_id: string }>("POST", "save_blind_recount", body).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
