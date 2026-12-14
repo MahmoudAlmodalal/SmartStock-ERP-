@@ -1,5 +1,6 @@
 """Suppliers: a company-scoped list, the first step toward purchasing (BUY-001)."""
 
+import math
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -109,9 +110,26 @@ def _add_line_labels(company_id: str, orders: list[dict[str, Any]]) -> None:
 
 
 MAX_ORDER_LINES = 20
+SUPPLIER_PRICE_AGREEMENT_PROFILE = "smartstock_supplier_price_agreement"
+ORDER_RATE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?")
 
 
-def _parse_lines(payload: dict[str, Any]) -> list[tuple[str, int]]:
+def _agreed_rate(value: object) -> str:
+    if not isinstance(value, str) or ORDER_RATE.fullmatch(value) is None or Decimal(value) <= 0:
+        raise _invalid("agreed_unit_rate", "Enter a positive decimal unit price with up to four fractional digits.")
+    return format(Decimal(value).normalize(), "f")
+
+
+def _stored_agreements(order_name: str) -> dict[str, str]:
+    rows = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": order_name, "parenttype": SUPPLIER_ORDER},
+                               ["product", "agreed_unit_rate"], as_dict=True, order_by="idx asc", for_update=True)
+    agreements = {row.product: row.agreed_unit_rate for row in rows if row.agreed_unit_rate}
+    if not agreements or len(agreements) != len(rows):
+        raise AccessError("receipt_agreement_mismatch", 409, "The original line prices could not be verified.")
+    return agreements
+
+
+def _parse_lines(payload: dict[str, Any], *, priced: bool = False) -> tuple[list[tuple[str, int]], dict[str, str]]:
     """Either one product and quantity, or a `lines` list of up to 20 distinct products."""
     if "lines" in payload:
         if "product_id" in payload or "quantity" in payload:
@@ -122,10 +140,12 @@ def _parse_lines(payload: dict[str, Any]) -> list[tuple[str, int]]:
     else:
         raw = [{"product_id": payload.get("product_id"), "quantity": payload.get("quantity")}]
     parsed: list[tuple[str, int]] = []
+    rates = {}
     seen: set[str] = set()
+    allowed = {"product_id", "quantity", "agreed_unit_rate"} if priced else {"product_id", "quantity"}
     for entry in raw:
-        if not isinstance(entry, dict) or set(entry) - {"product_id", "quantity"}:
-            raise _invalid("lines", "Each line takes product_id and quantity.")
+        if not isinstance(entry, dict) or set(entry) != allowed:
+            raise _invalid("lines", "Enter product, quantity and, for priced drafts, an agreed price on each line.")
         product_id = public_uuid(entry.get("product_id"), "product_id")
         quantity = entry.get("quantity")
         if not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1 or quantity > 1000000:
@@ -134,27 +154,43 @@ def _parse_lines(payload: dict[str, Any]) -> list[tuple[str, int]]:
             raise _invalid("lines", "Each product can appear once.")
         seen.add(product_id)
         parsed.append((product_id, quantity))
-    return parsed
+        if priced:
+            rates[product_id] = _agreed_rate(entry["agreed_unit_rate"])
+    return parsed, rates
 
 
 def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     """A draft supplier order: supplier and one or more product lines. No receipt or payable yet."""
-    unknown = sorted(set(payload) - {"company_id", "supplier_id", "product_id", "quantity", "lines", "operation_reference"})
+    unknown = sorted(set(payload) - {"company_id", "supplier_id", "product_id", "quantity", "lines", "operation_reference", "agreed_currency"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = _manager(public_uuid(payload.get("company_id"), "company_id"))
     supplier_id = public_uuid(payload.get("supplier_id"), "supplier_id")
     reference = public_uuid(payload["operation_reference"], "operation_reference") if "operation_reference" in payload else None
-    parsed = _parse_lines(payload)
+    priced = "agreed_currency" in payload
+    currency = payload.get("agreed_currency")
+    if priced and (not isinstance(currency, str) or re.fullmatch(r"[A-Z]{3}", currency) is None or "lines" not in payload or not reference):
+        raise _invalid("agreed_currency", "A priced draft requires a currency, explicit lines and an operation reference.")
+    parsed, rates = _parse_lines(payload, priced=priced)
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     if reference:
         # Use a current read after locking; the permission check may have opened an older snapshot.
         prior = frappe.db.get_value(SUPPLIER_ORDER, {"company": access.company_id, "draft_reference": reference},
-                                    ["name", "supplier"], as_dict=True, for_update=True)
+                                    ["name", "supplier", "agreed_currency"], as_dict=True, for_update=True)
         if prior:
-            if prior.supplier != supplier_id or dict(_lines(prior.name, for_update=True)) != dict(parsed):
+            if prior.agreed_currency and "manage_invoices" not in access.capabilities:
+                raise AccessError("permission_denied", 403, "Agreement details are limited to finance staff.")
+            if (prior.supplier != supplier_id or dict(_lines(prior.name, for_update=True)) != dict(parsed)
+                or (prior.agreed_currency or None) != currency
+                or (priced and _stored_agreements(prior.name) != rates)):
                 raise AccessError("idempotency_conflict", 409, "This reference was already used for a different supplier order.")
             return _order_row(prior.name, for_update=True)
+    if priced:
+        profile = frappe.conf.get(SUPPLIER_PRICE_AGREEMENT_PROFILE)
+        if "manage_invoices" not in access.capabilities or not isinstance(profile, dict) or profile.get(access.company_id) is not True:
+            raise AccessError("permission_denied", 403, "Price agreements are not enabled for this member.")
+        if currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency"):
+            raise _invalid("agreed_currency", "Use the receiving company's currency.")
     supplier = frappe.db.get_value(SUPPLIER, supplier_id, ["company", "active", "supplier_name"], as_dict=True, for_update=True)
     if not supplier or supplier.company != access.company_id or not supplier.active:
         raise _invalid("supplier_id", "Choose an active supplier of this company.")
@@ -171,12 +207,14 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
             "supplier": supplier_id,
             "product": lines[0][0],
             "quantity": lines[0][1],
-            "lines": [{"product": p, "quantity": q} for p, q, _ in lines],
+            "lines": [{"product": p, "quantity": q, "agreed_unit_rate": rates.get(p)} for p, q, _ in lines],
+            "agreed_currency": currency,
             "status": "draft",
             "draft_reference": reference,
         }
     ).insert(ignore_permissions=True)
-    _record_audit(access.company_id, access.membership, f"supplier order {supplier.supplier_name}", access.actor, "supplier_order_created", {}, {"supplier": supplier.supplier_name, "lines": [{"sku": s, "quantity": q} for _, q, s in lines], "sku": lines[0][2], "quantity": sum(q for _, q, _ in lines)})
+    evidence = [{"sku": s, "quantity": q, **({"agreed_unit_rate": rates[p]} if priced else {})} for p, q, s in lines]
+    _record_audit(access.company_id, access.membership, f"supplier order {supplier.supplier_name}", access.actor, "supplier_order_created", {}, {"supplier": supplier.supplier_name, "lines": evidence, "sku": lines[0][2], "quantity": sum(q for _, q, _ in lines), **({"agreed_currency": currency} if priced else {})})
     return _order_row(doc.name)
 
 
@@ -310,7 +348,7 @@ def _locked_order(company_id: str, order_id: str):
         frappe.qb.from_(table)
         .select(table.name, table.company, table.supplier, table.product, table.quantity, table.status, table.stock_entry,
                 table.invoice_amount, table.invoice_reference, table.purchase_invoice, table.payment_entry,
-                table.payment_reference, table.payment_amount)
+                table.payment_reference, table.payment_amount, table.agreed_currency)
         .where(table.name == order_id)
         .for_update()
         .run(as_dict=True)
@@ -408,14 +446,21 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         # write so one blocked SKU never posts an incomplete supplier delivery.
         for product_id in sorted(wanted):
             require_stock_scope_clear(access.company_id, location.name, product_id)
+    # A saved agreement remains binding even if the intake flag is later turned off.
+    currency = getattr(order, "agreed_currency", None)
+    rates = _stored_agreements(order.name) if currency else {}
+    if currency and (set(rates) != set(dict(_lines(order.name, for_update=True)))
+                     or currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency")
+                     or access.erpnext_company != frappe.db.get_value("Warehouse", location.erpnext_warehouse, "company")):
+        raise AccessError("receipt_agreement_mismatch", 409, "The original line prices and receiving currency could not be verified.")
     items = []
     for product_id, quantity in wanted.items():
         product = frappe.db.get_value(PRODUCT, product_id, ["item", "approved_rate", "sku"], as_dict=True)
         try:
-            rate = frappe.utils.flt(product.approved_rate)
+            rate = float(_agreed_rate(rates[product_id])) if currency else frappe.utils.flt(product.approved_rate)
         except Exception:
             rate = 0
-        if not rate:
+        if not math.isfinite(rate) or rate <= 0:
             raise AccessError("receipt_rate_missing", 409, f"The product {product.sku} has no approved rate, so the receipt cannot be valued.")
         items.append({"item_code": product.item, "qty": quantity, "t_warehouse": location.erpnext_warehouse, "basic_rate": rate, "set_basic_rate_manually": 1})
     with _as_erpnext():

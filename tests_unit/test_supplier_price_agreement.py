@@ -1,0 +1,40 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import conftest  # noqa: F401
+
+from smartstock import suppliers
+from smartstock.fixture_data import PRODUCT_A
+
+
+class TestSupplierPriceAgreement(unittest.TestCase):
+    def test_prices_are_canonical_and_require_exact_scale_without_rounding(self):
+        self.assertEqual(suppliers._agreed_rate("100.0000"), "100")
+        self.assertEqual(suppliers._agreed_rate("0.0100"), "0.01")
+        self.assertEqual(suppliers._agreed_rate("3.5234"), "3.5234")
+        for value in ("0", "1.12345", "1e2", "9,50", " 9", "-9", "NaN", "+9", "0009", "1000000000", 1, True, None):
+            with self.subTest(value=value), self.assertRaises(suppliers.AccessError):
+                suppliers._agreed_rate(value)
+
+    def test_priced_and_legacy_lines_cannot_be_mixed(self):
+        legacy = {"product_id": PRODUCT_A, "quantity": 3}
+        priced = {**legacy, "agreed_unit_rate": "20.00"}
+        self.assertEqual(suppliers._parse_lines({"lines": [legacy]}), ([(PRODUCT_A, 3)], {}))
+        self.assertEqual(suppliers._parse_lines({"lines": [priced]}, priced=True), ([(PRODUCT_A, 3)], {PRODUCT_A: "20"}))
+        for enabled, row in ((True, legacy), (False, priced)):
+            with self.subTest(enabled=enabled), self.assertRaises(suppliers.AccessError):
+                suppliers._parse_lines({"lines": [row]}, priced=enabled)
+
+    def test_corrupt_or_duplicate_agreement_is_not_used_as_receipt_evidence(self):
+        valid = SimpleNamespace(product=PRODUCT_A, agreed_unit_rate="10")
+        missing = SimpleNamespace(product=PRODUCT_A, agreed_unit_rate=None)
+        with patch.object(suppliers.frappe, "db", Mock(), create=True) as db:
+            db.get_values.return_value = [valid]
+            self.assertEqual(suppliers._stored_agreements("order-1"), {PRODUCT_A: "10"})
+            self.assertTrue(db.get_values.call_args.kwargs["for_update"])
+            for rows in ([], [valid, missing], [valid, valid]):
+                db.get_values.return_value = rows
+                with self.assertRaises(suppliers.AccessError) as error:
+                    suppliers._stored_agreements("order-1")
+                self.assertEqual(error.exception.code, "receipt_agreement_mismatch")

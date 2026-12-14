@@ -21,9 +21,17 @@
     "payment_reference",
     "payment_amount",
     "reorder_reference",
-    "draft_reference"
+    "draft_reference",
+    "agreed_currency"
   ],
   "fields": [
+    {
+      "fieldname": "agreed_currency",
+      "fieldtype": "Link",
+      "label": "Agreed Currency",
+      "options": "Currency",
+      "read_only": 1
+    },
     {
       "fieldname": "draft_reference",
       "fieldtype": "Data",
