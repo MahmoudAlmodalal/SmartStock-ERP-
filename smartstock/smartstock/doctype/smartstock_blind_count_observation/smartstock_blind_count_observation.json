@@ -1,0 +1,60 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Blind Count Observation",
+  "field_order": [
+    "company",
+    "operation_key",
+    "location",
+    "product",
+    "observed_by",
+    "observed_json"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "operation_key",
+      "label": "Company and operation reference",
+      "fieldtype": "Data",
+      "length": 80,
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "location",
+      "label": "Location",
+      "fieldtype": "Link",
+      "options": "SmartStock Location",
+      "reqd": 1
+    },
+    {
+      "fieldname": "product",
+      "label": "Product",
+      "fieldtype": "Link",
+      "options": "SmartStock Company Product",
+      "reqd": 1
+    },
+    {
+      "fieldname": "observed_by",
+      "label": "Observed by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "observed_json",
+      "label": "Observed quantity and serials",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    }
+  ],
+  "permissions": []
+}
