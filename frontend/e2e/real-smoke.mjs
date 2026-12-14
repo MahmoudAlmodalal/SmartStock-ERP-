@@ -1963,6 +1963,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(other.length, 0);
     check("real: repair stock trace records one outbound movement for only the scanned replacement", true);
 
+    const physical = panel.locator('[data-test="repair-component-check"]');
+    const chosenHost = physical.locator('[data-test="repair-component-host-product"]');
+    const saveSlots = physical.locator('[data-test="repair-component-save"]');
+    const oldSerial = "FIXTURE-PHYSICALLY-OBSERVED-OLD";
+    const fillPhysicalCheck = async (partLabel, evidence) => {
+      await physical.locator('[data-test="repair-component-host-sku-search"]').fill(hostSku);
+      await chosenHost.selectOption(hostProduct);
+      await physical.locator('[data-test="repair-component-verify"]').click();
+      await physical.locator('[data-test="repair-component-slot"]').fill("MEMORY-2");
+      await physical.locator('[data-test="repair-component-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+      await physical.locator('[data-test="repair-component-part-product"]').selectOption(trackedProduct);
+      await physical.locator('[data-test="repair-component-serial"]').fill(partLabel);
+      await physical.locator('[data-test="repair-component-add"]').click();
+      await physical.locator('[data-test="repair-component-evidence"]').fill(evidence);
+      assert(await saveSlots.isDisabled());
+      await physical.locator('[data-test="repair-component-attest"]').check();
+    };
+    await fillPhysicalCheck(oldSerial, "FIXTURE-BEFORE-INSTALL");
+    const beforeSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click());
+    await physical.locator('[data-test="repair-component-check-confirmed"]')
+      .getByText(beforeSlots.data.component_check_id, { exact: true }).waitFor();
+
     await trackedHistory.locator('[data-test="repair-installation-open"]').click();
     const installation = detail.locator('[data-test="repair-installation-form"]');
     const sendInstall = installation.locator('[data-test="repair-installation-submit"]');
@@ -1984,24 +2006,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
     check("real: installation attestation survives a reload without moving either part again", true);
 
-    const physical = panel.locator('[data-test="repair-component-check"]');
-    const chosenHost = physical.locator('[data-test="repair-component-host-product"]');
+    const preview = list.locator('[data-test="repair-replacement-preview"]');
+    const openPreview = preview.locator('[data-test="repair-replacement-preview-open"]');
+    const previewResult = preview.locator('[data-test="repair-replacement-preview-result"]');
+    await openPreview.click();
+    await previewResult.getByText(/No matching before and after checks/).waitFor();
+    check("real: an installation without a later observation has no eligible replacement evidence", true);
+    await preview.locator('[data-test="repair-replacement-preview-close"]').click();
+
     await physical.locator('[data-test="repair-component-host-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
     await chosenHost.selectOption(trackedProduct);
     await physical.locator('[data-test="repair-component-verify"]').click();
     await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
-    await physical.locator('[data-test="repair-component-host-sku-search"]').fill(hostSku);
-    await chosenHost.selectOption(hostProduct);
-    await physical.locator('[data-test="repair-component-verify"]').click();
-    await physical.locator('[data-test="repair-component-slot"]').fill("MEMORY-2");
-    await physical.locator('[data-test="repair-component-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
-    await physical.locator('[data-test="repair-component-part-product"]').selectOption(trackedProduct);
-    await physical.locator('[data-test="repair-component-serial"]').fill(stockSerial);
-    await physical.locator('[data-test="repair-component-add"]').click();
-    await physical.locator('[data-test="repair-component-evidence"]').fill("FIXTURE-SLOTS-CHECKED");
-    const saveSlots = physical.locator('[data-test="repair-component-save"]');
-    assert(await saveSlots.isDisabled());
-    await physical.locator('[data-test="repair-component-attest"]').check();
+    await fillPhysicalCheck(stockSerial, "FIXTURE-SLOTS-CHECKED");
     const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { loseReply: true });
     const waitingSlots = physical.locator('[data-test="repair-component-check-pending"]');
     await waitingSlots.getByText(serial, { exact: true }).waitFor();
@@ -2013,6 +2030,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await physical.locator('[data-test="repair-component-check-confirmed"]')
       .getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
     check("real: a physical snapshot requires the native host and recovers one original check after reload", true);
+
+    const [previewResponse] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.ok() && response.request().method() === "GET"
+          && url.pathname.endsWith(".repair_replacement_candidates")
+          && url.searchParams.get("repair_id") === ticket.repair_id
+          && url.searchParams.get("installation_id") === restored.data.installation_id;
+      }),
+      openPreview.click(),
+    ]);
+    const { message: proof } = await previewResponse.json();
+    assert.deepEqual(proof.candidates, [{
+      slot: "MEMORY-2", observed_before_serial: oldSerial, installed_serial: stockSerial,
+      before_check_id: beforeSlots.data.component_check_id, after_check_id: savedSlots.data.component_check_id,
+    }]);
+    await previewResult.getByText(oldSerial, { exact: true }).waitFor();
+    const shownProof = await previewResult.innerText();
+    assert.ok(shownProof.includes("Observed serial before installation"));
+    assert.ok(shownProof.includes(beforeSlots.data.component_check_id) && shownProof.includes(savedSlots.data.component_check_id));
+    assert.ok(!shownProof.includes("Removed serial"));
+    assert.equal(await detail.locator('[data-test="repair-replacement-row"]').count(), 0);
+    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    check("real: repair preview shows the exact paired observations without saving a replacement or moving stock", true);
 
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
