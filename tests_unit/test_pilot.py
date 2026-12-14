@@ -1,7 +1,7 @@
 import unittest
 from fractions import Fraction
 
-from smartstock.pilot import evaluate, example
+from smartstock.pilot import evaluate, example, example_with_rounds
 
 
 class PilotTests(unittest.TestCase):
@@ -140,6 +140,9 @@ class PilotTests(unittest.TestCase):
         owner.update(decision="purchase", continued_days=30, subscription_paid=True)
         self.assertEqual(evaluate(self.data)["commercial_outcome"], "rehearsal_only")
         self.data["source"] = "observed"
+        self.assertEqual(evaluate(self.data)["commercial_outcome"], "pending")
+        del self.data["counts"]
+        self.data["count_cycles"] = example_with_rounds()["count_cycles"]
         self.assertEqual(evaluate(self.data)["commercial_outcome"], "retained")
         owner["subscription_paid"] = False
         self.assertEqual(evaluate(self.data)["commercial_outcome"], "pending")
