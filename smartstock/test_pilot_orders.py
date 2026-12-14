@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import accounting, assembly, invoice, orders, picking
+from smartstock import accounting, assembly, assembly_parts, invoice, orders, picking
 from smartstock.catalog import create_product
 from smartstock.fixture_data import (
     ADMINISTRATOR,
@@ -82,10 +82,14 @@ class TestPilotOrders(IntegrationTestCase):
         picking.confirm_pick(order)
         self.deliver(order, items)
 
-    def test_nine_components_become_one_pc(self):
+    def pc_build(self, missing_gpu=False):
         parts = {"CPU-1": 1, "BOARD-1": 1, "RAM-16": 2, "GPU-1": 1,
                  "SSD-1TB": 1, "PSU-1": 1, "CASE-1": 1, "COOLER-1": 1}
+        if missing_gpu:
+            parts.pop("GPU-1")
         rows = self.receive(parts)
+        if missing_gpu:
+            rows.append({"item_code": self.product("GPU-1"), "qty": 1})
         bom = frappe.get_doc({"doctype": "BOM", "item": self.product("PC-1"), "quantity": 1,
                               "company": self.company,
                               "items": [{"item_code": row["item_code"], "qty": row["qty"], "rate": 10} for row in rows]})
@@ -93,9 +97,44 @@ class TestPilotOrders(IntegrationTestCase):
         bom.insert()
         bom.submit()
         order = self.order({"PC-1": 1})
+        return parts, order, bom, rows
+
+    def test_nine_components_become_one_pc(self):
+        parts, order, bom, _ = self.pc_build()
         wo = assembly.assemble_order({**order, "bom": bom.name})["work_order"]
         self.check_prints(assembly.print_build_pick_list, wo, parts)
         build = {"company_id": COMPANY_A, "work_order": wo}
         assembly.pick_build({**build, "operation_reference": "pilot-pick"})
         assembly.complete_build({**build, "operation_reference": "pilot-complete"})
         self.deliver(order, {"PC-1": 1})
+
+    def test_reference_pc_waits_for_gpu_and_returns_only_inspected_parts(self):
+        _, order, bom, rows = self.pc_build(missing_gpu=True)
+        request = {**order, "bom": bom.name}
+        before = frappe.db.count("Stock Reservation Entry")
+        waiting = assembly.assemble_order(request)
+        self.assertIsNone(waiting["work_order"])
+        self.assertEqual(waiting["shortages"], [{"item_code": rows[-1]["item_code"], "missing": 1}])
+        self.assertEqual(frappe.db.count("Stock Reservation Entry"), before)
+
+        gpu = rows[-1]["item_code"]
+        receipt = frappe.get_doc({"doctype": "Stock Entry", "company": self.company,
+                                  "stock_entry_type": "Material Receipt",
+                                  "items": [{"item_code": gpu, "qty": 2, "t_warehouse": self.shelves[0],
+                                             "basic_rate": 10, "set_basic_rate_manually": 1}]})
+        receipt.flags.ignore_permissions = True
+        receipt.insert()
+        receipt.submit()
+        build = {"company_id": COMPANY_A, "work_order": assembly.assemble_order(request)["work_order"]}
+        assembly.pick_build({**build, "operation_reference": "pick"})
+        part = {**build, "item_code": gpu, "serial": ""}
+        failed = {**part, "operation_reference": "fail", "reason": "failed test"}
+        self.assertEqual(assembly_parts.change_component(failed, assembly_parts.FAILED)["status"], "paused")
+        replace = {**part, "operation_reference": "replace"}
+        self.assertEqual(assembly_parts.change_component(replace, assembly_parts.REPLACED)["status"], "picked")
+        self.assertEqual(assembly.cancel_build(build)["status"], "return_pending")
+        self.assertEqual(assembly.confirm_build_return({**build, "inspected": True})["status"], "cancelled")
+        for row in rows:
+            shelf = row.get("t_warehouse", self.shelves[0])
+            self.assertEqual(frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": row["item_code"]},
+                                                 "actual_qty"), row["qty"])
