@@ -7,17 +7,14 @@ from smartstock.blind_count_attempts import submit_first_count
 from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline, quantity_baseline_current
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
+from smartstock.blind_count_profiles import WORKSPACE_PROFILE, enabled_for_company
 from smartstock.orders import _invalid
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE
-
-WORKSPACE_PROFILE = "smartstock_blind_count_workspace"
-
 
 def _workspace_access(company_id: str, *, lock: bool):
     company_id = public_uuid(company_id, "company_id")
     access = _rehearsal_access(company_id, lock=lock)
-    profile = frappe.conf.get(WORKSPACE_PROFILE)
-    if not isinstance(profile, dict) or profile.get(company_id) is not True:
+    if not enabled_for_company(WORKSPACE_PROFILE, company_id):
         raise AccessError("permission_denied", 403, "The blind count workspace is not enabled for this company.")
     return access
 

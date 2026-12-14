@@ -6,6 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock.access import get_context
 from smartstock.blind_count_attempts import submit_first_count
 from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
@@ -158,3 +159,14 @@ class TestBlindCountWorkspace(IntegrationTestCase):
                 with patch("smartstock.blind_count_workspace.quantity_baseline_current",
                            side_effect=AssertionError("Closed counts should not re-read stock")):
                     self.assertEqual(count_status(COMPANY_A, baseline), {"state": "closed"})
+
+    def test_selected_company_context_exposes_opt_in_only_to_counter_roles(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            with acting_as(SINGLE_RECEIVER):
+                self.assertNotIn("blind_count_workspace", get_context(None))
+                self.assertTrue(get_context(COMPANY_A)["blind_count_workspace"])
+                with patch.dict(frappe.conf, {REHEARSAL_PROFILE: {COMPANY_A: False}}):
+                    self.assertFalse(get_context(COMPANY_A)["blind_count_workspace"])
+            with acting_as(VIEWER):
+                self.assertFalse(get_context(COMPANY_A)["blind_count_workspace"])

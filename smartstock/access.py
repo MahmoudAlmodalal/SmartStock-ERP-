@@ -5,6 +5,8 @@ from uuid import UUID
 
 import frappe
 
+from smartstock.blind_count_profiles import workspace_enabled
+
 COMPANY = "SmartStock Company"
 MEMBERSHIP = "SmartStock Company Membership"
 RECEIVE_STOCK = "receive_stock"
@@ -59,6 +61,7 @@ class CompanyContext(TypedDict):
     company_id: NotRequired[str]
     capabilities: NotRequired[tuple[str, ...]]
     sales_billing_required: NotRequired[bool]
+    blind_count_workspace: NotRequired[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +177,8 @@ def get_context(company_id: str | None) -> CompanyContext:
     if selection is not None:
         context["company_id"] = selection.company_id
         context["capabilities"] = selection.capabilities
+        role = next((c["role"] for c in context["companies"] if c["company_id"] == selection.company_id), "")
+        context["blind_count_workspace"] = workspace_enabled(selection.company_id, role)
         context["sales_billing_required"] = (
             selection.company_id in (frappe.conf.get("smartstock_sales_billing") or {})
             or selection.company_id in (frappe.conf.get("smartstock_datev") or {})

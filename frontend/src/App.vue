@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
@@ -15,6 +15,7 @@ import Finance from "./Finance.vue";
 import Reports from "./Reports.vue";
 import Repairs from "./Repairs.vue";
 import Quotes from "./Quotes.vue";
+import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, VIEWS, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
@@ -32,6 +33,7 @@ const loadingCompany = ref(false);
 const reportPending = ref(false);
 const reportFailed = ref(false);
 let companyEpoch = 0;
+let stockPreloadDeferred = false;
 const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
 const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
 const products = ref<Product[]>([]);
@@ -61,6 +63,7 @@ const canManageMembers = computed(() => caps.value.includes("manage_memberships"
 const canManageCatalog = computed(() => caps.value.includes("manage_catalog"));
 const canManageOrders = computed(() => caps.value.includes("manage_orders"));
 const canManageFinance = computed(() => caps.value.includes("manage_invoices"));
+const canBlindCount = computed(() => ctx.value?.blind_count_workspace === true);
 const canReceive = computed(() => caps.value.includes("receive_stock"));
 const product = computed(() => products.value.find((p) => p.product_id === productId.value) ?? receiptProduct.value);
 const needsSerial = computed(() => ["serial", "serial_batch"].includes(product.value?.tracking ?? "none"));
@@ -135,7 +138,8 @@ async function loadCompany() {
     localStorage.setItem("smartstock:company", id);
     syncHash();
     pending.value = loadPending(localStorage, key.value);
-    await refresh();
+    stockPreloadDeferred = view.value === "blindCount";
+    if (!stockPreloadDeferred) await refresh();
   } catch (e) {
     if (isCurrentCompany(id, epoch)) {
       noteSession(e);
@@ -377,11 +381,21 @@ watch(companyId, (next, previous) => {
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => {
   serialText.value = batchNumber.value = "";
 });
-watch(view, syncHash);
+watch([view, companyReady], ([target, ready]) => {
+  syncHash();
+  if (ready && stockPreloadDeferred && (target === "receiving" || target === "stock")) {
+    stockPreloadDeferred = false;
+    void refresh();
+  }
+});
 onMounted(() => {
   window.addEventListener("hashchange", onHashChange);
   window.addEventListener("focus", checkSession);
   return boot();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("hashchange", onHashChange);
+  window.removeEventListener("focus", checkSession);
 });
 async function checkSession() {
   if (!ctx.value || expired.value) return;
@@ -406,7 +420,7 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
         </select>
       </label>
       <nav v-if="companyReady" :aria-label="t('navLabel')" class="flex flex-wrap gap-1">
-        <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (!['orders', 'quotes', 'repairs'].includes(x) || canManageOrders) && (x !== 'finance' || canManageFinance))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
+        <a v-for="v in VIEWS.filter((x) => (!['members', 'reports'].includes(x) || canManageMembers) && (x !== 'catalog' || canManageCatalog) && (!['orders', 'quotes', 'repairs'].includes(x) || canManageOrders) && (x !== 'finance' || canManageFinance) && (x !== 'blindCount' || canBlindCount))" :key="v" :href="formatRoute({ companyId, view: v })" :aria-current="view === v ? 'page' : undefined"
            class="flex min-h-11 items-center rounded px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
            :class="view === v ? 'bg-blue-700 text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" :data-test="'nav-' + v">
           {{ t("nav" + v[0].toUpperCase() + v.slice(1)) }}
@@ -456,6 +470,10 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <template v-else-if="ctx && companyReady">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
+        <template v-if="view === 'blindCount' && !expired">
+          <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId" />
+          <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
+        </template>
         <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"
           :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" :initial-order-reference="linkedOrderReference" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />

@@ -236,6 +236,7 @@ export interface Context {
   company_id?: string;
   capabilities?: string[];
   sales_billing_required?: boolean;
+  blind_count_workspace?: boolean;
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
@@ -529,8 +530,8 @@ export const api = {
   context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
   products: (company_id: string, search?: string) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active: 1, page_size: 100 }).then((r) => r.data),
-  locations: (company_id: string, search?: string) =>
-    call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page_size: 100 }).then((r) => r.data),
+  locations: (company_id: string, search?: string, page?: number) =>
+    call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string) =>
     call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, page_size: 100 }).then((r) => r.data),
   shelfContents: (company_id: string, search?: string) =>

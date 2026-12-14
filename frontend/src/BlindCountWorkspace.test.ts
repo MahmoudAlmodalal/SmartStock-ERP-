@@ -1,0 +1,98 @@
+import { createApp, nextTick, type App as VueApp } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, type BlindCountScope } from "./api";
+import App from "./App.vue";
+
+const company = "a0000000-0000-4000-8000-000000000001";
+let root: HTMLDivElement;
+let app: VueApp;
+async function settle() {
+  for (let i = 0; i < 5; ++i) await nextTick();
+}
+function mount() {
+  history.replaceState(null, "", "#/" + company + "/blindCount");
+  root = document.createElement("div");
+  document.body.append(root);
+  app = createApp(App);
+  app.mount(root);
+}
+
+function setup(enabled: boolean) {
+  const context = { user: { login: "counter", name: "Counter" }, companies: [{ company_id: company, name: "Pilot", role: "Warehouse Employee" }] };
+  vi.spyOn(api, "context").mockImplementation(async id => id
+    ? { ...context, company_id: id, blind_count_workspace: enabled }
+    : context);
+  const balances = vi.spyOn(api, "balances").mockResolvedValue({ balances: [], total: 0 });
+  const movements = vi.spyOn(api, "movements").mockResolvedValue({ movements: [], total: 0 });
+  vi.spyOn(api, "locations").mockResolvedValue({ locations: [
+    { location_id: "l1", location_code: "A-01", warehouse_id: "w", warehouse_name: "Warehouse", label: "", active: true },
+    { location_id: "l2", location_code: "B-01", warehouse_id: "w", warehouse_name: "Warehouse", label: "", active: true },
+  ], total: 2 });
+  const catalog = vi.spyOn(api, "catalog").mockResolvedValue({ products: [
+    { product_id: "p", sku: "RAM", name: "RAM", unit_code: "pcs", active: true },
+    { product_id: "serial", sku: "SERIAL", name: "Tracked", unit_code: "pcs", tracking: "serial", active: true },
+  ], total: 2 });
+  return { balances, movements, catalog };
+}
+function choose(test: string, value: string) {
+  const field = root.querySelector<HTMLSelectElement>('[data-test="' + test + '"]')!;
+  field.value = value;
+  field.dispatchEvent(new Event("change"));
+}
+
+afterEach(() => {
+  app?.unmount();
+  root?.remove();
+  history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
+});
+
+describe("blind count deep link", () => {
+  it("does not request stock data and ignores the previous scope's late preview", async () => {
+    const { balances, movements } = setup(true);
+    let complete!: (result: BlindCountScope) => void;
+    const preview = vi.spyOn(api, "previewBlindCount").mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
+      .mockResolvedValueOnce({ location_id: "l2", product_id: "p", warehouse_id: "w", location_code: "B-01", location_label: "", sku: "RAM", unit_code: "pcs" });
+    mount();
+    await settle();
+    expect(root.querySelector('[data-test="nav-blindCount"]')).not.toBeNull();
+    expect(root.querySelector('option[value="serial"]')).toBeNull();
+    choose("blind-count-shelf", "l1");
+    choose("blind-count-product", "p");
+    await settle();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(preview).toHaveBeenLastCalledWith({ company_id: company, location_id: "l1", product_id: "p" });
+    choose("blind-count-shelf", "l2");
+    await settle();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    complete({ location_id: "l1", product_id: "p", warehouse_id: "w", location_code: "A-01", location_label: "", sku: "RAM", unit_code: "pcs" });
+    await settle();
+    expect(root.querySelector('[data-test="blind-count-scope"]')?.textContent).toContain("B-01");
+    expect(balances).not.toHaveBeenCalled();
+    expect(movements).not.toHaveBeenCalled();
+  });
+
+  it("restores the standard stock preload only after leaving the blind route for Stock", async () => {
+    const { balances, movements } = setup(true);
+    mount();
+    await settle();
+    expect(balances).not.toHaveBeenCalled();
+    history.replaceState(null, "", "#/" + company + "/stock");
+    window.dispatchEvent(new Event("hashchange"));
+    await settle();
+    expect(balances).toHaveBeenCalledOnce();
+    expect(movements).toHaveBeenCalledOnce();
+  });
+
+  it("hides the workspace when disabled without fetching shelf, product or stock data", async () => {
+    const { balances, movements, catalog } = setup(false);
+    mount();
+    await settle();
+    expect(root.querySelector('[data-test="nav-blindCount"]')).toBeNull();
+    expect(root.querySelector('[data-test="blind-count-denied"]')).not.toBeNull();
+    expect(catalog).not.toHaveBeenCalled();
+    expect(balances).not.toHaveBeenCalled();
+    expect(movements).not.toHaveBeenCalled();
+  });
+});
