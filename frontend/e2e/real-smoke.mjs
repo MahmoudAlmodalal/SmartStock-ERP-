@@ -2311,8 +2311,22 @@ function setCompanyBFixtureMembership(enabled) {
     assert.equal(started.status, "assembling");
     assert.ok(started.work_order);
     await act("pick_build", "build-pick");
-    await order.locator('[data-test="build-complete"]').click();
-    await order.locator('[data-test="build-serial-value"]').fill(serial);
+    const ready = order.locator('[data-test="build-complete"]:enabled');
+    await ready.waitFor();
+    const preparationCalls = [];
+    const observePreparation = request => {
+      const action = new URL(request.url()).pathname.split(".").pop();
+      if (["build_completion_options", "list_orders", "complete_build"].includes(action)) {
+        preparationCalls.push([request.method(), action]);
+      }
+    };
+    admin.on("request", observePreparation);
+    try {
+      await ready.click();
+      await order.locator('[data-test="build-serial-value"]').fill(serial);
+    } finally { admin.off("request", observePreparation); }
+    check("real: opening the native serial scanner only reads the tracking mode",
+      JSON.stringify(preparationCalls) === JSON.stringify([["GET", "build_completion_options"]]));
     const lost = await act("complete_build", "build-serial-confirm", { loseReply: true });
     const pending = admin.locator('[data-test="build-serial-pending"]');
     await pending.waitFor();
@@ -2522,8 +2536,12 @@ try {
     if (primary !== context) await primary.close();
   }
 } catch (error) {
-  console.log("real blind count failed:", String(error).slice(0, 500));
-  check("real: blind count start and save recovery", false);
+  // Bench captures the Python diagnostic separately from the command wrapper.
+  // Keep only the bounded exception/validation lines from the disposable fixture.
+  const diagnostics = [error.stderr, error.stdout].flatMap(value => value?.toString().split(/\r?\n/) ?? [])
+    .filter(line => /Error:|Exception:|count_[a-z_]+|Expected the (exact|original)/.test(line)).slice(-8);
+  console.log("real blind count failed:", String(error).slice(0, 380), diagnostics.join(" | ").slice(0, 1400));
+  check("real: blind count rehearsal", false);
 }
 
 await browser.close();

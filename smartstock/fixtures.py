@@ -375,6 +375,7 @@ def record_browser_zero_count_rehearsal(baseline_id: str):
     from smartstock.blind_count_discrepancies import require_no_open_discrepancy
     from smartstock.blind_count_disposition import record_zero_adjustment
     from smartstock.blind_count_workspace import resume_count, save_first_count, save_recount
+    from smartstock.orders import _as_erpnext
     from smartstock.test_invitations import acting_as
 
     _require_browser_fixture()
@@ -405,9 +406,10 @@ def record_browser_zero_count_rehearsal(baseline_id: str):
         "items": [{"item_code": item, "qty": 1, "t_warehouse": warehouse, "basic_rate": 10,
                    "set_basic_rate_manually": 1}],
     })
-    receipt.flags.ignore_permissions = True
-    receipt.insert()
-    receipt.submit()
+    with _as_erpnext():
+        receipt.flags.ignore_permissions = True
+        receipt.insert()
+        receipt.submit()
     observed = frappe.db.get_value("Bin", {"warehouse": warehouse, "item_code": item}, "actual_qty")
     if observed is None or observed != int(observed) or observed < 1:
         raise ValueError("Expected a positive whole-piece synthetic balance.")
