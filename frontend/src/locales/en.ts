@@ -675,6 +675,8 @@ export default {
   supplierSavedAgreement: "Original agreed unit prices",
   supplierSavedAgreementUnavailable: "Could not verify the original agreed unit prices.",
   supplierInvoiceLotsOpen: "Linked receipts",
+  supplierInvoiceLotPostingDate: "Receipt date:",
+  supplierInvoiceLotOriginalShelf: "Original shelf:",
   supplierInvoiceLotsScope: "Verified lines for this invoice only. Other invoices and payments are not checked here.",
   supplierInvoiceLotsUnverified: "No verified receipt links are available for this invoice. This does not mean the receipts are unbilled.",
   supplierInvoiceLotsError: "Could not load the receipt links. Try again.",

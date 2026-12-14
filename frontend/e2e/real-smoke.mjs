@@ -2672,6 +2672,7 @@ if (results.every(([, ok]) => ok)) {
     await row.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
     await row.locator('[data-test="part-qty"]').fill("1");
     const part = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive-part"]').click());
+    await row.locator('[data-test="order-shelf"]').selectOption({ label: "B-03" });
     await row.locator('[data-test="order-receive"]:enabled').waitFor();
     const remainder = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive"]').click());
 
@@ -2718,6 +2719,13 @@ if (results.every(([, ok]) => ok)) {
       deliveries.every(entry => entry && linked.some(line => line.includes(entry) && line.includes("1 × 5 EUR"))));
     check("real: verified invoice links show the company SKU for both original receipt lines",
       (await evidence.locator('[data-test="supplier-invoice-lot-sku"]').allInnerTexts()).join("|") === `${restoreSku}|${restoreSku}`);
+    const first = evidence.filter({ hasText: part.data.receipt_stock_entry });
+    const second = evidence.filter({ hasText: remainder.data.receipt_stock_entry });
+    const dates = await evidence.locator('[data-test="supplier-invoice-lot-date"]').allInnerTexts();
+    check("real: two distinct invoice receipt links display their original shelves and ERPNext receipt dates",
+      (await first.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "A-01" &&
+      (await second.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "B-03" &&
+      dates.length === 2 && dates.every(date => /^\d{4}-\d{2}-\d{2}$/.test(date)));
   } catch (error) {
     console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
     check("real: native supplier evidence for backup", false);

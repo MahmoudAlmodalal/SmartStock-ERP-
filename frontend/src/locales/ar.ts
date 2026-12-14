@@ -677,6 +677,8 @@ const ar: typeof en = {
   supplierSavedAgreement: "أسعار الوحدة المتفق عليها أصلاً",
   supplierSavedAgreementUnavailable: "تعذّر التحقق من أسعار الوحدة المتفق عليها أصلاً.",
   supplierInvoiceLotsOpen: "دفعات الاستلام المرتبطة",
+  supplierInvoiceLotPostingDate: "تاريخ الاستلام:",
+  supplierInvoiceLotOriginalShelf: "رف الاستلام الأصلي:",
   supplierInvoiceLotsScope: "هذه البنود مؤكدة لهذه الفاتورة فقط. الفواتير والدفعات المالية الأخرى مش مشمولة.",
   supplierInvoiceLotsUnverified: "ما في روابط استلام مؤكدة لهالفاتورة. هاد مش معناه إن الدفعات ما انفوترت.",
   supplierInvoiceLotsError: "تعذّر تحميل روابط الاستلام. جرّب مرة ثانية.",

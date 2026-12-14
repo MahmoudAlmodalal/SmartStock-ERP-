@@ -31,6 +31,23 @@ def _verified_native_items(access, order):
     return currency, items
 
 
+def _receipt_origin_shelves(company_id, locations):
+    """Resolve labels only for mapped shelves in this company, including archived ones."""
+    from smartstock.locations import LOCATION, WAREHOUSE
+
+    if not locations:
+        return {}
+    shelves = frappe.get_all(LOCATION, filters={"name": ["in", sorted(locations)]},
+                             fields=["name", "warehouse", "erpnext_warehouse", "location_code"])
+    if not shelves:
+        return {}
+    parents = sorted({shelf.warehouse for shelf in shelves if shelf.warehouse})
+    if not parents:
+        return {}
+    owned = set(frappe.get_all(WAREHOUSE, filters={"company": company_id, "name": ["in", parents]}, pluck="name"))
+    return {shelf.name: shelf for shelf in shelves if shelf.warehouse in owned}
+
+
 def invoice_lot_evidence(company_id: str, order_id: str):
     """One existing native bill's verified goods links; not supplier-wide coverage."""
     from smartstock.catalog import PRODUCT
@@ -86,14 +103,20 @@ def invoice_lot_evidence(company_id: str, order_id: str):
     labels = {product.name: product for product in frappe.get_all(
         PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "item", "sku"],
     )}
+    shelves = _receipt_origin_shelves(access.company_id,
+                                     {original["location_id"] for _, original in verified_rows if original.get("location_id")})
     lines = []
     for item, original in verified_rows:
         label = labels.get(original["product_id"])
         # The SKU is only a display label. It must refer to the verified company product
         # and item, and may be from an archived product. Missing labels keep the native ID.
         sku = label.sku if label and label.item == item.item_code and isinstance(label.sku, str) and label.sku.strip() else None
+        shelf = shelves.get(original.get("location_id"))
+        shelf_code = (shelf.location_code if shelf and shelf.erpnext_warehouse
+                      and shelf.erpnext_warehouse == original.get("target_warehouse") else None)
         lines.append({"stock_entry": original["stock_entry"], "receipt_line_id": original["receipt_line_id"],
                       "item_code": item.item_code, "sku": sku, "quantity": item.qty,
-                      "unit_rate": format(item.rate.normalize(), "f")})
+                      "unit_rate": format(item.rate.normalize(), "f"), "posted_on": original.get("posted_on"),
+                      "shelf_code": shelf_code})
     return {**result, "status": "verified", "purchase_invoice": order.purchase_invoice, "currency": currency,
             "lines": lines}

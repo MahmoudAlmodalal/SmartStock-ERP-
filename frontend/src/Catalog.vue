@@ -1054,6 +1054,12 @@ const catalogColumns=computed(()=>[
                     <li v-for="(line, i) in invoiceEvidence.value.lines" :key="line.receipt_line_id + ':' + i" data-test="supplier-invoice-lot-row">
                       <bdi>{{ line.stock_entry }}</bdi> · <bdi data-test="supplier-invoice-lot-sku">{{ typeof line.sku === "string" && line.sku.trim() ? line.sku : line.item_code }}</bdi> ·
                       <bdi dir="ltr">{{ line.quantity }} × {{ line.unit_rate }} {{ invoiceEvidence.value.currency }}</bdi>
+                      <span v-if="line.posted_on && /^\d{4}-\d{2}-\d{2}$/.test(line.posted_on)"> · {{ t("supplierInvoiceLotPostingDate") }}
+                        <bdi dir="ltr" data-test="supplier-invoice-lot-date">{{ line.posted_on }}</bdi>
+                      </span>
+                      <span v-if="line.shelf_code"> · {{ t("supplierInvoiceLotOriginalShelf") }}
+                        <bdi data-test="supplier-invoice-lot-shelf">{{ line.shelf_code }}</bdi>
+                      </span>
                     </li>
                   </ul>
                 </template>

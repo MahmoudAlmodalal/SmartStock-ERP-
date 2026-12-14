@@ -37,10 +37,10 @@ def posted_receipt_bill_lines(access, receipts, *, for_update=True):
         if not reference or reference in seen:
             raise invalid_receipt()
         seen.add(reference)
-        entry = frappe.db.get_value("Stock Entry", {"name": reference, "company": access.erpnext_company,
+        header = frappe.db.get_value("Stock Entry", {"name": reference, "company": access.erpnext_company,
                                      "docstatus": 1, "stock_entry_type": "Material Receipt"},
-                                    "name", for_update=for_update)
-        if not entry:
+                                    ["name", "posting_date"], as_dict=True, for_update=for_update)
+        if not header:
             raise invalid_receipt()
         expected = {}
         product_by_item = {}
@@ -52,8 +52,9 @@ def posted_receipt_bill_lines(access, receipts, *, for_update=True):
             expected[item] = quantity
             product_by_item[item] = product_id
         received = defaultdict(Decimal)
-        rows = frappe.db.get_values("Stock Entry Detail", {"parent": entry, "parenttype": "Stock Entry", "parentfield": "items"},
-                                    ["name", "item_code", "qty", "basic_rate"], as_dict=True, order_by="idx asc", for_update=for_update)
+        rows = frappe.db.get_values("Stock Entry Detail", {"parent": header.name, "parenttype": "Stock Entry", "parentfield": "items"},
+                                    ["name", "item_code", "qty", "basic_rate", "t_warehouse"], as_dict=True,
+                                    order_by="idx asc", for_update=for_update)
         for row in rows:
             if row.item_code not in product_by_item:
                 raise invalid_receipt()
@@ -66,8 +67,10 @@ def posted_receipt_bill_lines(access, receipts, *, for_update=True):
             except (InvalidOperation, ValueError):
                 raise invalid_receipt() from None
             received[row.item_code] += quantity
-            items.append({"receipt_line_id": row.name, "stock_entry": entry,
-                          "item_code": row.item_code, "product_id": product_by_item[row.item_code], "qty": quantity, "rate": rate})
+            items.append({"receipt_line_id": row.name, "stock_entry": header.name,
+                          "item_code": row.item_code, "product_id": product_by_item[row.item_code], "qty": quantity, "rate": rate,
+                          "location_id": receipt.get("location"), "target_warehouse": row.t_warehouse,
+                          "posted_on": str(header.posting_date) if header.posting_date else None})
         if not expected or received != expected:
             raise invalid_receipt()
     return items

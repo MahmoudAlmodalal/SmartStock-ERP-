@@ -677,6 +677,8 @@ const de: typeof en = {
   supplierSavedAgreement: "Ursprünglich vereinbarte Stückpreise",
   supplierSavedAgreementUnavailable: "Die ursprünglich vereinbarten Stückpreise konnten nicht geprüft werden.",
   supplierInvoiceLotsOpen: "Zugeordnete Wareneingänge",
+  supplierInvoiceLotPostingDate: "Eingangsdatum:",
+  supplierInvoiceLotOriginalShelf: "Ursprünglicher Lagerplatz:",
   supplierInvoiceLotsScope: "Geprüfte Positionen nur für diese Rechnung. Andere Rechnungen und Zahlungen wurden hier nicht geprüft.",
   supplierInvoiceLotsUnverified: "Für diese Rechnung liegen keine geprüften Zuordnungen vor. Das bedeutet nicht, dass die Wareneingänge unberechnet sind.",
   supplierInvoiceLotsError: "Die Zuordnungen konnten nicht geladen werden. Bitte erneut versuchen.",

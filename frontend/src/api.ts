@@ -419,7 +419,8 @@ export interface SupplierBillPreview { order_id: string; currency: string; recei
 export type SupplierInvoiceLotEvidence = { order_id: string; scope: "linked_invoice_only" } & (
   { status: "unverified" | "no_native_invoice" }
   | { status: "verified"; purchase_invoice: string; currency: string;
-      lines: { receipt_line_id: string; stock_entry: string; item_code: string; sku?: string | null; quantity: number; unit_rate: string }[] });
+      lines: { receipt_line_id: string; stock_entry: string; item_code: string; sku?: string | null; quantity: number; unit_rate: string;
+        posted_on?: string | null; shelf_code?: string | null }[] });
 export interface SupplierPriceSnapshot { order_id: string; product_id: string; currency: string; open_units: number; unit_rate: string; price_revision: number; pending_proposal_id?: string; }
 export interface SupplierPriceProposalRequest { company_id: string; order_id: string; product_id: string; operation_reference: string;
   expected_currency: string; expected_open_units: number; expected_unit_rate: string; expected_price_revision: number;

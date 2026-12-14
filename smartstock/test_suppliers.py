@@ -635,6 +635,9 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual([(row["stock_entry"], row["receipt_line_id"]) for row in traced["lines"]], original)
             self.assertEqual({row["sku"] for row in traced["lines"]}, {"RAM-001"})
             self.assertEqual({row["item_code"] for row in traced["lines"]}, {line.item_code for line in invoice.items})
+            self.assertEqual({row["shelf_code"] for row in traced["lines"]}, {"A-01"})
+            for row in traced["lines"]:
+                self.assertEqual(row["posted_on"], str(frappe.db.get_value("Stock Entry", row["stock_entry"], "posting_date")))
             was_active = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "active")
             try:
                 frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", 0)

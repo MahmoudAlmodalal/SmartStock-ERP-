@@ -36,7 +36,7 @@ class TestSupplierBillReadback(unittest.TestCase):
         self.assertEqual(result, {"order_id": self.order_id, "scope": "linked_invoice_only", "status": "verified",
                                  "purchase_invoice": "INV", "currency": "EUR", "lines": [
                                      {"stock_entry": "S1", "receipt_line_id": "R1", "item_code": "RAM", "sku": "RAM-07",
-                                      "quantity": 2, "unit_rate": "10"}]})
+                                      "quantity": 2, "unit_rate": "10", "posted_on": None, "shelf_code": None}]})
         self.products.assert_called_once_with("SmartStock Company Product",
                                               filters={"company": COMPANY_A, "name": ["in", ["P1"]]},
                                               fields=["name", "item", "sku"])
@@ -51,6 +51,22 @@ class TestSupplierBillReadback(unittest.TestCase):
             self.assertEqual(result["status"], "verified")
             self.assertEqual({"sku": result["lines"][0]["sku"], "item_code": result["lines"][0]["item_code"]},
                              {"sku": None, "item_code": "RAM"})
+
+    def test_origin_shelf_needs_the_original_native_target_and_same_company(self):
+        self.originals[0].update(location_id="L1", target_warehouse="A-01 - SSA", posted_on="2026-12-14")
+        for owned, target, expected in ((["W1"], "A-01 - SSA", "A-01"),
+                                        (["W1"], "Other shelf", None),
+                                        ([], "A-01 - SSA", None)):
+            self.products.side_effect = lambda doctype, **_: {
+                "SmartStock Company Product": [Row(name="P1", item="RAM", sku="RAM-07")],
+                "SmartStock Location": [Row(name="L1", warehouse="W1", erpnext_warehouse=target, location_code="A-01")],
+                "SmartStock Warehouse": owned,
+            }[doctype]
+            result = readback.invoice_lot_evidence(COMPANY_A, self.order_id)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(result["lines"][0]["posted_on"], "2026-12-14")
+            self.assertEqual(result["lines"][0]["shelf_code"], expected)
+        self.products.assert_any_call("SmartStock Warehouse", filters={"company": COMPANY_A, "name": ["in", ["W1"]]}, pluck="name")
 
     def test_missing_or_stale_links_do_not_mean_unbilled(self):
         stored = self.db.get_values.return_value[0]
