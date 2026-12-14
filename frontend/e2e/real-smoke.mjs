@@ -1719,6 +1719,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.seed_browser_repair_serials`, {
       stdio: "pipe", timeout: 60000,
     });
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.seed_browser_assembly --args '["component_check"]'`, {
+      stdio: "pipe", timeout: 60000,
+    });
     await page.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
     await page.selectOption('[data-test="product"]', receiptScope.product_id);
     await page.locator(`input[type="radio"][value="${receiptScope.location_id}"]`).check();
@@ -1736,10 +1739,34 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const token = randomUUID().slice(0, 8);
     const buyer = `Fixture part-replay buyer ${token}`;
     const serial = `PART-REPLAY-${token}`;
+    const hostSku = "SMOKE-CHECK-DEVICE";
+    const hostProduct = "a0000000-0000-4000-8f00-000000000007";
     await admin.fill('[data-test="quote-customer-name"]', buyer);
     await admin.fill('[data-test="quote-customer-address"]', "Fixture shipping address, Berlin");
     await admin.fill('[data-test="quote-customer-country"]', "DE");
     await fixturePostReply(admin, "create_sales_customer", () => admin.click('[data-test="quote-customer-save"]'));
+
+    // A real posted Manufacture entry is required before the component-check form may accept the host.
+    await admin.click('[data-test="nav-orders"]');
+    await admin.fill('[data-test="import-seller"]', "Component check fixture");
+    await admin.fill('[data-test="import-marketplace"]', "DE");
+    const assemblyRef = `CHECK-BUILD-${token}`;
+    await admin.fill('[data-test="import-file"]', [
+      "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased",
+      `${assemblyRef}\ti1\t2026-12-01\t${hostSku}\t1`,
+    ].join("\n"));
+    await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    const hostOrder = admin.locator('[data-test="order"]').filter({ has: admin.getByText(assemblyRef, { exact: true }) });
+    const onHost = (method, button) => fixturePostReply(admin, method, () => hostOrder.locator(`[data-test="${button}"]`).click());
+    await onHost("assemble_order", "order-assemble");
+    await onHost("pick_build", "build-pick");
+    await hostOrder.locator('[data-test="build-complete"]').click();
+    await hostOrder.locator('[data-test="build-serial-value"]').fill(serial);
+    const hostBuild = await onHost("complete_build", "build-serial-confirm");
+    assert.equal(hostBuild.data.device_serial, serial);
+    assert.ok(hostBuild.data.stock_entry);
+    await onHost("dispatch_order", "order-dispatch");
+    await hostOrder.locator('[data-status="dispatched"]').waitFor();
 
     await admin.click('[data-test="nav-repairs"]');
     const panel = admin.locator('[data-test="repairs"]');
@@ -1956,6 +1983,54 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
     check("real: installation attestation survives a reload without moving either part again", true);
+
+    const physical = panel.locator('[data-test="repair-component-check"]');
+    const chosenHost = physical.locator('[data-test="repair-component-host-product"]');
+    await physical.locator('[data-test="repair-component-host-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+    await chosenHost.selectOption(trackedProduct);
+    await physical.locator('[data-test="repair-component-verify"]').click();
+    await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
+    await physical.locator('[data-test="repair-component-host-sku-search"]').fill(hostSku);
+    await chosenHost.selectOption(hostProduct);
+    await physical.locator('[data-test="repair-component-verify"]').click();
+    await physical.locator('[data-test="repair-component-slot"]').fill("MEMORY-2");
+    await physical.locator('[data-test="repair-component-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+    await physical.locator('[data-test="repair-component-part-product"]').selectOption(trackedProduct);
+    await physical.locator('[data-test="repair-component-serial"]').fill(stockSerial);
+    await physical.locator('[data-test="repair-component-add"]').click();
+    await physical.locator('[data-test="repair-component-evidence"]').fill("FIXTURE-SLOTS-CHECKED");
+    const saveSlots = physical.locator('[data-test="repair-component-save"]');
+    assert(await saveSlots.isDisabled());
+    await physical.locator('[data-test="repair-component-attest"]').check();
+    const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { loseReply: true });
+    const waitingSlots = physical.locator('[data-test="repair-component-check-pending"]');
+    await waitingSlots.getByText(serial, { exact: true }).waitFor();
+    await admin.reload();
+    await waitingSlots.getByText(serial, { exact: true }).waitFor();
+    const replaySlots = await fixturePostReply(admin, "record_repair_component_check",
+      () => waitingSlots.locator('[data-test="repair-component-check-retry"]').click());
+    assert.deepEqual(savedSlots, replaySlots);
+    await physical.locator('[data-test="repair-component-check-confirmed"]')
+      .getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
+    check("real: a physical snapshot requires the native host and recovers one original check after reload", true);
+
+    await admin.click('[data-test="nav-catalog"]');
+    const catalogTrace = admin.locator('[data-test="inventory-trace"]');
+    await catalogTrace.locator('[data-test="trace-sku-search"]').fill(hostSku);
+    await catalogTrace.locator('[data-test="trace-product"]').selectOption(hostProduct);
+    await catalogTrace.locator('[data-test="trace-identifier"]').fill(serial);
+    await catalogTrace.getByRole("button", { name: "Find movements", exact: true }).click();
+    const lastCheck = catalogTrace.locator('[data-test="trace-component-check"]');
+    await lastCheck.getByText(stockSerial, { exact: true }).waitFor();
+    assert.equal(await lastCheck.locator('[data-test="trace-observed-slot"]').count(), 1);
+    assert.equal(await lastCheck.locator('[data-test="trace-observed-slot"]').innerText(), "MEMORY-2");
+    assert.match(await lastCheck.innerText(), /Other slots are unknown, not empty/);
+    const original = catalogTrace.locator('[data-test="trace-original-assembly"]');
+    assert.ok((await original.innerText()).includes(hostBuild.data.stock_entry));
+    assert.ok(!(await original.innerText()).includes(stockSerial));
+    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
+    check("real: Catalog distinguishes observed slots from original assembly and checking parts does not move stock", true);
   } catch (error) {
     const details = [error.stderr, error.stdout].map(value => value?.toString().trim()).filter(Boolean).join("\n");
     console.log("real repair part replay failed:", (details ? details.split("\n").slice(-6).join(" ") : String(error)).slice(0, 500));
