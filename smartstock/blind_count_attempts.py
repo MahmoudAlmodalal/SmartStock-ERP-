@@ -12,6 +12,7 @@ import frappe
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_baseline import BASELINE, _snapshot
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
+from smartstock.blind_count_discrepancies import require_no_open_discrepancy
 from smartstock.blind_count_rules import CountAttempt, Observation, review_state, validate_investigation_reference
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
@@ -72,6 +73,7 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"])
     expected = Observation(snapshot["quantity"])
     current = CountAttempt(access.actor, seen)
     if phase == "first":
+        require_no_open_discrepancy(access.company_id, baseline.location, baseline.product)
         state = review_state(expected, current)
     else:
         first = frappe.db.get_value(

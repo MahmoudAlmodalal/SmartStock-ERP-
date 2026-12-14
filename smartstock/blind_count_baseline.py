@@ -12,6 +12,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
+from smartstock.blind_count_discrepancies import require_no_open_discrepancy
 from smartstock.blind_count_rules import Observation
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
@@ -61,6 +62,7 @@ def open_quantity_baseline(payload: dict) -> dict:
         if (previous.opened_by, previous.location, previous.product) != (access.actor, location_id, product_id):
             raise AccessError("idempotency_conflict", 409, "This baseline reference belongs to a different count scope.")
         return {"baseline_id": previous.name}
+    require_no_open_discrepancy(company_id, location_id, product_id)
     snapshot = _snapshot(access, shelf, product_id)
     record = frappe.get_doc({
         "doctype": BASELINE, "company": company_id, "operation_key": key, "location": location_id,

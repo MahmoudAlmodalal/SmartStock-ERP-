@@ -10,7 +10,7 @@ from smartstock.blind_count_attempts import ATTEMPT, submit_final_count, submit_
 from smartstock.blind_count_baseline import open_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_review import preview_quantity_review
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, OWNER, SINGLE_RECEIVER, WAREHOUSE_A1
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_B03, OWNER, SINGLE_RECEIVER, WAREHOUSE_A1
 from smartstock.test_blind_count_attempts import attempt_request
 from smartstock.test_blind_count_baseline import baseline_request
 from smartstock.test_invitations import acting_as
@@ -18,9 +18,9 @@ from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_receiving import signed_in_as
 
 
-def count_pair(first, second):
+def count_pair(first, second, **scope):
     with acting_as(SINGLE_RECEIVER):
-        baseline_id = open_quantity_baseline(baseline_request())["baseline_id"]
+        baseline_id = open_quantity_baseline(baseline_request(**scope))["baseline_id"]
         submit_first_count(attempt_request(baseline_id, first))
         submit_recount(attempt_request(baseline_id, second))
         return baseline_id
@@ -35,7 +35,7 @@ class TestBlindCountFinal(IntegrationTestCase):
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {REHEARSAL_PROFILE: {COMPANY_A: True}}):
             put_stock(6)
             conflict = count_pair(3, 4)
-            agreed = count_pair(3, 3)
+            agreed = count_pair(3, 3, location_id=LOCATION_A1_B03)
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: submit_final_count(final_request(conflict))), "permission_denied")
             with acting_as(OWNER):

@@ -78,8 +78,8 @@ class TestBlindCountAttempts(IntegrationTestCase):
             with acting_as(SINGLE_RECEIVER):
                 baseline_id = open_quantity_baseline(baseline_request())["baseline_id"]
                 first_payload = attempt_request(baseline_id, 1)
-                first = submit_first_count(first_payload)
                 unopened = open_quantity_baseline(baseline_request())["baseline_id"]
+                first = submit_first_count(first_payload)
             put_stock(1)
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(submit_first_count(first_payload), first)
