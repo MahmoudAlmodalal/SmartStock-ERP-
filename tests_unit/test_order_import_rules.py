@@ -94,11 +94,12 @@ class TestImportCompanyLock(unittest.TestCase):
             self.assertEqual(filters["company"], company)
             if doctype == orders.PRODUCT:
                 return [SimpleNamespace(name="p1", sku="RAM-001", active=True)]
-            self.assertEqual((doctype, pluck), (orders.ORDER, "dedupe_key"))
+            self.assertEqual((doctype, fields), (orders.ORDER, ["dedupe_key", "seller_fingerprint"]))
             operation, batch = filters["dedupe_key"]
             self.assertEqual(operation, "in")
             batches.append(batch)
-            return [key for key in batch if key in existing]
+            fingerprint = rules.order_fingerprint(rules.parse(file).orders[refs[0]])
+            return [SimpleNamespace(dedupe_key=key, seller_fingerprint=fingerprint) for key in batch if key in existing]
 
         with (
             patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
@@ -121,11 +122,11 @@ class TestImportCompanyLock(unittest.TestCase):
         database = Mock()
         database.exists.return_value = False  # An old transaction snapshot predates the concurrent save.
 
-        def read(doctype, key, field, *, for_update=False):
+        def read(doctype, key, field, *, for_update=False, as_dict=False):
             if doctype == orders.COMPANY:
                 return "fixture-company" if for_update else 5
             if for_update and doctype == orders.ORDER and key["dedupe_key"] == saved:
-                return "just-committed-order"
+                return SimpleNamespace(name="just-committed-order", seller_fingerprint=rules.order_fingerprint(rules.parse(file).orders["SAVED-1"]))
             if for_update and doctype == orders.REVIEW and key["dedupe_key"] == already_reviewed:
                 return "just-committed-review"
             return None
@@ -143,6 +144,45 @@ class TestImportCompanyLock(unittest.TestCase):
         self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (0, 1, 1))
         new_document.assert_not_called()
         database.exists.assert_not_called()
+
+
+    def test_changed_or_unverifiable_replay_holds_fulfillment_without_overwriting_order(self):
+        company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
+        file = HEADER + "\nA\ti1\t2026-12-01\tRAM\t1\tBuyer\nA\ti2\t2026-12-01\tCPU\t2\tBuyer"
+        payload = dict(company_id=company, seller_account="Fixture", marketplace="DE", file_text=file)
+        key = rules.dedupe_key(company, "Fixture", "DE", "A")
+        order = SimpleNamespace(company=company, dedupe_key=key, marketplace_hold=None,
+                                seller_fingerprint=rules.order_fingerprint(rules.parse(file).orders["A"]))
+        db = Mock()
+        db.get_value.side_effect = lambda table, *a, **kw: order if table == orders.ORDER else None
+        with (
+            patch.object(orders, "_manager", return_value=SimpleNamespace(company_id=company, actor="fixture")),
+            patch.object(orders.frappe, "db", db, create=True),
+            patch.object(orders.frappe, "get_all", side_effect=lambda table, *a, **kw: [order] if table == orders.ORDER else [], create=True),
+            patch.object(orders.frappe, "get_doc", create=True) as document,
+            patch.object(orders, "_record_audit"),
+        ):
+            header, first, second = file.splitlines()
+            replay = orders.import_orders(dict(payload, file_text="\n".join([header, second, first])))
+            self.assertEqual(replay["orders_duplicate"], 1)
+            for change in (("RAM", "SSD"), ("i2", "i3"), ("Buyer", "Other"), ("\t2\t", "\t3\t")):
+                preview = orders.import_orders(dict(payload, dry_run=True, file_text=file.replace(*change)))
+                self.assertEqual((preview["orders_review"], preview["orders_duplicate"]), (1, 0))
+            document.assert_not_called()
+            changed = orders.import_orders(dict(payload, file_text=file.replace("RAM", "SSD")))
+            self.assertEqual(changed["orders_new"], 0)
+            document.assert_called_once()
+            review = document.call_args.args[0]
+            self.assertEqual((review["doctype"], review["reason"], review["dedupe_key"]), (orders.REVIEW, "changed_order", key))
+            db.set_value.assert_not_called()
+            order.seller_fingerprint = None
+            self.assertEqual(orders.import_orders(dict(payload, dry_run=True))["orders_review"], 1)
+            db.get_value.side_effect = None
+            db.get_value.return_value = "open-review"
+            with self.assertRaises(AccessError):
+                orders.require_marketplace_clearance(order)
+            db.get_value.return_value = None
+            orders.require_marketplace_clearance(order)
 
 
 class TestParse(unittest.TestCase):

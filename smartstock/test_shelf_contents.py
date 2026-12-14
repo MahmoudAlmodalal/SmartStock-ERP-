@@ -3,6 +3,7 @@
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock.access import AccessError
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     COMPANY_A,
@@ -12,9 +13,13 @@ from smartstock.fixture_data import (
     PRODUCT_A,
     SINGLE_RECEIVER,
     VIEWER,
+    WAREHOUSE_A1,
+    WAREHOUSE_B,
 )
+from smartstock.picking import confirm_pick
 from smartstock.stock_reads import list_shelf_contents
 from smartstock.test_orders import balance, put_stock
+from smartstock.test_picking import reserved_orders
 from smartstock.test_receiving import signed_in_as
 
 
@@ -91,9 +96,6 @@ class TestShelfContents(IntegrationTestCase):
             self.assertNotIn(WAREHOUSE_A1, {s["warehouse_id"] for s in view["shelves"]})
 
     def test_a_warehouse_filter_outside_the_assignment_is_denied(self):
-        from smartstock.access import AccessError
-        from smartstock.fixture_data import WAREHOUSE_B
-
         with signed_in_as(SINGLE_RECEIVER):
             with self.assertRaises(AccessError) as caught:
                 list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_B)
@@ -105,3 +107,14 @@ class TestShelfContents(IntegrationTestCase):
             empty = [s for s in view["shelves"] if not s["items"]]
             self.assertTrue(empty)
             self.assertEqual(empty[0]["totals"]["on_hand"], "0")
+
+    def test_picked_pieces_move_to_staging_and_out_of_the_shelf_totals(self):
+        with signed_in_as(ADMINISTRATOR):
+            (order,) = reserved_orders("ST-1\ti1\t2026-12-01\tRAM-001\t2")
+            shelf_before = list_shelf_contents(COMPANY_A)["totals"]["on_hand"]
+            confirm_pick({"company_id": COMPANY_A, "order_id": order})
+            view = list_shelf_contents(COMPANY_A)
+            self.assertLess(int(view["totals"]["on_hand"]), int(shelf_before))
+            self.assertEqual(view["staging"]["totals"]["on_hand"], "2")
+            self.assertEqual(view["staging"]["items"][0]["sku"], "RAM-001")
+            self.assertIsNone(list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1)["staging"])

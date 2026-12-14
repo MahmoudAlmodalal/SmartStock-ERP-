@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import Pager from "./Pager.vue";
+import { useListing } from "./useListing";
+import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
@@ -7,7 +10,7 @@ import BuildExceptions from "./BuildExceptions.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string }>();
+const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string }>();
 const orders = ref<Order[]>([]);
 const inspectionTarget = ref("");
 const orderHeading = ref<HTMLElement>();
@@ -26,7 +29,7 @@ const orderRange = computed(() => {
   });
 });
 let requestedOrderPage = 1;
-const orderQuery = ref(props.initialOrderReference ?? "");
+const orderQuery = ref(props.initialOrderReference ?? props.initial ?? "");
 const selectedOrderStatus = ref("");
 const appliedOrderQuery = ref("");
 const appliedOrderStatus = ref("");
@@ -99,19 +102,20 @@ const selectedReturnShelf = ref<Record<string, string>>({});
 const carrierTarget = ref("");
 const portalReturns = ref<{ orderId: string; rows: PortalReturn[] } | null>(null);
 
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
-const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
+const input = "field";
+const button = "action";
+const card = "panel";
 const STATUS: Record<string, string> = { imported: "statusImported", assembling: "statusAssembling", confirmed: "statusConfirmed", shortage: "statusShortage", picking: "statusPicking", picked: "statusPicked", return_pending: "statusReturnPending", partially_dispatched: "statusPartiallyDispatched", dispatched: "statusDispatched", return_inspection: "statusReturnInspection", partially_returned: "statusPartiallyReturned", returned: "statusReturned", cancelled: "statusCancelled" };
 const MARK: Record<string, string> = { imported: "• ", assembling: "… ", confirmed: "✓ ", shortage: "! ", picking: "! ", picked: "✓ ", return_pending: "! ", dispatched: "✓ ", returned: "– ", cancelled: "– " };
-const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview" };
+const REASON: Record<string, string> = { malformed: "reasonMalformed", unmapped_sku: "reasonUnmappedSku", archived_sku: "reasonArchivedSku", over_limit: "reasonOverLimit", marketplace_review: "reasonMarketplaceReview", changed_order: "reasonChangedOrder" };
 
 async function load(page = orderPage.value, query = appliedOrderQuery.value, status = appliedOrderStatus.value) {
   requestedOrderPage = page;
   requestedOrderQuery = query;
   requestedOrderStatus = status;
   try {
-    const listing = status ? api.orders(props.companyId, page, query, status) :
+    const listing = (status === "waiting" || (props.initial && query === props.initial && !props.initialOrderReference))
+      ? api.orders(props.companyId, page, "", "", query, status) : status ? api.orders(props.companyId, page, query, status) :
       query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
     const list = await listing;
     const size = list.page_size ?? 100;
@@ -715,7 +719,7 @@ function closeOrderPanels() {
   carrierTarget.value = "";
 }
 onMounted(() => {
-  void load(1, orderQuery.value);
+  void load(1, orderQuery.value, props.status ?? "");
   void loadReviews();
 });
 </script>
@@ -737,8 +741,9 @@ onMounted(() => {
         <button type="button" :class="[button, 'me-2 border border-slate-500']" :disabled="actionsBlocked" data-test="shipment-retry" @click="retryShipment">{{ t("shipmentRetry") }}</button>
         <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="discardShipment">{{ t("shipmentDiscard") }}</button>
       </div>
+      <SectionLinks :sections="['ordersTitle', 'importTitle']" />
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="send(false)">
-        <h2 class="text-lg font-semibold">{{ t("importTitle") }}</h2>
+        <h2 id="importTitle" tabindex="-1" class="text-lg font-semibold">{{ t("importTitle") }}</h2>
         <p class="text-sm">{{ t("importTemplateHint") }}</p>
         <button type="button" :class="[button, 'border border-slate-500 px-3']" data-test="import-template" @click="downloadImportTemplate()">{{ t("importTemplate") }}</button>
         <div>
@@ -808,7 +813,7 @@ onMounted(() => {
       </div>
 
       <div :class="card">
-        <h2 ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
+        <h2 id="ordersTitle" ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
         <form class="mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
           <label class="min-w-44 flex-1"><span>{{ t("ordersSearchLabel") }}</span>
             <input v-model="orderQuery" :readonly="actionsBlocked" maxlength="60" autocomplete="off" :class="input" data-test="orders-search" />
@@ -816,6 +821,7 @@ onMounted(() => {
           <label class="min-w-44"><span>{{ t("ordersFilterStatus") }}</span>
             <select :value="selectedOrderStatus" :disabled="actionsBlocked" :class="input" data-test="orders-status" @change="filterOrderStatus">
               <option value="">{{ t("ordersAllStatuses") }}</option>
+            <option value="waiting">{{ t("reportOpenOrders") }}</option>
               <option v-for="(label, status) in STATUS" :key="status" :value="status">{{ t(label) }}</option>
             </select>
           </label>

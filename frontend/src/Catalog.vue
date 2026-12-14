@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { useDraft } from "./useDraft";
+import CatalogBatch from "./CatalogBatch.vue";
+import RecordTable from "./RecordTable.vue";
+import Pager from "./Pager.vue";
+import { useListing } from "./useListing";
+import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
@@ -7,7 +13,7 @@ import Replenishment from "./Replenishment.vue";
 import { t } from "./i18n";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 
-const props = defineProps<{ companyId: string; userLogin: string }>();
+const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
 const productSearch = ref("");
 const productQuery = computed(() => productSearch.value.trim());
@@ -589,15 +595,17 @@ const loadingProduct = ref(false);
 let editRevision = 0;
 onBeforeUnmount(() => { ++editRevision; });
 
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 dark:bg-slate-800 dark:text-slate-100";
-const button = "min-h-11 rounded px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:opacity-50";
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
+const input = "field";
+const button = "action";
+const card = "panel";
 
 async function load() {
   try {
     const [p, w] = await Promise.all([api.catalog(props.companyId), api.warehouses(props.companyId)]);
     products.value = p.products;
     if (productQuery.value) scheduleProductSearch(productQuery.value, false);
+    total.value = p.total;
+    if (searchText.value || page.value > 1) await search();
     warehouses.value = w.warehouses;
     const selectedWarehouse = warehouses.value.some((x) => x.warehouse_id === warehouseId.value)
       ? warehouseId.value : warehouses.value[0]?.warehouse_id ?? "";
@@ -610,6 +618,7 @@ async function load() {
     error.value = e as ApiError;
   } finally {
     loaded.value = true;
+    if(props.record) requestAnimationFrame(()=>document.querySelector<HTMLElement>("main .highlighted")?.scrollIntoView({block:"center"}));
   }
 }
 
@@ -695,6 +704,22 @@ watch(warehouseId, (id) => {
 }, { flush: "sync" });
 onBeforeUnmount(() => { ++shelfRevision; });
 onMounted(load);
+const results = ref<Product[]>([]);
+const { searchText, stage, page, total, failed, fetching, changePage, run: search } =
+  useListing(props.initial ?? "", props.status ?? "", async (text, status, index) => {
+    const response = await api.catalog(props.companyId, text, undefined, index);
+    if (text !== searchText.value.trim() || status !== stage.value || index !== page.value) return;
+    results.value = response.products;
+    total.value = response.total;
+  });
+const matching = computed(() => searchText.value.trim() || stage.value || page.value > 1 ? results.value : products.value);
+const productDraft = useDraft(props.companyId,"product",{sku,name,barcode,tracking});
+const purchaseDraft = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines});
+const catalogColumns=computed(()=>[
+  {id:"sku",title:"SKU",value:(p:Product)=>p.sku},
+  {id:"name",title:t("productName"),value:(p:Product)=>p.name},
+  {id:"active",title:t("memberStatus"),value:(p:Product)=>p.active?"✓ "+t("memberActive"):"– "+t("archived")},
+]);
 </script>
 
 <template>
@@ -707,28 +732,20 @@ onMounted(load);
     </div>
 
     <template v-if="loaded && error?.code !== 'permission_denied'">
+      <SectionLinks :sections="['catalogTitle', 'productAdd', 'shelvesTitle', 'suppliersTitle', 'supplierOrdersTitle', 'countTitle']" />
       <div :class="card">
-        <h2 class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
-        <label class="mb-3 block text-sm font-medium">{{ t("catalogSearchSku") }}
-          <input v-model="productSearch" :class="input" type="search" maxlength="64" data-test="catalog-search" />
-        </label>
-        <p v-if="productSearching" role="status">{{ t("loading") }}</p>
-        <p v-else-if="productSearchError" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + productSearchError.code) }}</p>
-        <p v-else-if="productQuery && !displayedProducts.length" role="status" data-test="catalog-search-empty">{{ t("catalogSearchEmpty") }}</p>
-        <div v-else class="overflow-x-auto">
-          <p v-if="productQuery && productMatchCount > displayedProducts.length" role="status" class="mb-2 text-sm">{{ t("catalogSearchRefine") }}</p>
-          <table class="w-full text-sm">
-            <thead><tr class="text-slate-700 dark:text-slate-300"><th class="text-start">SKU</th><th class="text-start">{{ t("productName") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th></tr></thead>
-            <tbody>
-              <tr v-for="p in displayedProducts" :key="p.product_id" class="border-t border-slate-200 dark:border-slate-700" data-test="product">
-                <td class="py-2 pe-2"><span class="code">{{ p.sku }}</span></td>
-                <td>{{ p.name }}</td>
-                <td><span :class="p.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ p.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span></td>
-                <td class="text-end whitespace-nowrap"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></td>
-              </tr>
-            </tbody>
-          </table>
+        <h2 id="catalogTitle" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
+        <div class="record-filter">
+          <input v-model="searchText" type="search" data-test="catalog-search" class="field" :placeholder="t('recordSearch')" :aria-label="t('recordSearch')" />
         </div>
+        <CatalogBatch :company="companyId" :rows="matching" :query="searchText" @refresh="load"/>
+        <Pager :total="total" :page="page" @change="changePage"/>
+        <button v-if="failed" class="action" @click="search">{{ t("loadFailed") }} · {{ t("retry") }}</button>
+        <p v-else-if="fetching" role="status">{{ t("loading") }}</p>
+        <p v-else-if="products.length && !matching.length" data-test="catalog-search-empty" role="status" class="subtle">{{ t("noRecords") }}</p>
+        <RecordTable :company="companyId" category="catalog-table" :rows="matching" :identify="p=>p.product_id" test="product" :columns="catalogColumns">
+          <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
+        </RecordTable>
       </div>
 
       <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
@@ -745,7 +762,8 @@ onMounted(load);
       </form>
 
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
-        <h2 class="text-lg font-semibold">{{ t("productAdd") }}</h2>
+        <h2 id="productAdd" tabindex="-1" class="text-lg font-semibold">{{ t("productAdd") }}</h2>
+        <small v-if="productDraft" role="status">{{ t(productDraft) }}</small>
         <label class="block"><span class="font-medium">SKU</span><input v-model="sku" autocomplete="off" :class="input" :aria-invalid="fieldError === 'sku'" data-test="product-sku" /></label>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="name" autocomplete="off" :class="input" data-test="product-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="barcode" autocomplete="off" :class="input" data-test="product-barcode" /></label>
@@ -767,7 +785,7 @@ onMounted(load);
       </form>
 
       <div :class="card">
-        <h2 class="mb-3 text-lg font-semibold">{{ t("shelvesTitle") }}</h2>
+        <h2 id="shelvesTitle" tabindex="-1" class="mb-3 text-lg font-semibold">{{ t("shelvesTitle") }}</h2>
         <label class="block"><span class="font-medium">{{ t("warehouse") }}</span>
           <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
         </label>
@@ -786,7 +804,7 @@ onMounted(load);
         </form>
       </div>
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-form" @submit.prevent="saveSupplier">
-        <h2 class="text-lg font-semibold">{{ t("suppliersTitle") }}</h2>
+        <h2 id="suppliersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("suppliersTitle") }}</h2>
         <ul v-if="suppliers.length" class="space-y-1 text-sm">
           <li v-for="s in suppliers" :key="s.supplier_id" data-test="supplier"><span class="font-medium">{{ s.name }}</span><span v-if="s.email" class="ms-2 code">{{ s.email }}</span></li>
         </ul>
@@ -799,7 +817,8 @@ onMounted(load);
       <Replenishment :class="card" :company-id="companyId" :user-login="userLogin" :coverage-revision="replenishmentRevision" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="refreshSupplierOrders" />
 
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
-        <h2 class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
+        <h2 id="supplierOrdersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
+        <small v-if="purchaseDraft" role="status">{{ t(purchaseDraft) }}</small>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
         <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
         <p v-if="draftStorageError" role="alert" data-test="supplier-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>
@@ -843,7 +862,7 @@ onMounted(load);
             data-test="supplier-order-next" @click="goToSupplierOrderPage(supplierOrderPage + 1)">{{ t("reportNext") }}</button>
         </div>
         <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
-          <li v-for="o in visibleSupplierOrders" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
+          <li v-for="o in visibleSupplierOrders" :class="{highlighted:record===o.order_id}" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
             <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
             <template v-if="o.status === 'draft' || o.status === 'partial'">
               <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
@@ -942,7 +961,7 @@ onMounted(load);
       </form>
 
       <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
-        <h2 class="text-lg font-semibold">{{ t("countTitle") }}</h2>
+        <h2 id="countTitle" tabindex="-1" class="text-lg font-semibold">{{ t("countTitle") }}</h2>
         <p class="text-sm">{{ t("countHelp") }}</p>
         <ActiveSkuPicker v-model="countProduct" :company-id="companyId" :products="products"
           :input-class="input" :button-class="button" search-test="count" select-test="count-product" />

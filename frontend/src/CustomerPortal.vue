@@ -2,9 +2,13 @@
 import { onMounted, ref } from "vue";
 import { api, type ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
 import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
+import SectionLinks from "./SectionLinks.vue";
+import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import SignIn from "./SignIn.vue";
 
 const accounts = ref<PortalAccount[] | null>(null);
+const search = ref("");
+const applied = ref("");
 const accountId = ref("");
 const view = ref<Awaited<ReturnType<typeof api.portalOrders>> | null>(null);
 const repairs = ref<Awaited<ReturnType<typeof api.portalRepairs>> | null>(null);
@@ -13,9 +17,9 @@ const devices = ref<{ delivery: string; rows: Awaited<ReturnType<typeof api.port
 const error = ref<ApiError | null>(null);
 const signIn = ref(false);
 const busy = ref(false);
-const button = "min-h-11 rounded border border-slate-500 px-3 disabled:opacity-50";
-const input = "block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
+const button = "action";
+const input = "field";
+const card = "panel";
 const scope = (order: PortalOrder, shipment: PortalShipment) => ({
   account_id: accountId.value, order_id: order.order_id, shipment_id: shipment.shipment_id ?? undefined,
 });
@@ -39,7 +43,7 @@ async function run(action: () => Promise<void>) {
 }
 
 async function load(page = 1) {
-  view.value = await api.portalOrders(accountId.value, page);
+  view.value = await api.portalOrders(accountId.value, page, applied.value);
   returned.value = devices.value = null;
 }
 
@@ -59,7 +63,7 @@ function savePdf(base64: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function loadRepairs(page: number) {
-  repairs.value = await api.portalRepairs(accountId.value, page);
+  repairs.value = await api.portalRepairs(accountId.value, page, applied.value);
 }
 const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") => run(async () => {
   const result = await api.portalDocument(scope(order, shipment), kind);
@@ -81,8 +85,12 @@ const requestReturn = () => run(async () => {
 });
 const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.return_requests
   .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
-const switchAccount = () => run(async () => {
+const switchAccount = () => { search.value = ""; return searchRecords(); };
+const searchRecords = () => run(async () => {
+  applied.value = search.value.trim();
   view.value = null;
+  returned.value = null;
+  devices.value = null;
   repairs.value = null;
   await Promise.all([load(), loadRepairs(1)]);
 });
@@ -90,17 +98,23 @@ const signOut = () => run(async () => {
   await api.logout();
   location.reload();
 });
+function selectTheme(event: Event) {
+  applyTheme((event.target as HTMLSelectElement).value as Theme, document, localStorage, matchMedia("(prefers-color-scheme: dark)").matches);
+}
 function selectLanguage(event: Event) {
   applyLocale((event.target as HTMLSelectElement).value as Locale, document, localStorage);
 }
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+  <div class="portal min-h-screen">
     <main class="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
       <header class="flex flex-wrap items-center justify-between gap-2">
         <h1 class="text-2xl font-semibold">{{ t("portalTitle") }}</h1>
         <div class="flex gap-2">
+          <select :aria-label="t('theme')" :value="theme" :class="button" @change="selectTheme">
+            <option v-for="th in THEMES" :key="th" :value="th">{{ t("theme" + th[0].toUpperCase() + th.slice(1)) }}</option>
+          </select>
           <select :aria-label="t('language')" :value="locale" :class="button"
             @change="selectLanguage">
             <option v-for="language in LOCALES" :key="language.code" :value="language.code">{{ language.label }}</option>
@@ -118,8 +132,13 @@ function selectLanguage(event: Event) {
           </select>
         </label>
       </template>
+      <form v-if="accountId" @submit.prevent="searchRecords" class="flex gap-2 items-end">
+        <label class="grow">{{ t("recordSearch") }}<input type="search" class="field" v-model="search" maxlength="140"/></label>
+        <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
+      </form>
       <template v-if="view">
-        <h2 class="text-lg font-semibold">{{ t("ordersTitle") }}</h2>
+        <SectionLinks v-if="repairs?.repairs.length" :sections="['ordersTitle','navRepairs']" />
+        <h2 id="ordersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("ordersTitle") }}</h2>
         <p v-if="!view.orders.length">{{ t("ordersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="order in view.orders" :key="order.order_id" :class="card" data-test="portal-order">
@@ -156,7 +175,7 @@ function selectLanguage(event: Event) {
         </div>
       </template>
       <section v-if="repairs?.repairs.length" class="space-y-2">
-        <h2 class="text-lg font-semibold">{{ t("navRepairs") }}</h2>
+        <h2 id="navRepairs" tabindex="-1" class="text-lg font-semibold">{{ t("navRepairs") }}</h2>
         <ul class="space-y-2">
           <li v-for="repair in repairs.repairs" :key="repair.repair_id" :class="card">
             <p>{{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ t("repairStatus." + repair.status) }}</p>

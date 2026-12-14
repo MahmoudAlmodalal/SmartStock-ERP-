@@ -222,13 +222,14 @@ export interface Context {
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
   capabilities?: string[];
+  dashboard_view?: string;
   sales_billing_required?: boolean;
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
-export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
+export interface Product { revision?:string; product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
 export interface OriginalAssembly {
   work_order: string;
   stock_entry: string;
@@ -390,7 +391,7 @@ export interface StockCount { count_id: string; location_id: string; product_id:
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
 export interface Balance {
-  product_id: string; sku: string; unit_code: string; total_quantity: string;
+  product_id: string; sku: string; unit_code: string; name?: string; total_quantity: string; reserved_quantity: string; available_quantity: string;
   locations: { location_id: string; warehouse_id: string; location_code: string; quantity: string }[];
 }
 export interface ShelfItem {
@@ -405,6 +406,7 @@ export interface ShelfContentsRow {
 }
 export interface ShelfContents {
   shelves: ShelfContentsRow[];
+  staging: { warehouse: string; items: ShelfItem[]; totals: ShelfTotals } | null;
   totals: ShelfTotals & { shelves: number; unavailable?: string };
   page: number; page_size: number; total: number;
 }
@@ -413,6 +415,11 @@ export interface Movement {
   actor: string | null; product_id: string; warehouse_id: string; location_id: string; unit: string; quantity: string;
 }
 export interface Page<K extends string, T> { page: number; page_size: number; total: number; items?: T; [key: string]: unknown }
+export interface DeliveryLine {
+  id: string; revision: number; assignee: string; request: ReceiptRequest; result: ReceiptResult | null;
+  history: { actor: string; target: string; reason: string; time: string; action: string }[];
+}
+export interface DeliveryScope { company_id: string; warehouse: string; delivery: string }
 export interface ReceiptRequest {
   company_id: string; product_id: string; warehouse_id: string; location_id: string;
   operation_ref: string; quantity: string; expected_unit_code: string; serial_numbers?: string[]; batch_number?: string;
@@ -424,11 +431,12 @@ export interface ReceiptResult {
 
 /** Frappe's logout method ends the site session. Unverified against a live site until CI runs it. */
 async function logout(): Promise<void> {
-  await fetch("/api/method/logout", {
+  const response = await fetch("/api/method/logout", {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "X-Frappe-CSRF-Token": csrfToken() },
   });
+  if (!response.ok && response.status!==401) throw new ApiError("server",response.status,"Logout failed");
 }
 
 /** Site sign-in. Frappe answers 401 for a wrong password. Reload afterwards so the page carries a CSRF token. */
@@ -464,9 +472,18 @@ async function requestReset(user: string): Promise<void> {
   }
 }
 
+export interface Preference { revision:number; value:Record<string,unknown> }
 export const api = {
-  repairs: (company_id: string, page = 1, serial_number = "") =>
-    call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number }).then((r) => r.data),
+  inbox: (company_id:string) =>
+    call<{events:{id:string;view:"receiving"|"orders"|"catalog"|"repairs"|"finance";label:string;time:string;shelf?:string;record?:string;query?:string}[]}>("GET","inbox",{company_id}).then(r=>r.data.events),
+  preference: (company_id:string,category:string) =>
+    call<Preference>("GET","workspace_preference",{company_id,category}).then(r=>r.data),
+  savePreference: (company_id:string,category:string,revision:number,value:Record<string,unknown>) =>
+    call<Preference>("POST","save_workspace",{company_id,category,revision,value}).then(r=>r.data),
+  backlog: (company_id:string) =>
+    call<{days:{day:string;orders:number;purchases:number;captured:string}[]}>("GET","backlog_history",{company_id}).then(r=>r.data.days),
+  repairs: (company_id: string, page = 1, serial_number = "", search?:string) =>
+    call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number, search }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>
     call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
   repairIntakeResult: (company_id: string, operation_reference: string) =>
@@ -495,10 +512,10 @@ export const api = {
   printRepairInvoice: (company_id: string, repair_id: string) =>
     call<{ html: string }>("GET", "print_repair_invoice", { company_id, repair_id }).then((r) => r.data.html),
   portalAccounts: () => call<{ accounts: PortalAccount[] }>("GET", "portal_accounts", {}).then((r) => r.data),
-  portalOrders: (account_id: string, page: number) =>
-    call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page }).then((r) => r.data),
-  portalRepairs: (account_id: string, page: number) =>
-    call<{ repairs: Pick<Repair, "repair_id" | "device" | "serial_number" | "status" | "invoice">[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page }).then((r) => r.data),
+  portalOrders: (account_id: string, page: number, search?:string) =>
+    call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page, search }).then((r) => r.data),
+  portalRepairs: (account_id: string, page: number, search?:string) =>
+    call<{ repairs: Pick<Repair, "repair_id" | "device" | "serial_number" | "status" | "invoice">[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page, search }).then((r) => r.data),
   portalRepairInvoice: (account_id: string, repair_id: string) =>
     call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id }).then((r) => r.data),
   portalDocument: (scope: PortalScope, kind: "invoice" | "delivery_note") =>
@@ -518,37 +535,49 @@ export const api = {
   login,
   requestReset,
   logout,
+  draftKey: (company_id:string,warehouse:string)=>
+    call<{key:string;partition:string}>("POST","receiving_draft_key",{company_id,warehouse}).then(r=>r.data),
+  delivery: (scope: DeliveryScope) =>
+    call<{ lines: DeliveryLine[]; supervisor: boolean }>("GET", "delivery_lines", {...scope}).then(r => r.data),
+  changeLine: (scope: DeliveryScope, change: Record<string, unknown>) =>
+    call<DeliveryLine>("POST", "change_delivery_line", {...scope, ...change}).then(r => r.data),
+  supervisors: (company_id: string, user: string, warehouse?: string, enabled?: number) =>
+    call<{ assignments: { warehouse: string; label: string; enabled: boolean }[] }>("POST", "receiving_supervisors", {company_id,user,warehouse,enabled}).then(r => r.data.assignments),
+  saveDashboard: (company_id: string, view: string) =>
+    call<{ dashboard_view: string }>("POST", "set_dashboard_view", { company_id, view }),
   context: (company_id?: string) => call<Context>("GET", "context", { company_id }).then((r) => r.data),
-  products: (company_id: string, search?: string) =>
-    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active: 1, page_size: 100 }).then((r) => r.data),
-  locations: (company_id: string, search?: string) =>
-    call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page_size: 100 }).then((r) => r.data),
-  balances: (company_id: string) =>
-    call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, page_size: 100 }).then((r) => r.data),
-  shelfContents: (company_id: string, search?: string) =>
-    call<ShelfContents>("GET", "list_shelf_contents", { company_id, search, page_size: 100 }).then((r) => r.data),
+  products: (company_id: string, search?: string, exact = false) =>
+    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, exact: exact ? 1 : undefined, active: 1, page_size: 100 }).then((r) => r.data),
+  locations: (company_id: string, search?: string, page=1) =>
+    call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
+  balances: (company_id: string, search?: string, page = 1) =>
+    call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }).then((r) => r.data),
+  shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string) =>
+    call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, search, page, page_size: 100 }).then((r) => r.data),
   movements: (company_id: string) =>
     call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
   members: (company_id: string) =>
     call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
   updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number }) =>
     call<Member>("POST", "update_member", body).then((r) => r.data),
-  catalog: (company_id: string, search?: string, active?: 1) =>
-    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page_size: 100 }).then((r) => r.data),
+  catalog: (company_id: string, search?: string, active?: 1, page = 1) =>
+    call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
   traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number) =>
     call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page }).then((r) => r.data),
   product: (company_id: string, product_id: string) =>
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
-  updateProduct: (body: { company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
+  exportProducts: (company_id:string,product_ids:string[],locale:string)=>
+    call<{file:string}>("POST","export_products",{company_id,product_ids,locale}).then(r=>r.data.file),
+  updateProduct: (body: { revision?:string; company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
     call<Product>("POST", "update_product", body).then((r) => r.data),
-  orders: (company_id: string, page = 1, order_reference = "", status = "") =>
+  orders: (company_id: string, page = 1, order_reference = "", status = "", search?:string, stage?:string) =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
-      company_id, page, page_size: 100, order_reference, status,
+      company_id, page, page_size: 100, order_reference, status, search, stage,
     }).then((r) => r.data),
-  sales: (company_id: string) =>
-    call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),
+  sales: (company_id: string, search?:string) =>
+    call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
     call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>

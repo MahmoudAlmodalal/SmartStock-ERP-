@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
@@ -7,15 +7,16 @@ import ManufacturingPlan from "./ManufacturingPlan.vue";
 const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean }>();
 const start = ref("");
 const end = ref("");
+const applied = ref([start.value, end.value]);
 const summary = ref<OperationsSummary>();
 const audit = ref<Awaited<ReturnType<typeof api.operationsAudit>>>();
 const error = ref<ApiError>();
 const busy = ref(false);
 let active = true;
 onBeforeUnmount(() => { active = false; });
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
+const card = "panel";
+const button = "action";
+const input = "field";
 const num = (amount: string | number) => numberFormat.value.format(Number(amount));
 
 async function run(action: () => Promise<void>) {
@@ -29,8 +30,38 @@ async function run(action: () => Promise<void>) {
     busy.value = false;
   }
 }
+const history = ref<Awaited<ReturnType<typeof api.backlog>>>();
+const historyError = ref(false);
+onMounted(async()=>{
+  try { history.value = await api.backlog(props.companyId); }
+  catch { historyError.value = true; }
+});
+const previous = ref<OperationsSummary>();
+const previousRange = ref("");
+const comparison = computed(() => {
+  const now = summary.value, prior = previous.value;
+  if (!now || !prior) return [];
+  return (["sales","purchases"] as const).flatMap(key => {
+    const currencies = new Set([...now[key], ...prior[key]].map(row => row.currency));
+    return [...currencies].map(currency => {
+      const amount = (source: OperationsSummary) => Number(source[key].find(row => row.currency === currency)?.total ?? 0);
+      const a = amount(prior), b = amount(now);
+      return { currency, title: key === "sales" ? "reportSales" : "reportPurchases", a, b, max: Math.max(1,Math.abs(a),Math.abs(b)) };
+    });
+  });
+});
+const compare = () => run(async () => {
+  const [first,last] = applied.value.map(date => Date.parse(date));
+  const iso = (time: number) => new Date(time).toISOString().slice(0,10);
+  const from = iso(first - (last - first) - 86400000), to = iso(first - 86400000);
+  previous.value = await api.operationsSummary(props.companyId,from,to);
+  previousRange.value = from + " – " + to;
+});
 const loadSummary = () => run(async () => {
-  summary.value = await api.operationsSummary(props.companyId, start.value, end.value);
+  const period = [start.value, end.value] as const;
+  summary.value = await api.operationsSummary(props.companyId, ...period);
+  applied.value = [...period];
+  previous.value = undefined;
 });
 const loadAudit = (page: number) => run(async () => {
   audit.value = await api.operationsAudit(props.companyId, page);
@@ -63,6 +94,19 @@ onMounted(() => run(async () => {
   <section class="space-y-4" data-test="reports">
     <h2 class="text-xl font-semibold">{{ t("navReports") }}</h2>
     <p v-if="error" role="alert">{{ t("errors." + error.code) }}</p>
+    <details class="panel">
+      <summary class="cursor-pointer">{{ t("backlog") }}</summary>
+      <p v-if="historyError" role="alert">{{ t("loadFailed") }}</p>
+      <p v-else-if="!history">{{ t("loading") }}</p>
+      <p v-else-if="!history.length">{{ t("noHistory") }}</p>
+      <table v-else class="w-full text-start">
+        <thead><tr><th>{{ t("backlog") }}</th><th>{{ t("reportOpenOrders") }}</th><th>{{ t("reportOpenPurchases") }}</th></tr></thead>
+        <tbody><template v-for="(row,i) in history" :key="row.day">
+          <tr v-if="i && Date.parse(history[i-1].day)-Date.parse(row.day)>86400000"><td colspan="3">{{ t("noHistory") }}</td></tr>
+          <tr class="text-center"><td :title="row.captured">{{ row.day }}</td><td>{{ num(row.orders) }}</td><td>{{ num(row.purchases) }}</td></tr>
+        </template></tbody>
+      </table>
+    </details>
     <template v-if="summary">
       <div :class="card">
         <dl class="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -81,6 +125,20 @@ onMounted(() => run(async () => {
           <button :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
           <button type="button" :class="button" :disabled="busy || !end || end > summary.business_date" @click="downloadAgeing">{{ t("reportDownloadAgeing") }}</button>
         </form>
+        <button class="action mt-3" :disabled="busy" @click="compare">{{ t("compare") }} · {{ t("priorPeriod") }}</button>
+        <div v-if="previous" class="comparison mt-3">
+          <p dir="ltr">{{ previousRange }}</p>
+          <p v-if="!comparison.length">{{ t("reportNoPostings") }}</p>
+          <section v-for="row in comparison" :key="row.title + row.currency">
+            <strong>{{ t(row.title) }} · {{ row.currency }}</strong>
+            <p>{{ t("priorPeriod") }} <b>{{ num(row.a) }}</b></p>
+            <meter :aria-label="t('priorPeriod')" :max="row.max" :value="Math.abs(row.a)"/>
+            <p>{{ t("currentPeriod") }} <b>{{ num(row.b) }}</b></p>
+            <meter :aria-label="t('currentPeriod')" :max="row.max" :value="Math.abs(row.b)"/>
+            <p>Δ {{ num(row.b-row.a) }} {{ row.currency }}</p>
+          </section>
+        </div>
+        <p class="subtle mt-4" dir="ltr">{{ applied[0] }} – {{ applied[1] }}</p>
         <dl class="mt-3 grid grid-cols-2 gap-3">
           <div v-for="(totals, review) in { reportSales: summary.sales, reportPurchases: summary.purchases }" :key="review">
             <dt class="font-medium">{{ t(review) }}</dt>

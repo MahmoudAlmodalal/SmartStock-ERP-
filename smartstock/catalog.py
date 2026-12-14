@@ -155,7 +155,7 @@ def create_product(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def update_product(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "sales_rate", "barcode", "active"}
+    allowed = {"company_id", "product_id", "name", "unit_code", "approved_rate", "sales_rate", "barcode", "active", "revision"}
     unknown = sorted(set(payload) - allowed)
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
@@ -180,9 +180,11 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("name", "Send a change.")
     access = _manager(company_id)
     _lock_company(access.company_id)
-    row = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, ["name", "item", "unit_code", "sku"], as_dict=True, for_update=True)
+    row = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id}, ["name", "item", "unit_code", "sku", "modified"], as_dict=True, for_update=True)
     if not row:
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
+    if "revision" in payload and payload["revision"] != str(row.modified):
+        raise AccessError("idempotency_conflict", 409, "Product changed. Review before applying.")
     before = _view(product_id, with_rate=True)
     if "unit_code" in changes and changes["unit_code"] != row.unit_code:
         if _has_movements(row.item):
@@ -277,3 +279,44 @@ def validate_import(payload: dict[str, Any]) -> dict[str, Any]:
             seen_barcode.setdefault(barcode, index)
     bad_rows = {e["row"] for e in errors}
     return {"rows": len(rows), "valid": len(rows) - len(bad_rows), "errors": errors}
+
+
+def export_products(payload):
+    """Load selected rows again under the current staff permissions."""
+    from base64 import b64encode
+    from io import BytesIO
+    from openpyxl import Workbook
+
+    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    ids = payload.get("product_ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 5000:
+        raise _invalid("product_ids", "Select 1 to 5000 products.")
+    ids = list(dict.fromkeys(public_uuid(i, "product_id") for i in ids))
+    rows = frappe.get_all(PRODUCT, {"company": access.company_id, "name": ["in", ids]},
+                          ["name", "sku", "barcode", "item", "unit_code", "active"])
+    if len(rows) != len(ids):
+        raise AccessError("product_not_found", 404, "Selection changed.")
+    products = {row.name: row for row in rows}
+    names = dict(frappe.get_all("Item", {"name": ["in", [row.item for row in rows]]},
+                                ["name", "item_name"], as_list=True))
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "SmartStock"
+    sheet.sheet_view.rightToLeft = payload.get("locale") == "ar"
+    headers = {"de": ["SKU", "Produkt", "Barcode", "Einheit", "Aktiv"],
+               "ar": ["SKU", "المنتج", "الباركود", "الوحدة", "نشط"]}
+    sheet.append(headers.get(payload.get("locale"), ["SKU", "Product", "Barcode", "Unit", "Active"]))
+    for index, key in enumerate(ids, start=2):
+        row = products[key]
+        for column, value in enumerate((row.sku, names[row.item], row.barcode or "", row.unit_code), start=1):
+            cell = sheet.cell(index, column, value)
+            cell.data_type = "s"
+            cell.number_format = "@"
+        sheet.cell(index, 5, bool(row.active))
+    sheet.freeze_panes = "B2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for column, width in zip("ABCDE", (24, 48, 28, 15, 12)):
+        sheet.column_dimensions[column].width = width
+    output = BytesIO()
+    book.save(output)
+    return {"file": b64encode(output.getvalue()).decode()}

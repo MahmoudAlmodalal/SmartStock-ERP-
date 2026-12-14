@@ -15,6 +15,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("initial company selection", () => {
@@ -24,6 +25,8 @@ describe("initial company selection", () => {
     ["prefers a valid hash over the query and saved company", `?company=${second}#/${first}/receiving`, second, first],
     ["uses the first company when all hints are stale", `?company=${stale}`, stale, first],
   ])("%s", async (_label, url, saved, expected) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn() }));
+    vi.stubGlobal("scrollTo", vi.fn());
     window.history.replaceState(null, "", "/" + url);
     localStorage.setItem("smartstock:company", saved);
     const context = vi.spyOn(api, "context").mockImplementation(async (companyId) => {

@@ -113,7 +113,7 @@ def _quote_view(quote):
     }
 
 
-def list_sales(company_id):
+def list_sales(company_id, search=None):
     access = _manager(public_uuid(company_id, "company_id"))
     customers = frappe.get_all(CUSTOMER, {"company": access.company_id}, ["name", "display_name", "destination_country"], order_by="display_name asc, name asc")
     lists = frappe.get_all(PRICE_LIST, {"company": access.company_id}, ["name", "title", "prices_json"], order_by="title asc, name asc")
@@ -127,7 +127,14 @@ def list_sales(company_id):
         matches = [priced_products[ident] for ident in row["prices"] if ident in priced_products]
         row["product_skus"] = {product.name: product.sku for product in matches}
         row["archived_product_ids"] = [product.name for product in matches if not product.active]
-    quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json"], order_by="creation desc, name asc", limit=100)
+    matches = {}
+    if search:
+        term = str(search).strip()[:140]
+        matches = {"name": ["like", "%" + term + "%"], "order": ["like", "%" + term + "%"]}
+        ids = [row.name for row in customers if term.casefold() in row.display_name.casefold()]
+        if ids:
+            matches["sales_customer"] = ["in", ids]
+    quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json"], order_by="creation desc, name asc", or_filters=matches or None, limit=100)
     return {
         "business_date": frappe.utils.getdate().isoformat(),
         "customers": [{"customer_id": row.name, "display_name": row.display_name, "destination_country": row.destination_country} for row in customers],

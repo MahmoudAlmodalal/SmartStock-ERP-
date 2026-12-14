@@ -19,8 +19,10 @@ async function open(user, locale = "en", reset = true) {
   await scenario({ user });
   const context = await browser.newContext({ viewport: { width: 900, height: 1100 }, locale });
   const page = await context.newPage();
+  page.on("pageerror",e=>console.error(e.message));
   await page.goto(BASE);
-  await page.waitForSelector("h2");
+  await page.waitForSelector('[data-test="dashboard"]');
+  if (["single", "both"].includes(user)) await page.click('[data-test="nav-receiving"]');
   return page;
 }
 async function checkPrintLocales(page, button, titles) {
@@ -62,6 +64,10 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await shot(page, "erp-balances-after-reload");
   await page.click('[data-test="nav-stock"]');
   await page.waitForSelector('[data-test="report-download"]');
+  await page.fill('[data-test="stock-filter"]', "no-such-shelf");
+  check("stock filter distinguishes no matches", await page.getByText("No matching stock").isVisible());
+  await page.fill('[data-test="stock-filter"]', "A-01");
+  await page.waitForSelector('[data-test="balance"]');
   const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
   const csvPath = await download.path();
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");
@@ -129,6 +135,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.waitForFunction(() => !document.querySelector('[data-test="pending"]'));
   check("pending form hidden in company B", (await page.locator('[data-test="pending"]').count()) === 0);
   await page.selectOption('[data-test="company"]', { label: "Fixture Company A" });
+  await page.click('[data-test="nav-receiving"]');
   await page.waitForSelector('[data-test="pending"]');
   await page.click('[data-test="retry-pending"]');
   await page.waitForSelector('[data-test="done"]');
@@ -144,6 +151,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const first = await open("both");
   const second = await first.context().newPage();
   await second.goto(BASE);
+  await second.click('[data-test="nav-receiving"]');
   for (const [page, quantity] of [[first, "3"], [second, "5"]]) {
     await page.selectOption('[data-test="product"]', { index: 1 });
     await page.fill('[data-test="shelf-search"]', "B-03");
@@ -232,10 +240,11 @@ async function receive(page, shelfSearch, shelfText, qty) {
 }
 
 // 4. Viewer is denied.
+// 4. Viewer lands on a permitted dashboard.
 {
   const page = await open("viewer");
-  check("viewer sees the denial and no form", (await page.locator('[data-test="denied"]').count()) === 1 && (await page.locator('[data-test="review"]').count()) === 0);
-  await shot(page, "erp-viewer-denied");
+  check("viewer sees Home without a denial or receiving form", (await page.locator('[data-test="denied"]').count()) === 0 && (await page.locator('[data-test="review"]').count()) === 0);
+  await shot(page, "erp-viewer-home");
 }
 
 // 5. Validation, locale and direction.
@@ -319,6 +328,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("switching company hides the old receiving form while context is pending",
     (await page.locator('[data-test="product"]').count()) === 0);
   await select.selectOption(companyA);
+  await page.click('[data-test="nav-receiving"]');
   await page.waitForSelector('[data-test="product"]');
   const late = page.waitForResponse(response => isCompanyB(new URL(response.url())));
   release();
@@ -355,6 +365,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.click('[data-test="report-download"]');
   await requested;
   await select.selectOption(companyB);
+  await page.click('[data-test="nav-stock"]');
   await page.waitForSelector('[data-test="report-download"]');
   const [newDownload] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
   check("the selected company can download its report without waiting for the previous company",
@@ -396,7 +407,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   });
   await linked.click('[data-test="signin-submit"]');
   await companyReply;
-  await linked.waitForURL(`**#/${fixtureA}/receiving`);
+  await linked.waitForURL(`**#/${fixtureA}/home`);
   const selector = linked.locator('[data-test="company"]');
   check("a company link survives login and overrides the remembered company",
     (await selector.inputValue()) === fixtureA && (await selector.locator("option").count()) === 2);
@@ -420,6 +431,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await scenario({ expired: true });
   const context = await browser.newContext({ viewport: { width: 900, height: 900 }, locale: "en" });
   const page = await context.newPage();
+  page.on("pageerror",e=>console.error(e.message));
   await page.goto(BASE);
   await page.waitForSelector('[data-test="signin"]');
   check("signed-out visitors get the sign-in form", (await page.locator('[data-test="pwd"]').count()) === 1);
@@ -444,6 +456,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.waitForSelector('[data-test="user"]');
   check("correct sign-in reloads into the app", (await page.locator('[data-test="nav-receiving"]').count()) === 1);
 
+  await page.click('[data-test="nav-receiving"]');
+  await page.waitForSelector('[data-test="review"]');
   // Contrast in both themes, text vs effective background, WCAG AA 4.5.
   const sels = ['h1', '[data-test="nav-stock"]', '[data-test="user"]', 'h2', '[data-test="review"]'];
   for (const mode of ["light", "dark"]) {
@@ -536,6 +550,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the order line limit stays after a reload", (await page.locator('[data-test="profile-order-limit"]').inputValue()) === "25");
   await page.selectOption('[data-test="transfer-target"]', "administrator@smartstock.example.com");
   await page.click('[data-test="transfer-submit"]');
+  await page.click('[data-test="transfer-confirm"]');
   await page.waitForSelector('[data-test="transfer-done"]');
   check("ownership moved to the administrator", (await page.locator('[data-test="member"][data-user^="administrator@"] [data-test="role"]').inputValue()) === "Owner");
   await shot(page, "erp-ownership-transferred");
@@ -1187,6 +1202,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await open2.locator('[data-test="order-pick"]').click();
   await admin.waitForFunction(() => document.querySelector('[data-status="picked"]'));
   check("a picked order offers dispatch, not another pick", (await open2.locator('[data-test="order-dispatch"]').count()) === 1 && (await open2.locator('[data-test="order-pick"]').count()) === 0);
+  await admin.click('[data-test="nav-warehouse"]');
+  await admin.waitForSelector('[data-test="warehouse-staging"]');
+  check("staging shows the picked pieces with their own total",
+    (await admin.locator('[data-test="warehouse-staging"]').innerText()).includes("RAM-001") &&
+    (await admin.locator('[data-test="warehouse-staging-on-hand"]').innerText()) === "5");
+  await shot(admin, "erp-warehouse-staging");
+  await admin.click('[data-test="nav-orders"]');
+  await admin.waitForSelector('[data-test="order"]');
   await open2.locator('[data-test="order-cancel"]').click();
   await admin.waitForSelector('[data-status="return_pending"]');
   check("cancelling after pick waits for the confirmed return", (await open2.locator('[data-test="order-return"]').count()) === 1 && (await open2.locator('[data-test="order-cancel"]').count()) === 0);
@@ -1194,6 +1217,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await open2.locator('[data-test="order-return"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-status="cancelled"]').length === 2);
   check("confirming the return closes the order", true);
+  await admin.click('[data-test="nav-warehouse"]');
+  await admin.waitForSelector('[data-test="warehouse-shelf"]');
+  check("the confirmed return empties staging", (await admin.locator('[data-test="warehouse-staging"]').count()) === 0);
+  await admin.click('[data-test="nav-orders"]');
+  await admin.waitForSelector('[data-test="import-file"]');
+  await admin.fill('[data-test="import-seller"]', "Seller A");
+  await admin.fill('[data-test="import-marketplace"]', "DE");
   await admin.fill('[data-test="import-file"]', [H, "300-1\ti1\t2026-12-01\tRAM-001\t3", "300-2\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   const markedImport = admin.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith(".import_orders"));
   await admin.click('[data-test="import-run"]');
@@ -1796,6 +1826,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const portalOrder = portalPage.locator('[data-test="portal-order"]');
   await portalOrder.getByText(/RAM-001 × 2/).waitFor();
   check("a granted customer sees their direct order in the portal", (await portalOrder.count()) === 1);
+  await portalPage.setViewportSize({ width: 320, height: 740 });
+  check("customer portal fits a small phone", await portalPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await portalContext.close();
   await scenario({ user: "admin" });
   const repairProducts = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
@@ -2496,6 +2528,187 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.locator('[data-test="order"]').count() === 0);
 }
 
+// Dashboard preferences belong to one membership and must survive a fresh browser.
+{
+  const admin = await open("admin");
+  await admin.click('[data-test="dashboard-sales"]');
+  await admin.waitForSelector('[data-test="dashboard-sales"]:enabled');
+  const phone = await open("admin", "ar", false);
+  await phone.setViewportSize({ width: 390, height: 844 });
+  check("sales view resumes on a second device", await phone.locator('[data-test="dashboard-sales"]').getAttribute("aria-pressed") === "true");
+  await phone.click('[data-test="nav-more"]');
+  await phone.waitForSelector('[data-test="nav-catalog"]');
+  await phone.keyboard.press("Escape");
+  await phone.click('[data-test="nav-orders"]');
+  await phone.waitForSelector('[data-test="orders"]');
+  check("mobile orders fit the Arabic viewport", await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await phone.click('[data-test="nav-home"]');
+  await phone.waitForSelector('[data-test="dashboard-sales"][aria-pressed=true]');
+  await phone.route("**/smartstock.api.v1.set_dashboard_view", route => route.abort());
+  await phone.click('[data-test="dashboard-inventory"]');
+  await phone.waitForSelector('[data-test="dashboard"] [role=alert]');
+  check("a failed preference save leaves Inventory usable", await phone.locator('[data-test="dashboard-inventory"]').getAttribute("aria-pressed") === "true");
+  const employee = await open("both", "en", false);
+  await employee.click('[data-test="nav-home"]');
+  await employee.waitForSelector('[data-test="dashboard-overview"][aria-pressed=true]');
+  await employee.click('[data-test="dashboard-inventory"]');
+  await employee.waitForSelector('[data-test="dashboard-inventory"]:enabled');
+  await employee.selectOption('[data-test="company"]', { label: "Fixture Company B" });
+  await employee.waitForSelector('[data-test="dashboard-overview"][aria-pressed=true]');
+  check("company B does not inherit receiving or company A preferences", !await employee.locator('[data-test="nav-receiving"]').count());
+  await employee.selectOption('[data-test="company"]', { label: "Fixture Company A" });
+  await employee.waitForSelector('[data-test="dashboard-inventory"][aria-pressed=true]');
+  check("switching back restores company A inventory", true);
+}
+
+{
+  const page = await open("single");
+  const panel = page.locator(".delivery");
+  await panel.locator("summary").click();
+  await panel.locator("select").first().selectOption({index:1});
+  await panel.locator("button").first().click();
+  const input = panel.locator("[data-test=scan]");
+  for (let i=0;i<2;i++) { await input.fill("RAM-001"); await input.press("Enter"); }
+  await panel.locator("input[type=number]").evaluate(el=>el.blur());
+  await page.waitForFunction(()=>document.querySelector(".delivery input[type=number]")?.value==="2");
+  await panel.locator("form .primary").click();
+  await panel.locator("article").waitFor();
+  check("two scans save one shared quantity", (await panel.locator("article").innerText()).includes("× 2"));
+  const scope={company_id:"a0000000-0000-4000-8000-000000000001",warehouse:"a0000000-0000-4000-8001-000000000001",delivery:await panel.locator("input.code").inputValue()};
+  await page.close();
+  const endpoint=mockBase+"/api/method/smartstock.api.v1.";
+  const read=async()=> (await (await fetch(endpoint+"delivery_lines?"+new URLSearchParams(scope))).json()).message.lines;
+  const change=(payload)=>fetch(endpoint+"change_delivery_line",{method:"POST",body:JSON.stringify({...scope,...payload})});
+  const [{id,revision,request}]=await read();
+  const post={id,revision,action:"confirm"};
+  await scenario({user:"both"});
+  check("another employee cannot confirm", (await change(post)).status===403);
+  await scenario({user:"single"});
+  check("handover", (await change({...post,action:"transfer",target:"both-receiver@smartstock.example.com"})).ok);
+  await scenario({user:"both"});
+  check("stale revision blocked", (await change(post)).status===409);
+  post.revision++;
+  await scenario({dropNext:true});
+  await change(post).catch(()=>null);
+  check("lost response replay posts once", (await change(post)).ok && (await scenario({})).receipts===1);
+  const invalid=await (await change({action:"add",reference:crypto.randomUUID(),request:{...request,expected_unit_code:"kg"}})).json();
+  check("unit conflict leaves draft", (await change({action:"confirm",id:invalid.message.id,revision:1})).status===409 && !(await read())[1].result);
+}
+{
+  const page=await open("admin");
+  page.setDefaultTimeout(6500);
+  const layout=page.locator(".dashboard details").first();
+  await layout.locator("summary").click();
+  const initial=await page.locator(".metrics dd").count();
+  await layout.locator("input[type=checkbox]").first().check();
+  await layout.locator(".primary").click();
+  await layout.getByRole("status").waitFor();
+  await page.reload();
+  await page.locator(".dashboard details").first().waitFor();
+  await page.waitForTimeout(300);
+  check("dashboard customization persists",await page.locator(".metrics dd").count()===initial-1);
+  await page.keyboard.press("Control+k");
+  await page.locator("dialog[open] input[type=search]").fill("RAM-001");
+  await page.locator("dialog[open] input[type=search]").press("Enter");
+  await page.locator("[data-test=catalog]").waitFor();
+  check("exact SKU opens filtered catalog", (await page.locator(".record-filter input").inputValue())==="RAM-001");
+  await page.locator("[data-test=nav-quotes]").click();
+  const qty=page.locator("[data-test=quote-quantity]");
+  await qty.fill("7");
+  await page.getByText("Draft saved",{exact:true}).waitFor();
+  await page.reload();
+  await page.getByText("Draft restored",{exact:true}).waitFor();
+  check("quote draft restores quantity",await qty.inputValue()==="7");
+  await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+  await page.context().setOffline(true);
+  await page.reload();
+  check("offline startup contains no workspace records", (await page.locator("body").innerText()).includes("offline") && !await page.locator("[data-test=user]").count());
+  await page.close();
+}
+{
+  await scenario({reset:true,user:"single",largeCatalog:true});
+  const page=await open("single","ar",false);
+  page.setDefaultTimeout(6000);
+  await page.setViewportSize({width:390,height:844});
+  await page.click("[data-test=nav-stock]");
+  const filter=page.locator("[data-test=stock-filter]");
+  await filter.fill("DEMO-101");
+  const row=page.locator("[data-test=balance]").filter({hasText:"DEMO-101"});
+  await row.waitFor();
+  check("Arabic phone finds product 101",await row.count()===1);
+  await row.locator("a").first().click();
+  await page.locator("[data-test=warehouse]").waitFor();
+  await page.goBack();
+  await row.waitFor();
+  check("Back restores query and shelf focus",await filter.inputValue()==="DEMO-101" && await row.locator("a").first().evaluate(el=>el===document.activeElement));
+  await page.close();
+}
+{
+  const page=await open("single");
+  page.setDefaultTimeout(6000);
+  const panel=page.locator(".delivery");
+  await panel.locator("summary").click();
+  const keyResponse=page.waitForResponse(r=>r.url().includes("receiving_draft_key"));
+  await panel.locator("select").first().selectOption({index:1});
+  await keyResponse;
+  await panel.locator("button").first().click();
+  const input=panel.locator("[data-test=scan]");
+  await input.waitFor();
+  await page.context().setOffline(true);
+  await input.fill("RAM-001");
+  await input.press("Enter");
+  await panel.locator("form .primary").click();
+  await panel.locator("[data-test=queued-scans]").waitFor();
+  check("offline scans are queued without posting",(await scenario({})).receipts===0);
+  await page.context().setOffline(false);
+  await panel.locator("[data-test=queued-scans]").waitFor({state:"hidden"});
+  await panel.locator("article").waitFor();
+  check("reconnect saves a draft without posting",(await scenario({})).receipts===0);
+  await page.close();
+}
+{
+  await scenario({reset:true,user:"admin",largeCatalog:true});
+  const page=await open("admin","en",false);
+  page.setDefaultTimeout(6500);
+  await page.click("[data-test=nav-catalog]");
+  const tools=page.locator(".batch-tools");
+  await tools.locator("summary").click();
+  const choices=tools.locator("input[type=checkbox]");
+  await choices.nth(0).check();
+  await choices.nth(1).check();
+  const download=page.waitForEvent("download");
+  await tools.getByText("Excel",{exact:true}).click();
+  check("selection downloads as Excel",(await download).suggestedFilename()==="catalog.xlsx");
+  await tools.getByText("Review changes · Archive").click();
+  const first=await (await fetch(mockBase+"/api/method/smartstock.api.v1.list_products?company_id=a0000000-0000-4000-8000-000000000001")).json();
+  await fetch(mockBase+"/api/method/smartstock.api.v1.update_product",{method:"POST",body:JSON.stringify({company_id:"a0000000-0000-4000-8000-000000000001",product_id:first.message.products[0].product_id,name:"Changed elsewhere"})});
+  await tools.getByText("Apply changes",{exact:false}).click();
+  await tools.getByText("Download errors").waitFor();
+  check("mixed batch retains only the stale product",await tools.locator("label").count()===1 && (await tools.locator("label").innerText()).includes("DEMO-001"));
+  await page.close();
+}
+{
+  await scenario({reset:true,user:"single",expired:true});
+  const page=await browser.newPage({locale:"en"});
+  page.setDefaultTimeout(6500);
+  await page.goto(BASE);
+  await page.locator("[data-test=usr]").fill("single-receiver@smartstock.example.com");
+  await page.locator("[data-test=pwd]").fill("good");
+  await page.locator("[data-test=shared-mode]").check();
+  await page.locator("[data-test=signin-submit]").click();
+  await page.locator("[data-test=dashboard]").waitFor();
+  await page.context().setOffline(true);
+  await page.evaluate(()=>{
+    localStorage.setItem("smartstock:lastAction",String(Date.now()-310000));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.getByText("Device locked.",{exact:false}).waitFor();
+  check("offline idle lock removes shared workspace",await page.locator("[data-test=user]").count()===0 && await page.locator("[data-test=dashboard]").count()===0);
+  await page.context().setOffline(false);
+  await page.locator("[data-test=signin]").waitFor();
+  check("reconnect requires sign-in and retains shared mode",await page.locator("[data-test=shared-mode]").isChecked());
+  await page.close();
+}
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

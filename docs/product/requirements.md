@@ -11,8 +11,9 @@ The business owner approves the subscription. The warehouse manager evaluates th
 The following requirements need separate implementation and operator evidence.
 
 - Keep seller-file import first under ADR-0004. Also support manual orders from phone, WhatsApp and storefront sales without requiring live integrations.
+- Follow the [sales and fulfillment decision](sales-fulfillment.md) for customer records, quotes, counter collection, split shipments, carrier failures, cancellations, returns and customer updates.
 - Reserve only available units and backorder shortages. Require explicit operator approval for partial dispatch. Record customer approval, original SKU, replacement and price difference before substituting.
-- Follow the warehouse operating rules and release scope agreed in [#16](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/16). Preserve reservations across shelf moves. Require blind recounts, independent approval and audited corrections. Never allocate below zero available units.
+- Follow the [warehouse operating rules and release scope](warehouse-operations.md) agreed in [#16](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/16). Preserve reservations across shelf moves. Require blind recounts, independent approval and audited corrections. Never allocate below zero available units.
 - Show shortages on waiting builds. Start only after reserving every component. Quarantine failed parts, retain serial and failure history and reserve replacements. Link each finished PC serial to its build, installed serialized parts and sale for warranty lookup.
 - Require supervisor approval to reverse a cancelled build. Inspect components before returning usable units to availability and isolate damaged units.
 - Support phone and desktop workflows with standard USB scanners, phone cameras and manual entry. Require Arabic (RTL) and English for the Palestinian pilot and German before German launch, including operational screens, pick and parts lists, delivery notes and invoices.

@@ -99,11 +99,22 @@ def _return_requests(company, orders):
                          ["name", "order", "shipment", "delivery_note", "reason", "status"], order_by="creation desc, name desc")
 
 
-def list_orders(account_id, page=None, page_size=None):
+def _search(text, fields):
+    if not text:
+        return None
+    if not isinstance(text, str) or len(text)>140:
+        raise AccessError("validation_error", 400, "Invalid search.")
+    return {key: ["like", "%" + text.strip() + "%"] for key in fields}
+
+
+def list_orders(account_id, page=None, page_size=None, search=None):
     _actor, grant, _company = _identity(account_id)
     page, size, offset = page_window(page, page_size)
     filters = {"company": grant.company, "sales_customer": grant.customer}
-    order_ids = frappe.get_all(ORDER, filters, pluck="name", order_by="creation desc, name desc", limit_start=offset, limit_page_length=size)
+    order_ids = frappe.get_all(ORDER, filters, pluck="name", order_by="creation desc, name desc", limit_start=offset, limit_page_length=size+1,
+                               or_filters=_search(search, ("name", "external_order_id", "status", "delivery_note", "sales_invoice")))
+    more = len(order_ids) > size
+    order_ids = order_ids[:size]
     multi = {}
     for shipment in shipments.list_for_orders(grant.company, order_ids):
         multi.setdefault(shipment.order, []).append(shipment)
@@ -124,20 +135,21 @@ def list_orders(account_id, page=None, page_size=None):
             } for row in delivery],
             "return_requests": requests.get(order.name, []),
         })
-    return {"orders": result, "page": page, "has_more": offset + size < frappe.db.count(ORDER, filters)}
+    return {"orders": result, "page": page, "has_more": more}
 
 
-def list_repairs(account_id, page=None):
+def list_repairs(account_id, page=None, search=None):
     from smartstock.repairs import REPAIR
 
     _, grant, _company = _identity(account_id)
     page, size, offset = page_window(page, None)
     filters = {"company": grant.company, "customer": grant.customer}
     rows = frappe.get_all(REPAIR, filters, ["name", "device", "serial_number", "status", "sales_invoice"],
-                           limit_start=offset, limit_page_length=size, order_by="creation desc, name desc")
+                           limit_start=offset, limit_page_length=size+1, order_by="creation desc, name desc",
+                           or_filters=_search(search, ("name", "device", "serial_number", "status", "sales_invoice")))
     return {"repairs": [{"repair_id": row.name, "device": row.device, "serial_number": row.serial_number,
-                         "status": row.status, "invoice": row.sales_invoice or None} for row in rows],
-            "page": page, "has_more": offset + size < frappe.db.count(REPAIR, filters)}
+                         "status": row.status, "invoice": row.sales_invoice or None} for row in rows[:size]],
+            "page": page, "has_more": len(rows) > size}
 
 
 def repair_invoice(account_id, repair_id, format="pdf"):

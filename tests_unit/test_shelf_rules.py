@@ -2,7 +2,7 @@
 
 import unittest
 
-from smartstock.shelf_rules import shelf_view, summarize
+from smartstock.shelf_rules import items_view, shelf_view, summarize
 
 SHELF_A = {
     "location_id": "loc-a",
@@ -98,6 +98,11 @@ class TestShelfView(unittest.TestCase):
         self.assertEqual(after[0]["totals"]["on_hand"], "5")
         self.assertEqual(after[0]["totals"]["available"], "4")
         self.assertLess(int(total_after["on_hand"]), int(total_before["on_hand"]))
+
+    def test_items_are_formatted_and_sorted_by_sku(self):
+        rows = items_view([SSD, RAM])
+        self.assertEqual([i["sku"] for i in rows], ["RAM-001", "SSD-001"])
+        self.assertEqual(rows[0]["available_quantity"], "4")
 
     def test_fractional_quantities_keep_their_precision(self):
         totals = summarize([{"quantity": "2.5", "reserved_quantity": "0.5"}])

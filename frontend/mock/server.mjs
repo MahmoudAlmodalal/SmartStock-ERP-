@@ -1,7 +1,7 @@
 // Development mock of the smartstock.api.v1 contract. It is NOT ERPNext and proves nothing about it.
 // Scenarios: POST /mock/scenario {user: "both"|"single"|"viewer", dropNext: true, reset: true}
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 
 function printPage(query, titles, text) {
   const locale = query.get("locale") || "de";
@@ -50,12 +50,12 @@ const BASE_ROLES = Object.fromEntries(Object.entries(USERS).map(([k, v]) => [k, 
 let state;
 const reset = () => {
   for (const k of Object.keys(USERS)) USERS[k].role = BASE_ROLES[k];
-  state = { members: [
+  state = { prefs:new Map(), lines: [], supervisors: new Set(), dashboards: new Map(), members: [
     { user: "owner@smartstock.example.com", name: "Owner", role: "Owner", active: true, can_receive: false, enabled: true },
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, quoteAttempts: new Map(), pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, quoteAttempts: new Map(), pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), staging: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -121,6 +121,10 @@ createServer(async (req, res) => {
   if (url.pathname === "/mock/scenario") {
     if (body.reset) reset();
     if (body.user) state.user = body.user;
+    if (body.largeCatalog){
+      state.catalog=Array.from({length:101},(_,i)=>({sku:"DEMO-"+String(i+1).padStart(3,"0"),name:"Demo "+(i+1),product_id:randomUUID(),unit_code:"pcs",active:true,barcode:""}));
+      for(const p of state.catalog) state.stock.set(p.product_id+"|"+L.a1,3);
+    }
     if (typeof body.expired === "boolean") state.expired = body.expired;
     if (typeof body.dropNext === "boolean") state.dropNext = body.dropNext;
     return send(res, 200, { resets: state.resets ?? [], user: state.user, dropNext: state.dropNext, receipts: state.receipts.size });
@@ -136,6 +140,7 @@ createServer(async (req, res) => {
     if (!memberOf.includes(id) || (id === B && state.user !== "both")) return fail(res, 403, "permission_denied", "Company access denied.");
     return true;
   };
+  let confirmation;
   switch (m[1]) {
     case "context": {
       const out = {
@@ -148,9 +153,18 @@ createServer(async (req, res) => {
       if (companyId) {
         if (company(companyId) !== true) return;
         out.company_id = companyId;
+        out.dashboard_view = state.dashboards.get(u.login + companyId);
         out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices", "manage_stock_counts"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
       }
       return send(res, 200, { message: out });
+    }
+    case "set_dashboard_view": {
+      if (company(body.company_id) !== true) return;
+      const allowed = ["overview", "inventory"];
+      if (u.role === "Administrator") allowed.push("sales", "finance");
+      if (!allowed.includes(body.view)) return fail(res, 403, "permission_denied", "Dashboard view is unavailable.");
+      state.dashboards.set(u.login + body.company_id, body.view);
+      return send(res, 200, { message: { dashboard_view: body.view } });
     }
     case "list_members": {
       if (company(companyId) !== true) return;
@@ -245,8 +259,9 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Sales access is required.");
       const sales = state.sales;
+        const term=(q.get("search")??"").toLowerCase();
       if (m[1] === "list_sales") return send(res, 200, { message: {
-        ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId).slice(0, 100),
+        ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId && [row.quote_id,row.order_id,sales.customers.find(c=>c.customer_id===row.customer_id)?.display_name].some(v=>String(v??"").toLowerCase().includes(term))).slice(0, 100),
         price_lists: sales.price_lists.map(row => ({
           ...row, archived_product_ids: Object.keys(row.prices).filter(id =>
             (state.pOver[id]?.active ?? state.catalog.find(product => product.product_id === id)?.active) === false),
@@ -311,7 +326,12 @@ createServer(async (req, res) => {
       if (ref.length > 60) return fail(res, 400, "validation_error", "Invalid order reference.");
       const status = q.get("status") ?? "";
       if (status && !["imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending", "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled"].includes(status)) return fail(res, 400, "validation_error", "Invalid order status.");
-      const orders = state.orders.filter(row => (!ref || row.external_order_id.toLowerCase() === ref) && (!status || row.status === status));
+      const term = (q.get("search") || "").toLowerCase();
+      const stage = q.get("stage");
+      const waiting = ["imported","shortage","confirmed","assembling","picking","picked","partially_dispatched","return_pending","return_inspection"];
+      const orders = state.orders.filter(o => (!ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
+        (!stage || (stage === "waiting" ? waiting.includes(o.status) : o.status === stage)) &&
+        [o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
       return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
     }
     case "portal_staff_access":
@@ -339,10 +359,11 @@ createServer(async (req, res) => {
       })) } });
       const grant = contacts.find((entry) => entry.grant_id === q.get("account_id"));
       if (!grant) return fail(res, 404, "portal_not_found", "Portal account not found.");
+      const matchesPortal = (...values)=>values.some(v=>String(v??"").toLowerCase().includes((q.get("search")??"").toLowerCase()));
       if (m[1] === "portal_repairs") {
-        return send(res, 200, { message: { repairs: (state.repairs ?? []).filter((repair) => repair.customer_id === grant.customer_id), page: 1, has_more: false } });
+        return send(res, 200, { message: { repairs: (state.repairs ?? []).filter((repair) => repair.customer_id === grant.customer_id && matchesPortal(repair.device,repair.serial_number,repair.invoice,repair.status,repair.repair_id)), page: 1, has_more: false } });
       }
-      const orders = state.orders.filter((order) => order.customer_id === grant.customer_id).map((order) => ({
+      const orders = state.orders.filter((order) => order.customer_id === grant.customer_id && matchesPortal(order.external_order_id,order.order_id,order.status,order.sales_invoice,order.delivery_note)).map((order) => ({
         order_id: order.order_id, reference: order.external_order_id, status: order.status,
         lines: order.lines.map(({ seller_sku, quantity }) => ({ sku: seller_sku, quantity })), shipments: [], return_requests: [],
       }));
@@ -1082,6 +1103,8 @@ createServer(async (req, res) => {
         if (take < 1 || take > total - (o.collected ?? 0)) return fail(res, 400, "validation_error", "Invalid request.", { picked: "Use a whole quantity." });
         o.collected = (o.collected ?? 0) + take;
         o.status = o.collected < total ? "picking" : "picked";
+        const stagedProduct = Object.keys(PRODUCTS).find((pid) => PRODUCTS[pid].company === companyId);
+        if (stagedProduct) state.staging.set(stagedProduct, (state.staging.get(stagedProduct) ?? 0) + take);
         return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
       }
       if (m[1] === "dispatch_order" && body.operation_reference) {
@@ -1106,6 +1129,10 @@ createServer(async (req, res) => {
       if (o.status === to) return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
       if (o.status !== from) return fail(res, 409, "order_state", "Not allowed in this state.");
       o.status = to;
+      const stagedProduct = Object.keys(PRODUCTS).find((pid) => PRODUCTS[pid].company === companyId);
+      const released = to === "dispatched" ? o.lines.reduce((n, l) => n + l.quantity, 0) : (o.collected ?? 0);
+      const stagedLeft = (state.staging.get(stagedProduct) ?? 0) - released;
+      if (stagedLeft > 0) state.staging.set(stagedProduct, stagedLeft); else state.staging.delete(stagedProduct);
       if (to === "dispatched") o.delivery_note = "MAT-DN-MOCK-1";
       return send(res, 200, { message: { order_id: o.order_id, status: to, delivery_note: o.delivery_note } });
     }
@@ -1113,9 +1140,9 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       const base = Object.entries(PRODUCTS).filter(([, p]) => p.company === companyId).map(([id, p]) => ({ product_id: id, sku: p.sku, name: p.name, unit_code: p.unit, barcode: "", active: true }));
       const extra = companyId === A ? state.catalog.map((p) => ({ ...p })) : [];
-      let items = [...base, ...extra].map((p) => ({ ...p, ...(state.pOver[p.product_id] ?? {}) }));
+      let items = [...base, ...extra].map((p) => ({ revision:"initial", ...p, ...(state.pOver[p.product_id] ?? {}) }));
       const needle = (q.get("search") ?? "").toUpperCase();
-      if (needle) items = items.filter((p) => p.sku.includes(needle));
+      if (needle) items = items.filter(p => (q.get("exact") === "1" ? p.sku === needle : [p.sku,p.name].some(v => v.toUpperCase().includes(needle))) || p.barcode === q.get("search"));
       if (q.get("active") !== null && q.get("active") !== "") items = items.filter((p) => p.active === (q.get("active") === "1"));
       items.sort((x, y) => x.sku.localeCompare(y.sku));
       const r = page(items, q);
@@ -1133,12 +1160,27 @@ createServer(async (req, res) => {
       state.catalog.push(row);
       return send(res, 200, { message: row });
     }
+    case "export_products": {
+      if(company(companyId)!==true) return;
+      if(u.role!=="Administrator") return fail(res,403,"permission_denied","Denied");
+      const products=body.product_ids.map(id=>{
+        const p=PRODUCTS[id]??state.catalog.find(row=>row.product_id===id);
+        if(!p || (p.company??A)!==companyId) return null;
+        const row={...p,...state.pOver[id]};
+        return [row.sku,row.name,row.barcode??"",row.unit_code??row.unit,row.active!==false];
+      });
+      if(products.includes(null)) return fail(res,404,"product_not_found","Selection changed");
+      const {default:write}=await import("write-excel-file/node");
+      const data=await write([["SKU","Product","Barcode","Unit","Active"],...products]).toBuffer();
+      return send(res,200,{message:{file:data.toString("base64")}});
+    }
     case "update_product": {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Catalog changes are not allowed.");
       const known = state.catalog.some((p) => p.product_id === body.product_id) || body.product_id in PRODUCTS;
       if (!known) return fail(res, 404, "product_not_found", "The product was not found in this company.");
       const o = (state.pOver[body.product_id] ??= {});
+      if (body.revision && body.revision!==(o.revision??"initial")) return fail(res,409,"idempotency_conflict","Changed");
       if ("approved_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.approved_rate))) return fail(res, 400, "validation_error", "Invalid request.", { approved_rate: "Use a positive amount with at most two decimals." });
       if ("approved_rate" in body) o.approved_rate = Number(body.approved_rate).toFixed(2);
       if ("sales_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.sales_rate))) return fail(res, 400, "validation_error", "Invalid selling price.");
@@ -1146,6 +1188,7 @@ createServer(async (req, res) => {
       if ("barcode" in body) o.barcode = body.barcode;
       if ("name" in body) o.name = body.name;
       if ("active" in body) o.active = !!Number(body.active);
+      o.revision=randomUUID();
       return send(res, 200, { message: { product_id: body.product_id, ...o } });
     }
     case "get_product": {
@@ -1219,6 +1262,15 @@ createServer(async (req, res) => {
           .map(([pid, p]) => ({ product_id: pid, sku: p.sku, name: p.name, unit: p.unit })),
         ...state.catalog.map((p) => ({ product_id: p.product_id, sku: p.sku, name: p.name, unit: p.unit_code })),
       ];
+      const stagingItems = whFilter ? [] : productRows
+        .filter((p) => state.staging.get(p.product_id))
+        .map((p) => {
+          const quantity = state.staging.get(p.product_id);
+          return { product_id: p.product_id, sku: p.sku, name: p.name, unit_code: p.unit, quantity: String(quantity), reserved_quantity: "0", available_quantity: String(quantity) };
+        })
+        .filter((i) => !needle || i.sku.toUpperCase().includes(needle) || i.name.toUpperCase().includes(needle));
+      const stagingOnHand = stagingItems.reduce((s, i) => s + Number(i.quantity), 0);
+      const staging = stagingItems.length ? { warehouse: "SmartStock Staging", items: stagingItems, totals: { lines: stagingItems.length, on_hand: String(stagingOnHand), reserved: "0", available: String(stagingOnHand) } } : null;
       const rows = [];
       for (const l of shelves) {
         const shelfHit = !needle || l.code.toUpperCase().includes(needle) || (l.label ?? "").toUpperCase().includes(needle) || WAREHOUSES[l.wh].name.toUpperCase().includes(needle);
@@ -1246,17 +1298,22 @@ createServer(async (req, res) => {
         available: String(Number(acc.available) + Number(r.totals.available)),
       }), { shelves: 0, lines: 0, on_hand: "0", reserved: "0", available: "0" });
       const r = page(rows, q);
-      return send(res, 200, { message: { shelves: r.slice, totals, page: r.page, page_size: r.page_size, total: r.total } });
+      return send(res, 200, { message: { shelves: r.slice, staging, totals, page: r.page, page_size: r.page_size, total: r.total } });
     }
     case "list_balances": {
       if (company(companyId) !== true) return;
       const rows = [];
-      for (const [pid, p] of Object.entries(PRODUCTS)) {
+      const visible=[...Object.entries(PRODUCTS),...state.catalog.map(p=>[p.product_id,{...p,company:A,unit:p.unit_code}])];
+      for (const [pid, p] of visible) {
         if (p.company !== companyId) continue;
         const locs = scope(state.user).filter((l) => state.stock.get(`${pid}|${l.id}`));
         if (!locs.length) continue;
+        const term = (q.get("search") || "").toLowerCase();
+        if (![p.sku,p.name,...locs.map(l => l.code)].some(v => v.toLowerCase().includes(term))) continue;
         rows.push({
-          product_id: pid, sku: p.sku, unit_code: p.unit,
+          product_id: pid, sku: p.sku, name: p.name, unit_code: p.unit,
+          reserved_quantity: "0",
+          available_quantity: String(locs.reduce((s, l) => s + state.stock.get(`${pid}|${l.id}`), 0)),
           total_quantity: String(locs.reduce((s, l) => s + state.stock.get(`${pid}|${l.id}`), 0)),
           locations: locs.map((l) => ({ location_id: l.id, warehouse_id: l.wh, location_code: l.code, quantity: String(state.stock.get(`${pid}|${l.id}`)) })),
         });
@@ -1285,7 +1342,98 @@ createServer(async (req, res) => {
       }));
       return send(res, 200, { message: { sku: product.sku, identifier, page: 1, has_more: false, warranty_expiry: null, movements } });
     }
-    case "post_receipt": {
+    case "inbox": {
+      if(company(companyId)!==true) return;
+      const events=companyId===A ? state.lines.filter(l=>!l.result && u.receive && u.warehouses.includes(l.warehouse) &&
+          (l.assignee===u.login || state.supervisors.has(u.login+l.warehouse))).map(l=>({
+        id:l.id+":"+l.revision,view:"receiving",label:l.delivery,shelf:l.request.location_id,time:l.history.at(-1).time
+      })) : [];
+      if(u.role==="Administrator" && companyId===A) {
+        const time=new Date().toISOString();
+        for(const o of state.orders.filter(o=>["shortage","confirmed","picking","picked","imported"].includes(o.status)))
+          events.push({id:o.order_id+o.status,view:"orders",label:o.external_order_id,time});
+        for(const r of (state.repairs??[]).filter(r=>r.status==="ready"))
+          events.push({id:r.repair_id,view:"repairs",label:r.device,query:r.repair_id,time});
+        for(const p of state.supplierOrders.filter(o=>["partial","draft"].includes(o.status)))
+          events.push({id:p.order_id+p.status,view:"catalog",record:p.order_id,label:p.order_id,time});
+        for(const b of state.datevBatches.filter(b=>["prepared","rejected"].includes(b.status)))
+          events.push({id:b.batch_id+b.status,view:"finance",record:b.batch_id,label:"DATEV · "+b.period_start,time});
+      }
+      return send(res,200,{message:{events}});
+    }
+    case "backlog_history":
+      if(company(companyId)!==true) return;
+      if(!["Owner","Administrator"].includes(u.role)) return fail(res,403,"permission_denied","Denied");
+      return send(res,200,{message:{days:[]}});
+    case "workspace_preference":
+    case "save_workspace": {
+      if(company(companyId)!==true) return;
+      const category=q.get("category")??body.category;
+      const shared=category.startsWith("template-");
+      const key=[companyId,shared||category==="repair"?"shared":u.login,category].join("|");
+      const pref=state.prefs.get(key)??{revision:0,value:{}};
+      if(["purchase","quote","product","finance","repair","catalog-table"].includes(category) && u.role!=="Administrator") return fail(res,403,"permission_denied","Denied");
+      if(m[1]==="save_workspace"){
+        if(shared && !["Owner","Administrator"].includes(u.role)) return fail(res,403,"permission_denied","Denied");
+        if(body.revision!==pref.revision) return fail(res,409,"idempotency_conflict","Conflict");
+        pref.revision++; pref.value=body.value; state.prefs.set(key,pref);
+      }
+      return send(res,200,{message:pref});
+    }
+    case "receiving_supervisors": {
+      const target = Object.values(USERS).find(x=>x.login===body.user && x.receive);
+      if (!target || companyId!==A || !["Owner","Administrator"].includes(u.role) ||
+          (u.role==="Administrator" && (target===u || target.role==="Owner"))) return fail(res,403,"permission_denied","Denied");
+      if (body.warehouse && target.warehouses.includes(body.warehouse))
+        state.supervisors[body.enabled ? "add":"delete"](target.login+body.warehouse);
+      return send(res,200,{message:{assignments:target.warehouses.map(warehouse=>({warehouse,label:WAREHOUSES[warehouse].name,enabled:state.supervisors.has(target.login+warehouse)}))}});
+    }
+    case "receiving_draft_key": {
+      if(companyId!==A || !u.receive || !u.warehouses.includes(body.warehouse)) return fail(res,403,"permission_denied","Denied");
+      const partition=createHash("sha256").update(companyId+u.login+body.warehouse).digest("hex");
+      return send(res,200,{message:{partition,key:createHash("sha256").update("mock"+partition).digest("base64")}});
+    }
+    case "delivery_lines":
+    case "change_delivery_line": {
+      if(body.expected_actor && body.expected_actor!==u.login) return fail(res,403,"permission_denied","Denied");
+      const warehouse = q.get("warehouse") ?? body.warehouse;
+      const delivery = q.get("delivery") ?? body.delivery;
+      if (!u.receive || companyId!==A || !u.warehouses.includes(warehouse)) return fail(res,403,"permission_denied","Denied");
+      if (!uuid.test(delivery)) return fail(res,400,"validation_error","Invalid ID");
+      const supervisor = state.supervisors.has(u.login+warehouse);
+      const lines = state.lines.filter(x=>x.warehouse===warehouse && x.delivery===delivery);
+      if(m[1]==="delivery_lines") return send(res,200,{message:{supervisor,lines:lines.map(x=>({...x,history:supervisor?x.history:[]}))}});
+      const {action,reference}=body;
+      let line=lines.find(x=>x.id===body.id);
+      if(action==="add"){
+        line=state.lines.find(x=>x.request.operation_ref===reference);
+        if(line) return lines.includes(line) && line.assignee===u.login ? send(res,200,{message:line}):fail(res,409,"idempotency_conflict","Conflict");
+        line={warehouse,delivery,id:randomUUID(),revision:0,assignee:u.login,history:[],result:null};
+      } else {
+        if(!line || (line.assignee!==u.login && !(supervisor && action==="transfer" && body.reason))) return fail(res,403,"permission_denied","Denied");
+        if(line.result && action==="confirm") return send(res,200,{message:line});
+        if(line.result || line.revision!==body.revision) return fail(res,409,"idempotency_conflict","Conflict");
+      }
+      if(action==="confirm"){
+        confirmation=line;
+        body=line.request;
+        break;
+      }
+      if(action==="transfer"){
+        if(!Object.values(USERS).some(x=>x.login===body.target && x.receive && x.warehouses.includes(warehouse))) return fail(res,403,"permission_denied","Denied");
+        line.assignee=body.target;
+      } else if(["edit","add"].includes(action)){
+        line.request={...body.request,company_id:companyId,warehouse_id:warehouse,operation_ref:line.request?.operation_ref ?? reference};
+        if(action==="add") state.lines.push(line);
+      } else return fail(res,400,"validation_error","Invalid action");
+      line.revision++;
+      line.history.push({actor:u.login,target:line.assignee,reason:body.reason,time:new Date().toISOString(),action});
+      return send(res,200,{message:line});
+    }
+    case "post_receipt": break;
+    default: return send(res,404,{});
+  }
+  {
       if (req.method !== "POST") return send(res, 405, {});
       const allowed = ["company_id", "product_id", "warehouse_id", "location_id", "operation_ref", "quantity", "expected_unit_code", "serial_numbers", "batch_number"];
       for (const k of Object.keys(body)) if (!allowed.includes(k)) return fail(res, 400, "validation_error", "Invalid request.", { [k]: "Not accepted. The server sets the rate." });
@@ -1321,12 +1469,11 @@ createServer(async (req, res) => {
       const sk = `${body.product_id}|${body.location_id}`;
       state.stock.set(sk, (state.stock.get(sk) ?? 0) + qty);
       state.movements.push({ movement_id: out.movement_id, posted_at: out.posted_at, type: "receipt", operation_ref: body.operation_ref, actor: u.login, product_id: body.product_id, warehouse_id: body.warehouse_id, location_id: body.location_id, unit, quantity: body.quantity });
+      if (confirmation) { confirmation.result=out; confirmation.revision++; }
       if (state.dropNext) { state.dropNext = false; return req.socket.destroy(); }
       res.writeHead(201, { "Content-Type": "application/json" });
-      return res.end(JSON.stringify({ message: out }));
-    }
+      return res.end(JSON.stringify({ message: confirmation ?? out }));
   }
-  send(res, 404, {});
 }).listen(Number(process.env.SMARTSTOCK_MOCK_PORT ?? "8787"), "127.0.0.1", function () {
   console.log(`smartstock mock API on ${this.address().port}`);
 });

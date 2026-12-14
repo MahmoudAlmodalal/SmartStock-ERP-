@@ -20,8 +20,8 @@ describe("route", () => {
     expect(formatRoute({ ...route, view: "stock" })).toBe(`#/${ID}/stock`);
   });
   it("falls back for junk", () => {
-    expect(parseRoute("#/not-a-company/other")).toEqual({ companyId: "", view: "receiving" });
-    expect(parseRoute("")).toEqual({ companyId: "", view: "receiving" });
+    expect(parseRoute("#/not-a-company/other")).toEqual({ companyId: "", view: "home" });
+    expect(parseRoute("")).toEqual({ companyId: "", view: "home" });
   });
   it("writes no hash without a company", () => {
     expect(formatRoute({ companyId: "", view: "stock" })).toBe("");

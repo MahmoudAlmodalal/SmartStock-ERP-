@@ -10,7 +10,7 @@ import frappe
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.datev import _date
 from smartstock.members import AUDIT
-from smartstock.orders import ORDER, _invalid
+from smartstock.orders import ORDER, WAITING, _invalid
 from smartstock.receipt_rules import page_window
 from smartstock.shipment_returns import credit_notes
 from smartstock.shipments import financial_rows
@@ -60,7 +60,7 @@ def summary(company_id, period_start=None, period_end=None):
         "business_date": str(business_date), "period_start": str(start), "period_end": str(end),
         "sales": _financial_totals("Sales Invoice", sales_docs, access, start, end),
         "purchases": _financial_totals("Purchase Invoice", purchase_docs, access, start, end),
-        "orders_waiting": sum(row.status in ("imported", "shortage", "confirmed", "assembling", "picking", "picked", "partially_dispatched", "return_pending", "return_inspection") for row in orders),
+        "orders_waiting": sum(row.status in WAITING for row in orders),
         "supplier_orders_waiting": sum(row.status in ("draft", "partial") for row in purchases),
         "stock": {"on_hand": inventory["total_on_hand"], "reserved": inventory["total_reserved"], "unavailable": inventory["total_unavailable"],
                   "value": inventory["stock_value"], "currency": inventory["currency"]},

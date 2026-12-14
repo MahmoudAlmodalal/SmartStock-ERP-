@@ -1,0 +1,22 @@
+{
+  "id": "/smartstock",
+  "name": "SmartStock ERP",
+  "short_name": "SmartStock",
+  "start_url": "/smartstock/",
+  "scope": "/smartstock/",
+  "display": "standalone",
+  "background_color": "#f7fafc",
+  "theme_color": "#18504f",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

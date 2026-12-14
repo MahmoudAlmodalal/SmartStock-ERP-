@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { useDraft } from "./useDraft";
+import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
 import { t } from "./i18n";
 import { formatRoute } from "./route";
 
-const props = defineProps<{ companyId: string; userLogin?: string }>();
-const card = "space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const input = "mt-1 block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
-const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
+const props = defineProps<{ companyId: string; initial?:string; userLogin?: string }>();
+const term=ref(props.initial??"");
+const card = "panel space-y-3";
+const input = "field";
+const button = "action";
 const today = ref("");
 const data = ref<Awaited<ReturnType<typeof api.sales>>>();
 const products = ref<Product[]>([]);
@@ -30,7 +33,8 @@ const canSavePrices = computed(() => !busy.value && !!priceListName.value.trim()
 const price = ref("");
 const quoteCustomer = ref("");
 const quoteList = ref("");
-const validUntil = ref("");
+const draftExpiry = ref("");
+const validUntil = computed({ get: () => draftExpiry.value || today.value, set: (value: string) => { draftExpiry.value = value; } });
 const quoteProduct = ref<SkuSelection | null>(null);
 const quoteQuantity = ref(1);
 const lookupReference = ref("");
@@ -89,7 +93,7 @@ function applyBusinessDate(date: string) {
 }
 
 onMounted(() => run(async () => {
-  const [sales, catalog] = await Promise.all([api.sales(props.companyId), api.catalog(props.companyId)]);
+  const [sales, catalog] = await Promise.all([api.sales(props.companyId,term.value), api.catalog(props.companyId)]);
   applyBusinessDate(sales.business_date);
   try { pendingQuote.value = readPendingQuote(); }
   catch { quoteStorageError.value = "blocked"; }
@@ -266,6 +270,8 @@ const download = (quote: SalesQuote) => run(async () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
+const findQuotes=()=>run(async()=>{data.value=await api.sales(props.companyId,term.value);});
+const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
 </script>
 
 <template>
@@ -273,8 +279,9 @@ const download = (quote: SalesQuote) => run(async () => {
     <h2 class="text-xl font-semibold">{{ t("navQuotes") }}</h2>
     <p v-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
     <template v-if="data">
+      <SectionLinks :sections="['quoteAddCustomer', 'quotePriceLists', 'quoteNew']" />
       <form :class="card" @submit.prevent="addCustomer">
-        <h3 class="font-semibold">{{ t("quoteAddCustomer") }}</h3>
+        <h3 id="quoteAddCustomer" tabindex="-1" class="font-semibold">{{ t("quoteAddCustomer") }}</h3>
         <div class="grid gap-3 sm:grid-cols-2">
           <label>{{ t("billingName") }}<input v-model="customerName" :class="input" maxlength="140" required data-test="quote-customer-name"></label>
           <label>{{ t("billingBuyerType") }}<select v-model="buyerType" :class="input"><option value="b2b">{{ t("billingBusiness") }}</option><option value="b2c">{{ t("billingConsumer") }}</option></select></label>
@@ -305,7 +312,7 @@ const download = (quote: SalesQuote) => run(async () => {
       </form>
 
       <div :class="card">
-        <h3 class="font-semibold">{{ t("quotePriceLists") }}</h3>
+        <h3 id="quotePriceLists" tabindex="-1" class="font-semibold">{{ t("quotePriceLists") }}</h3>
         <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
           <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
           <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
@@ -330,7 +337,8 @@ const download = (quote: SalesQuote) => run(async () => {
       </div>
 
       <div :class="card">
-        <h3 class="font-semibold">{{ t("quoteNew") }}</h3>
+        <h3 id="quoteNew" tabindex="-1" class="font-semibold">{{ t("quoteNew") }}</h3>
+        <small v-if="quoteDraft" role="status">{{ t(quoteDraft) }}</small>
         <p v-if="quoteStorageError" role="alert" data-test="quote-storage-error">{{ t(quoteStorageError === "cleanup" ? "quoteCleanupError" : "quoteStorageError") }}</p>
         <div v-if="pendingQuote && resolvedQuote" class="space-y-2" data-test="quote-resolved">
           <p role="status">{{ t(resolvedQuote === "saved" ? "quoteSavedBeforeCleanup" : "quoteRejectedBeforeCleanup") }}</p>
@@ -371,6 +379,11 @@ const download = (quote: SalesQuote) => run(async () => {
         </div>
         <p v-if="searchedQuote === null" role="status" data-test="quote-lookup-empty">{{ t("quoteLookupEmpty") }}</p>
       </form>
+      <form class="flex gap-2" @submit.prevent="findQuotes">
+        <input class="field" type="search" :aria-label="t('recordSearch')" v-model="term" :placeholder="t('recordSearch')"/>
+        <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
+      </form>
+      <p v-if="term && !data.quotes.length">{{ t("noRecords") }}</p>
       <ul class="space-y-3">
         <li v-for="quote in visibleQuotes" :key="quote.quote_id" :class="card" data-test="quote-result">
           <p class="font-medium">{{ customerOf(quote.customer_id) }} · {{ quote.total }} {{ quote.currency }}</p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDraft } from "./useDraft";
 import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
@@ -6,10 +7,11 @@ import RepairReplacementPreview from "./RepairReplacementPreview.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type RepairReplacementRequest, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; userLogin?: string; billingRequired?: boolean }>();
-const input = "block min-h-11 w-full rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
-const button = "min-h-11 rounded border border-slate-500 px-3 disabled:opacity-50";
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
+const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean }>();
+const input = "field";
+const button = "action";
+const term=ref(props.initial??"");
+const card = "panel";
 const company = { company_id: props.companyId };
 const rows = ref<Awaited<ReturnType<typeof api.repairs>> | null>(null);
 const canPostRepair = computed(() => rows.value?.diagnosis_only === false);
@@ -53,6 +55,7 @@ const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.
   && Number.isInteger(part.value.quantity) && part.value.quantity >= 1 && part.value.quantity <= selectedPartRemaining.value);
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
+const intakeDraft=useDraft(props.companyId,"repair",{intake});
 const labor = ref({ minutes: 30, hourly_cost: "" });
 const diagnosis = ref("");
 const fee = ref("");
@@ -346,7 +349,7 @@ function clearIntakeReference() {
 }
 
 async function refresh(repairId?: string) {
-  rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1, appliedSerial.value);
+  rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1, appliedSerial.value, term.value || undefined);
   if (repairId) {
     const loaded = await api.repairDetail(props.companyId, repairId);
     if (detail.value?.repair_id === loaded.repair_id) detail.value = loaded;
@@ -618,7 +621,7 @@ const print = (repairId: string) => run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 const page = (number: number) => run(async () => {
-  rows.value = await api.repairs(props.companyId, number, appliedSerial.value);
+  rows.value = await api.repairs(props.companyId, number, appliedSerial.value, term.value || undefined);
 });
 function searchRepairs(clear = false) {
   if (busy.value) return;
@@ -707,6 +710,7 @@ function searchRepairs(clear = false) {
     </div>
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
       <h3 class="font-medium sm:col-span-2">{{ t("repairIntake") }}</h3>
+      <small class="sm:col-span-2" role="status">{{ t("draftTeam") }} {{ intakeDraft?t(intakeDraft):"" }}</small>
       <label>{{ t("quoteCustomer") }}
         <select v-model="intake.customer_id" :class="input" :disabled="intakeLocked" required>
           <option value="">–</option>
@@ -730,10 +734,15 @@ function searchRepairs(clear = false) {
         data-test="repair-search-clear" @click="searchRepairs(true)">{{ t("ordersSearchClear") }}</button>
     </form>
     <p v-if="appliedSerial && !rows?.repairs.length" role="status" data-test="repair-search-empty">{{ t("repairSerialEmpty") }}</p>
+    <form class="flex gap-2" @submit.prevent="page(1)">
+      <input class="field" type="search" :aria-label="t('recordSearch')" v-model="term" :placeholder="t('recordSearch')"/>
+      <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
+    </form>
+    <p v-if="rows && !rows.repairs.length" class="panel subtle">{{ t("noRecords") }}</p>
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
       <li v-for="repair in rows.repairs" :key="repair.repair_id" data-test="repair-row">
         <button type="button" :class="button" :disabled="busy" :aria-pressed="detail?.repair_id === repair.repair_id" @click="openRepair(repair)">
-          {{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ nameOf(repair.customer_id) }} · {{ t("repairStatus." + repair.status) }}
+          {{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ nameOf(repair.customer_id) }} · <span class="stage">{{ t("repairStatus." + repair.status) }}</span>
         </button>
       </li>
       <li class="flex gap-2">

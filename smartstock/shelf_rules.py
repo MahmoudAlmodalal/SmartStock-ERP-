@@ -34,6 +34,14 @@ def _item(row: dict) -> dict:
     }
 
 
+def items_view(rows: list[dict]) -> list[dict]:
+    """Format and sort item rows by SKU. Shared by shelves and staging."""
+    return sorted(
+        (_item(row) for row in rows),
+        key=lambda i: (i["sku"], i["product_id"] or ""),
+    )
+
+
 def summarize(items: list[dict]) -> dict:
     """Total a set of item rows. Accepts raw decimals or formatted strings."""
     on_hand = sum((_quantity(i["quantity"]) for i in items), Decimal(0))
@@ -81,10 +89,7 @@ def shelf_view(
         )
         if needle and not shelf_hit and not shown:
             continue
-        shown = sorted(
-            (_item(i) for i in shown),
-            key=lambda i: (i["sku"], i["product_id"] or ""),
-        )
+        shown = items_view(shown)
         rows.append(
             {
                 "location_id": shelf["location_id"],

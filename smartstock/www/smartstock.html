@@ -4,12 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SmartStock ERP</title>
+    <meta name="theme-color" content="#18504f" />
+    <link rel="manifest" href="/assets/smartstock/frontend/staff.webmanifest" />
+    <link rel="apple-touch-icon" href="/assets/smartstock/frontend/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="/assets/smartstock/frontend/favicon.svg" />
     <script>window.csrf_token = "{{ csrf_token }}";</script>
     <link rel="stylesheet" href="/assets/smartstock/frontend/app.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app" data-site="{{ sitename | e }}"></div>
     <script type="module" src="/assets/smartstock/frontend/app.js"></script>
   </body>
 </html>

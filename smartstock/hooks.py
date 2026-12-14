@@ -13,4 +13,4 @@ doc_events = {
 after_install = "smartstock.assembly_posting.provision"
 after_migrate = ["smartstock.posting.ensure_bundle_permissions", "smartstock.assembly_posting.provision"]
 
-scheduler_events = {"cron": {"*/5 * * * *": ["smartstock.accounting.scan", "smartstock.operations.scan", "smartstock.notifications.scan", "smartstock.amazon_sync.scan"]}}
+scheduler_events = {"cron": {"0 0 * * *": ["smartstock.workspace.snapshot"], "*/5 * * * *": ["smartstock.accounting.scan", "smartstock.operations.scan", "smartstock.notifications.scan", "smartstock.amazon_sync.scan"]}}

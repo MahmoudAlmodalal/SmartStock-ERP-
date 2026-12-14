@@ -1,0 +1,56 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Workspace Preference",
+  "field_order": [
+    "company",
+    "membership",
+    "category",
+    "preference_key",
+    "payload",
+    "revision"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "fieldtype": "Data",
+      "label": "Company",
+      "search_index": 1
+    },
+    {
+      "fieldname": "membership",
+      "fieldtype": "Data",
+      "label": "Membership",
+      "search_index": 1
+    },
+    {
+      "fieldname": "category",
+      "fieldtype": "Data",
+      "label": "Category"
+    },
+    {
+      "fieldname": "preference_key",
+      "fieldtype": "Data",
+      "label": "Preference Key",
+      "unique": 1
+    },
+    {
+      "fieldname": "payload",
+      "fieldtype": "Long Text",
+      "label": "Payload"
+    },
+    {
+      "fieldname": "revision",
+      "fieldtype": "Int",
+      "label": "Revision"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

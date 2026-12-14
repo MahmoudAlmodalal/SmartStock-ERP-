@@ -1,21 +1,23 @@
 <script setup lang="ts">
+import { useDraft } from "./useDraft";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type DatevBatch } from "./api";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string }>();
+const props = defineProps<{ record?:string; companyId: string }>();
 const batches = ref<DatevBatch[]>([]);
 const start = ref("");
 const end = ref("");
+const financeDraft=useDraft(props.companyId,"finance",{start,end});
 const references = ref<Record<string, string>>({});
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const loaded = ref(false);
 let active = true;
 onBeforeUnmount(() => { active = false; });
-const card = "rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800";
-const input = "mt-1 block w-full min-h-11 rounded border border-slate-500 bg-white px-3 dark:bg-slate-900";
-const button = "min-h-11 rounded border border-slate-500 px-3 font-medium disabled:opacity-50";
+const card = "panel";
+const input = "field";
+const button = "action";
 const statuses = { prepared: "datevPrepared", accepted: "datevAccepted", rejected: "datevRejected", voided: "datevVoided" } as const;
 
 async function run(action: () => Promise<void>) {
@@ -33,6 +35,7 @@ async function run(action: () => Promise<void>) {
 onMounted(() => run(async () => {
   batches.value = (await api.datevBatches(props.companyId)).batches;
   loaded.value = true;
+  if(props.record) requestAnimationFrame(()=>document.querySelector<HTMLElement>("main .highlighted")?.scrollIntoView({block:"center"}));
 }));
 
 const create = () => run(async () => {
@@ -64,15 +67,16 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
   <section class="space-y-4" data-test="finance">
     <h2 class="text-xl font-semibold">{{ t("datevTitle") }}</h2>
     <p v-if="error" :class="[card, 'border-red-600']" role="alert">{{ t("errors." + error.code) }}</p>
+    <small v-if="financeDraft" role="status">{{ t(financeDraft) }}</small>
     <form v-if="loaded" :class="[card, 'flex flex-wrap items-end gap-3']" @submit.prevent="create">
       <label>{{ t("datevStart") }}<input v-model="start" type="date" :class="input" required data-test="datev-start"></label>
       <label>{{ t("datevEnd") }}<input v-model="end" type="date" :min="start" :class="input" required data-test="datev-end"></label>
-      <button :class="button" :disabled="busy || !start || !end" data-test="datev-create">{{ t("datevCreate") }}</button>
+      <button class="action primary" :disabled="busy || !start || !end" data-test="datev-create">{{ t("datevCreate") }}</button>
     </form>
     <p v-if="loaded && !batches.length">{{ t("datevNoBatches") }}</p>
     <ul v-else class="space-y-3">
-      <li v-for="batch in batches" :key="batch.batch_id" :class="[card, 'space-y-3']" data-test="datev-batch">
-        <p>{{ batch.period_start }} – {{ batch.period_end }} · {{ t(statuses[batch.status]) }} · {{ t("datevPostingCount", { count: batch.row_count }) }}</p>
+      <li v-for="batch in batches" :key="batch.batch_id" :class="[card, 'space-y-3',{highlighted:record===batch.batch_id}]" data-test="datev-batch">
+        <p>{{ batch.period_start }} – {{ batch.period_end }} · <strong class="stage">{{ t(statuses[batch.status]) }}</strong> · {{ t("datevPostingCount", { count: batch.row_count }) }}</p>
         <p v-if="batch.decision_reference">{{ batch.decision_reference }}</p>
         <button v-if="batch.status !== 'voided'" type="button" :class="button" :disabled="busy" data-test="datev-download" @click="download(batch)">{{ t("datevDownload") }}</button>
         <div v-if="batch.status === 'prepared' || batch.status === 'rejected'" class="flex flex-wrap items-end gap-2">

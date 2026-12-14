@@ -7,7 +7,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.receipt_rules import format_quantity, page_window
-from smartstock.shelf_rules import shelf_view
+from smartstock.shelf_rules import items_view, shelf_view, summarize
 
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
@@ -83,7 +83,7 @@ def _locations(company, assigned, warehouse_ids, *, search=None, location_id=Non
     return rows
 
 
-def list_products(company_id, search=None, active=None, page=None, page_size=None):
+def list_products(company_id, search=None, active=None, page=None, page_size=None, exact=None):
     from smartstock.catalog import tracking_mode
     company = _require(company_id, "view_catalog")
     page, size, offset = page_window(page, page_size)
@@ -94,13 +94,29 @@ def list_products(company_id, search=None, active=None, page=None, page_size=Non
                 "validation_error", 400, "Invalid request.", {"active": "Use 0 or 1."}
             )
         filters["active"] = int(active)
-    if search:
-        filters["sku"] = ["like", f"%{search.strip().upper()}%"]
+    if search and search.strip():
+        product = frappe.qb.DocType(PRODUCT)
+        item = frappe.qb.DocType("Item")
+        term = search.strip()
+        pattern = f"%{term}%"
+        condition = (product.sku == term.upper()) | (product.barcode == term)
+        if str(exact) != "1":
+            condition = condition | product.sku.like(pattern) | item.item_name.like(pattern)
+        matches = (
+            frappe.qb.from_(product).join(item).on(product.item == item.name)
+            .select(product.name)
+            .where(product.company == company.company_id)
+            .where(condition)
+            .run(pluck=True)
+        )
+        if not matches:
+            return {"products": [], "page": page, "page_size": size, "total": 0}
+        filters["name"] = ["in", matches]
     total = frappe.db.count(PRODUCT, filters)
     rows = frappe.get_all(
         PRODUCT,
         filters,
-        ["name", "sku", "item", "unit_code", "active"],
+        ["name", "sku", "item", "unit_code", "active", "modified", "barcode"],
         order_by="sku asc, name asc",
         limit_start=offset,
         limit_page_length=size,
@@ -116,6 +132,8 @@ def list_products(company_id, search=None, active=None, page=None, page_size=Non
                 "unit_code": r.unit_code,
                 "active": bool(r.active),
                 "tracking": tracking_mode(items[r.item]),
+                "revision": str(r.modified),
+                "barcode": r.barcode or "",
             }
             for r in rows
         ],
@@ -164,6 +182,7 @@ def list_balances(
     location_id=None,
     page=None,
     page_size=None,
+    search=None,
 ):
     company = _require(company_id, "view_stock")
     page, size, offset = page_window(page, page_size)
@@ -202,8 +221,17 @@ def list_balances(
         grouped.setdefault(row.item_code, []).append(row)
     # Total the whole authorized balance first, then page at product level.
     rows = []
+    needle = (search or "").strip().casefold()
+    names = {}
+    if needle and by_item:
+        names = dict(frappe.get_all("Item", {"name": ["in", list(by_item)]},
+                                    ["name", "item_name"], as_list=True))
     for item, product in by_item.items():
         entries = grouped.get(item, [])
+        if needle and not any(needle in str(value).casefold() for value in (
+            product.sku, names.get(item, ""), *(locations[e.warehouse].location_code for e in entries)
+        )):
+            continue
         total = sum((Decimal(str(e.actual_qty)) for e in entries), Decimal(0))
         reserved = sum((Decimal(str(e.reserved_stock or 0)) for e in entries), Decimal(0))
         if product_id is None and not entries:
@@ -213,6 +241,7 @@ def list_balances(
                 "product_id": product.name,
                 "sku": product.sku,
                 "unit_code": product.unit_code,
+                "name": names.get(item, ""),
                 "total_quantity": format_quantity(total),
                 "reserved_quantity": format_quantity(reserved),
                 "available_quantity": format_quantity(total - reserved),
@@ -338,8 +367,50 @@ def list_shelf_contents(
             (Decimal(str(row.actual_qty)) for row in quarantine_stock(company) if row.item_code in matching_products),
             Decimal(0),
         ))
+    staging = None
+    if warehouse_id is None and products:
+        abbr = frappe.db.get_value("Company", company.erpnext_company, "abbr")
+        staging_rows = frappe.get_all(
+            "Bin",
+            {
+                "warehouse": f"SmartStock Staging - {abbr}",
+                "item_code": ["in", list(products)],
+            },
+            ["item_code", "actual_qty", "reserved_stock"],
+        )
+        needle = (search or "").strip().upper()
+        staging_rows = [
+            row
+            for row in staging_rows
+            if (row.actual_qty or row.reserved_stock)
+            and (
+                not needle
+                or needle in products[row.item_code].sku.upper()
+                or needle in (item_names[products[row.item_code].item] or "").upper()
+            )
+        ]
+        if staging_rows:
+            items = items_view(
+                [
+                    {
+                        "product_id": products[row.item_code].name,
+                        "sku": products[row.item_code].sku,
+                        "name": item_names[products[row.item_code].item],
+                        "unit_code": products[row.item_code].unit_code,
+                        "quantity": row.actual_qty,
+                        "reserved_quantity": row.reserved_stock or 0,
+                    }
+                    for row in staging_rows
+                ]
+            )
+            staging = {
+                "warehouse": "SmartStock Staging",
+                "items": items,
+                "totals": summarize(items),
+            }
     return {
         "shelves": rows[offset : offset + size],
+        "staging": staging,
         "totals": totals,
         "page": page,
         "page_size": size,

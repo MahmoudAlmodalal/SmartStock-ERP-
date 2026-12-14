@@ -6,7 +6,8 @@ This contract governs the future SmartStock browser client. The former Django ro
 
 | Method | Operation | Input and result |
 |---|---|---|
-| GET | `context` | Returns the current user, their active companies and capabilities for the selected company. |
+| GET | `context` | Returns the current user, their active companies, capabilities and any authorized saved dashboard view for the selected company. |
+| POST | `set_dashboard_view` | Accepts `company_id` and `view`. Saves the signed-in user's dashboard choice for that membership and returns `dashboard_view`. |
 | GET | `list_products` | Company, optional search and active status, and pagination. Returns public product IDs, SKUs, names, unit codes and active flags. |
 | GET | `list_locations` | Company and optional warehouse ID, search and pagination. Each authorized location returns `location_id`, `warehouse_id`, `warehouse_name`, `location_code`, `label` and `active`. Submit the two UUIDs from the selected row. |
 | GET | `list_balances` | Company with optional product, warehouse and location filters. Returns per-location quantities, product-wide totals and unit codes. A company-wide view with no warehouse or location filter also returns `staged_quantity` (pieces in the staging warehouse). |
@@ -16,6 +17,8 @@ This contract governs the future SmartStock browser client. The former Django ro
 Use UUIDs for public entity IDs and operation references. Send exact decimal strings for quantities and ISO 8601 UTC timestamps. The initial `context` request may omit `company_id` to discover memberships, and company operations require it. Paginated operations accept `page` and `page_size` with defaults 1 and 25 and a maximum page size of 100. Apply filters and authorization before counts and pagination. Product search orders by canonical SKU and ID. Movement search orders by posting time and ID newest first. Scope location, balance and movement reads to assigned warehouses, including rows, counts and totals. Aggregate the full authorized product balance before paginating the results at product level.
 
 `GET context` requires a live Frappe session cookie on the verified tenant site. Its `message` contains `user` with the site-local `login` and display `name`, and `companies` with the active membership choices. Each choice contains `company_id`, `name` and `role`. Supplying an allowed `company_id` adds that UUID and its `capabilities` array to `message`. The selection applies to the individual request so that each tab can use its own company.
+
+A selected company may also return `dashboard_view`. All active memberships support `overview` and `inventory`. The `sales` and `finance` views require `manage_orders` and `manage_invoices` respectively. The server rejects unauthorized views with `permission_denied` and omits a saved view after access changes. Clients default to `overview` when no value is returned. Only explicit dashboard selections change the saved preference. The last successful write wins across devices.
 
 | Membership role | Capabilities |
 |---|---|
@@ -109,6 +112,7 @@ Not covered: valuation, other formats, scheduled or emailed reports, report hist
 
 - `list_shelf_contents` (GET) `{company_id, warehouse_id?, search?, page?, page_size?}`: needs `view_stock`. Returns one row per shelf in scope with `location_id`, `location_code` (for example `40-10-2`), `label`, `warehouse_id`, `warehouse_name`, `active`, the `items` on it (`product_id`, `sku`, `name`, `unit_code`, `quantity`, `reserved_quantity`, `available_quantity`) and the shelf `totals` (`lines`, `on_hand`, `reserved`, `available`). The response `totals` adds `shelves` and sums the whole filtered result before pagination.
 - Quantities come from the ERPNext Bin rows, so a pick, dispatch, count correction or supplier return lowers the shelf and warehouse totals on the next read. Reserved and available use `Bin.reserved_stock`, the same field as the stock view.
+- Without a `warehouse_id` filter, `staging` carries the pieces already picked for orders in the staging warehouse, with the same item fields and its own totals. It is `null` when the filter is set or nothing is staged. Search applies to staging SKU and product name too.
 - Administrators (`manage_catalog`) see every shelf of the company. Everyone else sees only assigned warehouses, and an explicit unassigned `warehouse_id` returns `permission_denied`. Empty shelves are listed with zero totals; archived shelves stay visible with `active: false`.
 - `search` matches a shelf code, label or warehouse name (keeping the whole shelf) or a SKU or product name (keeping only the matching items).
 - Staged stock is not a shelf and is not part of this view; use `list_balances` or the picking screen for it.
