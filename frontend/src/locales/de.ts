@@ -2,6 +2,9 @@ import type en from "./en";
 
 const de: typeof en = {
   putawayPreview: {
+    refresh: "Vorschau aktualisieren",
+    loading: "Vorschau wird geladen…",
+    tryQuantity: "Menge für die Vorschau",
     title: "Einlagerungsvorschau",
     readOnly: "Nur Vorschau. Es wird kein Bestand bewegt.",
     held: "Aktuell am Wareneingangsplatz",

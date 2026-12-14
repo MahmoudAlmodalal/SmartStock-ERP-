@@ -2,6 +2,9 @@ import type en from "./en";
 
 const ar: typeof en = {
   putawayPreview: {
+    refresh: "تحديث المعاينة",
+    loading: "جارٍ تحميل المعاينة…",
+    tryQuantity: "الكمية في المعاينة",
     title: "معاينة النقل إلى الرف",
     readOnly: "معاينة فقط. لم يتم نقل أي بضاعة.",
     held: "على طاولة الاستلام الآن",

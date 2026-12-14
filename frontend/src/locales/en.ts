@@ -1,5 +1,8 @@
 export default {
   putawayPreview: {
+    refresh: "Refresh preview",
+    loading: "Loading preview…",
+    tryQuantity: "Quantity to preview",
     title: "Put-away preview",
     readOnly: "Preview only. No stock is moved.",
     held: "Currently on the receiving bench",
