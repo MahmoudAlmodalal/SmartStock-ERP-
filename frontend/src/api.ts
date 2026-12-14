@@ -58,6 +58,7 @@ export type ApiErrorCode =
   | "count_baseline_superseded"
   | "count_attempt_exists"
   | "count_recount_unavailable"
+  | "count_recount_conflict"
   | "count_guard_configuration"
   | "count_reservation_blocked"
   | "transfer_not_found"
@@ -133,6 +134,7 @@ const KNOWN: ApiErrorCode[] = [
   "count_baseline_superseded",
   "count_attempt_exists",
   "count_recount_unavailable",
+  "count_recount_conflict",
   "count_guard_configuration",
   "count_reservation_blocked",
   "transfer_not_found",
@@ -400,6 +402,9 @@ export type BlindCountScope = Omit<BlindCountSelection, "company_id"> & {
 export type BlindRecountReadiness =
   | { state: "required"; scope: BlindCountScope }
   | { state: "not_required" | "recorded" | "changed" | "superseded" };
+export type BlindRecountLookup =
+  | { state: "required"; scope: BlindCountScope; baseline_id: string }
+  | Exclude<BlindRecountReadiness, { state: "required" }>;
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -624,6 +629,8 @@ export const api = {
     call<{ baseline_id: string; state: Exclude<BlindCountState, "changed"> }>("POST", "start_blind_count", body).then((r) => r.data),
   blindCountStatus: (scope: BlindCountBaseline) =>
     call<{ state: BlindCountState }>("GET", "blind_count_status", scope, "no-store").then((r) => r.data),
+  findBlindRecount: (scope: BlindCountSelection) =>
+    call<BlindRecountLookup>("GET", "find_blind_recount", scope, "no-store").then((r) => r.data),
   blindRecountStatus: (scope: BlindCountBaseline) =>
     call<BlindRecountReadiness>("GET", "blind_recount_status", scope, "no-store").then((r) => r.data),
   resumeBlindCount: (body: BlindCountBaseline) =>

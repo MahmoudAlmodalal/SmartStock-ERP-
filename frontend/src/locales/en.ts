@@ -702,6 +702,7 @@ export default {
     count_lease_clock: "Count timing could not be verified. Try again.",
     count_baseline_changed: "Stock changed since this count began.",
     count_baseline_superseded: "This baseline was replaced by a supervised recapture.",
+    count_recount_conflict: "More than one recount exists for this shelf and product. Ask a supervisor to review them.",
     count_recount_unavailable: "A recount is not available for this count.",
     count_attempt_exists: "This count stage is already recorded.",
     count_lease_busy: "A blind count is active for this shelf and product. No stock movement was posted.",

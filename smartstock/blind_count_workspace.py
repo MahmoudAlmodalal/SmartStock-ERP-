@@ -138,6 +138,10 @@ def count_status(company_id: str, baseline_id: str) -> dict:
 def recount_status(company_id: str, baseline_id: str) -> dict:
     """Locate one assigned recount without revealing observed, expected or delta quantities."""
     access, baseline_id, baseline, scope = _workspace_baseline(company_id, baseline_id, with_snapshot=True)
+    return _recount_status(access, baseline_id, baseline, scope)
+
+
+def _recount_status(access, baseline_id, baseline, scope):
     if baseline_has_successor(access.company_id, baseline_id):
         return {"state": "superseded"}
 
@@ -155,3 +159,41 @@ def recount_status(company_id: str, baseline_id: str) -> dict:
     if json.loads(baseline.snapshot_json) != _snapshot(access, shelf, baseline.product):
         return {"state": "changed"}
     return {"state": "required", "scope": scope}
+
+def find_recount(company_id: str, location_id: str, product_id: str) -> dict:
+    """Find the current recount for an assigned exact shelf/SKU, without another worker's evidence."""
+    access = _workspace_access(company_id, lock=True)
+    scope = _scope_labels(access, location_id, product_id)
+    # Prefer the current leaf of the investigation, never a replaced baseline.
+    # Two current disagreements indicate inconsistent evidence and must not be selected silently.
+    cases = frappe.db.sql(
+        """
+        select b.name, successor.name as successor
+        from `tabSmartStock Blind Count Attempt` a
+        inner join `tabSmartStock Blind Count Baseline` b on b.name = a.baseline and b.company = a.company
+        left join `tabSmartStock Blind Count Baseline` successor
+          on successor.recaptured_from = b.name and successor.company = b.company
+        where b.company = %s and b.location = %s and b.product = %s
+          and a.phase = 'first' and a.review_state = 'recount_required'
+        order by (successor.name is not null), b.creation desc, b.name desc
+        limit 2 for update
+        """,
+        (access.company_id, scope["location_id"], scope["product_id"]),
+        as_dict=True,
+    )
+    if not cases:
+        return {"state": "not_required"}
+    if cases[0].successor:
+        return {"state": "superseded"}
+    if len(cases) > 1 and not cases[1].successor:
+        raise AccessError("count_recount_conflict", 409, "More than one recount exists for this shelf and product. Ask a supervisor to investigate.")
+
+    baseline_id = cases[0].name
+    baseline = frappe.db.get_value(
+        BASELINE, {"name": baseline_id, "company": access.company_id},
+        ["location", "product", "snapshot_json"], as_dict=True, for_update=True,
+    )
+    result = _recount_status(access, baseline_id, baseline, scope)
+    if result["state"] == "required":
+        return {**result, "baseline_id": baseline_id}
+    return result

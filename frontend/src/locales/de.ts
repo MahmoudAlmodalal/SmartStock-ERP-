@@ -704,6 +704,7 @@ const de: typeof en = {
     count_lease_clock: "Die Zählzeit konnte nicht geprüft werden. Versuche es erneut.",
     count_baseline_changed: "Der Bestand hat sich seit Beginn der Zählung geändert.",
     count_baseline_superseded: "Diese Basis wurde durch eine beaufsichtigte Neuerfassung ersetzt.",
+    count_recount_conflict: "Für diesen Lagerplatz und Artikel gibt es mehrere Nachzählungen. Lass sie von einer Aufsicht prüfen.",
     count_recount_unavailable: "Für diese Zählung ist keine Nachzählung möglich.",
     count_attempt_exists: "Dieser Zählschritt ist bereits erfasst.",
     count_lease_busy: "Für diesen Artikel und Lagerplatz läuft eine Blindzählung. Es wurde keine Lagerbewegung gebucht.",

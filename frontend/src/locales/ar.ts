@@ -704,6 +704,7 @@ const ar: typeof en = {
     count_lease_clock: "ما قدرنا نتحقق من وقت الحجز. جرّب مرة ثانية.",
     count_baseline_changed: "تغيّر المخزون من وقت بدء الجرد.",
     count_baseline_superseded: "تم استبدال مرجع الجرد بمرجع جديد تحت إشراف.",
+    count_recount_conflict: "في أكثر من طلب إعادة عدّ لهالرف والصنف. خلّي المشرف يراجعها.",
     count_recount_unavailable: "إعادة العدّ مش متاحة لهالجرد.",
     count_attempt_exists: "هاي المرحلة من الجرد مسجّلة من قبل.",
     count_lease_busy: "في جرد أعمى شغّال لهالرف والصنف. ما ترحّلت أي حركة مخزون.",

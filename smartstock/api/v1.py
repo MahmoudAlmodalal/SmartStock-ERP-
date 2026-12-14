@@ -637,6 +637,13 @@ def blind_count_status(company_id: str, baseline_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def find_blind_recount(company_id: str, location_id: str, product_id: str):
+    from smartstock.blind_count_workspace import find_recount
+
+    return _guard(lambda: find_recount(company_id, location_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def blind_recount_status(company_id: str, baseline_id: str):
     from smartstock.blind_count_workspace import recount_status
 
