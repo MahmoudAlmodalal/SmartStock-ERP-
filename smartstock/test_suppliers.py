@@ -430,6 +430,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.fixture_data import LOCATION_A2_A01, WAREHOUSE_A1, WAREHOUSE_A2
         from smartstock.orders import _allocate, _shelves
         from smartstock.putaway_movement import PutAwayMovement, verified_putaway_movement
+        from smartstock.putaway_preview import SOURCE_PROFILE, putaway_fixture_preview
         from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
         from smartstock.putaway_route import ROUTE_PROFILE, resolve_putaway_route
         from smartstock.putaway_rehearsal import post_putaway_rehearsal
@@ -588,7 +589,27 @@ class TestSupplierInvoice(IntegrationTestCase):
                 raise RuntimeError("Synthetic register write failure")
             return real_get_doc(*args, **kwargs)
 
-        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}):
+        source_key, review_key = str(uuid4()), str(uuid4())
+        config = {
+            ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}},
+            SOURCE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: {source_key: {
+                "product": product, "receipt": receipt.name, "detail": receipt.items[0].name,
+                "supplier": supplier.name, "accepted_quantity": 4, "unit_rate": "10.00",
+            }}}},
+        }
+
+        def read_preview(source=source_key):
+            return putaway_fixture_preview(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01,
+                                           source_key=source, review_key=review_key)
+
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            self.assertEqual(read_preview(), {
+                "companyId": COMPANY_A, "warehouseId": WAREHOUSE_A1, "locationId": LOCATION_A1_A01,
+                "productId": product, "viewerKey": SINGLE_RECEIVER, "receiptLineKey": source_key, "reviewKey": review_key,
+                "heldQuantity": 2, "receiptRemaining": 2, "shelfAvailable": 2,
+                "sku": "NATIVE-INCOMING-HOLD", "shelfCode": "A-01",
+            })
+            self.assertEqual(code(self, lambda: read_preview(str(uuid4()))), "putaway_preview_unavailable")
             with patch.object(frappe, "get_doc", side_effect=fail_register):
                 with self.assertRaisesRegex(RuntimeError, "Synthetic register write failure"):
                     submit_again()
@@ -603,6 +624,8 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(code(self, lambda: submit_again(source_detail="another-receipt-line")),
                              "native_receipt_evidence_unverified")
             self.assertEqual(code(self, lambda: submit_again(str(uuid4()), 1)), "putaway_quantity_unavailable")
+            updated = read_preview()
+            self.assertEqual((updated["heldQuantity"], updated["receiptRemaining"], updated["shelfAvailable"]), (0, 0, 4))
         with acting_as(VIEWER), patch.dict(frappe.conf, {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}):
             self.assertEqual(code(self, submit_again), "permission_denied")
         self.assertEqual(counts(), (before[0] + 1, before[1] + 2, before[2]))

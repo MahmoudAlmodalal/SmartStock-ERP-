@@ -1,0 +1,103 @@
+"""Private read-only bridge for the SmartStock put-away fixture preview.
+
+Only a server-owned synthetic receipt mapping can select native evidence. This
+module is not whitelisted and does not authorize or create a transfer.
+"""
+
+from decimal import Decimal, InvalidOperation
+import re
+
+import frappe
+
+from smartstock.access import AccessError, public_uuid
+from smartstock.putaway_register import DOCTYPE, recover_registered_putaway
+from smartstock.putaway_route import resolve_putaway_route
+from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
+
+
+SOURCE_PROFILE = "smartstock_putaway_preview_sources"
+MAX_SAFE_UNITS = 9_007_199_254_740_991
+
+
+def _unavailable():
+    return AccessError("putaway_preview_unavailable", 409, "The incoming receipt and stock evidence could not be verified.")
+
+
+def _fixture_only():
+    if not frappe.in_test or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site):
+        raise AccessError("permission_denied", 403, "This preview requires a disposable test site.")
+
+
+def _units(value):
+    try:
+        quantity = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise _unavailable() from None
+    if not quantity.is_finite() or not 0 <= quantity <= MAX_SAFE_UNITS or quantity != quantity.to_integral_value():
+        raise _unavailable()
+    return int(quantity)
+
+
+def _bin(company_item, warehouse):
+    row = frappe.db.get_value("Bin", {"item_code": company_item, "warehouse": warehouse},
+                              ["actual_qty", "reserved_stock"], as_dict=True)
+    if not row:
+        return 0, 0
+    return _units(row.actual_qty), _units(row.reserved_stock or 0)
+
+
+def putaway_fixture_preview(company_id, warehouse_id, product_id, location_id, *, source_key, review_key):
+    _fixture_only()
+    route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
+    access = route.access
+    if access.erpnext_company != "Fixture Company A":
+        raise _unavailable()
+    source_key = public_uuid(source_key, "source_key")
+    review_key = public_uuid(review_key, "review_key")
+
+    def child(mapping, key):
+        return mapping.get(key) if isinstance(mapping, dict) else None
+
+    configured = child(child(child(frappe.conf.get(SOURCE_PROFILE), access.company_id), access.warehouse_id), source_key)
+    if (not isinstance(configured, dict) or configured.get("product") != access.product.product_id
+        or not all(isinstance(configured.get(k), str) and configured[k].strip() for k in ("receipt", "detail", "supplier"))
+        or type(configured.get("accepted_quantity")) is not int):
+        raise _unavailable()
+    try:
+        rate = Decimal(str(configured.get("unit_rate")))
+    except (InvalidOperation, ValueError):
+        raise _unavailable() from None
+
+    expected = ExpectedReceiptLine(access.product.product_id, configured["accepted_quantity"], rate)
+    source = verified_native_receipt_lines(access, configured["receipt"], configured["supplier"], route.incoming_hold, [expected])
+    if len(source) != 1 or source[0].receipt_line_id != configured["detail"]:
+        raise _unavailable()
+    received = _units(source[0].quantity)
+
+    saved = frappe.get_all(DOCTYPE, filters={"company": access.company_id, "source_receipt": source[0].receipt,
+                                            "source_detail": source[0].receipt_line_id},
+                           fields=["location", "operation_ref", "quantity"])
+    moved = 0
+    for row in saved:
+        saved_route = resolve_putaway_route(company_id, warehouse_id, product_id, row.location)
+        if saved_route.incoming_hold != route.incoming_hold:
+            raise _unavailable()
+        checked = recover_registered_putaway(saved_route, row.operation_ref, source[0].receipt,
+                                             source[0].receipt_line_id, row.quantity)
+        if not checked:
+            raise _unavailable()
+        moved += _units(checked.quantity)
+    if moved > received:
+        raise _unavailable()
+
+    item = access.product.erpnext_item
+    held, hold_reservations = _bin(item, route.incoming_hold)
+    shelf, shelf_reservations = _bin(item, route.shelf)
+    code = frappe.db.get_value("SmartStock Location", {"name": route.location_id, "warehouse": access.warehouse_id,
+                                                      "active": 1}, "location_code")
+    if not code or hold_reservations or shelf < shelf_reservations:
+        raise _unavailable()
+    return {"companyId": access.company_id, "warehouseId": access.warehouse_id, "locationId": route.location_id,
+            "productId": access.product.product_id, "viewerKey": access.actor, "receiptLineKey": source_key,
+            "reviewKey": review_key, "heldQuantity": held, "receiptRemaining": received - moved,
+            "shelfAvailable": shelf - shelf_reservations, "sku": access.product.sku, "shelfCode": code}
