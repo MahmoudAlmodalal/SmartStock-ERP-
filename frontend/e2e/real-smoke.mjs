@@ -188,7 +188,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await owner.fill('[data-test="usr"]', "owner@smartstock.example.com");
     await owner.fill('[data-test="pwd"]', PASSWORD);
     await owner.click('[data-test="signin-submit"]');
-    await owner.waitForURL(`**#/${companyA}/receiving`);
+    await owner.waitForURL(`**#/${companyA}/home`);
     await owner.click('[data-test="nav-stock"]');
     await owner.evaluate(() => {
       window.stockExportClicks = 0;
@@ -207,6 +207,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await owner.click(button);
     await started;
     await owner.selectOption('[data-test="company"]', companyB);
+    await owner.waitForURL(`**#/${companyB}/home`);
+    await owner.click('[data-test="nav-stock"]');
     await owner.waitForURL(`**#/${companyB}/stock`);
     const [nextFile, nextReply] = await Promise.all([
       owner.waitForEvent("download"),
@@ -776,9 +778,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: refreshing shows the confirmed order without a second confirmation request",
       confirmationPosts === 1 && (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
     admin.off("request", recordConfirm);
+    await admin.locator('[data-test="locale"]').selectOption("en");
     const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
     await pl.waitForLoadState();
-    check("real: the pick list printout opens from the backend", (await pl.content()).includes("Kommissionierliste"));
+    await pl.getByRole("heading", { name: "Pick list", exact: true }).waitFor();
+    check("real: the pick list printout opens from the backend in the selected language", await pl.locator("html").getAttribute("lang") === "en");
     await pl.close();
     await ord.locator('[data-test="order-picklist"]').click();
     await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
@@ -793,7 +797,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: the order is dispatched", true);
     const [dn] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-delivery"]').click()]);
     await dn.waitForLoadState();
-    check("real: the delivery note printout opens from the backend", (await dn.content()).includes("Lieferschein"));
+    await dn.getByRole("heading", { name: "Delivery note", exact: true }).waitFor();
+    check("real: the delivery note printout opens from the backend in the selected language", await dn.locator("html").getAttribute("lang") === "en");
     await dn.close();
     await stage("real-orders-dispatched");
     // Synthetic accounting destination that loses its acknowledgement: the outcome is unclear and Finance must reconcile.
@@ -847,7 +852,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
-    check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
+    await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
+    check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");
     await bill.close();
     await ord.locator('[data-test="shipment-return"]').click();
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
@@ -1274,7 +1280,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
-    await admin.waitForURL(`**#/${company}/receiving`);
+    await admin.waitForURL(`**#/${company}/home`);
     await admin.click('[data-test="nav-orders"]');
     await admin.fill('[data-test="import-seller"]', "Assembly Smoke Seller");
     await admin.fill('[data-test="import-marketplace"]', "DE");
@@ -1287,7 +1293,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await order.locator('[data-status="assembling"]').waitFor();
     check("real: assembly reserves a work order for the default BOM", started.status === "assembling" && !!started.work_order);
     const [parts] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="build-print"]').click()]);
-    await parts.getByRole("heading", { name: "Kommissionierliste Montage", exact: true }).waitFor();
+    await parts.getByRole("heading", { name: "Parts list", exact: true }).waitFor();
     const partRow = parts.locator("tbody tr").filter({ hasText: part });
     const partCells = await partRow.locator("td").allTextContents();
     check("real: the assembly parts list shows the component, shelf and two pieces",
@@ -1353,7 +1359,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
     await order.locator('[data-status="dispatched"]').waitFor();
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
-    await delivery.getByRole("heading", { name: "Lieferschein", exact: true }).waitFor();
+    await delivery.getByRole("heading", { name: "Delivery note", exact: true }).waitFor();
     const deliveryCells = await delivery.locator("tbody tr").filter({ hasText: device }).locator("td").allTextContents();
     check("real: the assembled device dispatches with a matching delivery note",
       sent.order_id === started.order_id && sent.status === "dispatched" && !!sent.delivery_note &&
@@ -1369,7 +1375,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       Number(billed.total) === 40 && billed.lines.length === 1 && billed.lines[0].quantity === 1 &&
       Number(billed.lines[0].rate) === 40 && (await number.innerText()).trim() === billed.invoice);
     const [bill] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="invoice-print"]').click()]);
-    await bill.getByRole("heading", { name: "Rechnung", exact: true }).waitFor();
+    await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
     const billText = await bill.locator("body").innerText();
     const itemCells = await bill.locator("tbody tr").filter({ hasText: "Synthetic assembled device" }).locator("td").allTextContents();
     check("real: the assembled device invoice print matches its invoice, delivery and amount",
@@ -1443,8 +1449,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await page.waitForSelector('[data-test="transfer-target"]', { timeout: 30000 });
     await page.waitForFunction((u) => [...document.querySelectorAll('[data-test="transfer-target"] option')].some((o) => o.value === u), to, { timeout: 30000 });
     await page.selectOption('[data-test="transfer-target"]', to);
-    await page.click('[data-test="transfer-submit"]');
-    await page.waitForSelector('[data-test="transfer-done"]', { timeout: 30000 });
+    let transferPosts = 0;
+    const countTransfer = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".transfer_ownership")) transferPosts++;
+    };
+    page.on("request", countTransfer);
+    try {
+      await page.click('[data-test="transfer-submit"]');
+      await page.locator('[data-test="transfer-confirm"]').waitFor();
+      assert.equal(transferPosts, 0, "Opening the review must not transfer ownership.");
+      const result = await fixturePostReply(page, "transfer_ownership", () => page.click('[data-test="transfer-confirm"]'));
+      assert.equal(result.data.owner, to);
+      await page.waitForSelector('[data-test="transfer-done"]', { timeout: 30000 });
+      assert.equal(transferPosts, 1);
+    } finally {
+      page.off("request", countTransfer);
+    }
   };
   const roleOf = (page, user) => page.locator(`[data-test="member"][data-user="${user}"] [data-test="role"]`).inputValue();
   let restored = false;

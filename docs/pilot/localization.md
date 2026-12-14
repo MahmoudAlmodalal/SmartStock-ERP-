@@ -14,6 +14,10 @@ Inspect the four files per language. Look for an internal shelf code `40-10-2`, 
 
 The mock browser suite in `frontend/e2e/run.sh` checks that each print action follows language changes. The synthetic HTML checks and mock server do not establish live ERPNext behavior or PDF font support.
 
+## Server PDF evidence
+
+The isolated ERP-002 smoke workflow exports 18 synthetic server PDFs (stocked and assembled order paths in Arabic, English and German), then checks the original SKU and internal shelf identifiers in their extracted text. Customer delivery and invoice PDFs must not contain shelf codes. Look for the **synthetic-pilot-pdfs** artifact on the exact candidate run so operators can compare the actual PDF output and print it. This automated check does not establish Arabic shaping, physical-print quality, signature or Finance approval.
+
 ## Operator and Finance checks
 
 1. Select each language. Import a seller file and convert a manually entered quote to a direct order. Verify that order references, shelf locations, mixed-language names, quantities and serial input remain readable in the order and picking screens.

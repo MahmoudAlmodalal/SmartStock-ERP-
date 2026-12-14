@@ -83,8 +83,9 @@ jobs:
         run: |
           runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets /home/frappe/frappe-bench/assets | head -30; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
       - name: Frappe tests (phase 02 to 03, includes test_receipts)
+        id: frappe-tests
         run: |
-          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+          runtime/compose exec -T -e SMARTSTOCK_PILOT_PDF_EVIDENCE=1 backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
       - name: Receiving API and /smartstock over HTTPS
         id: receiving
@@ -122,6 +123,19 @@ jobs:
         if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
         timeout-minutes: 10
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
+      - name: Verify synthetic pilot PDF identifiers
+        if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}
+        run: |
+          command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+          mkdir -p "$RUNNER_TEMP/smartstock-pilot-pdfs"
+          runtime/compose cp backend:/tmp/smartstock-synthetic-pilot-pdfs/. "$RUNNER_TEMP/smartstock-pilot-pdfs/"
+          python3 runtime/verify-pilot-pdfs "$RUNNER_TEMP/smartstock-pilot-pdfs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-pilot-pdfs
+          path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
+          if-no-files-found: ignore
       - name: Collect logs on failure
         if: failure()
         run: |

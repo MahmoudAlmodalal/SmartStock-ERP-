@@ -1,6 +1,8 @@
 """Exercise the two pilot orders with real ERPNext postings and a synthetic accounting destination."""
 
 from base64 import b64decode
+import os
+from pathlib import Path
 from unittest.mock import patch
 
 import frappe
@@ -14,6 +16,7 @@ from smartstock.fixture_data import (
     LOCATION_A1_A01,
     LOCATION_A1_B03,
 )
+from smartstock.fixtures import _require_browser_fixture
 from smartstock.test_orders import run
 from smartstock.test_receiving import signed_in_as
 
@@ -56,8 +59,24 @@ class TestPilotOrders(IntegrationTestCase):
             for sku in skus:
                 self.assertIn(sku, page)
             pdf = render(COMPANY_A, ref, format="pdf", locale=language)
-            self.assertTrue(b64decode(pdf["pdf_base64"]).startswith(b"%PDF-"))
+            document = b64decode(pdf["pdf_base64"])
+            self.assertTrue(document.startswith(b"%PDF-"))
+            self._keep_synthetic_pdf(render.__name__, language, document)
         self.assertEqual(moves, frappe.db.count("Stock Ledger Entry"))
+
+    def _keep_synthetic_pdf(self, render_name, language, document):
+        if os.environ.get("SMARTSTOCK_PILOT_PDF_EVIDENCE") != "1":
+            return
+        _require_browser_fixture()
+        flows = {"test_five_stocked_lines_across_two_shelves": "stocked", "test_nine_components_become_one_pc": "assembled"}
+        kinds = {
+            "print_pick_list": "pick", "print_delivery_note": "delivery",
+            "print_build_pick_list": "parts", "print_invoice": "invoice",
+        }
+        name = f"{flows[self._testMethodName]}-{language}-{kinds[render_name]}.pdf"
+        directory = Path("/tmp/smartstock-synthetic-pilot-pdfs")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        (directory / name).write_bytes(document)
 
     def deliver(self, order, quantities):
         picking.dispatch_order(order)

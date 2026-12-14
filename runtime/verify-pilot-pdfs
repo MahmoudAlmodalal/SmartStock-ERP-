@@ -1,0 +1,58 @@
+"""Verify essential identifiers in synthetic ERPNext PDFs, not human print quality."""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+
+LANGUAGES = ("ar", "en", "de")
+KINDS = {"stocked": ("pick", "delivery", "invoice"), "assembled": ("parts", "delivery", "invoice")}
+STOCKED_CODES = ("MOUSE-LOGI", "KEYBOARD-MECH", "SSD-1TB", "HDMI-1", "MONITOR-27")
+PART_CODES = ("CPU-1", "BOARD-1", "RAM-16", "GPU-1", "SSD-1TB", "PSU-1", "CASE-1", "COOLER-1")
+SHELF_CODES = ("A-01", "B-03")
+DIRECTION_MARKS = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))
+
+
+def _extract(path: Path, layout: str) -> str:
+    result = subprocess.run(
+        ["pdftotext", layout, "-enc", "UTF-8", str(path), "-"],
+        check=True, capture_output=True, timeout=12,
+    )
+    return result.stdout.decode("utf-8").translate(DIRECTION_MARKS)
+
+
+def _contains(text: str, identifier: str) -> bool:
+    # Poppler may insert spaces or line breaks between text runs. Preserve
+    # identifier ordering and reject a substring within another SKU.
+    pattern = r"(?<![A-Z0-9-])" + r"\s*".join(map(re.escape, identifier)) + r"(?![A-Z0-9-])"
+    return re.search(pattern, text) is not None
+
+
+def verify(directory: Path) -> int:
+    expected = {f"{flow}-{language}-{kind}.pdf": (flow, kind)
+                for flow, kinds in KINDS.items() for language in LANGUAGES for kind in kinds}
+    found = {path.name for path in directory.glob("*.pdf")}
+    if found != expected.keys():
+        raise ValueError(f"Missing synthetic PDFs: {sorted(expected.keys() - found)}; unexpected: {sorted(found - expected.keys())}")
+    for name, (flow, kind) in sorted(expected.items()):
+        path = directory / name
+        data = path.read_bytes()
+        if not data.startswith(b"%PDF-") or not data.rstrip().endswith(b"%%EOF"):
+            raise ValueError(f"{name}: invalid PDF framing")
+        text = "\n".join(_extract(path, mode) for mode in ("-layout", "-raw"))
+        internal = kind in {"pick", "parts"}
+        codes = STOCKED_CODES if flow == "stocked" else PART_CODES if internal else ("PC-1",)
+        required = codes + (SHELF_CODES if internal else ())
+        missing = [code for code in required if not _contains(text, code)]
+        if missing:
+            raise ValueError(f"{name}: required identifiers not extractable in their original order: {missing}")
+        if not internal and any(_contains(text, shelf) for shelf in SHELF_CODES):
+            raise ValueError(f"{name}: a customer PDF exposed an internal shelf code")
+        print(f"PASS {name}: synthetic identifiers verified")
+    return len(expected)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    print(f"PASS {verify(parser.parse_args().directory)} synthetic ERPNext PDFs")
