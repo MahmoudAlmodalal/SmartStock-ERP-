@@ -1,6 +1,16 @@
 import type en from "./en";
 
 const ar: typeof en = {
+  putawayPreview: {
+    title: "معاينة النقل إلى الرف",
+    readOnly: "معاينة فقط. لم يتم نقل أي بضاعة.",
+    held: "على طاولة الاستلام الآن",
+    shelf: "المتاح على هذا الرف الآن",
+    projectedHeld: "المتوقع أن يبقى على الطاولة",
+    projectedShelf: "المتوقع أن يتاح على هذا الرف",
+    quantityUnavailable: "أدخل عددًا صحيحًا لا يتجاوز الكمية الموجودة على الطاولة.",
+    scopeUnavailable: "حدّث المعاينة لهذا الصنف والرف.",
+  },
   currentPage: "الصفحة الحالية",
   pinColumn: "تثبيت العمود",
   columnWidth: "عرض العمود",

@@ -1,6 +1,16 @@
 import type en from "./en";
 
 const de: typeof en = {
+  putawayPreview: {
+    title: "Einlagerungsvorschau",
+    readOnly: "Nur Vorschau. Es wird kein Bestand bewegt.",
+    held: "Aktuell am Wareneingangsplatz",
+    shelf: "Aktuell in diesem Lagerfach verfügbar",
+    projectedHeld: "Voraussichtlich noch am Wareneingangsplatz",
+    projectedShelf: "Voraussichtlich in diesem Lagerfach verfügbar",
+    quantityUnavailable: "Gib eine ganze Menge ein, die den Bestand am Wareneingangsplatz nicht übersteigt.",
+    scopeUnavailable: "Aktualisiere die Vorschau für diesen Artikel und dieses Lagerfach.",
+  },
   currentPage: "Aktuelle Seite",
   pinColumn: "Spalte fixieren",
   columnWidth: "Spaltenbreite",

@@ -1,0 +1,67 @@
+import { createApp, h, nextTick, ref, type App } from "vue";
+import { afterEach, describe, expect, it } from "vitest";
+import PutawayPreview from "./PutawayPreview.vue";
+import { applyLocale, type Locale } from "./i18n";
+
+const scope = { companyId: "company", warehouseId: "warehouse", locationId: "shelf", productId: "product" };
+const snapshot = { ...scope, heldQuantity: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01" };
+let app: App | undefined;
+let host: HTMLDivElement;
+function mount(code: Locale = "en") {
+  applyLocale(code);
+  const selected = ref({ ...scope });
+  const evidence = ref({ ...snapshot });
+  const quantity = ref<number | null>(2);
+  host = document.createElement("div");
+  document.body.append(host);
+  app = createApp({ render: () => h(PutawayPreview, { scope: selected.value, snapshot: evidence.value, quantity: quantity.value }) });
+  app.mount(host);
+  return { selected, evidence, quantity };
+}
+function el(name: string) { return host.querySelector('[data-test="putaway-' + name + '"]'); }
+afterEach(() => { app?.unmount(); host?.remove(); applyLocale("de"); });
+
+describe("read-only put-away preview", () => {
+  it("keeps current and projected counts separate, with no movement action", () => {
+    mount();
+    expect(el("held")?.textContent).toBe("4");
+    expect(el("shelf")?.textContent).toBe("2");
+    expect(el("after-held")?.textContent).toBe("2");
+    expect(el("after-shelf")?.textContent).toBe("4");
+    expect(host.textContent).toContain("No stock is moved");
+    expect(host.querySelector("button,form,a")).toBeNull();
+  });
+
+  it("hides the entire previous preview when the company, warehouse, shelf or product changes", async () => {
+    const { selected } = mount();
+    for (const key of Object.keys(scope) as (keyof typeof scope)[]) {
+      selected.value = { ...scope, [key]: "other" };
+      await nextTick();
+      expect(el("scope-unavailable")).not.toBeNull();
+      expect(el("sku")).toBeNull();
+      expect(el("projection")).toBeNull();
+    }
+  });
+
+  it("refuses projections from invalid quantities or negative evidence without showing a proposed move", async () => {
+    const { evidence, quantity } = mount();
+    for (const invalid of [0, -2, 1.5, 5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      quantity.value = invalid;
+      await nextTick();
+      expect(el("quantity-unavailable")?.getAttribute("role")).toBe("status");
+      expect(el("projection")).toBeNull();
+    }
+    quantity.value = 2;
+    evidence.value = { ...snapshot, heldQuantity: -1 };
+    await nextTick();
+    expect(el("scope-unavailable")).not.toBeNull();
+    expect(el("held")).toBeNull();
+  });
+
+  it("labels the preview in Arabic and isolates SKU direction", () => {
+    mount("ar");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(host.textContent).toContain("معاينة النقل إلى الرف");
+    expect(el("sku")?.tagName).toBe("BDI");
+  });
+});

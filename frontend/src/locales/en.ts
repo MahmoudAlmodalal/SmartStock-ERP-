@@ -1,4 +1,14 @@
 export default {
+  putawayPreview: {
+    title: "Put-away preview",
+    readOnly: "Preview only. No stock is moved.",
+    held: "Currently on the receiving bench",
+    shelf: "Currently available on this shelf",
+    projectedHeld: "Expected to remain on the bench",
+    projectedShelf: "Expected to be available on this shelf",
+    quantityUnavailable: "Enter a whole quantity that does not exceed the stock on the bench.",
+    scopeUnavailable: "Refresh the preview for this product and shelf.",
+  },
   currentPage: "Current page",
   pinColumn: "Pin column",
   columnWidth: "Column width",
