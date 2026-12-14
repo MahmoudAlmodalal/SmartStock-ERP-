@@ -329,6 +329,38 @@ class TestSupplierInvoice(IntegrationTestCase):
             })), "order_state")
         self.assertEqual([frappe.db.count(doctype) for doctype in doctypes], before)
 
+    def test_prospective_native_receipt_has_exact_landed_cost_candidate_without_posting_a_voucher(self):
+        from smartstock.catalog import create_product
+
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        product_id = create_product({"company_id": COMPANY_A, "sku": "LCV-NATIVE-REHEARSAL", "name": "Synthetic freight fixture",
+                                     "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+        unit = frappe.db.get_value("Item", item, "stock_uom")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        with _as_erpnext():
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic LCV rehearsal supplier",
+                                       "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            native = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                     "currency": "EUR", "conversion_rate": 1, "items": [{"item_code": item, "qty": 2,
+                                      "received_qty": 2, "rate": 10, "warehouse": shelf, "uom": unit,
+                                      "stock_uom": unit, "conversion_factor": 1}]})
+            native.flags.ignore_permissions = True
+            native.insert()
+            native.submit()
+            before = (frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item}))
+            voucher = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": company,
+                                      "purchase_receipts": [{"receipt_document_type": "Purchase Receipt", "receipt_document": native.name}]})
+            voucher.validate_receipt_documents()
+            voucher.get_items_from_purchase_receipts()
+            self.assertEqual(len(voucher.items), 1)
+            row = voucher.items[0]
+            self.assertEqual((row.receipt_document, row.purchase_receipt_item, row.item_code, int(row.qty)),
+                             (native.name, native.items[0].name, item, 2))
+            self.assertGreater(before[1], 0)
+            self.assertEqual((frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item})), before)
+
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
@@ -364,6 +396,19 @@ class TestSupplierInvoice(IntegrationTestCase):
             payable = record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})
             self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
             self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "update_stock"), 0)
+            # This is the native validation only: no landed-cost voucher is saved or submitted.
+            before_vouchers = frappe.db.count("Landed Cost Voucher")
+            for doctype, source, expected_error in (
+                ("Stock Entry", receipts[0]["receipt_stock_entry"], "Manufacture or Repack"),
+                ("Purchase Invoice", payable["purchase_invoice"], "no stock impact"),
+            ):
+                voucher = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": company,
+                                         "purchase_receipts": [{"receipt_document_type": doctype, "receipt_document": source}]})
+                with self.assertRaises(frappe.ValidationError) as invalid_lcv:
+                    voucher.validate_receipt_documents()
+                self.assertIn(expected_error, str(invalid_lcv.exception))
+            self.assertEqual(frappe.db.count("Landed Cost Voucher"), before_vouchers)
+            self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
             invoice = frappe.get_doc("Purchase Invoice", payable["purchase_invoice"])
             seen = frappe.get_all(SUPPLIER_BILL_LOT, filters={"supplier_order": self.order}, fields=["company", "purchase_invoice", "invoice_line_id", "stock_entry", "receipt_line_id", "billed_quantity", "unit_rate"])
             original = [(r["receipt_stock_entry"], frappe.get_doc("Stock Entry", r["receipt_stock_entry"]).items[0].name) for r in receipts]

@@ -33,6 +33,25 @@ class LotCost:
         return self.goods_minor + self.allocated_minor
 
 
+def landed_cost_route(source_type, *, submitted, same_company, purpose=None, updates_stock=None) -> str:
+    """Conservative route triage for pinned ERPNext v16.62.0, never a posting approval."""
+    if not isinstance(source_type, str) or source_type not in {"Purchase Receipt", "Subcontracting Receipt", "Stock Entry", "Purchase Invoice"}:
+        return "unsupported_document"
+    if submitted is not True or same_company is not True:
+        return "unverified_document"
+    if source_type == "Stock Entry":
+        if not isinstance(purpose, str) or not purpose:
+            return "unverified_document"
+        if purpose not in {"Manufacture", "Repack"}:
+            return "requires_native_purchase_receipt_route"
+    if source_type == "Purchase Invoice":
+        if updates_stock is False:
+            return "requires_native_purchase_receipt_route"
+        if updates_stock is not True:
+            return "unverified_document"
+    return "candidate_needs_native_validation"
+
+
 def eligible_cost_minor(charges: list[LandedCostCharge]) -> int:
     """Sum distinct, preclassified expense lines; never capitalize recoverable tax."""
     eligible = {"freight", "customs", "eligible_other"}

@@ -1,11 +1,20 @@
 import unittest
 
-from smartstock.supplier_landed_cost import LandedCostCharge, LandedCostLot, LotCost, allocate_landed_cost, eligible_cost_minor
+from smartstock.supplier_landed_cost import LandedCostCharge, LandedCostLot, LotCost, allocate_landed_cost, eligible_cost_minor, landed_cost_route
 
 
 class TestLandedCost(unittest.TestCase):
     def setUp(self):
         self.lots = [LandedCostLot("receipt-1", 6, 60000), LandedCostLot("receipt-2", 4, 44000)]
+
+    def test_material_receipt_and_no_stock_invoice_are_not_landed_cost_voucher_targets(self):
+        scoped = {"submitted": True, "same_company": True}
+        self.assertEqual(landed_cost_route("Stock Entry", **scoped, purpose="Material Receipt"), "requires_native_purchase_receipt_route")
+        self.assertEqual(landed_cost_route("Purchase Invoice", **scoped, updates_stock=False), "requires_native_purchase_receipt_route")
+        self.assertEqual(landed_cost_route("Purchase Receipt", **scoped), "candidate_needs_native_validation")
+        self.assertEqual(landed_cost_route("Stock Entry", **scoped, purpose="Manufacture"), "candidate_needs_native_validation")
+        self.assertEqual(landed_cost_route("Purchase Invoice", **scoped), "unverified_document")
+        self.assertEqual(landed_cost_route("Purchase Receipt", submitted=True, same_company=False), "unverified_document")
 
     def test_decision_example_keeps_goods_and_allocated_freight_separate(self):
         expense = eligible_cost_minor([LandedCostCharge("freight-1", "freight", 6000)])
