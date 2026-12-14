@@ -805,6 +805,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("keeping a reviewed supplier order sends no return", supplierReturns === 0 &&
     await invoicedOrder.locator('[data-test="order-invoice"]').isVisible());
   await admin.route(url => url.pathname.endsWith(".reverse_supplier_order"), route => route.fulfill({
+    status: 409, json: { error: { code: "supplier_credit_review_required" } },
+  }), { times: 1 });
+  await invoicedOrder.locator('[data-test="order-return"]').click();
+  const confirmHeld = review.locator('[data-test="supplier-return-confirm"]');
+  await confirmHeld.click();
+  const holdMessage = review.locator('[data-test="supplier-return-review-error"]');
+  await holdMessage.waitFor();
+  check("a Finance hold stays beside the original shelf and disables another return attempt",
+    supplierReturns === 1 && await confirmHeld.isDisabled() &&
+    (await holdMessage.innerText()).includes("Finance must review") &&
+    (await previewShelf.innerText()).includes("A-01") &&
+    await review.locator('[data-test="supplier-return-invoice-effect"]').count() === 0 &&
+    await invoicedOrder.locator('[data-test="order-invoice"]').isVisible() &&
+    await invoicedOrder.locator('[data-test="supplier-return-stock-entry"]').count() === 0);
+  await review.locator('[data-test="supplier-return-dismiss"]').click();
+  await review.waitFor({ state: "hidden" });
+  await admin.route(url => url.pathname.endsWith(".reverse_supplier_order"), route => route.fulfill({
     status: 409, json: { error: { code: "stock_in_use", fields: {
       warehouse: "North Receiving", shelf: "A-01", sku: "RAM-001", required: "4", available: "1",
     } } },
