@@ -6,6 +6,8 @@ from math import isclose
 import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
+from smartstock.catalog import PRODUCT
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves, require_marketplace_clearance
 
@@ -13,6 +15,14 @@ from smartstock.receipt_rules import stock_identity
 
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
+ASSEMBLY_COUNT_GUARD_PROFILE = "smartstock_blind_count_assembly_guard"
+
+
+def _count_scope_product(company_id: str, item: str) -> str:
+    product_id = frappe.db.get_value(PRODUCT, {"company": company_id, "item": item}, "name")
+    if not product_id:
+        raise _invalid("bom", "A component does not have a SmartStock product mapping for count protection.")
+    return product_id
 
 
 def _warehouse(erp_company: str, title: str) -> str:
@@ -64,13 +74,27 @@ def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[s
     if not wo.required_items:
         raise AccessError("bom_not_approved", 409, "The bill of materials has no stock components to reserve.")
     shelves = _shelves(access.company_id)
+    guarded = rehearsal_movement_guard_enabled(access.company_id, ASSEMBLY_COUNT_GUARD_PROFILE)
+    eligible_by_item = {}
     plan, shortages, taken = [], [], {}
     for component in wo.required_items:
         required = float(component.required_qty)
         needed = round(required)
         if needed < 1 or not isclose(required, needed, rel_tol=0, abs_tol=1e-8):
             raise _invalid("bom", "Assembly reservations require whole quantities in the stock unit.")
-        picks, missing = _allocate(component.item_code, needed, shelves, taken)
+        eligible = shelves
+        if guarded:
+            from smartstock.blind_count_allocation import available_reservation_shelves
+
+            if component.item_code not in eligible_by_item:
+                product_id = _count_scope_product(access.company_id, component.item_code)
+                eligible_by_item[component.item_code] = available_reservation_shelves(access.company_id, product_id, shelves)
+            eligible = eligible_by_item[component.item_code]
+        picks, missing = _allocate(component.item_code, needed, eligible, taken)
+        if missing and len(eligible) < len(shelves):
+            _, unrestricted_missing = _allocate(component.item_code, needed, shelves, taken)
+            if not unrestricted_missing:
+                raise AccessError("count_reservation_blocked", 409, "Count protection leaves too few components. No build was released.")
         for warehouse, qty in picks:
             taken[(component.item_code, warehouse)] = taken.get((component.item_code, warehouse), 0) + qty
         plan.append((component.item_code, needed, picks))
@@ -190,6 +214,18 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     entries = _reservations(wo)
     if not entries:
         raise AccessError("reservation_failed", 409, "The build has no reservations to pick.")
+    if rehearsal_movement_guard_enabled(access.company_id, ASSEMBLY_COUNT_GUARD_PROFILE):
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        shelves = _shelves(access.company_id)
+        scopes = set()
+        for entry in entries:
+            shelf = shelves.get(entry.warehouse)
+            if not shelf:
+                raise _invalid("work_order", "A reserved component does not have a mapped shelf for count protection.")
+            scopes.add((shelf["location_id"], _count_scope_product(access.company_id, entry.item_code)))
+        for location_id, product_id in sorted(scopes):
+            require_stock_scope_clear(access.company_id, location_id, product_id)
     with _as_erpnext():
         draft = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty))
         template = {r.item_code: r for r in draft.items}
