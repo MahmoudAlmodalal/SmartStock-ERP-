@@ -597,11 +597,10 @@ async function reviewReturn(order: SupplierOrder) {
 }
 function confirmReturn() {
   const review = returnReview.value;
-  if (!review?.rows?.length || busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(review.order.order_id)) return;
-  returnReview.value = null;
-  return reverseOrder(review.order);
+  if (!review?.rows?.length || review.failure || busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(review.order.order_id)) return;
+  return reverseOrder(review.order, review);
 }
-async function reverseOrder(o: SupplierOrder) {
+async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
   if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)) return;
   if (o.status !== "draft" && o.status !== "partial" && o.status !== "received") return;
   const expected = o.status;
@@ -612,9 +611,17 @@ async function reverseOrder(o: SupplierOrder) {
         expected_status: expected, stock_entry: o.stock_entry, invoice_reference: o.invoice_reference,
         payment_entry: o.payment_entry,
       });
+      if (review && returnReview.value === review) returnReview.value = null;
       rememberSupplierOrder(updated);
       ++replenishmentRevision.value;
     } catch (failure) {
+      if (review && returnReview.value === review) {
+        if ((failure as ApiError).code === "supplier_credit_review_required") {
+          returnReview.value = { ...review, failure: failure as ApiError };
+          return;
+        }
+        returnReview.value = null;
+      }
       if ((failure as ApiError).code === "supplier_order_changed") {
         closeSupplierHistory(o.order_id);
         await refreshSupplierOrders();
@@ -1086,19 +1093,19 @@ const catalogColumns=computed(()=>[
             <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
               <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
               <p>{{ t("supplierReturnReviewStock") }}</p>
-              <p v-if="returnReview.failure" role="alert">{{ t("errors." + returnReview.failure.code) }}</p>
-              <p v-else-if="!returnReview.rows" role="status">{{ t("loading") }}</p>
-              <ul v-else class="list-inside list-disc">
+              <p v-if="returnReview.failure" role="alert" data-test="supplier-return-review-error">{{ t("errors." + returnReview.failure.code) }}</p>
+              <p v-if="!returnReview.failure && !returnReview.rows" role="status">{{ t("loading") }}</p>
+              <ul v-if="returnReview.rows" class="list-inside list-disc">
                 <li v-for="line in returnReview.rows" :key="line.key" data-test="supplier-return-shelf-line">
                   <bdi>{{ line.shelf }}</bdi> · <bdi>{{ line.sku }} × {{ line.quantity }}</bdi>
                 </li>
               </ul>
-              <p v-if="returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
+              <p v-if="!returnReview.failure && returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
                 {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewVoid") }}
                 <bdi>{{ returnReview.order.invoice_reference }}</bdi>
               </p>
               <div class="flex flex-wrap gap-2">
-                <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
+                <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || !!returnReview.failure || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
               </div>
             </div>

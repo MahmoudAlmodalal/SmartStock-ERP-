@@ -231,11 +231,19 @@ describe("catalog product editor", () => {
         await nextTick();
         const expected = translate(language, "errors.supplier_credit_review_required");
         expect(expected).not.toBe("errors.supplier_credit_review_required");
-        expect(root.querySelector('[data-test="catalog-error"]')?.textContent).toContain(expected);
+        expect(root.querySelector('[data-test="supplier-return-review-error"]')?.textContent).toContain(expected);
       }
     } finally {
       applyLocale(previous);
     }
+    expect(root.querySelector('[data-test="catalog-error"]')).toBeNull();
+    expect(root.querySelector('[data-test="supplier-return-shelf-line"]')?.textContent).toContain("RAM-07");
+    expect(root.querySelector('[data-test="supplier-return-invoice-effect"]')).toBeNull();
+    const confirm = root.querySelector<HTMLButtonElement>('[data-test="supplier-return-confirm"]')!;
+    expect(confirm.disabled).toBe(true);
+    confirm.click();
+    await flush();
+    expect(reverse).toHaveBeenCalledTimes(1);
     expect(root.querySelector('[data-test="supplier-return-stock-entry"]')).toBeNull();
     expect(root.querySelector('[data-test="order-return"]')).not.toBeNull();
   });
