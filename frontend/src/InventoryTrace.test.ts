@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type InventoryTrace as Trace } from "./api";
 import InventoryTrace from "./InventoryTrace.vue";
+import { locale } from "./i18n";
 
 const product = { product_id: "product", sku: "TRACE-001", active: true, name: "Fixture", unit_code: "pcs", tracking: "serial_batch" as const };
 const trace = (identifier: string, page = 1, hasMore = false): Trace => ({
@@ -43,9 +44,16 @@ async function submit() {
   await flush();
 }
 const result = () => root.querySelector('[data-test="trace-result"]')?.textContent;
+const original = {
+  work_order: "WORK-001", stock_entry: "MANUFACTURED-001", components: [
+    { item_code: "MEMORY", warehouse: "Assembly", quantity: "1", serial_numbers: ["PART-SERIAL-1"], batch_numbers: ["LOT-1"] },
+    { item_code: "CASE", warehouse: "Assembly", quantity: "2", serial_numbers: [], batch_numbers: [] },
+  ],
+};
+const originalPanel = () => root.querySelector('[data-test="trace-original-assembly"]');
 
 describe("inventory trace search", () => {
-  afterEach(() => { app?.unmount(); vi.restoreAllMocks(); });
+  afterEach(() => { app?.unmount(); locale.value = "de"; vi.restoreAllMocks(); });
 
   it("finds an archived tracked SKU when the initial catalog has no tracked products", async () => {
     const archived = { ...product, product_id: "archived", sku: "TRACE-101", active: false, tracking: "batch" as const };
@@ -82,10 +90,35 @@ describe("inventory trace search", () => {
     ]);
     current.resolve(trace("CURRENT"));
     await flush();
-    old.resolve(trace("OLD"));
+    old.resolve({ ...trace("OLD"), original_assembly: original });
     await flush();
     expect(result()).toContain("CURRENT");
     expect(result()).not.toContain("OLD");
+    expect(originalPanel()).toBeNull();
+  });
+
+  it("shows original posted parts separately from current history and clears them when the serial changes", async () => {
+    locale.value = "en";
+    vi.spyOn(api, "traceInventory").mockResolvedValueOnce({ ...trace("FIRST"), original_assembly: original })
+      .mockResolvedValueOnce({ ...trace("SECOND"), original_assembly: null });
+    await setup();
+    await edit("FIRST");
+    await submit();
+    const panel = originalPanel();
+    expect(panel?.textContent).toContain("WORK-001");
+    expect(panel?.textContent).toContain("MANUFACTURED-001");
+    expect(panel?.textContent).toContain("These may differ from the parts currently installed.");
+    const rows = panel!.querySelectorAll('[data-test="trace-original-component"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("PART-SERIAL-1");
+    expect(rows[0].textContent).toContain("LOT-1");
+    expect(rows[1].textContent).toContain("CASE × 2");
+    expect(rows[1].textContent).toContain("No serial or batch recorded.");
+    await edit("SECOND");
+    expect(originalPanel()).toBeNull();
+    await submit();
+    expect(result()).toContain("SECOND");
+    expect(originalPanel()).toBeNull();
   });
 
   it("clears a completed lookup when edited and keeps page reads scoped to the submitted criteria", async () => {

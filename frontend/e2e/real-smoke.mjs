@@ -2076,6 +2076,27 @@ function setCompanyBFixtureMembership(enabled) {
       item_code, quantity, serial_numbers, batch_numbers,
     })), [{ item_code: "SS-BROWSER-TRACKED-PART", quantity: "2", serial_numbers: [], batch_numbers: [] }]);
     check("real: the serial retains its original posted components without inventing labels for untracked parts", true);
+    await admin.click('[data-test="nav-catalog"]');
+    const catalogTrace = admin.locator('[data-test="inventory-trace"]');
+    await catalogTrace.locator('[data-test="trace-product"]').selectOption(product);
+    const identity = catalogTrace.locator('[data-test="trace-identifier"]');
+    await identity.fill(serial);
+    const find = catalogTrace.getByRole("button", { name: "Find movements", exact: true });
+    await find.click();
+    const originalPanel = catalogTrace.locator('[data-test="trace-original-assembly"]');
+    await originalPanel.getByRole("heading", { name: "Original assembly", exact: true }).waitFor();
+    assert.match(await originalPanel.innerText(), /These may differ from the parts currently installed/);
+    assert.ok((await originalPanel.innerText()).includes(replay.data.stock_entry));
+    const parts = originalPanel.locator('[data-test="trace-original-component"]');
+    assert.equal(await parts.count(), 1);
+    await parts.getByText("No serial or batch recorded.", { exact: true }).waitFor();
+    assert.match(await parts.innerText(), /SS-BROWSER-TRACKED-PART\s*×\s*2/);
+    await identity.fill("FIXTURE-OTHER-UNIT");
+    await originalPanel.waitFor({ state: "detached" });
+    await find.click();
+    await catalogTrace.getByText("No matching movements.", { exact: true }).waitFor();
+    assert.equal(await originalPanel.count(), 0);
+    check("real: Catalog shows the posted parts for one device and clears them for an unmatched serial", true);
   } catch (error) {
     const details = [error.stderr, error.stdout].map(value => value?.toString().trim()).filter(Boolean).join("\n");
     console.log("real tracked release failed:", (details ? details.split("\n").slice(-6).join(" ") : String(error)).slice(0, 500));

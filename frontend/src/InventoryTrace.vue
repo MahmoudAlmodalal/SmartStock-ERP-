@@ -75,6 +75,25 @@ async function search(page?: number) {
     <template v-if="result">
       <p class="font-medium code" data-test="trace-result">{{ result.sku }} · {{ result.identifier }}</p>
       <p v-if="result.warranty_expiry">{{ t("trackingWarranty") }} {{ result.warranty_expiry }}</p>
+      <section v-if="query?.kind === 'serial' && result.original_assembly" class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-original-assembly" aria-labelledby="trace-original-heading">
+        <h3 id="trace-original-heading" class="font-semibold">{{ t("trackingOriginalAssembly") }}</h3>
+        <p class="text-sm">{{ t("trackingOriginalNote") }}</p>
+        <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+          <dt>{{ t("trackingWorkOrder") }}</dt><dd><bdi class="code break-all">{{ result.original_assembly.work_order }}</bdi></dd>
+          <dt>{{ t("trackingManufactureEntry") }}</dt><dd><bdi class="code break-all">{{ result.original_assembly.stock_entry }}</bdi></dd>
+        </dl>
+        <ul class="space-y-2">
+          <li v-for="(component, index) in result.original_assembly.components" :key="index" class="border-s border-slate-400 ps-3 text-sm"
+            data-test="trace-original-component">
+            <p><bdi class="code break-all">{{ component.item_code }}</bdi> × <bdi>{{ component.quantity }}</bdi></p>
+            <p><bdi>{{ component.warehouse }}</bdi></p>
+            <p v-if="component.serial_numbers.length">{{ t("trackingSerialNumber") }}: <bdi class="code break-all">{{ component.serial_numbers.join(", ") }}</bdi></p>
+            <p v-if="component.batch_numbers.length">{{ t("trackingBatchNumber") }}: <bdi class="code break-all">{{ component.batch_numbers.join(", ") }}</bdi></p>
+            <p v-if="!component.serial_numbers.length && !component.batch_numbers.length">{{ t("trackingOriginalNoIdentities") }}</p>
+          </li>
+        </ul>
+      </section>
       <p v-if="!result.movements.length">{{ t("trackingEmpty") }}</p>
       <ul class="space-y-2">
         <li v-for="move in result.movements" :key="move.movement_id" class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600">

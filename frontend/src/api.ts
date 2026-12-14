@@ -217,7 +217,22 @@ export interface CompanyProfile { company_id: string; name: string; legal_name: 
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
-export interface InventoryTrace { sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean; movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[] }
+export interface OriginalAssembly {
+  work_order: string;
+  stock_entry: string;
+  components: {
+    item_code: string;
+    warehouse: string;
+    quantity: string;
+    serial_numbers: string[];
+    batch_numbers: string[];
+  }[];
+}
+export interface InventoryTrace {
+  sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
+  original_assembly?: OriginalAssembly | null;
+  movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
+}
 export interface PortalAccount { account_id: string; company: string; customer: string }
 export interface PortalShipment { shipment_id: string | null; delivery_note: string; invoice: string | null; status: string }
 export interface PortalOrder { order_id: string; reference: string; status: string; lines: { sku: string; quantity: number }[]; shipments: PortalShipment[]; return_requests: { request_id: string; delivery_note: string; status: string }[] }

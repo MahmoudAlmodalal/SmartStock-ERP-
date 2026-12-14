@@ -2168,14 +2168,31 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await scenario({ user: "admin" });
   const trace = admin.locator('[data-test="inventory-trace"]');
   await trace.getByRole("combobox").first().selectOption({ label: "TRACE-001" });
+  await admin.route(url => url.pathname.endsWith(".trace_inventory") && url.searchParams.get("identifier") === "TEST-B", async route => {
+    const response = await route.fetch();
+    const { message } = await response.json();
+    await route.fulfill({ response, json: { message: {
+      ...message,
+      original_assembly: { work_order: "FIXTURE-BUILD", stock_entry: "FIXTURE-MANUFACTURE",
+        components: [{ item_code: "FIXTURE-CASE", warehouse: "Assembly", quantity: "1", serial_numbers: [], batch_numbers: [] },
+          { item_code: "FIXTURE-BOARD", warehouse: "Assembly", quantity: "1", serial_numbers: ["FIXTURE-BOARD-201"], batch_numbers: [] }] },
+    } } });
+  }, { times: 1 });
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-B");
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.getByText(/MOCK-SLE-/).waitFor();
   check("serials and batch are captured on a receipt and traced in Catalog", true);
+  const originalPanel = trace.locator('[data-test="trace-original-assembly"]');
+  await originalPanel.getByRole("heading", { name: "Original assembly", exact: true }).waitFor();
+  const projected = await originalPanel.innerText();
+  check("a serial trace separates the original native parts and preserves the absence of unrecorded identities",
+    ["FIXTURE-BUILD", "FIXTURE-MANUFACTURE", "FIXTURE-BOARD-201", "No serial or batch recorded.",
+      "These may differ from the parts currently installed."].every(value => projected.includes(value)));
 
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
-  check("editing a serial lookup clears the previous serial and movements",
-    (await trace.locator('[data-test="trace-result"]').count()) === 0 && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
+  check("editing a serial lookup clears original parts, the previous serial and movements",
+    (await originalPanel.count()) === 0 && (await trace.locator('[data-test="trace-result"]').count()) === 0
+      && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.locator('[data-test="trace-result"]').filter({ hasText: "TEST-A" }).waitFor();
   check("a second serial lookup shows only the new identifier",
