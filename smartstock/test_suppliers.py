@@ -511,8 +511,10 @@ class TestSupplierInvoice(IntegrationTestCase):
 
         from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
         from erpnext.stock.utils import get_valuation_method
+        from smartstock.access import require_company_access
         from smartstock.catalog import create_product
         from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
             self.skipTest("Late freight and valuation reposts are limited to the disposable test site.")
@@ -530,7 +532,12 @@ class TestSupplierInvoice(IntegrationTestCase):
         uom = frappe.db.get_value("Item", item, "stock_uom")
         warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
         self.assertTrue(item and uom and warehouse)
+        access = require_company_access(COMPANY_A)
         clock = frappe.utils.now_datetime().replace(microsecond=0) - timedelta(minutes=4)
+
+        def original_line(receipt, supplier, quantity, rate):
+            return verified_native_receipt_lines(access, receipt.name, supplier, warehouse,
+                                                 [ExpectedReceiptLine(product, quantity, Decimal(rate))])
 
         def stamp(offset):
             date = clock + timedelta(minutes=offset)
@@ -577,6 +584,11 @@ class TestSupplierInvoice(IntegrationTestCase):
                 receipt.insert()
                 receipt.submit()
                 receipts.append(receipt)
+            first, second = receipts
+            first_evidence = (NativeReceiptLine(first.name, first.items[0].name, product, 6, Decimal(100)),)
+            second_evidence = (NativeReceiptLine(second.name, second.items[0].name, product, 4, Decimal(110)),)
+            self.assertEqual(original_line(first, supplier.name, 6, 100), first_evidence)
+            self.assertEqual(original_line(second, supplier.name, 4, 110), second_evidence)
             delivery = frappe.get_doc({"doctype": "Delivery Note", "company": company, "customer": customer.name,
                                        "currency": currency, "conversion_rate": 1, **stamp(2),
                                        "items": [{"item_code": item, "qty": 2, "rate": 150, "warehouse": warehouse,
@@ -619,6 +631,12 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertIn("Completed", [frappe.db.get_value("Repost Item Valuation", identity, "status") for identity in related])
 
         self.assertEqual(inventory_and_expense(delivery), (8, Decimal("888.00"), Decimal("212.00"), Decimal("212.00")))
+        self.assertEqual(original_line(first, supplier.name, 6, 100), first_evidence)
+        self.assertEqual(original_line(second, supplier.name, 4, 110), second_evidence)
+        # Remaining FIFO stock and the new valuation are not the original quantity or purchase rate.
+        for quantity, rate in ((4, 100), (6, 106)):
+            self.assertEqual(code(self, lambda: original_line(first, supplier.name, quantity, rate)),
+                             "native_receipt_evidence_unverified")
         self.assertEqual([frappe.db.count(doctype, {"company": company}) for doctype in untouched], counts)
         self.assertEqual([cents(frappe.db.get_value("Purchase Receipt", name, "base_grand_total"))
                           for name in receipt_ids], [Decimal("600.00"), Decimal("440.00")])
