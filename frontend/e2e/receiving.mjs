@@ -1860,6 +1860,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.reload();
   await quoteOrder.waitFor();
   check("reloading a linked warehouse order keeps its exact reference filter", await onlyQuoteOrder());
+  const linkedOrderLookup = url => url.pathname.endsWith(".list_orders")
+    && url.searchParams.get("order_reference") === quoteReference;
+  await admin.route(linkedOrderLookup, route => route.fulfill({
+    status: 503, json: { error: { code: "network" } },
+  }), { times: 1 });
+  await admin.reload();
+  const failedOrderLoad = admin.locator('[data-test="orders-refresh-error"]');
+  await failedOrderLoad.waitFor();
+  const noResultsDuringFailure = await admin.locator('[data-test="order"]').count() === 0;
+  const [retryRequest] = await Promise.all([
+    admin.waitForRequest(request => linkedOrderLookup(new URL(request.url()))),
+    admin.click('[data-test="orders-refresh"]'),
+  ]);
+  await quoteOrder.waitFor();
+  check("retrying an unavailable quote-linked order keeps its exact reference and does not load unrelated orders",
+    noResultsDuringFailure && retryRequest.method() === "GET" && await onlyQuoteOrder());
   await admin.click('[data-test="nav-orders"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="orders-search"]')?.value === ""
     && document.querySelectorAll('[data-test="order"]').length > 1);
