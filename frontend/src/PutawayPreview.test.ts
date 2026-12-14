@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import PutawayPreview from "./PutawayPreview.vue";
 import { applyLocale, type Locale } from "./i18n";
 
-const scope = { companyId: "company", warehouseId: "warehouse", locationId: "shelf", productId: "product" };
-const snapshot = { ...scope, heldQuantity: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01" };
+const scope = { companyId: "company", warehouseId: "warehouse", locationId: "shelf", productId: "product", viewerKey: "viewer", receiptLineKey: "line", reviewKey: "v1" };
+const snapshot = { ...scope, heldQuantity: 4, receiptRemaining: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01" };
 let app: App | undefined;
 let host: HTMLDivElement;
 function mount(code: Locale = "en") {
@@ -32,7 +32,7 @@ describe("read-only put-away preview", () => {
     expect(host.querySelector("button,form,a")).toBeNull();
   });
 
-  it("hides the entire previous preview when the company, warehouse, shelf or product changes", async () => {
+  it("hides the entire previous preview when the company, warehouse, shelf, product, receipt, actor or preview request changes", async () => {
     const { selected } = mount();
     for (const key of Object.keys(scope) as (keyof typeof scope)[]) {
       selected.value = { ...scope, [key]: "other" };
@@ -56,6 +56,23 @@ describe("read-only put-away preview", () => {
     await nextTick();
     expect(el("scope-unavailable")).not.toBeNull();
     expect(el("held")).toBeNull();
+  });
+
+  it("limits the proposal by the selected receipt as well as the total stock on the bench", async () => {
+    const { evidence, quantity } = mount();
+    evidence.value = { ...snapshot, receiptRemaining: 1 };
+    await nextTick();
+    expect(el("held")?.textContent).toBe("4");
+    expect(el("movable")?.textContent).toBe("1");
+    expect(el("projection")).toBeNull();
+    quantity.value = 1;
+    await nextTick();
+    expect(el("after-held")?.textContent).toBe("3");
+    expect(el("after-shelf")?.textContent).toBe("3");
+    evidence.value = { ...snapshot, heldQuantity: 0 };
+    await nextTick();
+    expect(el("movable")?.textContent).toBe("0");
+    expect(el("projection")).toBeNull();
   });
 
   it("labels the preview in Arabic and isolates SKU direction", () => {
