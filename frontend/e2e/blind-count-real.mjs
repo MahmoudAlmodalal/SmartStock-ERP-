@@ -267,9 +267,10 @@ export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, 
     const denied = await deniedPage.evaluate(async ({ params, path }) => {
       const response = await fetch(path + "find_blind_count_review?" + new URLSearchParams(params), { credentials: "same-origin" });
       const result = await response.json();
-      return { status: response.status, code: result.error?.code, hasProof: result.message?.expected_quantity !== undefined };
+      return { status: response.status, code: result.error?.code, hasProof: result.message?.expected_quantity !== undefined,
+        hasReservations: result.message?.reservation_context !== undefined };
     }, { params: chosen, path: methodPath });
-    assert.deepEqual(denied, { status: 403, code: "permission_denied", hasProof: false });
+    assert.deepEqual(denied, { status: 403, code: "permission_denied", hasProof: false, hasReservations: false });
     await deniedPage.close();
     check("real: a counting account cannot open the independent review or read its evidence directly", true);
 
@@ -282,7 +283,7 @@ export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, 
     const response = await matched;
     assert.equal(response.status(), 200);
     const result = (await response.json()).message;
-    assert.deepEqual(Object.keys(result).sort(), ["expected_quantity", "first_quantity", "recount_quantity", "scope", "state"]);
+    assert.deepEqual(Object.keys(result).sort(), ["expected_quantity", "first_quantity", "recount_quantity", "reservation_context", "scope", "state"]);
     assert.equal(result.state, "investigation_required");
     assert.equal(result.scope.location_id, HANDOFF_LOCATION);
     assert.equal(result.scope.product_id, PRODUCT);
@@ -291,10 +292,20 @@ export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, 
     const numbers = await review(page, "evidence").locator("dd").allTextContents();
     assert.deepEqual(numbers, [new Intl.NumberFormat("en").format(expected), "0", "2"]);
     check("real: the independent supervisor explicitly opens the exact current scope and sees only paired evidence", true);
+    const reserved = Number(before.balances[0].reserved_quantity);
+    assert.ok(Number.isInteger(reserved) && reserved >= 0);
+    assert.deepEqual(result.reservation_context, { reserved_quantity: reserved });
+    await review(page, "reservations").waitFor();
+    assert.deepEqual(await review(page, "reservations").locator("dd").allTextContents(),
+      [new Intl.NumberFormat("en").format(reserved)]);
+    await page.getByText("Conflicting counts: shortfall pending a verified count.", { exact: true }).waitFor();
+    assert.equal(await review(page, "rehearsal").count(), 0);
+    check("real: the reviewer sees exact shelf reservations without a shortfall estimate while counts disagree", true);
     await page.screenshot({ path: shots + "/real-blind-count-review.png", fullPage: true });
 
     await page.locator(field("shelf")).selectOption(LOCATION);
     await review(page, "evidence").waitFor({ state: "detached" });
+    await review(page, "reservations").waitFor({ state: "detached" });
     await page.locator(field("preview")).click();
     await page.locator(field("scope")).waitFor();
     await review(page, "open").waitFor();

@@ -322,17 +322,18 @@ def _require_browser_fixture():
 
 
 def enable_browser_blind_count():
-    """Enable only the two workspace flags on the isolated browser fixture."""
+    """Enable the workspace and read-only reservation context on the isolated browser fixture."""
     import json
     from pathlib import Path
     from tempfile import NamedTemporaryFile
 
     from smartstock.blind_count_profiles import REHEARSAL_PROFILE, WORKSPACE_PROFILE
+    from smartstock.blind_count_review import RESERVATION_CONTEXT_PROFILE
 
     _require_browser_fixture()
     path = Path(frappe.get_site_path("site_config.json"))
     config = json.loads(path.read_text(encoding="utf-8"))
-    for key in (REHEARSAL_PROFILE, WORKSPACE_PROFILE):
+    for key in (REHEARSAL_PROFILE, WORKSPACE_PROFILE, RESERVATION_CONTEXT_PROFILE):
         config[key] = {data.COMPANY_A: True}
     # Keep credentials out of CI output. Swap atomically while the web stack runs.
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
