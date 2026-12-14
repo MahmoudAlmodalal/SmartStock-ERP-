@@ -201,7 +201,12 @@ class PilotTests(unittest.TestCase):
             if row["workflow"] == "build":
                 row["seconds"] = 588
         measured.update(source="observed", owner=owner)
+        self.assertEqual(evaluate(measured)["commercial_outcome"], "pending")
+        from test_pilot_retention import qualifying_retention
+
+        measured["retention_evidence"] = qualifying_retention()
         self.assertEqual(evaluate(measured)["commercial_outcome"], "retained")
+        del measured["retention_evidence"]
         owner["subscription_paid"] = False
         self.assertEqual(evaluate(measured)["commercial_outcome"], "pending")
         owner.update(subscription_paid=True, continued_days=29)

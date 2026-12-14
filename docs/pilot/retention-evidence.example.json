@@ -1,0 +1,25 @@
+{
+  "written_buyer_decision": "accepted",
+  "conversion_anchor_verified": true,
+  "payment": {
+    "recurring_cents": 6400,
+    "applied_credit_cents": 4900,
+    "cleared_new_funds_cents": 1500,
+    "ledger_and_receipt_verified": true,
+    "cleared_within_due_window": true
+  },
+  "use": {
+    "observed_through_day": 30,
+    "register_complete_through_day": true,
+    "independent_counts_reproduced": true,
+    "jobs": [
+      {"job_key": "fixture-a", "day": 1, "workflow": "stocked", "qualifying": true},
+      {"job_key": "fixture-b", "day": 8, "workflow": "build", "qualifying": true},
+      {"job_key": "fixture-c", "day": 15, "workflow": "stocked", "qualifying": true},
+      {"job_key": "fixture-d", "day": 24, "workflow": "build", "qualifying": true}
+    ]
+  },
+  "continuous_coverage_verified": true,
+  "exit_notice_before_window_end": false,
+  "service_stopped_inside_window": false
+}

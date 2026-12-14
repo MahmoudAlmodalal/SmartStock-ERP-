@@ -338,13 +338,18 @@ def evaluate(data):
     owner = data["owner"]
     if owner["decision"] not in ("pending", "purchase", "reject", "extend"):
         raise ValueError("Unknown owner decision")
-    paid = flag(owner, "subscription_paid")
-    days = integer(owner, "continued_days")
+    from smartstock.pilot_retention import evaluate_retention
+
+    flag(owner, "subscription_paid")  # Legacy inputs cannot certify observed retention.
+    integer(owner, "continued_days")
+    retention = evaluate_retention(data.get("retention_evidence"))
     if data["source"] == "synthetic":
         outcome = "rehearsal_only"
-    elif owner["decision"] == "reject":
+    elif owner["decision"] == "reject" or retention["written_buyer_decision"] == "declined":
         outcome = "declined"
-    elif recommendation == "eligible" and owner["decision"] == "purchase" and paid and days >= 30:
+    elif retention["status"] == "failed":
+        outcome = "not_retained"
+    elif recommendation == "eligible" and owner["decision"] == "purchase" and retention["status"] == "verified":
         outcome = "retained"
     else:
         outcome = "pending"
@@ -360,7 +365,7 @@ def evaluate(data):
                                     if None not in error_reductions.values() else None),
                         "variance": stock >= 40 if stock is not None else None},
         "missing_evidence": missing, "failed_checks": failures,
-        "recommendation": recommendation, "commercial_outcome": outcome,
+        "recommendation": recommendation, "commercial_outcome": outcome, "retention_evidence_result": retention,
     }
 
 
