@@ -1,15 +1,21 @@
 """Workspace entry for the opted-in blind count rehearsal."""
 
+import json
+
 import frappe
 
 from smartstock.access import AccessError, public_uuid
 from smartstock.blind_count_attempts import submit_first_count
-from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline, quantity_baseline_current
+from smartstock.blind_count_baseline import (
+    BASELINE, _snapshot, baseline_has_successor, open_quantity_baseline, quantity_baseline_current,
+)
 from smartstock.blind_count_capture import _active_stock_scope, _assigned_shelf, _rehearsal_access
+from smartstock.blind_count_discrepancies import ATTEMPT
 from smartstock.blind_count_lease import quantity_count_lease_status, refresh_quantity_count_lease
 from smartstock.blind_count_profiles import WORKSPACE_PROFILE, enabled_for_company
 from smartstock.orders import _invalid
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE
+
 
 def _workspace_access(company_id: str, *, lock: bool):
     company_id = public_uuid(company_id, "company_id")
@@ -70,6 +76,7 @@ def start_count(payload: dict) -> dict:
     )
     return {**opened, **lease}
 
+
 def _owned_workspace_baseline(company_id: str, baseline_id: str):
     access = _workspace_access(company_id, lock=True)
     baseline_id = public_uuid(baseline_id, "baseline_id")
@@ -99,6 +106,7 @@ def save_first_count(payload: dict) -> dict:
     _owned_workspace_baseline(payload["company_id"], payload["baseline_id"])
     return submit_first_count(payload, require_lease=True)
 
+
 def count_status(company_id: str, baseline_id: str) -> dict:
     """Check freshness and timing without extending the lease or exposing stock."""
     company_id, baseline_id = _owned_workspace_baseline(company_id, baseline_id)
@@ -108,3 +116,32 @@ def count_status(company_id: str, baseline_id: str) -> dict:
     if not quantity_baseline_current(company_id, baseline_id):
         return {"state": "changed"}
     return timing
+
+def recount_status(company_id: str, baseline_id: str) -> dict:
+    """Locate one assigned recount without revealing observed, expected or delta quantities."""
+    access = _workspace_access(company_id, lock=True)
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    baseline = frappe.db.get_value(
+        BASELINE, {"name": baseline_id, "company": access.company_id},
+        ["location", "product", "snapshot_json"], as_dict=True, for_update=True,
+    )
+    if not baseline:
+        raise AccessError("permission_denied", 403, "This count is not available for recount.")
+    scope = _scope_labels(access, baseline.location, baseline.product)
+    if baseline_has_successor(access.company_id, baseline_id):
+        return {"state": "superseded"}
+
+    first_state = frappe.db.get_value(
+        ATTEMPT, {"company": access.company_id, "baseline": baseline_id, "phase": "first"}, "review_state", for_update=True,
+    )
+    if first_state != "recount_required":
+        return {"state": "not_required"}
+    if frappe.db.get_value(
+        ATTEMPT, {"company": access.company_id, "baseline": baseline_id, "phase": "recount"}, "name", for_update=True,
+    ):
+        return {"state": "recorded"}
+
+    shelf = _assigned_shelf(access, baseline.location)
+    if json.loads(baseline.snapshot_json) != _snapshot(access, shelf, baseline.product):
+        return {"state": "changed"}
+    return {"state": "required", "scope": scope}

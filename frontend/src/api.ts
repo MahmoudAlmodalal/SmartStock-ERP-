@@ -395,6 +395,9 @@ export type BlindCountState = "active" | "idle_warning" | "expired" | "not_acqui
 export type BlindCountScope = Omit<BlindCountSelection, "company_id"> & {
   warehouse_id: string; warehouse_name: string; location_code: string; location_label: string; sku: string; unit_code: "pcs";
 };
+export type BlindRecountReadiness =
+  | { state: "required"; scope: BlindCountScope }
+  | { state: "not_required" | "recorded" | "changed" | "superseded" };
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -619,6 +622,8 @@ export const api = {
     call<{ baseline_id: string; state: Exclude<BlindCountState, "changed"> }>("POST", "start_blind_count", body).then((r) => r.data),
   blindCountStatus: (scope: BlindCountBaseline) =>
     call<{ state: BlindCountState }>("GET", "blind_count_status", scope, "no-store").then((r) => r.data),
+  blindRecountStatus: (scope: BlindCountBaseline) =>
+    call<BlindRecountReadiness>("GET", "blind_recount_status", scope, "no-store").then((r) => r.data),
   resumeBlindCount: (body: BlindCountBaseline) =>
     call<{ state: "active" }>("POST", "resume_blind_count", body).then((r) => r.data),
   saveFirstBlindCount: (body: BlindCountSave) =>

@@ -2,18 +2,19 @@
 
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.access import get_context
-from smartstock.blind_count_attempts import submit_first_count
-from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline
+from smartstock.blind_count_attempts import submit_first_count, submit_recount
+from smartstock.blind_count_baseline import BASELINE, open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_discrepancies import ATTEMPT
-from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, preview_scope, resume_count, save_first_count, start_count
+from smartstock.blind_count_workspace import WORKSPACE_PROFILE, count_status, preview_scope, recount_status, resume_count, save_first_count, start_count
 from smartstock.fixture_data import (
-    ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
+    ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, LOCATION_A2_A01, LOCATION_B_A01, OWNER, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER,
 )
 from smartstock.test_blind_count_attempts import attempt_request
 from smartstock.test_blind_count_baseline import baseline_request
@@ -171,3 +172,50 @@ class TestBlindCountWorkspace(IntegrationTestCase):
                     self.assertFalse(get_context(COMPANY_A)["blind_count_workspace"])
             with acting_as(VIEWER):
                 self.assertFalse(get_context(COMPANY_A)["blind_count_workspace"])
+
+    def test_recount_readiness_is_blind_for_the_same_or_another_assigned_counter(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles), patch(CLOCK, return_value=START):
+            put_stock(5)
+            stock_before = (balance(), frappe.db.count("Stock Ledger Entry"))
+            with acting_as(SINGLE_RECEIVER):
+                baseline = start_count(baseline_request())["baseline_id"]
+                self.assertEqual(recount_status(COMPANY_A, baseline), {"state": "not_required"})
+                save_first_count(attempt_request(baseline, 3))
+                expected = {"state": "required", "scope": preview_scope(COMPANY_A, LOCATION_A1_A01, PRODUCT_A)}
+                self.assertEqual(recount_status(COMPANY_A, baseline), expected)
+            with acting_as(BOTH_RECEIVER):
+                self.assertEqual(recount_status(COMPANY_A, baseline), expected)
+                self.assertEqual(frappe.db.count(ATTEMPT, {"baseline": baseline}), 1)
+                submit_recount(attempt_request(baseline, 4))
+                self.assertEqual(recount_status(COMPANY_A, baseline), {"state": "recorded"})
+                self.assertEqual(frappe.db.count(ATTEMPT, {"baseline": baseline}), 2)
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), stock_before)
+
+    def test_recount_readiness_checks_scope_flags_and_superseded_baselines(self):
+        profiles = {REHEARSAL_PROFILE: {COMPANY_A: True}, WORKSPACE_PROFILE: {COMPANY_A: True}}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles), patch(CLOCK, return_value=START):
+            put_stock(5)
+            with acting_as(BOTH_RECEIVER):
+                unassigned = start_count(baseline_request(location_id=LOCATION_A2_A01))["baseline_id"]
+                save_first_count(attempt_request(unassigned, 1))
+                matched = start_count(baseline_request(location_id=LOCATION_A1_B03))["baseline_id"]
+                save_first_count(attempt_request(matched, 0))
+                self.assertEqual(recount_status(COMPANY_A, matched), {"state": "not_required"})
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: recount_status(COMPANY_A, unassigned)), "permission_denied")
+                baseline = start_count(baseline_request())["baseline_id"]
+                save_first_count(attempt_request(baseline, 3))
+                with patch.dict(frappe.conf, {WORKSPACE_PROFILE: {}}):
+                    self.assertEqual(code(self, lambda: recount_status(COMPANY_A, baseline)), "permission_denied")
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: recount_status(COMPANY_A, baseline)), "permission_denied")
+            put_stock(1)
+            with acting_as(OWNER):
+                self.assertEqual(recount_status(COMPANY_A, baseline), {"state": "changed"})
+                linked = recapture_quantity_baseline({
+                    "company_id": COMPANY_A, "baseline_id": baseline,
+                    "operation_reference": str(uuid4()), "investigation_reference": "REHEARSAL-VERIFY-01",
+                })
+                self.assertEqual(recount_status(COMPANY_A, baseline), {"state": "superseded"})
+                self.assertEqual(recount_status(COMPANY_A, linked["baseline_id"]), {"state": "not_required"})
