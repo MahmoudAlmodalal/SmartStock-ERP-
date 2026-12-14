@@ -395,3 +395,34 @@ def seed_browser_assembly(profile="untracked") -> str:
     bom.submit()
     frappe.db.commit()
     return bom.name
+
+
+def seed_browser_repair_serials() -> str:
+    """Put two synthetic, individually tracked repair parts on a fixture shelf."""
+    _require_browser_fixture()
+    profile = frappe.conf.get("smartstock_repairs", {}).get(data.COMPANY_A, {})
+    if profile.get("require_approval") is not True:
+        raise ValueError("The repair scan fixture needs Company A's approval policy.")
+    frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+    item = "SS-BROWSER-REPAIR-SERIAL"
+    product = "a0000000-0000-4000-8f00-000000000005"
+    if frappe.db.exists("SmartStock Company Product", product):
+        raise ValueError("Start this browser check with a fresh fixture site.")
+    group = frappe.db.get_value("Item Group", {"is_group": 0})
+    _record("Item", item, item_code=item, item_name="Synthetic serialized repair part", item_group=group,
+            stock_uom="Nos", is_stock_item=1, has_serial_no=1, disabled=0)
+    _record("SmartStock Company Product", product, company=data.COMPANY_A, sku="SMOKE-SERIAL-REPAIR",
+            item=item, unit_code="pcs", active=1, approved_rate=10)
+    shelf = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    company = frappe.db.get_value("Warehouse", shelf, "company")
+    receipt = frappe.get_doc({
+        "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company,
+        "items": [{"item_code": item, "qty": 2, "t_warehouse": shelf, "basic_rate": 10,
+                   "set_basic_rate_manually": 1, "use_serial_batch_fields": 1,
+                   "serial_no": "FIXTURE-BROWSER-REPAIR-A\nFIXTURE-BROWSER-REPAIR-B"}],
+    })
+    receipt.flags.ignore_permissions = True
+    receipt.insert()
+    receipt.submit()
+    frappe.db.commit()
+    return receipt.name

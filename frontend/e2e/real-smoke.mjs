@@ -1716,6 +1716,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const admin = await ctx.newPage();
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/, "Repair replay requires a disposable fixture site");
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.seed_browser_repair_serials`, {
+      stdio: "pipe", timeout: 60000,
+    });
     await page.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
     await page.selectOption('[data-test="product"]', receiptScope.product_id);
     await page.locator(`input[type="radio"][value="${receiptScope.location_id}"]`).check();
@@ -1877,8 +1880,64 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally {
       admin.off("request", observePosts);
     }
+
+    const trackedProduct = "a0000000-0000-4000-8f00-000000000005";
+    const trackedShelf = "a0000000-0000-4000-8003-000000000001";
+    const stockSerial = "FIXTURE-BROWSER-REPAIR-B";
+    // This is a separate, recorded consent for one serialized part on the same synthetic visit.
+    await approvalForm.locator('[data-test="repair-approval-time"]').fill("2025-01-01T11:30:00+01:00");
+    await approvalForm.locator('[data-test="repair-approval-channel"]').selectOption("written");
+    await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-SCAN-${token}`);
+    await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
+    await approvalForm.locator('[data-test="repair-approval-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+    await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(trackedProduct);
+    await approvalForm.locator('[data-test="repair-approval-add-part"]').click();
+    await approvalForm.locator('[data-test="repair-approval-attest"]').check();
+    const trackedApproval = await fixturePostReply(admin, "record_repair_approval", () => saveApproval.click());
+    await approvalSummary.getByText(trackedApproval.data.approval_id, { exact: true }).waitFor();
+    await detail.locator('[data-test="repair-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+    await detail.locator('[data-test="repair-part-product"]').selectOption(trackedProduct);
+    await detail.locator('[data-test="repair-part-shelf"]').selectOption(trackedShelf);
+    const issueTracked = detail.getByRole("button", { name: "Use part", exact: true });
+    assert(await issueTracked.isDisabled(), "Approval alone is not enough to issue an unidentified serialized part");
+    await detail.locator('[data-test="repair-part-serial"]').fill(stockSerial);
+    const lostScan = await fixturePostReply(admin, "issue_repair_part", () => issueTracked.click(), { loseReply: true });
+    assert.equal(lostScan.body.part_serial, stockSerial);
+    assert.equal(lostScan.body.product_id, trackedProduct);
+    assert.equal(lostScan.body.location_id, trackedShelf);
+    await pending.getByText(stockSerial, { exact: true }).waitFor();
+    await admin.reload();
+    await pending.getByText(stockSerial, { exact: true }).waitFor();
+    const replayedScan = await fixturePostReply(admin, "issue_repair_part",
+      () => panel.locator('[data-test="repair-part-retry"]').click());
+    assert.deepEqual(replayedScan.body, lostScan.body);
+    assert.deepEqual(replayedScan.data, lostScan.data);
+    const scanConfirmation = panel.locator('[data-test="repair-part-confirmed"]');
+    await scanConfirmation.getByText(stockSerial, { exact: true }).waitFor();
+    const trackedHistory = detail.getByRole("listitem").filter({
+      has: admin.getByText(replayedScan.data.stock_entry, { exact: true }),
+    });
+    await trackedHistory.getByText(stockSerial, { exact: true }).waitFor();
+    await trackedHistory.getByText("Issued from stock. Installation not confirmed.", { exact: true }).waitFor();
+    check("real: repair scan survives a lost response and reload with the same native stock entry", true);
+
+    const tracePart = identifier => admin.evaluate(async criteria => {
+      const query = new URLSearchParams(criteria);
+      const response = await fetch("/api/method/smartstock.api.v1.trace_inventory?" + query, { cache: "no-store" });
+      if (!response.ok) throw new Error("Fixture part trace failed: " + response.status);
+      return (await response.json()).message.movements;
+    }, { company_id: receiptScope.company_id, product_id: trackedProduct, kind: "serial", identifier });
+    const outbound = rows => rows.filter(row => Number(row.quantity) < 0);
+    const issued = outbound(await tracePart(stockSerial));
+    const other = outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A"));
+    assert.equal(issued.length, 1);
+    assert.equal(issued[0].voucher_no, replayedScan.data.stock_entry);
+    assert.equal(Number(issued[0].quantity), -1);
+    assert.equal(other.length, 0);
+    check("real: repair stock trace records one outbound movement for only the scanned replacement", true);
   } catch (error) {
-    console.log("real repair part replay failed:", String(error).slice(0, 350));
+    const details = [error.stderr, error.stdout].map(value => value?.toString().trim()).filter(Boolean).join("\n");
+    console.log("real repair part replay failed:", (details ? details.split("\n").slice(-6).join(" ") : String(error)).slice(0, 500));
     check("real: repair part replay after lost reply and failed history refresh", false);
   } finally {
     await ctx.close();
