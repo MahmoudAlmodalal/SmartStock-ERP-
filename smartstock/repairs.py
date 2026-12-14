@@ -20,6 +20,7 @@ from smartstock.receipt_rules import page_window, stock_identity
 REPAIR = "SmartStock Repair"
 ACTIVITY = "SmartStock Repair Activity"
 APPROVAL = "SmartStock Repair Approval"
+INSTALLATION = "SmartStock Repair Installation"
 STEPS = {"received": "in_repair", "in_repair": "ready", "ready": "returned"}
 REPAIR_FIELDS = ["name", "customer", "device", "serial_number", "intake_condition", "diagnosis", "status", "sales_invoice", "billing_snapshot"]
 
@@ -457,6 +458,63 @@ def _part_issue_states(access, parts, products):
     return states
 
 
+def record_installation(payload):
+    """Append the operator's physical attestation, not another inventory transaction."""
+    _fields(payload, {"repair_id", "issue_activity_id", "operation_reference", "part_serial", "evidence_reference",
+                      "physical_check_confirmed"})
+    access = _staff(payload.get("company_id"), lock=True)
+    repair = _repair(access, payload.get("repair_id"), write=True)
+    if payload.get("physical_check_confirmed") is not True:
+        raise _invalid("physical_check_confirmed", "Confirm that you physically checked the installed part.")
+    activity_id = public_uuid(payload.get("issue_activity_id"), "issue_activity_id")
+    reference = public_uuid(payload.get("operation_reference"), "operation_reference")
+    serial = stock_identity(payload.get("part_serial"), "part_serial")
+    evidence = payload.get("evidence_reference")
+    if not isinstance(evidence, str) or not fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", evidence):
+        raise _invalid("evidence_reference", "Enter an opaque installation evidence reference, not a note.")
+    scope = {"company": access.company_id, "reference": reference}
+    prior = frappe.db.get_value(INSTALLATION, scope, ["name", "repair", "issue_activity", "part_serial", "evidence_reference"],
+                                as_dict=True, for_update=True)
+    if prior:
+        if (prior.repair, prior.issue_activity, prior.part_serial, prior.evidence_reference) != (repair.name, activity_id, serial, evidence):
+            raise AccessError("idempotency_conflict", 409, "This installation reference already has different evidence.")
+        return {"installation_id": prior.name}
+    _require_repair_posting(_repair_profile(access.company_id))
+    if repair.status != "in_repair":
+        raise AccessError("repair_state", 409, "Record installation while the repair is in progress.")
+    if frappe.db.exists(INSTALLATION, {"company": access.company_id, "issue_activity": activity_id}):
+        raise AccessError("repair_state", 409, "This issued part already has installation evidence.")
+    issue = frappe.db.get_value(ACTIVITY, {
+        "company": access.company_id, "repair": repair.name, "name": activity_id, "kind": "parts",
+    }, ["stock_entry", "request_json"], as_dict=True, for_update=True)
+    if not issue or not issue.stock_entry:
+        raise _invalid("issue_activity_id", "Choose a verified part issue from this repair.")
+    recorded = frappe.parse_json(issue.request_json)
+    if not isinstance(recorded, dict) or recorded.get("quantity") != 1 or recorded.get("part_serial") != serial:
+        raise _invalid("part_serial", "Scan the exact serial on the verified single-unit issue.")
+    voucher = frappe.db.get_value("Stock Entry", {
+        "company": access.erpnext_company, "name": issue.stock_entry, "purpose": "Material Issue", "docstatus": 1,
+    }, "name", for_update=True)
+    item = frappe.db.get_value(PRODUCT, {"company": access.company_id, "name": recorded.get("product_id")}, "item")
+    part = {**recorded, "activity_id": activity_id, "stock_entry": issue.stock_entry}
+    if not voucher or not item or _part_issue_states(access, [part], {recorded["product_id"]: item}).get(activity_id) != "posted":
+        raise _invalid("issue_activity_id", "The original stock issue is cancelled or unverified.")
+    shelf = frappe.db.get_value("Stock Entry Detail", {
+        "parent": voucher, "parenttype": "Stock Entry", "item_code": item,
+    }, "s_warehouse")
+    if not shelf or not _issued_serial_matches(access.erpnext_company, voucher, item, shelf, serial):
+        raise _invalid("part_serial", "ERPNext does not confirm this exact part on the stock issue.")
+    entry = frappe.get_doc({
+        "doctype": INSTALLATION, **scope, "repair": repair.name, "issue_activity": activity_id,
+        "stock_entry": voucher, "device_serial": repair.serial_number, "part_serial": serial,
+        "evidence_reference": evidence,
+    }).insert(ignore_permissions=True)
+    _audit(access, repair, "repair_installation_recorded", {
+        "installation": entry.name, "issue_activity": activity_id, "stock_entry": voucher, "part_serial": serial,
+    })
+    return {"installation_id": entry.name}
+
+
 def repair_detail(company_id, repair_id):
     access = _staff(company_id)
     row = _repair(access, repair_id)
@@ -480,7 +538,17 @@ def repair_detail(company_id, repair_id):
         summary = {"approval_id": approval_id, "max_gross": format(approval.max_gross, "f"), "currency": approval.currency,
                    "parts": [{"product_id": part.product_id, "sku": skus.get(part.product_id), "quantity": part.quantity}
                              for part in approval.parts]}
-    return {**_view(row), **costs, "requires_approval": requires_approval, "current_approval": summary}
+    recorded = frappe.get_all(INSTALLATION, {"company": access.company_id, "repair": row.name},
+                              ["name", "issue_activity", "stock_entry", "device_serial", "part_serial", "evidence_reference", "owner", "creation"],
+                              order_by="creation asc, name asc")
+    installations = [{
+        "installation_id": evidence.name, "issue_activity_id": evidence.issue_activity,
+        "stock_entry": evidence.stock_entry, "device_serial": evidence.device_serial, "part_serial": evidence.part_serial,
+        "evidence_reference": evidence.evidence_reference, "recorded_by": evidence.owner, "recorded_at": str(evidence.creation),
+        "stock_issue_state": issue_states.get(evidence.issue_activity, "unverified"),
+    } for evidence in recorded]
+    return {**_view(row), **costs, "requires_approval": requires_approval,
+            "current_approval": summary, "installations": installations}
 
 
 def financial_rows(company_id):

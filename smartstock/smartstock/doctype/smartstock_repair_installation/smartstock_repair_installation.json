@@ -1,0 +1,77 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Repair Installation",
+  "field_order": [
+    "company",
+    "repair",
+    "issue_activity",
+    "stock_entry",
+    "device_serial",
+    "part_serial",
+    "reference",
+    "evidence_reference"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "repair",
+      "label": "Repair",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair"
+    },
+    {
+      "fieldname": "issue_activity",
+      "label": "Part issue activity",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair Activity",
+      "unique": 1
+    },
+    {
+      "fieldname": "stock_entry",
+      "label": "Material issue",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "device_serial",
+      "label": "Device serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "part_serial",
+      "label": "Installed part serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "evidence_reference",
+      "label": "Installation evidence reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

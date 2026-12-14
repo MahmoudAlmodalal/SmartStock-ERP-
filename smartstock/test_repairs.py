@@ -243,6 +243,45 @@ class TestRepairs(IntegrationTestCase):
             history = repairs.repair_detail(**base)["activities"]
             self.assertEqual(len(history), 1)
             self.assertEqual((history[0]["part_serial"], history[0]["stock_issue_state"]), (request["part_serial"], "posted"))
+            install = {**base, "issue_activity_id": issued["activity_id"], "part_serial": request["part_serial"],
+                       "operation_reference": str(uuid4()), "evidence_reference": "FIXTURE-TECHNICIAN-CHECK",
+                       "physical_check_confirmed": True}
+            stock_counts = {table: frappe.db.count(table) for table in ("Stock Entry", "Stock Ledger Entry", "Sales Invoice")}
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: repairs.record_installation(install)), "permission_denied")
+            with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
+                self.assertEqual(code(self, lambda: repairs.record_installation(install)), "repair_diagnosis_only")
+            self.assertEqual(code(self, lambda: repairs.record_installation({**install, "physical_check_confirmed": False})),
+                             "validation_error")
+            self.assertEqual(code(self, lambda: repairs.record_installation({**install, "evidence_reference": "plain notes here"})),
+                             "validation_error")
+            self.assertEqual(code(self, lambda: repairs.record_installation({**install, "part_serial": "FIXTURE-REPAIR-PART-A"})),
+                             "validation_error")
+            other = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                    "device": "Unrelated fixture", "serial_number": "FIXTURE-REPAIR-OTHER-HOST",
+                                    "intake_condition": "Fixture", "operation_reference": str(uuid4())})
+            repairs.status_update({"company_id": COMPANY_A, "repair_id": other["repair_id"], "status": "in_repair"})
+            self.assertEqual(code(self, lambda: repairs.record_installation({**install, "repair_id": other["repair_id"]})),
+                             "validation_error")
+            posted_install = repairs.record_installation(install)
+            self.assertEqual(repairs.record_installation(install), posted_install)
+            self.assertEqual(code(self, lambda: repairs.record_installation({**install, "evidence_reference": "DIFFERENT-CHECK"})),
+                             "idempotency_conflict")
+            self.assertEqual(code(self, lambda: repairs.record_installation({**install, "operation_reference": str(uuid4())})),
+                             "repair_state")
+            recorded = repairs.repair_detail(**base)["installations"]
+            self.assertEqual(len(recorded), 1)
+            self.assertEqual(recorded[0]["installation_id"], posted_install["installation_id"])
+            self.assertEqual(recorded[0]["device_serial"], "FIXTURE-REPAIR-HOST")
+            self.assertEqual(recorded[0]["recorded_by"], ADMINISTRATOR)
+            self.assertEqual(recorded[0]["stock_issue_state"], "posted")
+            self.assertEqual({table: frappe.db.count(table) for table in stock_counts}, stock_counts)
+            with _as_erpnext():
+                native = frappe.get_doc("Stock Entry", issued["stock_entry"])
+                native.flags.ignore_permissions = True
+                native.cancel()
+            self.assertEqual(repairs.record_installation(install), posted_install)
+            self.assertEqual(repairs.repair_detail(**base)["installations"][0]["stock_issue_state"], "cancelled")
 
     def test_repair_invoice_requires_approval_for_the_total_with_tax(self):
         with signed_in_as(ADMINISTRATOR):
