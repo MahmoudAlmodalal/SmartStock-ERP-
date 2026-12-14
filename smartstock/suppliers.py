@@ -88,8 +88,9 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
         if row.stock_entry:
             movements.setdefault(row.order, []).append(row.stock_entry)
     orders = []
+    with_finance = "manage_invoices" in access.capabilities
     for name in names:
-        row = _order_row(name, with_payments="manage_invoices" in access.capabilities, with_products=False)
+        row = _order_row(name, with_payments=with_finance, with_agreement=with_finance, with_products=False)
         row["receipt_stock_entries"] = movements.get(name, [row["stock_entry"]] if row["stock_entry"] else [])
         orders.append(row)
     _add_line_labels(access.company_id, orders)
@@ -131,9 +132,9 @@ def _agreed_rate(value: object) -> str:
     return format(Decimal(value).normalize(), "f")
 
 
-def _stored_agreements(order_name: str) -> dict[str, str]:
+def _stored_agreements(order_name: str, *, for_update: bool = True) -> dict[str, str]:
     rows = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": order_name, "parenttype": SUPPLIER_ORDER},
-                               ["product", "agreed_unit_rate"], as_dict=True, order_by="idx asc", for_update=True)
+                               ["product", "agreed_unit_rate"], as_dict=True, order_by="idx asc", for_update=for_update)
     agreements = {row.product: row.agreed_unit_rate for row in rows if row.agreed_unit_rate}
     if not agreements or len(agreements) != len(rows):
         raise AccessError("receipt_agreement_mismatch", 409, "The original line prices could not be verified.")
@@ -195,7 +196,7 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
                 or (prior.agreed_currency or None) != currency
                 or (priced and _stored_agreements(prior.name) != rates)):
                 raise AccessError("idempotency_conflict", 409, "This reference was already used for a different supplier order.")
-            return _order_row(prior.name, for_update=True)
+            return _order_row(prior.name, for_update=True, with_agreement=priced)
     if priced:
         company_currency = _price_agreement_currency(access)
         if not company_currency:
@@ -226,7 +227,7 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     ).insert(ignore_permissions=True)
     evidence = [{"sku": s, "quantity": q, **({"agreed_unit_rate": rates[p]} if priced else {})} for p, q, s in lines]
     _record_audit(access.company_id, access.membership, f"supplier order {supplier.supplier_name}", access.actor, "supplier_order_created", {}, {"supplier": supplier.supplier_name, "lines": evidence, "sku": lines[0][2], "quantity": sum(q for _, q, _ in lines), **({"agreed_currency": currency} if priced else {})})
-    return _order_row(doc.name)
+    return _order_row(doc.name, with_agreement=priced)
 
 
 def _lines(order_name: str, *, for_update: bool = False) -> list[tuple[str, int]]:
@@ -314,9 +315,27 @@ def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
     return total
 
 
-def _order_row(name: str, *, with_payments: bool = False, for_update: bool = False,
+def _show_price_agreement(result, currency, name, *, for_update=False):
+    if not currency:
+        return
+    try:
+        if not isinstance(currency, str) or re.fullmatch(r"[A-Z]{3}", currency) is None:
+            raise ValueError("Invalid historical currency")
+        rates = _stored_agreements(name, for_update=for_update)
+        if set(rates) != {line["product_id"] for line in result["lines"]}:
+            raise ValueError("Historical order lines do not match")
+        verified = {product: _agreed_rate(rate) for product, rate in rates.items()}
+    except (AccessError, ValueError):
+        result["agreement_unavailable"] = True
+        return
+    result["agreed_currency"] = currency
+    for line in result["lines"]:
+        line["agreed_unit_rate"] = verified[line["product_id"]]
+
+
+def _order_row(name: str, *, with_payments: bool = False, with_agreement: bool = False, for_update: bool = False,
                with_products: bool = True) -> dict[str, Any]:
-    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "return_stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry"], as_dict=True, for_update=for_update)
+    r = frappe.db.get_value(SUPPLIER_ORDER, name, ["company", "supplier", "product", "quantity", "status", "location", "stock_entry", "return_stock_entry", "invoice_amount", "invoice_reference", "invoice_voided", "purchase_invoice", "purchase_credit", "payment_entry", "agreed_currency"], as_dict=True, for_update=for_update)
     amount = float(r.invoice_amount or 0)
     lines = _lines(name, for_update=for_update)
     received = _received(name, for_update=for_update) if r.status in ("partial", "received") else {}
@@ -350,6 +369,8 @@ def _order_row(name: str, *, with_payments: bool = False, for_update: bool = Fal
     }
     if with_products:
         _add_line_labels(r.company, [result])
+    if with_agreement:
+        _show_price_agreement(result, r.agreed_currency, name, for_update=for_update)
     return result
 
 

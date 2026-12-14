@@ -665,6 +665,8 @@ export default {
   supplierAgreementUnavailable: "The company’s price agreement setting or currency changed. This draft has not been sent.",
   supplierAgreementDiscard: "Discard unsent priced lines",
   supplierAgreementRemove: "Remove {sku}",
+  supplierSavedAgreement: "Original agreed unit prices",
+  supplierSavedAgreementUnavailable: "Could not verify the original agreed unit prices.",
   supplierReceiptSaved: "Supplier receipt confirmed:",
   supplierReceiptPending: "This supplier receipt is not confirmed. Retry the original receipt.",
   receiptStorageError: "The receipt was not sent because the browser could not store its reference.",

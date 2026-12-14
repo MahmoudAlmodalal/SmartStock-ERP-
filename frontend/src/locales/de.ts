@@ -667,6 +667,8 @@ const de: typeof en = {
   supplierAgreementUnavailable: "Preiseinstellung oder Währung des Unternehmens wurde geändert. Dieser Entwurf wurde nicht gesendet.",
   supplierAgreementDiscard: "Nicht gesendete Preispositionen verwerfen",
   supplierAgreementRemove: "{sku} entfernen",
+  supplierSavedAgreement: "Ursprünglich vereinbarte Stückpreise",
+  supplierSavedAgreementUnavailable: "Die ursprünglich vereinbarten Stückpreise konnten nicht geprüft werden.",
   supplierReceiptSaved: "Lieferanteneingang bestätigt:",
   supplierReceiptPending: "Dieser Wareneingang ist nicht bestätigt. Wiederholen Sie den ursprünglichen Eingang.",
   receiptStorageError: "Der Wareneingang wurde nicht gesendet, weil der Browser die Referenz nicht speichern konnte.",

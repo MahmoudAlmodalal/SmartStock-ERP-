@@ -337,6 +337,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 30000 });
     const two = admin.locator('[data-test="supplier-order"]').last();
     check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
+    await admin.reload();
+    await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 45000 });
+    const savedPrices = await two.locator('[data-test="supplier-saved-agreement"]').innerText();
+    check("real: Finance can reopen the exact saved prices without repricing the supplier draft",
+      savedPrices.includes("10 EUR") && savedPrices.includes("5 EUR"));
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     await two.locator('[data-test="part-qty"]').first().fill("2");
     const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",

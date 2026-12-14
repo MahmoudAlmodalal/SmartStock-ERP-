@@ -38,3 +38,19 @@ class TestSupplierPriceAgreement(unittest.TestCase):
                 with self.assertRaises(suppliers.AccessError) as error:
                     suppliers._stored_agreements("order-1")
                 self.assertEqual(error.exception.code, "receipt_agreement_mismatch")
+
+    def test_price_summary_never_exposes_partial_or_unverified_amounts(self):
+        with patch.object(suppliers, "_stored_agreements") as evidence:
+            read = {"lines": [{"product_id": "A"}, {"product_id": "B"}]}
+            evidence.return_value = {"A": "100.0000", "B": "3.25"}
+            suppliers._show_price_agreement(read, "EUR", "order-1")
+            evidence.assert_called_once_with("order-1", for_update=False)
+            self.assertEqual(read, {"agreed_currency": "EUR", "lines": [
+                {"product_id": "A", "agreed_unit_rate": "100"}, {"product_id": "B", "agreed_unit_rate": "3.25"},
+            ]})
+            for wrong in ({"A": "100.00"}, {"A": "100.00", "B": "NaN"}, {"A": "100", "B": "10", "C": "20"}):
+                with self.subTest(wrong=wrong):
+                    read = {"lines": [{"product_id": "A"}, {"product_id": "B"}]}
+                    evidence.return_value = wrong
+                    suppliers._show_price_agreement(read, "EUR", "order-1")
+                    self.assertEqual(read, {"agreement_unavailable": True, "lines": [{"product_id": "A"}, {"product_id": "B"}]})

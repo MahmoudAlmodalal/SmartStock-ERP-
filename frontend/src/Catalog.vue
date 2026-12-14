@@ -916,6 +916,17 @@ const catalogColumns=computed(()=>[
         <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
           <li v-for="o in visibleSupplierOrders" :class="{highlighted:record===o.order_id}" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
             <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
+            <div v-if="o.agreed_currency" class="basis-full" data-test="supplier-saved-agreement">
+              <span>{{ t("supplierSavedAgreement") }}</span>
+              <ul class="flex flex-wrap gap-3">
+                <li v-for="line in supplierLines(o).filter(line => line.agreed_unit_rate)" :key="line.product_id">
+                  <bdi>{{ supplierSku(line) }}</bdi> · <bdi dir="ltr">{{ line.agreed_unit_rate }} {{ o.agreed_currency }}</bdi>
+                </li>
+              </ul>
+            </div>
+            <p v-else-if="o.agreement_unavailable" class="basis-full" data-test="supplier-saved-agreement-unavailable">
+              {{ t("supplierSavedAgreementUnavailable") }}
+            </p>
             <template v-if="o.status === 'draft' || o.status === 'partial'">
               <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>

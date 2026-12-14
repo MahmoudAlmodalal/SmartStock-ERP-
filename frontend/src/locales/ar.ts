@@ -667,6 +667,8 @@ const ar: typeof en = {
   supplierAgreementUnavailable: "تغيّر إعداد تسعير المورد أو عملة الشركة. المسودة ما انرسلت.",
   supplierAgreementDiscard: "احذف البنود المسعّرة اللي ما انرسلت",
   supplierAgreementRemove: "حذف {sku}",
+  supplierSavedAgreement: "أسعار الوحدة المتفق عليها أصلاً",
+  supplierSavedAgreementUnavailable: "تعذّر التحقق من أسعار الوحدة المتفق عليها أصلاً.",
   supplierReceiptSaved: "تأكّد استلام دفعة المورد:",
   supplierReceiptPending: "استلام المورد مش مؤكّد. أعد محاولة الاستلام الأصلي.",
   receiptStorageError: "لم يُرسل الاستلام لأن المتصفح ما قدر يحفظ مرجعه.",

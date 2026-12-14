@@ -134,6 +134,25 @@ describe("catalog product editor", () => {
     expect(rows[1].querySelector('[data-test="supplier-receipt-posted-cost"]')).toBeNull();
   });
 
+  it("shows verified original supplier draft prices without mixing them with unavailable or unpriced rows", async () => {
+    const base: SupplierOrder = { order_id: "draft-1", supplier_id: "supplier-1", supplier: "Synthetic supplier",
+      product_id: "A", quantity: 4, status: "draft", lines: [{ product_id: "A", quantity: 4 }],
+      location_id: null, stock_entry: null, invoice_reference: null, invoice_amount: null };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [
+      { ...base, agreed_currency: "EUR", lines: [{ product_id: "A", quantity: 4, agreed_unit_rate: "18.75" }] },
+      { ...base, order_id: "draft-2", agreement_unavailable: true }, { ...base, order_id: "draft-3" },
+    ] });
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const [verified, unavailable, legacy] = [...root.querySelectorAll('[data-test="supplier-order"]')];
+    expect(verified.querySelector('[data-test="supplier-saved-agreement"]')?.textContent).toContain("18.75 EUR");
+    expect(unavailable.querySelector('[data-test="supplier-saved-agreement-unavailable"]')).not.toBeNull();
+    expect(unavailable.textContent).not.toContain("18.75");
+    expect(legacy.querySelector('[data-test^="supplier-saved-agreement"]')).toBeNull();
+  });
+
   it("previews the exact receipt lines without billing, and discards a preview after closing history", async () => {
     const listed: SupplierOrder = {
       order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",
