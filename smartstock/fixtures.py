@@ -346,6 +346,33 @@ def enable_browser_blind_count():
             temporary.unlink(missing_ok=True)
 
 
+def age_browser_blind_count_lease(baseline_id: str, stage: str):
+    """Age the one synthetic lease so the browser can check real idle boundaries."""
+    from datetime import timedelta
+
+    from smartstock.access import public_uuid
+    from smartstock.blind_count_baseline import BASELINE
+    from smartstock.blind_count_discrepancies import ATTEMPT
+    from smartstock.blind_count_lease import LEASE, _utc_now
+
+    _require_browser_fixture()
+    ages = {"warn": 11, "expire": 16}
+    if stage not in ages:
+        raise ValueError("Use a supported synthetic lease stage.")
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    if not frappe.db.exists(BASELINE, {
+        "name": baseline_id, "company": data.COMPANY_A, "location": data.LOCATION_A1_A01, "product": data.PRODUCT_A,
+    }) or frappe.db.exists(ATTEMPT, {"baseline": baseline_id, "phase": "first"}):
+        raise ValueError("Expected the unsubmitted blind browser fixture count.")
+    lease = frappe.db.get_value(LEASE, {
+        "baseline": baseline_id, "scope_key": f"{data.COMPANY_A}:{data.LOCATION_A1_A01}:{data.PRODUCT_A}",
+    }, "name", for_update=True)
+    if not lease:
+        raise ValueError("Expected the blind browser fixture lease.")
+    frappe.db.set_value(LEASE, lease, "last_activity", _utc_now() - timedelta(minutes=ages[stage]))
+    frappe.db.commit()
+
+
 def verify_browser_blind_count_evidence(baseline_id: str, attempt_id: str):
     """Verify one exact synthetic observation without printing its stored stock baseline."""
     from smartstock.access import public_uuid

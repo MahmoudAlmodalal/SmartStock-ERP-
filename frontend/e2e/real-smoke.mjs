@@ -2409,10 +2409,15 @@ function setCompanyBFixtureMembership(enabled) {
 }
 
 try {
-  await runBlindCountSmoke({ context, stockObserver: page, base: BASE, check, shots: SHOTS, verifyEvidence: (baseline, attempt) => {
-    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.verify_browser_blind_count_evidence --kwargs '${JSON.stringify({ baseline_id: baseline, attempt_id: attempt })}'`,
+  const blindFixture = (method, args) => {
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.${method} --kwargs '${JSON.stringify(args)}'`,
       { stdio: "pipe", timeout: 60000 });
-  } });
+  };
+  await runBlindCountSmoke({
+    context, stockObserver: page, base: BASE, check, shots: SHOTS,
+    ageLease: (baseline, stage) => blindFixture("age_browser_blind_count_lease", { baseline_id: baseline, stage }),
+    verifyEvidence: (baseline, attempt) => blindFixture("verify_browser_blind_count_evidence", { baseline_id: baseline, attempt_id: attempt }),
+  });
 } catch (error) {
   console.log("real blind count failed:", String(error).slice(0, 500));
   check("real: blind count start and save recovery", false);

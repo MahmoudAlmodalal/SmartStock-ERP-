@@ -19,13 +19,16 @@ const inventory = (observer) => observer.evaluate(async ({ company_id, location_
   return { balances: balances.balances, movements: movements.movements, total: movements.total };
 }, { company_id: COMPANY, location_id: LOCATION, product_id: PRODUCT, methodPath });
 
-export async function runBlindCountSmoke({ context, stockObserver, base, check, shots, verifyEvidence }) {
+export async function runBlindCountSmoke({ context, stockObserver, base, check, shots, verifyEvidence, ageLease }) {
   const before = await inventory(stockObserver);
   const page = await context.newPage();
   const reads = [];
+  const posts = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith(methodPath) && request.method() === "GET") reads.push(path.slice(methodPath.length));
+    if (!path.startsWith(methodPath)) return;
+    if (request.method() === "GET") reads.push(path.slice(methodPath.length));
+    if (request.method() === "POST") posts.push(path.slice(methodPath.length));
   });
   try {
     await page.goto(base + "/smartstock#/" + COMPANY + "/blindCount");
@@ -57,9 +60,29 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
 
     const count = page.locator(field("observed"));
     await count.fill("٠");
+    const state = (value) => page.locator(field("state") + '[data-state="' + value + '"]');
+    ageLease(opened.data.baseline_id, "warn");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await page.reload();
+      await state("idle_warning").waitFor();
+      assert.equal(await count.inputValue(), "٠");
+    }
+    assert.ok(!posts.includes("resume_blind_count"));
+    check("real: reopening after eleven idle minutes warns without renewing the blind-count lease", true);
+
+    ageLease(opened.data.baseline_id, "expire");
     await page.reload();
+    await state("expired").waitFor();
+    assert.equal(await page.locator(field("save")).count(), 0);
+    assert.ok(!posts.includes("save_first_blind_count"));
+    const resumed = await fixturePostReply(page, "resume_blind_count", () => page.click(field("resume")));
+    assert.deepEqual(resumed.body, { company_id: COMPANY, baseline_id: opened.data.baseline_id });
+    assert.deepEqual(resumed.data, { state: "active" });
     await count.waitFor();
     assert.equal(await count.inputValue(), "٠");
+    assert.equal(posts.filter(name => name === "resume_blind_count").length, 1);
+    check("real: an expired lease requires explicit revalidation and retains the unsent count", true);
+
     const saved = await fixturePostReply(page, "save_first_blind_count", () => page.click(field("save")), { loseReply: true });
     assert.deepEqual(Object.keys(saved.data), ["attempt_id"]);
     assert.match(saved.data.attempt_id, uuid);

@@ -292,7 +292,7 @@ onBeforeUnmount(() => {
         <button type="button" :class="buttonClass" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
       </template>
       <template v-else-if="baseline">
-        <p role="status" data-test="blind-count-state">{{ t(timing ? "blindCountState." + timing : "blindCountChecking") }}</p>
+        <p role="status" data-test="blind-count-state" :data-state="timing ?? 'checking'">{{ t(timing ? "blindCountState." + timing : "blindCountChecking") }}</p>
         <button v-if="canResume" type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-resume" @click="resume">{{ t("blindCountResume") }}</button>
         <button v-else-if="canClear" type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-clear" @click="clearFinished">{{ t("blindCountClear") }}</button>
         <button v-else-if="!timing && error" type="button" :class="buttonClass" data-test="blind-count-check" @click="checkStatus">{{ t("retry") }}</button>
