@@ -664,6 +664,7 @@ const de: typeof en = {
     count_discrepancy_pending: "Für diesen Artikel und Lagerplatz ist eine Zähldifferenz offen. Es wurde keine Lagerbewegung gebucht.",
     count_lease_busy: "Für diesen Artikel und Lagerplatz läuft eine Blindzählung. Es wurde keine Lagerbewegung gebucht.",
     count_guard_configuration: "Die Sperre für Lagerbewegungen ist für diese Probe nicht eingerichtet.",
+    count_reservation_blocked: "Wegen der Zählsperre sind nicht genug Einheiten verfügbar. Es wurde nichts reserviert.",
     count_review_required: "Dieses Unternehmen verlangt eine unabhängige Prüfung der Zählung. Es wurde keine Bestandskorrektur gebucht.",
     count_rate_missing: "Das Produkt hat keinen freigegebenen Preis, ein Überschuss kann nicht bewertet werden.",
     invoice_not_found: "Zu dieser Bestellung gibt es noch keine Rechnung.",

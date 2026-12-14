@@ -662,6 +662,7 @@ export default {
     count_discrepancy_pending: "This shelf and product have an unresolved count discrepancy. No stock movement was posted.",
     count_lease_busy: "A blind count is active for this shelf and product. No stock movement was posted.",
     count_guard_configuration: "The count movement guard is not configured for this rehearsal.",
+    count_reservation_blocked: "Too few units are available because of count protection. No reservation was created.",
     count_review_required: "This company requires independent count review. No adjustment was posted.",
     count_rate_missing: "The product has no approved rate, so a surplus cannot be valued.",
     invoice_not_found: "This order has no invoice yet.",
