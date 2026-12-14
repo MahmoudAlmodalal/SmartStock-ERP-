@@ -4,8 +4,10 @@ import frappe
 
 from smartstock.access import AccessError
 
+ATTEMPT = "SmartStock Blind Count Attempt"
 
-def require_no_open_discrepancy(company_id: str, location_id: str, product_id: str) -> None:
+
+def require_no_open_discrepancy(company_id: str, location_id: str, product_id: str, *, investigation_root=None) -> None:
     """Prevent a parallel count from obscuring a submitted discrepancy.
 
     The caller holds the company rehearsal transaction lock. An unmatched
@@ -19,9 +21,10 @@ def require_no_open_discrepancy(company_id: str, location_id: str, product_id: s
           on b.name = a.baseline and b.company = a.company
         where b.company = %s and b.location = %s and b.product = %s
           and a.phase = 'first' and a.review_state = 'recount_required'
+          and (%s is null or coalesce(nullif(b.investigation_root, ''), b.name) <> %s)
         limit 1 for update
         """,
-        (company_id, location_id, product_id),
+        (company_id, location_id, product_id, investigation_root, investigation_root),
     )
     if pending:
         raise AccessError("count_discrepancy_pending", 409, "This shelf and product already have an unresolved count discrepancy.")

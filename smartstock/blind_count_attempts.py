@@ -10,14 +10,12 @@ from typing import Literal
 import frappe
 
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid
-from smartstock.blind_count_baseline import BASELINE, _snapshot
+from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
-from smartstock.blind_count_discrepancies import require_no_open_discrepancy
+from smartstock.blind_count_discrepancies import ATTEMPT, require_no_open_discrepancy
 from smartstock.blind_count_rules import CountAttempt, Observation, review_state, validate_investigation_reference
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
-
-ATTEMPT = "SmartStock Blind Count Attempt"
 
 
 def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"]) -> dict:
@@ -45,7 +43,7 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"])
         raise _invalid("quantity", str(error)) from None
     baseline = frappe.db.get_value(
         BASELINE, {"name": baseline_id, "company": access.company_id},
-        ["opened_by", "location", "product", "snapshot_json"], as_dict=True, for_update=True,
+        ["opened_by", "location", "product", "snapshot_json", "investigation_root"], as_dict=True, for_update=True,
     )
     if not baseline or (phase == "first" and baseline.opened_by != access.actor):
         raise AccessError("permission_denied", 403, "This count baseline is not available for this submission.")
@@ -63,17 +61,20 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"])
         ):
             raise AccessError("idempotency_conflict", 409, "This reference belongs to different count evidence.")
         return {"attempt_id": saved.name}
+    if baseline_has_successor(access.company_id, baseline_id):
+        raise AccessError("count_baseline_superseded", 409, "Use the linked recapture for any new count evidence.")
     stage_key = f"{baseline_id}:{phase}"
     if frappe.db.exists(ATTEMPT, {"stage_key": stage_key}):
         raise AccessError("count_attempt_exists", 409, "This count stage already has recorded evidence.")
 
     snapshot = json.loads(baseline.snapshot_json)
     if snapshot != _snapshot(access, shelf, baseline.product):
-        raise AccessError("count_baseline_changed", 409, "Stock changed after the baseline was captured; start a new count.")
+        raise AccessError("count_baseline_changed", 409, "Stock changed. Ask for a supervised recapture if a discrepancy is open; otherwise start a new count.")
     expected = Observation(snapshot["quantity"])
     current = CountAttempt(access.actor, seen)
     if phase == "first":
-        require_no_open_discrepancy(access.company_id, baseline.location, baseline.product)
+        require_no_open_discrepancy(access.company_id, baseline.location, baseline.product,
+                                    investigation_root=baseline.investigation_root or None)
         state = review_state(expected, current)
     else:
         first = frappe.db.get_value(

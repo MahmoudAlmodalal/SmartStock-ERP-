@@ -10,7 +10,11 @@
     "location",
     "product",
     "opened_by",
-    "snapshot_json"
+    "snapshot_json",
+    "recaptured_from",
+    "investigation_root",
+    "recaptured_by",
+    "investigation_reference"
   ],
   "fields": [
     {
@@ -54,6 +58,30 @@
       "label": "Private ERPNext baseline",
       "fieldtype": "Long Text",
       "reqd": 1
+    },
+    {
+      "fieldname": "recaptured_from",
+      "label": "Previous baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline"
+    },
+    {
+      "fieldname": "investigation_root",
+      "label": "Original baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline"
+    },
+    {
+      "fieldname": "recaptured_by",
+      "label": "Recaptured by",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "investigation_reference",
+      "label": "Investigation reference",
+      "fieldtype": "Data",
+      "length": 80
     }
   ],
   "permissions": []

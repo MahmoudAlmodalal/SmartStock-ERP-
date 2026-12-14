@@ -6,7 +6,7 @@ import frappe
 
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_attempts import ATTEMPT
-from smartstock.blind_count_baseline import BASELINE, _snapshot
+from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_rules import CountAttempt, Observation, independent_of_evidence, review_state
 
@@ -49,7 +49,7 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
         raise denied
 
     snapshot = json.loads(baseline.snapshot_json)
-    if snapshot != _snapshot(access, shelf, baseline.product):
+    if baseline_has_successor(access.company_id, baseline_id) or snapshot != _snapshot(access, shelf, baseline.product):
         return {"state": "baseline_changed"}
     expected = Observation(snapshot["quantity"])
     try:
