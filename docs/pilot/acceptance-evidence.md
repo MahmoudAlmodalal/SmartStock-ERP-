@@ -4,7 +4,9 @@
 
 ## Latest verified development build
 
-[`06bae85` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49176160516) passed 239 server tests, 145 of 145 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
+[`7ec8faf` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49290112942) passed 317 server tests, 180 of 180 real-browser checks and a restore onto a second disposable site on December 14, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
+
+The same run exported 18 synthetic order PDFs spanning Arabic, English and German. Identifiers passed in all 18, and net, tax and total matched the posted synthetic values in all six invoices. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
 
 ### Order import and operator recovery
 
