@@ -39,6 +39,7 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+          node e2e/verify-production-preview.mjs
       - name: Python unit tests (mocked ERPNext)
         run: python -m unittest discover -s tests_unit -v
       - name: Browser checks against the mock API
