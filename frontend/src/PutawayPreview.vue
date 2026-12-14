@@ -2,14 +2,11 @@
 import { computed } from "vue";
 import { numberFormat, t } from "./i18n";
 
-// These keys come from the active session and the selected receipt's approved preview request.
-type Scope = { companyId: string; warehouseId: string; locationId: string; productId: string;
-  viewerKey: string; receiptLineKey: string; reviewKey: string };
-type Snapshot = Scope & { heldQuantity: number; receiptRemaining: number; shelfAvailable: number; sku: string; shelfCode: string };
+import { samePutawayScope, type PutawayScope, type PutawaySnapshot } from "./putaway-preview-state";
 
 const props = defineProps<{
-  scope: Scope;
-  snapshot: Snapshot | null;
+  scope: PutawayScope;
+  snapshot: PutawaySnapshot | null;
   quantity: number | null;
 }>();
 
@@ -18,11 +15,7 @@ const visible = computed(() => {
   const row = props.snapshot;
   const view = props.scope;
   if (!row || typeof row.sku !== "string" || !row.sku.trim() || typeof row.shelfCode !== "string" ||
-      !row.shelfCode.trim() || !view.companyId || !view.warehouseId ||
-      !view.locationId || !view.productId || !view.viewerKey || !view.receiptLineKey || !view.reviewKey ||
-      row.companyId !== view.companyId || row.warehouseId !== view.warehouseId ||
-      row.locationId !== view.locationId || row.productId !== view.productId || row.viewerKey !== view.viewerKey ||
-      row.receiptLineKey !== view.receiptLineKey || row.reviewKey !== view.reviewKey ||
+      !row.shelfCode.trim() || !samePutawayScope(view, row) ||
       !quantityValid(row.heldQuantity) || !quantityValid(row.receiptRemaining) || !quantityValid(row.shelfAvailable)) return null;
   return row;
 });
