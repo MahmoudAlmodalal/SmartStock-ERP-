@@ -1,0 +1,78 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Blind Count Disposition",
+  "field_order": [
+    "company",
+    "investigation_root",
+    "baseline",
+    "first_attempt",
+    "recount_attempt",
+    "reviewed_by",
+    "operation_key",
+    "decision"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "investigation_root",
+      "label": "Investigation root",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline",
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "baseline",
+      "label": "Reviewed baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline",
+      "reqd": 1
+    },
+    {
+      "fieldname": "first_attempt",
+      "label": "First observation",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Attempt",
+      "reqd": 1
+    },
+    {
+      "fieldname": "recount_attempt",
+      "label": "Recount observation",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Attempt",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reviewed_by",
+      "label": "Independent reviewer",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "operation_key",
+      "label": "Company and operation reference",
+      "fieldtype": "Data",
+      "length": 80,
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "decision",
+      "label": "Rehearsal decision",
+      "fieldtype": "Select",
+      "options": "zero_adjustment_rehearsal",
+      "reqd": 1
+    }
+  ],
+  "permissions": []
+}

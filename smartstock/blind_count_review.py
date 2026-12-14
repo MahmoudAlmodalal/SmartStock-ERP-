@@ -12,7 +12,7 @@ from smartstock.blind_count_profiles import REVIEWER_ROLES
 from smartstock.blind_count_rules import CountAttempt, Observation, independent_of_evidence, review_state
 
 
-def _exclude_investigation_participants(access, baseline_id: str, baseline, denied: AccessError) -> bool:
+def _exclude_investigation_participants(access, baseline_id: str, baseline, denied: AccessError) -> str | None:
     """Exclude actual counters across the investigation; recapture metadata is not evidence."""
     linked_root = linked_discrepancy_root(access, baseline_id, baseline)
     root = linked_root or baseline_id
@@ -33,12 +33,11 @@ def _exclude_investigation_participants(access, baseline_id: str, baseline, deni
         raise AccessError("count_evidence_invalid", 409, "The investigation participants could not be verified.")
     if any(name.strip().casefold() == actor for name in participants):
         raise denied
-    return bool(linked_root)
+    return linked_root
 
 
-def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
-    """Preview paired evidence without approving, posting, or releasing anything."""
-    access = _rehearsal_access(public_uuid(company_id, "company_id"))
+def _authorize_review(access, baseline_id: str):
+    """Check whether this member can see the case before reading its quantities."""
     role = frappe.db.get_value(MEMBERSHIP, access.membership, "role")
     denied = AccessError("permission_denied", 403, "Independent review is not available to this member.")
     if role not in REVIEWER_ROLES:
@@ -53,6 +52,14 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
         raise denied
     shelf = _assigned_shelf(access, baseline.location)
     linked = _exclude_investigation_participants(access, baseline_id, baseline, denied)
+    return baseline, shelf, denied, linked
+
+
+def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
+    """Preview paired evidence without approving, posting, or releasing anything."""
+    access = _rehearsal_access(public_uuid(company_id, "company_id"))
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    baseline, shelf, denied, linked = _authorize_review(access, baseline_id)
     rows = frappe.get_all(
         ATTEMPT, {"company": access.company_id, "baseline": baseline_id},
         ["name", "phase", "counted_by", "observed_quantity", "investigation_reference"], limit_page_length=4,
@@ -81,7 +88,7 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     expected = Observation(snapshot["quantity"])
     try:
         state = review_state(expected, first, recount=recount, final=final,
-                             investigation_reference=final_row.investigation_reference if final_row else None, linked_discrepancy=linked)
+                             investigation_reference=final_row.investigation_reference if final_row else None, linked_discrepancy=bool(linked))
     except ValueError as error:
         raise AccessError("count_evidence_invalid", 409, "The count stages could not be verified.") from error
     if not recount or state not in {"independent_review", "investigation_required"}:
