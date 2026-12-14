@@ -1,6 +1,6 @@
 # Purchased unit-price agreement rehearsal
 
-This is a default-off API rehearsal for the [V1 purchasing decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/17#issuecomment-7673419713). It is not a buyer screen or approval workflow.
+This is a default-off draft rehearsal for the [V1 purchasing decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/17#issuecomment-7673419713). In the opted-in disposable company, authorized staff can enter each price alongside its draft quantity in Catalog. This is not an amendment approval workflow.
 
 - Opt in only for a disposable company using `smartstock_supplier_price_agreement`. A priced draft requires catalog and invoice permissions, a normal draft operation reference, an explicit price on every line, and the company's ERPNext currency. Legacy unpriced drafts are unchanged; this rehearsal does not backfill prices from the catalog.
 - The first accepted draft records the exact price and currency in the order and audit. Equivalent decimal spelling returns the same draft. Changing currency, price, or quantity under the same reference is a conflict, not an amendment.

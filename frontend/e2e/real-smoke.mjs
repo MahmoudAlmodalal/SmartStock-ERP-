@@ -323,12 +323,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 45000 });
     check("real: after a reload the suppliers and earlier orders are listed again", (await admin.locator('[data-test="supplier"]').count()) >= 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+    await admin.locator('[data-test="supplier-agreement-mode"]').check();
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "5");
+    await admin.fill('[data-test="supplier-agreement-rate"]', "10.00");
     await admin.click('[data-test="order-add-line"]');
     await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
     await admin.fill('[data-test="order-qty"]', "3");
-    await admin.click('[data-test="order-add"]');
+    await admin.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const agreed = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
+    check("real: the Finance draft submits the exact agreed price for each SKU in the company currency",
+      agreed.body.agreed_currency === "EUR" && agreed.body.lines.map(line => line.agreed_unit_rate).join(",") === "10.00,5.00");
     await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 30000 });
     const two = admin.locator('[data-test="supplier-order"]').last();
     check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
@@ -336,7 +341,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="part-qty"]').first().fill("2");
     const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",
       () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), options);
-    const firstPart = await receivePart({ loseReply: true });
+    const fixtureProduct = "a0000000-0000-4000-8002-000000000001";
+    let firstPart;
+    setRateSafe(fixtureProduct, 13);
+    try {
+      firstPart = await receivePart({ loseReply: true });
+    } finally {
+      setRateSafe(fixtureProduct, 10);
+    }
     assert.ok(firstPart.data.stock_entry, "the fixture partial delivery must create a Stock Entry");
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();

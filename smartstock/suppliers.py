@@ -72,9 +72,11 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "view_catalog" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Not allowed.")
+    currency = _price_agreement_currency(access)
+    options = {"pricing_currency": currency} if currency else {}
     names = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, pluck="name", order_by="creation asc")
     if not names:
-        return {"orders": []}
+        return {"orders": [], **options}
     # Fetch only the searchable movement identifiers, not each receipt's details.
     movements: dict[str, list[str]] = {}
     receipt = frappe.qb.DocType(SUPPLIER_RECEIPT)
@@ -91,7 +93,7 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
         row["receipt_stock_entries"] = movements.get(name, [row["stock_entry"]] if row["stock_entry"] else [])
         orders.append(row)
     _add_line_labels(access.company_id, orders)
-    return {"orders": orders}
+    return {"orders": orders, **options}
 
 
 def _add_line_labels(company_id: str, orders: list[dict[str, Any]]) -> None:
@@ -112,6 +114,15 @@ def _add_line_labels(company_id: str, orders: list[dict[str, Any]]) -> None:
 MAX_ORDER_LINES = 20
 SUPPLIER_PRICE_AGREEMENT_PROFILE = "smartstock_supplier_price_agreement"
 ORDER_RATE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?")
+
+
+def _price_agreement_currency(access) -> str | None:
+    profile = frappe.conf.get(SUPPLIER_PRICE_AGREEMENT_PROFILE)
+    if (not {"manage_catalog", "manage_invoices"}.issubset(access.capabilities)
+        or not isinstance(profile, dict) or profile.get(access.company_id) is not True):
+        return None
+    currency = frappe.db.get_value("Company", access.erpnext_company, "default_currency")
+    return currency if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency) else None
 
 
 def _agreed_rate(value: object) -> str:
@@ -186,10 +197,10 @@ def create_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
                 raise AccessError("idempotency_conflict", 409, "This reference was already used for a different supplier order.")
             return _order_row(prior.name, for_update=True)
     if priced:
-        profile = frappe.conf.get(SUPPLIER_PRICE_AGREEMENT_PROFILE)
-        if "manage_invoices" not in access.capabilities or not isinstance(profile, dict) or profile.get(access.company_id) is not True:
+        company_currency = _price_agreement_currency(access)
+        if not company_currency:
             raise AccessError("permission_denied", 403, "Price agreements are not enabled for this member.")
-        if currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency"):
+        if currency != company_currency:
             raise _invalid("agreed_currency", "Use the receiving company's currency.")
     supplier = frappe.db.get_value(SUPPLIER, supplier_id, ["company", "active", "supplier_name"], as_dict=True, for_update=True)
     if not supplier or supplier.company != access.company_id or not supplier.active:

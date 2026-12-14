@@ -83,12 +83,17 @@ class TestSupplierOrders(IntegrationTestCase):
         request = {"company_id": COMPANY_A, "supplier_id": self.supplier, "agreed_currency": "EUR",
                    "operation_reference": str(uuid4()),
                    "lines": [{"product_id": PRODUCT_A, "quantity": 10, "agreed_unit_rate": "100.0000"}]}
-        self.assertEqual(code(self, lambda: create_supplier_order(request)), "permission_denied")
+        with patch.dict(frappe.conf):
+            frappe.conf.pop(SUPPLIER_PRICE_AGREEMENT_PROFILE, None)
+            self.assertNotIn("pricing_currency", list_supplier_orders(COMPANY_A))
+            self.assertEqual(code(self, lambda: create_supplier_order(request)), "permission_denied")
         with patch.dict(frappe.conf, {SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True}}):
+            self.assertEqual(list_supplier_orders(COMPANY_A)["pricing_currency"], "EUR")
+            with acting_as(SINGLE_RECEIVER):
+                self.assertNotIn("pricing_currency", list_supplier_orders(COMPANY_A))
             self.assertEqual(code(self, lambda: create_supplier_order({**request, "agreed_currency": "USD"})), "validation_error")
             order = create_supplier_order(request)["order_id"]
         canonical_retry = {**request, "lines": [{**request["lines"][0], "agreed_unit_rate": "100"}]}
-        self.assertEqual(create_supplier_order(canonical_retry)["order_id"], order)
         changed = {**request, "lines": [{**request["lines"][0], "agreed_unit_rate": "110"}]}
         self.assertEqual(code(self, lambda: create_supplier_order(changed)), "idempotency_conflict")
         self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", order, "agreed_currency"), "EUR")
@@ -96,11 +101,14 @@ class TestSupplierOrders(IntegrationTestCase):
         first = {"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01,
                  "reference": "AGREED-R1", "lines": [{"product_id": PRODUCT_A, "quantity": 6}]}
         frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 150)
-        receipt1 = receive_supplier_order(first)
-        self.assertEqual(receipt1["status"], "partial")
-        self.assertEqual(receive_supplier_order(first)["receipt_stock_entry"], receipt1["receipt_stock_entry"])
-        frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 110)
-        receipt2 = receive_supplier_order({**first, "reference": "AGREED-R2", "lines": [{"product_id": PRODUCT_A, "quantity": 4}]})
+        with patch.dict(frappe.conf):
+            frappe.conf.pop(SUPPLIER_PRICE_AGREEMENT_PROFILE, None)
+            self.assertEqual(create_supplier_order(canonical_retry)["order_id"], order)
+            receipt1 = receive_supplier_order(first)
+            self.assertEqual(receipt1["status"], "partial")
+            self.assertEqual(receive_supplier_order(first)["receipt_stock_entry"], receipt1["receipt_stock_entry"])
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 110)
+            receipt2 = receive_supplier_order({**first, "reference": "AGREED-R2", "lines": [{"product_id": PRODUCT_A, "quantity": 4}]})
         self.assertEqual(receipt2["status"], "received")
         rows = [frappe.get_doc("Stock Entry", receipt["receipt_stock_entry"]).items[0] for receipt in (receipt1, receipt2)]
         self.assertEqual([(int(row.qty), Decimal(str(row.basic_rate))) for row in rows], [(6, Decimal(100)), (4, Decimal(100))])

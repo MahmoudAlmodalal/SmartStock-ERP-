@@ -141,8 +141,14 @@ async function showSupplierBillPreview(orderId: string, receipt: SupplierReceipt
 const orderSupplier = ref("");
 const orderProduct = shallowRef<SkuSelection | null>(null);
 const orderQty = ref("");
+const priceIntakeCurrency = ref("");
+const agreedDraftCurrency = ref("");
+const orderUnitRate = ref("");
+const validAgreedRate = (value: unknown): value is string => typeof value === "string"
+  && /^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?$/.test(value) && Number(value) > 0;
+const pricedDraftUnavailable = computed(() => !!agreedDraftCurrency.value && agreedDraftCurrency.value !== priceIntakeCurrency.value);
 const orderInvalid = ref(false);
-type DraftLine = { product_id: string; quantity: number; sku: string };
+type DraftLine = { product_id: string; quantity: number; sku: string; agreed_unit_rate?: string };
 const pendingLines = ref<DraftLine[]>([]);
 const receiveShelf = ref<Record<string, string>>({});
 const partQty = ref<Record<string, string>>({});
@@ -186,11 +192,16 @@ function clearSupplierReceipt(attempt: SupplierReceiptAttempt) {
     if (readPendingSupplierReceipt()?.request.reference === attempt.request.reference) sessionStorage.removeItem(supplierReceiptKey);
   } catch { /* Replaying an acknowledged receipt with the same reference is safe. */ }
 }
+async function loadSupplierOrders() {
+  const result = await api.supplierOrders(props.companyId);
+  supplierOrders.value = result.orders;
+  priceIntakeCurrency.value = /^[A-Z]{3}$/.test(result.pricing_currency ?? "") ? result.pricing_currency! : "";
+}
 async function refreshSupplierOrders() {
   supplierOrdersRefreshing.value = true;
   supplierOrderRefreshError.value = false;
   try {
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   } catch {
     supplierOrderRefreshError.value = true;
   } finally {
@@ -208,7 +219,7 @@ async function saveSupplier() {
     supplierName.value = "";
     supplierEmail.value = "";
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   });
 }
 function currentLine(): DraftLine | null {
@@ -216,7 +227,10 @@ function currentLine(): DraftLine | null {
   const product = orderProduct.value;
   if (!product || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
   if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
-  return { product_id: product.product_id, quantity: Number(q), sku: product.sku };
+  const rate = orderUnitRate.value.trim();
+  if (agreedDraftCurrency.value && (pricedDraftUnavailable.value || !validAgreedRate(rate))) return null;
+  return { product_id: product.product_id, quantity: Number(q), sku: product.sku,
+    ...(agreedDraftCurrency.value ? { agreed_unit_rate: rate } : {}) };
 }
 function addLine() {
   const line = currentLine();
@@ -225,6 +239,7 @@ function addLine() {
   pendingLines.value.push(line);
   orderProduct.value = null;
   orderQty.value = "";
+  orderUnitRate.value = "";
 }
 const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
 const skuOf = (id: string) => productsById.value.get(id)?.sku ?? "";
@@ -288,7 +303,8 @@ type DraftRequest = {
   company_id: string;
   supplier_id: string;
   operation_reference: string;
-  lines: { product_id: string; quantity: number }[];
+  agreed_currency?: string;
+  lines: { product_id: string; quantity: number; agreed_unit_rate?: string }[];
 };
 type DraftAttempt = { request: DraftRequest; summary: string };
 const draftKey = "smartstock:pending-supplier-draft:" + JSON.stringify([props.companyId, props.userLogin]);
@@ -297,8 +313,10 @@ function readSupplierDraft(): DraftAttempt | null {
     const saved: DraftAttempt | null = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
     if (saved?.request?.company_id === props.companyId && typeof saved.request.operation_reference === "string" &&
         typeof saved.request.supplier_id === "string" && Array.isArray(saved.request.lines) &&
-        saved.request.lines.length > 0 && saved.request.lines.every(line =>
-          typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0) &&
+        saved.request.lines.length > 0 && (saved.request.agreed_currency === undefined ||
+          (typeof saved.request.agreed_currency === "string" && /^[A-Z]{3}$/.test(saved.request.agreed_currency))) &&
+        saved.request.lines.every(line => typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0 &&
+          (saved.request.agreed_currency ? validAgreedRate(line.agreed_unit_rate) : line.agreed_unit_rate === undefined)) &&
         typeof saved.summary === "string") return saved;
   } catch { /* No readable pending draft. */ }
   return null;
@@ -335,7 +353,9 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
       if (index >= 0) goToSupplierOrderPage(Math.floor(index / SUPPLIER_ORDER_PAGE_SIZE) + 1);
     }
     orderQty.value = "";
+    orderUnitRate.value = "";
     pendingLines.value = [];
+    agreedDraftCurrency.value = "";
   } catch (failure) {
     const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
     // A fresh rejection need not be retried. A retry can be refused for lost
@@ -353,18 +373,20 @@ function retrySupplierDraft() {
   if (pendingSupplierDraft.value) return postSupplierDraft(pendingSupplierDraft.value, true);
 }
 async function saveSupplierOrder() {
-  if (!loaded.value || supplierDraftLocked.value) return;
+  if (!loaded.value || supplierDraftLocked.value || pricedDraftUnavailable.value) return;
   const last = currentLine();
-  const filled = !!orderProduct.value || !!orderQty.value.trim();
+  const filled = !!orderProduct.value || !!orderQty.value.trim() || !!orderUnitRate.value.trim();
   orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
   const staged = [...pendingLines.value, ...(last ? [last] : [])];
-  const lines = staged.map(({ product_id, quantity }) => ({ product_id, quantity }));
+  const lines = staged.map(({ product_id, quantity, agreed_unit_rate }) => ({ product_id, quantity,
+    ...(agreed_unit_rate !== undefined ? { agreed_unit_rate } : {}) }));
   draftStorageError.value = false;
   const attempt: DraftAttempt = {
-    request: { company_id: props.companyId, supplier_id: orderSupplier.value, lines, operation_reference: crypto.randomUUID() },
+    request: { company_id: props.companyId, supplier_id: orderSupplier.value, lines, operation_reference: crypto.randomUUID(),
+      ...(agreedDraftCurrency.value ? { agreed_currency: agreedDraftCurrency.value } : {}) },
     summary: [suppliers.value.find(s => s.supplier_id === orderSupplier.value)?.name,
-      ...staged.map(line => `${line.sku} × ${line.quantity}`)].filter(Boolean).join(" · "),
+      ...staged.map(line => `${line.sku} × ${line.quantity}` + (line.agreed_unit_rate ? ` @ ${line.agreed_unit_rate} ${agreedDraftCurrency.value}` : ""))].filter(Boolean).join(" · "),
   };
   try {
     sessionStorage.setItem(draftKey, JSON.stringify(attempt));
@@ -515,7 +537,7 @@ async function saveInvoice(o: SupplierOrder) {
   if (!(invoiceAmount.value[o.order_id] || "").trim() || !(invoiceRef.value[o.order_id] || "").trim()) return;
   await run(async () => {
     await api.recordSupplierInvoice({ company_id: props.companyId, order_id: o.order_id, amount: invoiceAmount.value[o.order_id].trim(), reference: invoiceRef.value[o.order_id].trim() });
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   });
 }
 const recordPayment = (order: SupplierOrder) => run(async () => {
@@ -642,7 +664,7 @@ async function load() {
     else await loadShelves(selectedWarehouse);
     await refreshCountHistory();
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   } catch (e) {
     error.value = e as ApiError;
   } finally {
@@ -989,18 +1011,42 @@ const catalogColumns=computed(()=>[
         <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
         <fieldset class="space-y-3" :disabled="supplierDraftLocked">
           <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
-            <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
+            <select v-model="orderSupplier" :class="input" :disabled="!!agreedDraftCurrency && (!!orderUnitRate || pendingLines.length > 0)" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
           </label>
-          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }}</li></ul>
+          <label v-if="priceIntakeCurrency || agreedDraftCurrency" class="block">
+            <input type="checkbox" :checked="!!agreedDraftCurrency" :disabled="pendingLines.length > 0 || !!orderUnitRate || !priceIntakeCurrency"
+              data-test="supplier-agreement-mode" @change="agreedDraftCurrency = ($event.target as HTMLInputElement).checked ? priceIntakeCurrency : ''" />
+            {{ t("supplierAgreementMode", { currency: agreedDraftCurrency || priceIntakeCurrency }) }}
+          </label>
+          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines">
+            <li v-for="(l, i) in pendingLines" :key="l.product_id" data-test="order-line">
+              {{ l.sku }} × {{ l.quantity }}
+              <template v-if="l.agreed_unit_rate">
+                · <bdi dir="ltr">{{ l.agreed_unit_rate }} {{ agreedDraftCurrency }}</bdi>
+                <button type="button" :class="button" :aria-label="t('supplierAgreementRemove', { sku: l.sku })"
+                  data-test="supplier-agreement-remove" @click="pendingLines.splice(i, 1)">{{ t("supplierAgreementRemove", { sku: l.sku }) }}</button>
+              </template>
+            </li>
+          </ul>
           <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
             :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
           <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
             <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
           </label>
-          <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
+          <label v-if="agreedDraftCurrency" class="block"><span class="font-medium">{{ t("supplierAgreementUnitRate", { currency: agreedDraftCurrency }) }}</span>
+            <input v-model="orderUnitRate" dir="ltr" inputmode="decimal" maxlength="14" autocomplete="off" :disabled="!orderSupplier" :class="input"
+              :aria-invalid="orderInvalid && !validAgreedRate(orderUnitRate.trim())" data-test="supplier-agreement-rate" />
+          </label>
+          <div v-if="pricedDraftUnavailable" data-test="supplier-agreement-unavailable">
+            <p role="alert">{{ t("supplierAgreementUnavailable") }}</p>
+            <button type="button" :class="button" data-test="supplier-agreement-discard" @click="pendingLines = []; orderUnitRate = ''; agreedDraftCurrency = ''">
+              {{ t("supplierAgreementDiscard") }}
+            </button>
+          </div>
+          <p v-else-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t(agreedDraftCurrency ? "supplierAgreementInvalid" : "countInvalid") }}</p>
           <div class="flex flex-wrap gap-2">
-            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
-            <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || pricedDraftUnavailable" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
+            <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || pricedDraftUnavailable" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
           </div>
         </fieldset>
       </form>

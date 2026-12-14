@@ -49,6 +49,60 @@ describe("catalog product editor", () => {
     vi.restoreAllMocks();
   });
 
+  it("requires an explicit agreed price and replays that same priced draft after reload", async () => {
+    expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [], pricing_currency: "EUR" });
+    vi.mocked(api.suppliers).mockResolvedValue({ suppliers: [{ supplier_id: "supplier-1", name: "Supplier", email: "", active: true }] });
+    const saved: SupplierOrder = {
+      order_id: "priced-fixture", supplier_id: "supplier-1", supplier: "Supplier", product_id: "A", quantity: 6,
+      lines: [{ product_id: "A", quantity: 6 }], status: "draft", location_id: null, stock_entry: null,
+      invoice_amount: null, invoice_reference: null,
+    };
+    const request = vi.spyOn(api, "createSupplierOrder").mockResolvedValueOnce({} as SupplierOrder).mockResolvedValueOnce(saved);
+    const key = 'smartstock:pending-supplier-draft:' + JSON.stringify(["company", "admin"]);
+    const reload = async () => {
+      app.unmount();
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    };
+    const set = (test: string, value: string, event = "input") => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event(event));
+    };
+    const submit = () => root.querySelector('[data-test="supplier-order-form"]')!.dispatchEvent(new Event("submit"));
+    try {
+      await reload();
+      const mode = root.querySelector<HTMLInputElement>('[data-test="supplier-agreement-mode"]')!;
+      mode.checked = true;
+      mode.dispatchEvent(new Event("change"));
+      set("order-supplier", "supplier-1", "change");
+      set("order-product", "A", "change");
+      set("order-qty", "6");
+      await flush();
+      set("supplier-agreement-rate", "100.00001");
+      submit();
+      expect(request).not.toHaveBeenCalled();
+      set("supplier-agreement-rate", "100.0000");
+      submit();
+      await flush();
+      const first = request.mock.calls[0][0];
+      expect(first).toMatchObject({ company_id: "company", agreed_currency: "EUR", supplier_id: "supplier-1",
+        lines: [{ product_id: "A", quantity: 6, agreed_unit_rate: "100.0000" }] });
+      expect(root.querySelector('[data-test="supplier-draft-pending"]')?.textContent).toContain("100.0000 EUR");
+      // Configuration removal should not strip prices or mint another retry reference.
+      vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [] });
+      await reload();
+      root.querySelector<HTMLButtonElement>('[data-test="supplier-draft-retry"]')!.click();
+      await flush();
+      expect(request.mock.calls).toEqual([[first], [first]]);
+      expect(sessionStorage.getItem(key)).toBeNull();
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  });
+
   it("shows historical receipt value only when the response includes a verified posted cost", async () => {
     const listed: SupplierOrder = {
       order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 4,
