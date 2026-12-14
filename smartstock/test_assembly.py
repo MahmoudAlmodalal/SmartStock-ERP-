@@ -155,8 +155,9 @@ class TestAssemblyToOrder(IntegrationTestCase):
     def setUp(self):
         frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
 
-    def device_order(self, quantity=1):
-        product = create_product({"company_id": COMPANY_A, "sku": "DEV-001", "name": "Assembled PC", "unit_code": "pcs"})
+    def device_order(self, quantity=1, tracking="none"):
+        product = create_product({"company_id": COMPANY_A, "sku": "DEV-001", "name": "Assembled PC",
+                                  "unit_code": "pcs", "tracking": tracking})
         device = frappe.db.get_value("SmartStock Company Product", product["product_id"], "item")
         bom = make_bom(2, device)
         run(f"A-1\ti1\t2026-12-01\tDEV-001\t{quantity}")
@@ -232,6 +233,44 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertEqual(frappe.db.count(assembly_inspections.INSPECTION, {"order": order}), 2)
             self.assertEqual({table: frappe.db.count(table) for table in before}, before)
             self.assertEqual(device_qty(device), 1)
+
+    def test_one_serial_tracked_build_posts_and_reserves_the_exact_serial(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            put_stock(5)
+            order, bom, item = self.device_order(tracking="serial")
+            work = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
+            pick_build({"company_id": COMPANY_A, "work_order": work, "operation_reference": "tracked-pick"})
+            request = {"company_id": COMPANY_A, "work_order": work, "operation_reference": "tracked-completion"}
+            before = frappe.db.count("Stock Entry")
+            self.assertEqual(code(self, lambda: complete_build(request)), "validation_error")
+            self.assertEqual(frappe.db.count("Stock Entry"), before)
+            serial = "FIXTURE-FINISHED-PC-001"
+            finished = complete_build({**request, "device_serial": serial})
+            self.assertEqual(finished["device_serial"], serial)
+            self.assertEqual(complete_build({**request, "device_serial": serial}), finished)
+            self.assertEqual(code(self, lambda: complete_build({**request, "device_serial": "DIFFERENT-FINISHED-PC"})),
+                             "idempotency_conflict")
+            self.assertEqual(frappe.db.count("Stock Entry"), before + 1)
+            self.assertEqual(frappe.db.get_value("Serial No", serial, "item_code"), item)
+            self.assertEqual(device_qty(item), 1)
+
+            sales_order = frappe.db.get_value("SmartStock Order", order, "sales_order")
+            reservation = frappe.db.get_value("Stock Reservation Entry", {
+                "voucher_type": "Sales Order", "voucher_no": sales_order, "docstatus": 1,
+            }, "name")
+            self.assertTrue(reservation)
+            serials = frappe.get_all("Serial and Batch Entry", {"parent": reservation, "parenttype": "Stock Reservation Entry"},
+                                     pluck="serial_no")
+            self.assertEqual(serials, [serial])
+            inspection = {"company_id": COMPANY_A, "order_id": order, "operation_reference": str(uuid4()),
+                          "device_serial": serial, "checks": [{"check": name, "result": "pass", "evidence_reference": f"PASS-{name}"}
+                                                             for name in REQUIRED_PC_CHECKS]}
+            self.assertEqual(code(self, lambda: assembly_inspections.record({**inspection, "device_serial": "WRONG-PC"})),
+                             "assembly_inspection_serial")
+            result = assembly_inspections.record(inspection)
+            self.assertEqual(assembly_inspections.latest(COMPANY_A, order)["latest"]["serial_status"], "matched")
+            self.assertTrue(result["passed"])
 
     def test_a_short_build_leaves_the_order_imported_and_a_wrong_bom_is_refused(self):
         with signed_in_as(ADMINISTRATOR):

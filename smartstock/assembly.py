@@ -9,6 +9,8 @@ from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves, require_marketplace_clearance
 
+from smartstock.receipt_rules import stock_identity
+
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
 
@@ -214,28 +216,59 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
-    """Consume the staged components once and receive the finished unit. A repeat changes nothing."""
-    access, wo = _order_lock(payload, {"operation_reference"})
-    ref = _reference(payload)
-    state = _state(wo)
-    if state == "completed":
-        return {**_view(wo), "stock_entry": (_entry(wo.name, "Manufacture") or [None])[0]}
-    if state != "picked":
-        raise AccessError("work_order_state", 409, "Only a picked build can be completed.")
+    """Consume the staged components once and record the finished unit."""
+    from smartstock.assembly_inspections import _manufactured_serials
     from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
-    with _as_erpnext():
-        for e in _reservations(wo):
-            frappe.get_doc("Stock Reservation Entry", e.name).cancel()
-        entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty))
-        entry.remarks = f"SmartStock completion of {wo.name} [{ref}] by {access.actor}"
-        entry.flags.ignore_permissions = True
-        entry.insert()
-        entry.submit()
-        wo.reload()
-    _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_completed", {}, {"stock_entry": entry.name, "reference": ref})
-    _allocate_finished(access, wo)
-    return {**_view(wo), "stock_entry": entry.name}
+    access, wo = _order_lock(payload, {"operation_reference", "device_serial"})
+    ref = _reference(payload)
+    state = _state(wo)
+    serial = stock_identity(payload["device_serial"], "device_serial") if "device_serial" in payload else None
+    if state == "completed":
+        entry = (_entry(wo.name, "Manufacture") or [None])[0]
+        native = _manufactured_serials(access.erpnext_company, wo.name, entry, for_update=True) if entry else []
+        if serial and native != [serial]:
+            raise AccessError("idempotency_conflict", 409, "This build was completed with a different finished serial.")
+        return {**_view(wo), "stock_entry": entry, **({"device_serial": native[0]} if len(native) == 1 else {})}
+    if state != "picked":
+        raise AccessError("work_order_state", 409, "Only a picked build can be completed.")
+
+    item = frappe.db.get_value("Item", wo.production_item, ["has_serial_no", "has_batch_no"], as_dict=True)
+    if item.has_serial_no:
+        if wo.qty != 1 or item.has_batch_no:
+            raise _invalid("device_serial", "Scanned completion currently supports one serial-tracked finished unit without a batch.")
+        if not serial:
+            raise _invalid("device_serial", "Scan the finished unit's serial before completing the build.")
+        if frappe.db.exists("Serial No", serial):
+            raise _invalid("device_serial", "This serial is already registered.")
+    elif serial:
+        raise _invalid("device_serial", "The finished item is not configured for serial tracking.")
+
+    frappe.db.savepoint("smartstock_complete_build")
+    try:
+        with _as_erpnext():
+            for e in _reservations(wo):
+                frappe.get_doc("Stock Reservation Entry", e.name).cancel()
+            entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty))
+            if serial:
+                output = [row for row in entry.items if row.is_finished_item and row.item_code == wo.production_item and row.t_warehouse == wo.fg_warehouse]
+                if len(output) != 1 or output[0].qty != 1:
+                    raise AccessError("work_order_state", 409, "The finished Stock Entry does not contain the one expected unit.")
+                output[0].update({"serial_no": serial, "use_serial_batch_fields": 1})
+            entry.remarks = f"SmartStock completion of {wo.name} [{ref}] by {access.actor}"
+            entry.flags.ignore_permissions = True
+            entry.insert()
+            entry.submit()
+            wo.reload()
+        if serial and _manufactured_serials(access.erpnext_company, wo.name, entry.name, for_update=True) != [serial]:
+            raise AccessError("work_order_state", 409, "ERPNext did not post the scanned finished serial.")
+        result = {"stock_entry": entry.name, **({"device_serial": serial} if serial else {})}
+        _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_completed", {}, {**result, "reference": ref})
+        _allocate_finished(access, wo, serial=serial)
+    except Exception:
+        frappe.db.rollback(save_point="smartstock_complete_build")
+        raise
+    return {**_view(wo), **result}
 
 
 def cancel_build(payload: dict[str, Any]) -> dict[str, Any]:
@@ -328,12 +361,12 @@ def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
     return {"order_id": order.name, "status": "assembling", "work_order": built["work_order"], "shortages": []}
 
 
-def _allocate_finished(access, wo) -> None:
+def _allocate_finished(access, wo, *, serial=None) -> None:
     """Give the finished units to the order that asked for them, ready for the existing dispatch."""
     name = frappe.db.get_value(ORDER, {"work_order": wo.name, "company": access.company_id, "status": "assembling"})
     if not name:
         return
-    from smartstock.picking import _staging
+    from smartstock.picking import _reserve, _staging
 
     order = frappe.get_doc(ORDER, name)
     staging = _staging(access.erpnext_company)
@@ -353,14 +386,20 @@ def _allocate_finished(access, wo) -> None:
             "delivery_date": frappe.utils.add_days(today, 7),
             "po_no": order.external_order_id,
             "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
-            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}],
+            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": int(not serial), "delivery_date": frappe.utils.add_days(today, 7)}],
         }
     )
     with _as_erpnext():
         so.flags.ignore_permissions = True
         so.insert()
         so.submit()
-        if not frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}):
+        reservations = {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}
+        if serial:
+            # Do not substitute a previously stocked unit for the newly built one.
+            if frappe.db.count("Stock Reservation Entry", reservations):
+                raise AccessError("reservation_failed", 409, "ERPNext reserved a unit before the exact serial could be staged.")
+            _reserve(access, so.name, wo.production_item, staging, so.items[0].name, 1, [(serial, None)])
+        elif not frappe.db.count("Stock Reservation Entry", reservations):
             so.reload()
             so._create_stock_reservation_entries(notify=False)
     record = [
