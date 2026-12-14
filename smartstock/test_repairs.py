@@ -5,14 +5,15 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import customer_portal, repairs, test_invoice
-from smartstock.catalog import PRODUCT
+from smartstock import customer_portal, inventory_trace, repairs, test_invoice
+from smartstock.catalog import PRODUCT, create_product
 from smartstock.datev import create_batch
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, COMPANY_B, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A, PRODUCT_B, SINGLE_RECEIVER, VIEWER, WAREHOUSE_A1
 from smartstock.operations_report import summary
 from smartstock.orders import _as_erpnext
 from smartstock.quotes import create_customer
 from smartstock.receipt_rules import page_window
+from smartstock.receipts import post_receipt
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, code, put_stock
 from smartstock.test_picking import reserved_orders
@@ -192,6 +193,56 @@ class TestRepairs(IntegrationTestCase):
                 repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced approved modules."})
                 self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "1.00"})), "repair_charge_approval_required")
                 self.assertIsNone(repairs.repair_detail(**base)["invoice"])
+
+    def test_scanned_repair_issue_needs_approval_and_posts_the_exact_shelf_serial_once(self):
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_repairs": {}}):
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            product = create_product({"company_id": COMPANY_A, "sku": "REPAIR-SERIAL-PART", "name": "Fixture serialized part",
+                                      "tracking": "serial", "unit_code": "pcs", "approved_rate": "10"})
+            product_id = product["product_id"]
+            stock = {"company_id": COMPANY_A, "product_id": product_id, "warehouse_id": WAREHOUSE_A1, "expected_unit_code": "pcs"}
+            with acting_as(BOTH_RECEIVER):
+                post_receipt({**stock, "location_id": LOCATION_A1_A01, "operation_ref": str(uuid4()), "quantity": "2",
+                              "serial_numbers": ["FIXTURE-REPAIR-PART-A", "FIXTURE-REPAIR-PART-B"]})
+                post_receipt({**stock, "location_id": LOCATION_A1_B03, "operation_ref": str(uuid4()), "quantity": "1",
+                              "serial_numbers": ["FIXTURE-REPAIR-PART-C"]})
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture scanned repair",
+                                        "shipping_address": "Fixture address, Berlin", "destination_country": "DE"})
+            ticket = repairs.intake({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                     "device": "Fixture serialized repair", "serial_number": "FIXTURE-REPAIR-HOST",
+                                     "intake_condition": "Fixture repair", "operation_reference": str(uuid4())})
+            base = {"company_id": COMPANY_A, "repair_id": ticket["repair_id"]}
+            repairs.status_update({**base, "status": "in_repair"})
+            part = {**base, "product_id": product_id, "location_id": LOCATION_A1_A01, "quantity": 1,
+                    "operation_reference": str(uuid4())}
+            request = {**part, "part_serial": "FIXTURE-REPAIR-PART-B"}
+            tables = ("Stock Entry", "Stock Ledger Entry", repairs.ACTIVITY)
+            before = {table: frappe.db.count(table) for table in tables}
+            self.assertEqual(code(self, lambda: repairs.issue_part(part)), "validation_error")
+            self.assertEqual(code(self, lambda: repairs.issue_part(request)), "repair_approval_required")
+            repairs.record_approval({**base, "operation_reference": str(uuid4()),
+                                     "approved_at": "2025-01-01T09:00:00Z", "channel": "written",
+                                     "evidence_reference": "FIXTURE-SCANNED-PART-APPROVAL", "currency": "EUR",
+                                     "max_gross": "0", "parts": [{"product_id": product_id, "quantity": 2}]})
+            self.assertEqual(code(self, lambda: repairs.issue_part({**request, "quantity": 2})), "validation_error")
+            self.assertEqual(code(self, lambda: repairs.issue_part({**request, "part_serial": "FIXTURE-REPAIR-PART-C"})),
+                             "validation_error")
+            with patch.object(repairs, "_issued_serial_matches", return_value=False):
+                self.assertEqual(code(self, lambda: repairs.issue_part(request)), "repair_parts_available")
+            self.assertEqual({table: frappe.db.count(table) for table in tables}, before)
+            issued = repairs.issue_part(request)
+            self.assertEqual(issued["part_serial"], request["part_serial"])
+            self.assertEqual(repairs.issue_part(request), issued)
+            self.assertEqual(code(self, lambda: repairs.issue_part({**request, "part_serial": "FIXTURE-REPAIR-PART-A"})),
+                             "idempotency_conflict")
+            self.assertEqual(frappe.db.count("Stock Entry"), before["Stock Entry"] + 1)
+            for serial, expected in ((request["part_serial"], 1), ("FIXTURE-REPAIR-PART-A", 0), ("FIXTURE-REPAIR-PART-C", 0)):
+                movements = inventory_trace.trace(COMPANY_A, product_id, "serial", serial)["movements"]
+                outbound = [row for row in movements if row["voucher_no"] == issued["stock_entry"] and row["quantity"] == "-1"]
+                self.assertEqual(len(outbound), expected)
+            history = repairs.repair_detail(**base)["activities"]
+            self.assertEqual(len(history), 1)
+            self.assertEqual((history[0]["part_serial"], history[0]["stock_issue_state"]), (request["part_serial"], "posted"))
 
     def test_repair_invoice_requires_approval_for_the_total_with_tax(self):
         with signed_in_as(ADMINISTRATOR):

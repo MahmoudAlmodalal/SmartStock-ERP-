@@ -283,8 +283,22 @@ def record_labor(payload):
     return {"activity_id": row.name}
 
 
+def _issued_serial_matches(company, voucher, item, shelf, serial):
+    ledger = frappe.qb.DocType("Stock Ledger Entry")
+    identity = frappe.qb.DocType("Serial and Batch Entry")
+    rows = (
+        frappe.qb.from_(ledger).join(identity).on(identity.parent == ledger.serial_and_batch_bundle)
+        .select(identity.serial_no, identity.qty, ledger.actual_qty)
+        .where((ledger.company == company) & (ledger.voucher_type == "Stock Entry") & (ledger.voucher_no == voucher)
+               & (ledger.item_code == item) & (ledger.warehouse == shelf) & (ledger.is_cancelled == 0)
+               & (identity.parenttype == "Serial and Batch Bundle"))
+        .limit(2).run()
+    )
+    return len(rows) == 1 and tuple(rows[0]) == (serial, -1, -1)
+
+
 def issue_part(payload):
-    _fields(payload, {"repair_id", "operation_reference", "product_id", "location_id", "quantity"})
+    _fields(payload, {"repair_id", "operation_reference", "product_id", "location_id", "quantity"}, {"part_serial"})
     access = _staff(payload.get("company_id"), lock=True)
     repair = _repair(access, payload.get("repair_id"), write=True)
     product_id = public_uuid(payload.get("product_id"), "product_id")
@@ -292,33 +306,56 @@ def issue_part(payload):
     qty = payload.get("quantity")
     if type(qty) is not int or not 1 <= qty <= 10000:
         raise _invalid("quantity", "Enter a positive whole quantity from 1 to 10000.")
+    serial = stock_identity(payload["part_serial"], "part_serial") if "part_serial" in payload else None
     request = {"product_id": product_id, "location_id": location_id, "quantity": qty}
+    if serial:
+        request["part_serial"] = serial
     row, new = _activity(access, repair, payload, request, {}, "parts")
     if new:
         profile = _repair_profile(access.company_id)
         _require_repair_posting(profile)
-        approval_id = _approved_part_issue(access, repair, product_id, qty) if profile.get("require_approval") is True else None
+        approval_id = _approved_part_issue(access, repair, product_id, qty) if serial or profile.get("require_approval") is True else None
         item = frappe.db.get_value(PRODUCT, {"name": product_id, "company": access.company_id, "active": 1}, "item")
         shelf = next((key for key, value in _shelves(access.company_id).items() if value["location_id"] == location_id), None)
         if not item or not shelf:
             raise _invalid("product_id", "Choose an active company product and shelf.")
+        has_serial, has_batch = frappe.db.get_value("Item", item, ["has_serial_no", "has_batch_no"])
+        if (has_serial or serial) and (not has_serial or has_batch or qty != 1 or not serial):
+            raise _invalid("part_serial", "Scan one serial for a single serial-only part; batches are not supported.")
         stock = frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True, for_update=True)
         if not stock or qty > (stock.actual_qty or 0) - (stock.reserved_stock or 0):
             raise AccessError("repair_parts_available", 409, "The shelf does not have enough unreserved stock for this repair.")
-        with _as_erpnext():
-            entry = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": access.erpnext_company,
-                                    "remarks": f"SmartStock repair {repair.name} by {access.actor}",
-                                    "items": [{"item_code": item, "s_warehouse": shelf, "qty": qty}]})
-            entry.flags.ignore_permissions = True
-            entry.insert()
-            entry.submit()
-        row.stock_entry = entry.name
-        row.insert(ignore_permissions=True)
-        evidence = {"activity": row.name, "stock_entry": entry.name}
-        if approval_id:
-            evidence["approval"] = approval_id
-        _audit(access, repair, "repair_part_used", evidence)
-    return {"activity_id": row.name, "stock_entry": row.stock_entry}
+        line = {"item_code": item, "s_warehouse": shelf, "qty": qty}
+        if serial:
+            from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_available_serial_nos_to_reserve
+
+            available = get_available_serial_nos_to_reserve(item, shelf, False) or []
+            if not any(unit[0] == serial for unit in available):
+                raise _invalid("part_serial", "The scanned part is not available on this shelf or is reserved.")
+            line.update({"serial_no": serial, "use_serial_batch_fields": 1})
+        frappe.db.savepoint("smartstock_repair_issue")
+        try:
+            with _as_erpnext():
+                entry = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Issue", "company": access.erpnext_company,
+                                        "remarks": f"SmartStock repair {repair.name} by {access.actor}", "items": [line]})
+                entry.flags.ignore_permissions = True
+                entry.insert()
+                entry.submit()
+            if serial and not _issued_serial_matches(access.erpnext_company, entry.name, item, shelf, serial):
+                raise AccessError("repair_parts_available", 409, "ERPNext did not post the exact scanned serial.")
+            row.stock_entry = entry.name
+            row.insert(ignore_permissions=True)
+            evidence = {"activity": row.name, "stock_entry": entry.name}
+            if approval_id:
+                evidence["approval"] = approval_id
+            if serial:
+                evidence["part_serial"] = serial
+            _audit(access, repair, "repair_part_used", evidence)
+        except Exception:
+            frappe.db.rollback(save_point="smartstock_repair_issue")
+            raise
+    stored = frappe.parse_json(row.request_json)
+    return {"activity_id": row.name, "stock_entry": row.stock_entry, **({"part_serial": stored["part_serial"]} if stored.get("part_serial") else {})}
 
 
 def _costs(access, repair):
