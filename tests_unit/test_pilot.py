@@ -134,6 +134,61 @@ class PilotTests(unittest.TestCase):
         costs["labor_saved_cents"] = 0
         self.assertIsNone(evaluate(self.data)["financials"]["payback_months"])
 
+    def finance_protocol_example(self):
+        data = example_with_rounds()
+        data["source"] = "observed"
+        for row in data["pilot"]["register"]:
+            if row["workflow"] == "build":
+                row["seconds"] = 588
+        data["costs"].update(subscription_cents=4900, extra_seats_cents=1500, labor_saved_cents=18400,
+                             errors_saved_cents=800, onboarding_cents=0, hardware_cents=76800,
+                             pilot_fee_cents=6400, credit_cents=6400, other_monthly_cents=0)
+        return data
+
+    def test_finance_protocol_counts_remaining_fee_and_incremental_recurring_costs(self):
+        for changes, payback, yearly_cost, decision in (
+            ({}, Fraction(6), 153600, "eligible"),
+            ({"other_monthly_cents": 100}, Fraction(768, 127), 154800, "reject"),
+            ({"credit_cents": 6300}, Fraction(769, 128), 153700, "reject"),
+        ):
+            with self.subTest(changes=changes):
+                data = self.finance_protocol_example()
+                data["costs"].update(changes)
+                checked = evaluate(data)
+                money = checked["financials"]
+                self.assertEqual(money["monthly_subscription_cents"], 6400)
+                self.assertEqual(money["payback_months"], payback)
+                self.assertEqual(money["year_one_cost_cents"], yearly_cost)
+                self.assertEqual(money["year_one_net_cents"], 230400 - yearly_cost)
+                self.assertEqual(money["year_one_roi_percent"], Fraction(100 * (230400 - yearly_cost), yearly_cost))
+                self.assertNotIn("monthly_savings", checked["failed_checks"])
+                self.assertEqual(checked["recommendation"], decision)
+
+    def test_observed_costs_missing_are_pending_but_known_failures_still_stand(self):
+        data = self.finance_protocol_example()
+        del data["costs"]["other_monthly_cents"]
+        result = evaluate(data)
+        self.assertEqual(result["recommendation"], "collect_evidence")
+        self.assertIn("financial_evidence", result["missing_evidence"])
+        self.assertEqual(result["financials"]["missing_fields"], ["other_monthly_cents"])
+        self.assertIsNone(result["financials"]["payback_months"])
+        data["costs"]["errors_saved_cents"] = 0
+        result = evaluate(data)
+        self.assertEqual(result["recommendation"], "reject")
+        self.assertEqual(result["failed_checks"], ["monthly_savings"])
+
+    def test_zero_upfront_still_requires_positive_net_and_keeps_signed_savings(self):
+        data = self.finance_protocol_example()
+        data["costs"].update(hardware_cents=0, other_monthly_cents=12800)
+        result = evaluate(data)
+        self.assertEqual(result["financials"]["upfront_cost_cents"], 0)
+        self.assertIsNone(result["financials"]["payback_months"])
+        self.assertEqual(result["failed_checks"], ["setup_payback"])
+        data["costs"]["other_monthly_cents"] = 12799
+        self.assertEqual(evaluate(data)["financials"]["payback_months"], 0)
+        data["costs"]["errors_saved_cents"] = -100
+        self.assertEqual(evaluate(data)["financials"]["monthly_savings_cents"], 18300)
+
     def test_paid_retention_is_distinct_from_pilot_payment(self):
         self.passing_speed()
         owner = self.data["owner"]

@@ -37,7 +37,8 @@ def example():
         "checks": dict.fromkeys(CHECKS, True),
         "costs": {"currency": "USD", "subscription_cents": 4900, "extra_seats_cents": 0,
                   "labor_saved_cents": 12000, "errors_saved_cents": 2700, "onboarding_cents": 0,
-                  "hardware_cents": 9800, "pilot_fee_cents": 4900, "credit_cents": 4900},
+                  "hardware_cents": 9800, "pilot_fee_cents": 4900, "credit_cents": 4900,
+                  "other_monthly_cents": 0},
         "owner": {"decision": "pending", "subscription_paid": False, "continued_days": 0},
     }
 
@@ -157,23 +158,59 @@ def variances(counts):
     return totals
 
 
-def financials(costs):
-    monthly = integer(costs, "subscription_cents", 1) + integer(costs, "extra_seats_cents")
-    savings = integer(costs, "labor_saved_cents") + integer(costs, "errors_saved_cents")
-    setup = integer(costs, "onboarding_cents") + integer(costs, "hardware_cents")
-    fee = integer(costs, "pilot_fee_cents")
-    credit = integer(costs, "credit_cents")
-    if credit > min(fee, monthly):
+def financials(costs, *, synthetic=False):
+    """Compute both accepted gates without substituting zero for missing costs."""
+    if not isinstance(costs, dict):
+        raise ValueError("Costs must be a map of named, whole-cent amounts")
+    missing = []
+
+    def amount(key, minimum=0):
+        if key == "other_monthly_cents" and synthetic and key not in costs:
+            return 0  # Accept older synthetic example files only.
+        if costs.get(key) is None:
+            missing.append(key)
+            return None
+        if minimum is not None:
+            return integer(costs, key, minimum)
+        value = costs[key]
+        if type(value) is not int:
+            raise ValueError(f"{key} must be signed whole cents")
+        return value
+
+    def sum_known(*amounts):
+        return sum(amounts) if None not in amounts else None
+
+    currency = costs.get("currency")
+    if currency is None:
+        missing.append("currency")
+    else:
+        currency = identifier(costs, "currency")
+    subscription = sum_known(amount("subscription_cents", 1), amount("extra_seats_cents"))
+    savings = sum_known(amount("labor_saved_cents", None), amount("errors_saved_cents", None))
+    setup = sum_known(amount("onboarding_cents"), amount("hardware_cents"))
+    fee, credit = amount("pilot_fee_cents"), amount("credit_cents")
+    if credit is not None and any(limit is not None and credit > limit for limit in (fee, subscription)):
         raise ValueError("Pilot credit exceeds the fee or first subscription payment")
-    annual_cost = 12 * monthly + setup + fee - credit
-    net = savings - monthly
+    uncredited = fee - credit if None not in (fee, credit) else None
+    upfront = sum_known(setup, uncredited)
+    other = amount("other_monthly_cents")
+    running = sum_known(subscription, other)
+    net = savings - running if None not in (savings, running) else None
+    annual_cost = upfront + 12 * running if None not in (upfront, running) else None
+    year_one_net = 12 * savings - annual_cost if None not in (savings, annual_cost) else None
     return {
-        "currency": identifier(costs, "currency"),
-        "monthly_subscription_cents": monthly,
+        "currency": currency,
+        "monthly_subscription_cents": subscription,
         "monthly_savings_cents": savings,
-        "payback_months": Fraction(setup, net) if net > 0 else None,
+        "other_monthly_cents": other,
+        "monthly_net_cents": net,
+        "upfront_cost_cents": upfront,
+        "uncredited_pilot_fee_cents": uncredited,
+        "payback_months": Fraction(upfront, net) if upfront is not None and net is not None and net > 0 else None,
         "year_one_cost_cents": annual_cost,
-        "year_one_roi_percent": Fraction(100 * (12 * savings - annual_cost), annual_cost),
+        "year_one_net_cents": year_one_net,
+        "year_one_roi_percent": Fraction(100 * year_one_net, annual_cost) if annual_cost and year_one_net is not None else None,
+        "missing_fields": missing,
     }
 
 
@@ -222,7 +259,7 @@ def evaluate(data):
         paired = data.get("counts", [])
         variance = variances(paired) if paired and data["source"] == "synthetic" else None
         count_coverage = None
-    money = financials(data["costs"])
+    money = financials(data.get("costs", {}), synthetic=data["source"] == "synthetic")
     comparable = flag(data, "comparable_evidence")
     missing = []
     timing_period = baseline["weeks"] >= 2 and pilot["weeks"] >= (6 if extension else 4)
@@ -247,10 +284,15 @@ def evaluate(data):
             missing.append(check)
         elif not flag(data["checks"], check):
             failures.append(check)
-    if money["monthly_savings_cents"] < 3 * money["monthly_subscription_cents"]:
-        failures.append("monthly_savings")
-    if money["payback_months"] is None or money["payback_months"] > 6:
-        failures.append("setup_payback")
+    if money["missing_fields"]:
+        missing.append("financial_evidence")
+    if money["currency"] is not None:
+        savings, subscription = money["monthly_savings_cents"], money["monthly_subscription_cents"]
+        if None not in (savings, subscription) and savings < 3 * subscription:
+            failures.append("monthly_savings")
+        net, payback = money["monthly_net_cents"], money["payback_months"]
+        if (net is not None and net <= 0) or (payback is not None and payback > 6):
+            failures.append("setup_payback")
 
     speed_by_workflow = {
         k: reduction(baseline["median_seconds"][k], pilot["median_seconds"][k]) for k in WORKFLOWS
