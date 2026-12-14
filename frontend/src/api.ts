@@ -228,6 +228,11 @@ export interface OriginalAssembly {
     batch_numbers: string[];
   }[];
 }
+export interface RepairComponentCheckRequest {
+  company_id: string; repair_id: string; host_product_id: string; device_serial: string;
+  operation_reference: string; evidence_reference: string; physical_check_confirmed: true;
+  components: { slot: string; product_id: string; part_serial: string }[];
+}
 export interface ObservedComponentSlots {
   component_check_id: string;
   repair_id: string;
@@ -432,6 +437,8 @@ export const api = {
     call<{ approval_id: string }>("POST", "record_repair_approval", body).then((r) => r.data),
   updateRepair: (body: { company_id: string; repair_id: string; status: Repair["status"]; diagnosis?: string }) =>
     call<Repair>("POST", "update_repair", body).then((r) => r.data),
+  recordRepairComponentCheck: (body: RepairComponentCheckRequest) =>
+    call<{ component_check_id: string }>("POST", "record_repair_component_check", { ...body }).then((r) => r.data),
   recordRepairInstallation: (body: RepairInstallationRequest) =>
     call<{ installation_id: string }>("POST", "record_repair_installation", { ...body }).then((r) => r.data),
   issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string; part_serial?: string }) =>

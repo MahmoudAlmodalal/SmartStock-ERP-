@@ -2040,11 +2040,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 
   const repairDetailRoute = url => url.pathname.endsWith(".repair_detail");
   const serialRepairProducts = url => url.pathname.endsWith(".list_products");
+  const componentHostId = "a0000000-0000-4000-8f00-000000000019";
+  const componentHostTrace = url => url.pathname.endsWith(".trace_inventory");
+  await admin.route(componentHostTrace, route => {
+    const url = new URL(route.request().url());
+    const identifier = url.searchParams.get("identifier");
+    const matches = url.searchParams.get("product_id") === componentHostId && identifier === "INTAKE-ACK-LOST";
+    return route.fulfill({ json: { message: {
+      sku: "FIXTURE-CHECK-HOST", identifier, movements: [], warranty_expiry: null, page: 1, has_more: false,
+      original_assembly: matches ? { work_order: "FIXTURE-HOST-WORK", stock_entry: "FIXTURE-HOST-VOUCHER", components: [] } : null,
+    } } });
+  });
   await admin.route(serialRepairProducts, async route => {
     const response = await route.fetch();
     const { message } = await response.json();
     await route.fulfill({ response, json: { message: {
-      ...message, products: message.products.map(product => product.sku === "RAM-001" ? { ...product, tracking: "serial" } : product),
+      ...message, products: [...message.products.map(product => product.sku === "RAM-001" ? { ...product, tracking: "serial" } : product),
+        { product_id: componentHostId, sku: "FIXTURE-CHECK-HOST", name: "Fixture host", active: true, tracking: "serial", unit_code: "pcs" }],
     } } });
   });
   await admin.route(repairDetailRoute, async route => {
@@ -2158,10 +2170,49 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       check("the separately attested installation replays to one record without another part issue",
         (await installed.locator("li").count()) === 1 && (await repair.locator('[data-test="repair-installation-open"]').count()) === 0
           && writes.filter(row => row.method === "issue_repair_part").length === 2);
+      const physical = repairsPanel.locator('[data-test="repair-component-check"]');
+      const host = physical.locator('[data-test="repair-component-host-product"]');
+      await host.selectOption(ramId);
+      await physical.locator('[data-test="repair-component-verify"]').click();
+      await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
+      assert.equal(await physical.locator('[data-test="repair-component-slot"]').count(), 0);
+      await host.selectOption(componentHostId);
+      await physical.locator('[data-test="repair-component-verify"]').click();
+      const slot = physical.locator('[data-test="repair-component-slot"]');
+      const p = physical.locator('[data-test="repair-component-part-product"]');
+      const label = physical.locator('[data-test="repair-component-serial"]');
+      const add = physical.locator('[data-test="repair-component-add"]');
+      await slot.fill("memory-2");
+      await p.selectOption(ramId);
+      await label.fill("FIXTURE-REPAIR-SCAN");
+      await add.click();
+      await slot.fill("MEMORY-2");
+      await p.selectOption(ramId);
+      await label.fill("FIXTURE-OTHER-SLOT-PART");
+      assert(await add.isDisabled());
+      await slot.fill("");
+      await label.fill("");
+      await p.selectOption("");
+      await physical.locator('[data-test="repair-component-evidence"]').fill("FIXTURE-CHECKED-SLOTS");
+      const saveSlots = physical.locator('[data-test="repair-component-save"]');
+      assert(await saveSlots.isDisabled());
+      await physical.locator('[data-test="repair-component-attest"]').check();
+      const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { loseReply: true });
+      assert.deepEqual(savedSlots.body.components, [{ slot: "MEMORY-2", product_id: ramId, part_serial: "FIXTURE-REPAIR-SCAN" }]);
+      await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
+      await admin.reload();
+      await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
+      const replaySlots = await fixturePostReply(admin, "record_repair_component_check",
+        () => physical.locator('[data-test="repair-component-check-retry"]').click());
+      assert.deepEqual(replaySlots, savedSlots);
+      await physical.locator('[data-test="repair-component-check-confirmed"]').getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
+      check("a technician records only the scanned slot on a verified device and can recover the same check after reload",
+        writes.filter(row => row.method === "issue_repair_part").length === 2);
     } finally { admin.off("request", watchApproval); }
   } finally {
     await admin.unroute(repairDetailRoute);
     await admin.unroute(serialRepairProducts);
+    await admin.unroute(componentHostTrace);
   }
 
   const viewer = await open("viewer");

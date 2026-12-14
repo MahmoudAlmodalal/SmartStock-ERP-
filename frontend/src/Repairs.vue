@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
+import RepairComponentCheck from "./RepairComponentCheck.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type SalesCustomer } from "./api";
 import { t } from "./i18n";
 
@@ -99,6 +100,7 @@ const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null)
 const activitySettled = ref(false);
 const activityStorageIssue = ref<"blocked" | "cleanup" | null>(null);
 const historyNeedsRefresh = ref("");
+const pendingComponentCheckRepair = ref("");
 const installationKey = `smartstock:pending-repair-installation:${props.companyId}:${props.userLogin ?? ""}`;
 const pendingInstallation = ref<RepairInstallationRequest | null>(null);
 const installationSettled = ref(false);
@@ -417,7 +419,8 @@ const openRepair = (repair: Repair) => run(async () => {
 });
 const advance = (status: Repair["status"]) => run(async () => {
   if (!detail.value || historyNeedsRefresh.value === detail.value.repair_id ||
-    pendingActivity.value?.request.repair_id === detail.value.repair_id || pendingInstallation.value?.repair_id === detail.value.repair_id) return;
+    pendingActivity.value?.request.repair_id === detail.value.repair_id || pendingInstallation.value?.repair_id === detail.value.repair_id
+    || pendingComponentCheckRepair.value === detail.value.repair_id) return;
   const repair_id = detail.value.repair_id;
   await api.updateRepair({ ...company, repair_id, status, diagnosis: status === "ready" ? diagnosis.value.trim() : undefined });
   await refresh(repair_id);
@@ -779,7 +782,7 @@ function searchRepairs(clear = false) {
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
-          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id || pendingInstallation?.repair_id === detail.repair_id">{{ t("repairFinish") }}</button>
+          <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id || pendingInstallation?.repair_id === detail.repair_id || pendingComponentCheckRepair === detail.repair_id">{{ t("repairFinish") }}</button>
         </form>
       </template>
       <button v-if="detail.status === 'ready'" type="button" :class="button"
@@ -805,5 +808,8 @@ function searchRepairs(clear = false) {
         <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
       </form>
     </article>
+    <RepairComponentCheck :company-id="companyId" :user-login="userLogin" :repair="detail" :products="products"
+      :enabled="canPostRepair" :disabled="busy || !!pendingInstallation || !!pendingActivity || !!historyNeedsRefresh"
+      :input="input" :button="button" :card="card" @pending="pendingComponentCheckRepair = $event" />
   </section>
 </template>

@@ -349,6 +349,7 @@ createServer(async (req, res) => {
     case "record_repair_approval":
     case "record_repair_labor":
     case "record_repair_installation":
+    case "record_repair_component_check":
     case "issue_repair_part":
     case "issue_repair_invoice":
     case "print_repair_invoice": {
@@ -418,6 +419,18 @@ createServer(async (req, res) => {
         repair.activities.push(activity);
         return send(res, 200, { message: activity });
       }
+      if (m[1] === "record_repair_component_check") {
+        const checks = repair.component_checks ??= [];
+        const { operation_reference, ...payload } = body;
+        const snapshot = JSON.stringify(payload);
+        const saved = checks.find(row => row.operation_reference === operation_reference);
+        if (saved) return saved.snapshot === snapshot
+          ? send(res, 200, { message: { component_check_id: saved.component_check_id } })
+          : fail(res, 409, "idempotency_conflict", "Different component check.");
+        const component_check_id = randomUUID();
+        checks.push({ operation_reference, snapshot, component_check_id });
+        return send(res, 200, { message: { component_check_id } });
+      }
       if (m[1] === "record_repair_installation") {
         const installations = repair.installations ??= [];
         const prior = installations.find(row => row.reference === body.operation_reference);
@@ -437,7 +450,7 @@ createServer(async (req, res) => {
       }
       if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
       if (m[1] === "repair_detail") {
-        const { approvals, current_approval, ...view } = repair;
+        const { approvals, current_approval, component_checks, ...view } = repair;
         return send(res, 200, { message: { ...view, requires_approval: false, current_approval: current_approval ?? null } });
       }
       return send(res, 200, { message: repair });
