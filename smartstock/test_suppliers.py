@@ -432,6 +432,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.putaway_movement import PutAwayMovement, verified_putaway_movement
         from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
         from smartstock.putaway_route import ROUTE_PROFILE, resolve_putaway_route
+        from smartstock.putaway_rehearsal import post_putaway_rehearsal
         from smartstock.putaway_register import DOCTYPE, operation_key, recover_registered_putaway
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.stock_reads import list_balances
@@ -538,6 +539,18 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
         self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
 
+        # Verify the restored schema enforces one company operation key and one record per native voucher.
+        indexes = frappe.db.sql("""
+            select INDEX_NAME, COLUMN_NAME from INFORMATION_SCHEMA.STATISTICS
+            where TABLE_SCHEMA = database() and TABLE_NAME = %s and NON_UNIQUE = 0
+            order by INDEX_NAME, SEQ_IN_INDEX
+        """, (f"tab{DOCTYPE}",))
+        indexed = {}
+        for key_name, column_name in indexes:
+            indexed.setdefault(key_name, []).append(column_name)
+        self.assertIn(["operation_key"], indexed.values())
+        self.assertIn(["stock_entry"], indexed.values())
+
         # Test persistence without adding a public operation or an automatic write path.
         reference = str(uuid4())
         key = operation_key(COMPANY_A, reference)
@@ -558,6 +571,43 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": key}), 1)
         self.assertEqual(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2), checked)
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+
+        # The next partial request is executed through the isolated posting helper.
+        second_ref = str(uuid4())
+        second_key = operation_key(COMPANY_A, second_ref)
+
+        def submit_again(ref=second_ref, qty=2, target=LOCATION_A1_A01, source_detail=None):
+            return post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, product, target, ref,
+                                          receipt=receipt.name, receipt_detail=source_detail or receipt.items[0].name,
+                                          supplier=supplier.name, accepted_quantity=4, unit_rate=Decimal(10), quantity=qty)
+
+        real_get_doc = frappe.get_doc
+
+        def fail_register(*args, **kwargs):
+            if args and isinstance(args[0], dict) and args[0].get("doctype") == DOCTYPE:
+                raise RuntimeError("Synthetic register write failure")
+            return real_get_doc(*args, **kwargs)
+
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}):
+            with patch.object(frappe, "get_doc", side_effect=fail_register):
+                with self.assertRaisesRegex(RuntimeError, "Synthetic register write failure"):
+                    submit_again()
+            self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": second_key}))
+            self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+            self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
+            second = submit_again()
+            self.assertEqual(submit_again(), second)
+            self.assertNotEqual(second.voucher, checked.voucher)
+            self.assertEqual(code(self, lambda: submit_again(qty=1)), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: submit_again(target=LOCATION_A1_B03)), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: submit_again(source_detail="another-receipt-line")),
+                             "native_receipt_evidence_unverified")
+            self.assertEqual(code(self, lambda: submit_again(str(uuid4()), 1)), "putaway_quantity_unavailable")
+        with acting_as(VIEWER), patch.dict(frappe.conf, {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}):
+            self.assertEqual(code(self, submit_again), "permission_denied")
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 2, before[2]))
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(0), Decimal(4)))
+        self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": second_key}), 1)
 
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
