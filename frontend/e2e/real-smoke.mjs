@@ -2415,10 +2415,13 @@ try {
   };
   blindFixture("set_browser_blind_count_labels", { language: "ar" });
   try {
+    blindFixture("seed_browser_recount_stock", {});
     await runBlindCountSmoke({
       context, stockObserver: page, base: BASE, check, shots: SHOTS,
       ageLease: (baseline, stage) => blindFixture("age_browser_blind_count_lease", { baseline_id: baseline, stage }),
-      verifyEvidence: (baseline, attempt) => blindFixture("verify_browser_blind_count_evidence", { baseline_id: baseline, attempt_id: attempt }),
+      verifyEvidence: (baseline, attempt, recount) => blindFixture("verify_browser_blind_count_evidence", {
+        baseline_id: baseline, attempt_id: attempt, recount_id: recount,
+      }),
     });
   } finally {
     blindFixture("set_browser_blind_count_labels", { language: "en" });

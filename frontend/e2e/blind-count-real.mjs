@@ -115,10 +115,37 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
     assert.deepEqual(retried, saved);
     await page.locator(field("recorded")).waitFor();
     assert.equal(await page.locator(field("observed")).count(), 0);
-    verifyEvidence(opened.data.baseline_id, saved.data.attempt_id);
     check("real: an unsent zero survives reload and an acknowledged save replay records it exactly once", true);
 
+    const recount = (name) => page.locator('[data-test="blind-recount-' + name + '"]');
+    await recount("begin").waitFor();
+    await recount("begin").click();
+    await recount("observed").waitFor();
+    assert.equal(await recount("observed").inputValue(), "");
+    assert.equal(await page.locator(field("observed")).count(), 0);
+    const workspace = page.locator('[data-test="blind-recount"]');
+    assert.equal(await workspace.locator("input").count(), 1);
+    check("real: the mandatory recount opens a blank field and does not reveal the first observation", true);
+
+    await recount("observed").fill("٢");
+    const recounted = await fixturePostReply(page, "save_blind_recount", () => recount("save").click(), { loseReply: true });
+    assert.deepEqual(Object.keys(recounted.data), ["attempt_id"]);
+    assert.match(recounted.data.attempt_id, uuid);
+    assert.equal(recounted.body.baseline_id, opened.data.baseline_id);
+    assert.equal(recounted.body.quantity, 2);
+    assert.notEqual(recounted.data.attempt_id, saved.data.attempt_id);
+    assert.notEqual(recounted.body.operation_reference, saved.body.operation_reference);
+    await recount("retry").waitFor();
+    assert.equal(await page.locator(field("clear")).count(), 0);
+    await page.reload();
+    const recountReplay = await fixturePostReply(page, "save_blind_recount", () => recount("retry").click());
+    assert.deepEqual(recountReplay, recounted);
+    await recount("recorded").waitFor();
+    verifyEvidence(opened.data.baseline_id, saved.data.attempt_id, recounted.data.attempt_id);
+    check("real: replayed blind recount records once and leaves a disagreement pending investigation", true);
+
     assert.ok(reads.includes("blind_count_status"));
+    assert.ok(reads.includes("blind_recount_status"));
     assert.deepEqual(reads.filter(name => /^(list_balances|list_movements|list_counts|list_shelf_contents)$/.test(name)), []);
     assert.deepEqual(await inventory(stockObserver), before);
     check("real: the blind screen never requested stock totals and did not change the stock ledger", true);
