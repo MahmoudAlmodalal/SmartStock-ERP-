@@ -1,6 +1,7 @@
 """Read-only rehearsal evidence for an eligible independent count reviewer."""
 
 import json
+from decimal import Decimal, InvalidOperation
 
 import frappe
 
@@ -8,7 +9,7 @@ from smartstock.access import AccessError, MEMBERSHIP, public_uuid
 from smartstock.blind_count_attempts import ATTEMPT
 from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor, linked_discrepancy_root
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
-from smartstock.blind_count_profiles import REVIEWER_ROLES
+from smartstock.blind_count_profiles import REVIEWER_ROLES, enabled_for_company
 from smartstock.blind_count_rules import CountAttempt, Observation, independent_of_evidence, review_state
 
 
@@ -53,6 +54,27 @@ def _authorize_review(access, baseline_id: str):
     shelf = _assigned_shelf(access, baseline.location)
     linked = _exclude_investigation_participants(access, baseline_id, baseline, denied)
     return baseline, shelf, denied, linked
+
+
+RESERVATION_CONTEXT_PROFILE = "smartstock_blind_count_reservation_context"
+
+
+def _reservation_context(snapshot, first, recount, final):
+    value = frappe.db.get_value("Bin", {"item_code": snapshot["item"], "warehouse": snapshot["warehouse"]},
+                                "reserved_stock", for_update=True)
+    try:
+        reserved = Decimal(str(0 if value is None else value))
+        if not reserved.is_finite() or reserved != reserved.to_integral_value() or not 0 <= reserved <= 1_000_000:
+            raise ValueError("Unsupported reserved quantity")
+    except (InvalidOperation, ValueError) as error:
+        raise AccessError("count_evidence_invalid", 409, "Current reservations could not be verified.") from error
+    result = {"reserved_quantity": int(reserved)}
+    observed = final.observation.quantity if final else (
+        first.observation.quantity if first.observation.quantity == recount.observation.quantity else None
+    )
+    if observed is not None:
+        result["shortfall_quantity"] = max(0, int(reserved) - observed)
+    return result
 
 
 def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
@@ -102,4 +124,6 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     if final:
         proof["final"] = {"attempt_id": final_row.name, "counted_by": final.actor, "quantity": final.observation.quantity,
                           "investigation_reference": final_row.investigation_reference}
+    if enabled_for_company(RESERVATION_CONTEXT_PROFILE, access.company_id):
+        proof["reservation_context"] = _reservation_context(snapshot, first, recount, final)
     return proof

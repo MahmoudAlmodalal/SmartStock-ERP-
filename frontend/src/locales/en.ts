@@ -174,6 +174,9 @@ export default {
   blindReviewFinal: "Verified final count",
   blindReviewReadOnly: "Read-only preview. No stock is posted and no case is closed.",
   blindReviewZeroRehearsed: "Zero-adjustment rehearsal recorded. No stock was posted and the case was not released.",
+  blindReviewReserved: "Currently reserved on this shelf",
+  blindReviewReservationShortfall: "Reserved units not covered by the count",
+  blindReviewReservationPending: "Conflicting counts: shortfall pending a verified count.",
   blindReviewState: {
     not_found: "No open investigation for this shelf and product.",
     first_count_required: "Waiting for the current first count.",

@@ -176,6 +176,9 @@ const de: typeof en = {
   blindReviewFinal: "Verifizierte Endzählung",
   blindReviewReadOnly: "Nur Lesevorschau. Es wird kein Bestand gebucht und kein Fall geschlossen.",
   blindReviewZeroRehearsed: "Testentscheidung ohne Bestandskorrektur dokumentiert. Es wurde nichts gebucht und der Fall bleibt offen.",
+  blindReviewReserved: "Aktuell an diesem Lagerplatz reserviert",
+  blindReviewReservationShortfall: "Durch die Zählung nicht gedeckte reservierte Einheiten",
+  blindReviewReservationPending: "Zählungen widersprechen sich. Fehlmenge erst nach bestätigter Zählung.",
   blindReviewState: {
     not_found: "Für diesen Lagerplatz und Artikel ist keine Untersuchung offen.",
     first_count_required: "Die aktuelle Erstzählung fehlt noch.",

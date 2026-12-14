@@ -237,6 +237,8 @@ def _review_current_count(access, baseline_id: str) -> dict:
     }
     if "final" in proof:
         result["final_quantity"] = proof["final"]["quantity"]
+    if "reservation_context" in proof:
+        result["reservation_context"] = proof["reservation_context"]
     if _recorded_for_current_proof(access.company_id, baseline_id, proof):
         result["zero_adjustment_rehearsed"] = True
     return result

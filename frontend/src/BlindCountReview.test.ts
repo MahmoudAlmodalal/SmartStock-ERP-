@@ -67,6 +67,28 @@ describe("read-only independent review", () => {
     expect(find(host, "evidence")).toBeNull();
   });
 
+  it("shows the exact current reserved units without guessing a disputed shortfall", async () => {
+    const unknown = { ...paired, state: "investigation_required" as const, final_quantity: undefined,
+      reservation_context: { reserved_quantity: 8 } };
+    const verified = { ...unknown, first_quantity: 6, recount_quantity: 6, state: "independent_review" as const,
+      reservation_context: { reserved_quantity: 8, shortfall_quantity: 2 } };
+    vi.spyOn(api, "findBlindCountReview").mockResolvedValueOnce(unknown)
+      .mockResolvedValueOnce(verified).mockResolvedValue({ ...unknown, reservation_context: { reserved_quantity: 8, shortfall_quantity: 2 } });
+    const host = mount(createApp(BlindCountReview, { companyId, scope, buttonClass: "" }));
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    const values = () => Array.from(find(host, "reservations")!.querySelectorAll("dd")).map(node => node.textContent);
+    expect(values()).toEqual(["8"]);
+    expect(host.textContent).toContain(t("blindReviewReservationPending"));
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(values()).toEqual(["8", "2"]);
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "reservations")).toBeNull();
+    expect(find(host, "error")).not.toBeNull();
+  });
+
   it("drops a response after a shelf change and shows no numbers when review is denied", async () => {
     let answer!: (result: BlindCountReviewLookup) => void;
     vi.spyOn(api, "findBlindCountReview").mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }))

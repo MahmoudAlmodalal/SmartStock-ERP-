@@ -47,7 +47,13 @@ async function openReview() {
         || (result.zero_adjustment_rehearsed === true && result.state === "independent_review"
           && result.final_quantity === undefined && result.expected_quantity === result.first_quantity
           && result.expected_quantity === result.recount_quantity);
-      if (!same || !validRehearsal || all.some(n => !Number.isInteger(n) || n < 0 || n > 1_000_000)) {
+      const reservations = result.reservation_context;
+      const observed = result.final_quantity ?? (result.first_quantity === result.recount_quantity ? result.first_quantity : undefined);
+      const validReservations = reservations === undefined || (!!reservations
+        && Number.isInteger(reservations.reserved_quantity) && reservations.reserved_quantity >= 0
+        && reservations.reserved_quantity <= 1_000_000
+        && reservations.shortfall_quantity === (observed === undefined ? undefined : Math.max(0, reservations.reserved_quantity - observed)));
+      if (!same || !validRehearsal || !validReservations || all.some(n => !Number.isInteger(n) || n < 0 || n > 1_000_000)) {
         throw new ApiError("unknown", 0, "The count review response did not match the requested scope.");
       }
     }
@@ -81,6 +87,13 @@ onBeforeUnmount(() => { active = false; ++revision; });
           <div><dt class="font-semibold">{{ t("blindReviewRecount") }}</dt><dd><bdi class="num">{{ fmt(evidence.recount_quantity) }}</bdi></dd></div>
           <div v-if="evidence.final_quantity !== undefined"><dt class="font-semibold">{{ t("blindReviewFinal") }}</dt><dd><bdi class="num">{{ fmt(evidence.final_quantity) }}</bdi></dd></div>
         </dl>
+        <dl v-if="evidence.reservation_context" class="space-y-1 text-sm" data-test="blind-review-reservations">
+          <div><dt class="font-semibold">{{ t("blindReviewReserved") }}</dt><dd><bdi class="num">{{ fmt(evidence.reservation_context.reserved_quantity) }}</bdi></dd></div>
+          <div v-if="evidence.reservation_context.shortfall_quantity !== undefined"><dt class="font-semibold">{{ t("blindReviewReservationShortfall") }}</dt><dd><bdi class="num">{{ fmt(evidence.reservation_context.shortfall_quantity) }}</bdi></dd></div>
+        </dl>
+        <p v-if="evidence.reservation_context && evidence.reservation_context.shortfall_quantity === undefined" class="text-sm">
+          {{ t("blindReviewReservationPending") }}
+        </p>
         <p v-if="evidence.zero_adjustment_rehearsed === true" class="text-sm" data-test="blind-review-rehearsal">
           {{ t("blindReviewZeroRehearsed") }}
         </p>

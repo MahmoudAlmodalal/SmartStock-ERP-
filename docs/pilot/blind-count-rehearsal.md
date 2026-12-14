@@ -34,6 +34,8 @@ The scope preview is read-only and shows labels only. Starting or resuming is ex
 
 The internal zero-adjustment rehearsal is separately opted in and has no browser action or public endpoint for recording a decision. It records an independent decision only if both fresh observations match the current expected stock. The eligible reviewer’s read-only view shows a status only for that exact current evidence while the rehearsal flag is enabled. It exposes no decision identity, participant details or historical quantities and does not post a stock correction, release the case, or replace Finance approval.
 
+A separate default-off reservation-context rehearsal lets an eligible reviewer see the native reserved quantity on the exact SKU and shelf. It shows the potential uncovered units only when paired counts agree or a final verified observation is recorded. Disagreeing counts without final evidence do not produce a shortfall estimate. No reservation identities are exposed, and no stock or allocation is changed.
+
 ## Before a live pilot
 
 - Rehearse the SmartStock count, recount and reviewer screens with the actual operator roles and warehouse assignments. Confirm a new employee can complete the exercises without help, including manual entry.

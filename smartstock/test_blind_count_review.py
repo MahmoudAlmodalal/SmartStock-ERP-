@@ -9,12 +9,14 @@ from frappe.tests import IntegrationTestCase
 from smartstock.blind_count_attempts import ATTEMPT, submit_first_count, submit_recount
 from smartstock.blind_count_baseline import open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
-from smartstock.blind_count_review import preview_quantity_review
+from smartstock.blind_count_review import RESERVATION_CONTEXT_PROFILE, preview_quantity_review
+from smartstock.blind_count_workspace import WORKSPACE_PROFILE, review_count
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, OWNER, PRODUCT_A, SINGLE_RECEIVER, WAREHOUSE_A1
 from smartstock.test_blind_count_attempts import attempt_request
 from smartstock.test_blind_count_baseline import baseline_request
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, code, put_stock
+from smartstock.test_picking import reserved_orders
 from smartstock.test_receiving import signed_in_as
 
 
@@ -61,7 +63,9 @@ class TestBlindCountReview(IntegrationTestCase):
             self.assertEqual(frappe.db.count("Stock Ledger Entry"), ledger_before)
 
     def test_conflicting_counts_are_flagged_and_later_stock_change_hides_stale_evidence(self):
-        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {REHEARSAL_PROFILE: {COMPANY_A: True}}):
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {
+            REHEARSAL_PROFILE: {COMPANY_A: True}, RESERVATION_CONTEXT_PROFILE: {COMPANY_A: True},
+        }):
             put_stock(6)
             with acting_as(SINGLE_RECEIVER):
                 baseline_id = open_quantity_baseline(baseline_request())["baseline_id"]
@@ -72,6 +76,7 @@ class TestBlindCountReview(IntegrationTestCase):
                 proof = preview_quantity_review(COMPANY_A, baseline_id)
                 self.assertEqual((proof["state"], proof["first"]["quantity"], proof["recount"]["quantity"]),
                                  ("investigation_required", 4, 5))
+                self.assertEqual(proof["reservation_context"], {"reserved_quantity": 0})
             put_stock(1)
             with acting_as(OWNER):
                 self.assertEqual(preview_quantity_review(COMPANY_A, baseline_id), {"state": "baseline_changed"})
@@ -116,3 +121,24 @@ class TestBlindCountReview(IntegrationTestCase):
             self.assertNotIn(old_first["attempt_id"], str(proof))
             self.assertNotIn(old_recount["attempt_id"], str(proof))
             self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry")), stock_before)
+
+    def test_current_reservations_are_visible_only_to_independent_reviewers_without_writes(self):
+        profiles = {profile: {COMPANY_A: True} for profile in (REHEARSAL_PROFILE, WORKSPACE_PROFILE, RESERVATION_CONTEXT_PROFILE)}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            reserved_orders("COUNT-PROOF-1\ti1\t2026-12-01\tRAM-001\t4")
+            before = balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Reservation Entry")
+            self.assertEqual(before[0], ("5", "4", "1"))
+            with acting_as(SINGLE_RECEIVER):
+                baseline_id = open_quantity_baseline(baseline_request())["baseline_id"]
+                submit_first_count(attempt_request(baseline_id, 2))
+            with acting_as(OWNER):
+                self.assertEqual(review_count(COMPANY_A, baseline_id), {"state": "recount_required"})
+            with acting_as(BOTH_RECEIVER):
+                submit_recount(attempt_request(baseline_id, 2))
+                self.assertEqual(code(self, lambda: review_count(COMPANY_A, baseline_id)), "permission_denied")
+            with acting_as(OWNER):
+                result = review_count(COMPANY_A, baseline_id)
+                self.assertEqual(result["reservation_context"], {"reserved_quantity": 4, "shortfall_quantity": 2})
+                with patch.dict(frappe.conf, {RESERVATION_CONTEXT_PROFILE: {}}):
+                    self.assertNotIn("reservation_context", review_count(COMPANY_A, baseline_id))
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Reservation Entry")), before)
