@@ -80,6 +80,25 @@ def run_address(*rows, **extra):
 
 
 class TestOrders(IntegrationTestCase):
+    def test_changed_file_holds_original_until_review(self):
+        with signed_in_as(ADMINISTRATOR):
+            original = "A-111\ti1\t2026-12-01\tRAM-001\t1"
+            changed = original[:-1] + "2"
+            run(original)
+            self.assertEqual(run(changed, dry_run="1")["orders_review"], 1)
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+            for _ in range(2):
+                self.assertEqual(run(changed)["orders_duplicate"], 0)
+            review, = list_import_reviews(COMPANY_A)["reviews"]
+            self.assertEqual(review["reason"], "changed_order")
+            order, = list_orders(COMPANY_A)["orders"]
+            self.assertEqual(order["lines"][0]["quantity"], 1)
+            payload = {"company_id": COMPANY_A, "order_id": order["order_id"]}
+            self.assertEqual(code(self, lambda: confirm_order(payload)), "marketplace_hold")
+            resolve_import_review({"company_id": COMPANY_A, "review_id": review["review_id"]})
+            self.assertEqual(run(original)["orders_duplicate"], 1)
+            self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
+
     def test_the_same_file_twice_gives_one_order(self):
         with signed_in_as(ADMINISTRATOR):
             rows = ("111-1\ti1\t2026-12-01\tram-001\t2", "111-1\ti2\t2026-12-01\tRAM-001\t1")
