@@ -13,7 +13,7 @@ class TestProspectiveNativeSupplierReceiptEvidence(unittest.TestCase):
         self.access = Row(company_id="smartstock-a", erpnext_company="Native A")
         self.header = Row(supplier="vendor", currency="EUR", docstatus=1, is_return=0, conversion_rate=1)
         self.item = Row(has_serial_no=0, has_batch_no=0)
-        self.row = Row(name="receipt-line", item_code="ITEM-A", warehouse="A-01", qty=2, stock_qty=2, rejected_qty=0,
+        self.row = Row(name="receipt-line", item_code="ITEM-A", warehouse="A-01", qty=2, received_qty=2, stock_qty=2, rejected_qty=0,
                        conversion_factor=1, base_net_rate="10.0000")
         self.db = Mock()
         self.expected = [evidence.ExpectedReceiptLine("product-a", 2, Decimal("10.00"))]
@@ -42,6 +42,16 @@ class TestProspectiveNativeSupplierReceiptEvidence(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(evidence.AccessError) as refused:
                 self.read()
             self.assertEqual(refused.exception.code, "native_receipt_evidence_unverified")
+
+    def test_received_total_must_match_even_when_no_rejections_are_recorded(self):
+        for total in (3, 1, None, "NaN"):
+            with self.subTest(total=total):
+                self.db.get_values.return_value = [Row(**{**vars(self.row), "received_qty": total})]
+                with self.assertRaises(evidence.AccessError) as refused:
+                    self.read()
+                self.assertEqual(refused.exception.code, "native_receipt_evidence_unverified")
+        self.db.set_value.assert_not_called()
+        self.db.commit.assert_not_called()
 
     def test_partial_native_line_coverage_cannot_substitute_for_exact_items(self):
         for source in ([], [self.row, self.row]):

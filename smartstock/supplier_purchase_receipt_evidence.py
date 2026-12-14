@@ -60,7 +60,7 @@ def verified_native_receipt_lines(access, receipt_id, native_supplier, warehouse
         seen_products.add(line.product_id)
 
     received = frappe.db.get_values("Purchase Receipt Item", {"parent": receipt_id, "parenttype": "Purchase Receipt", "parentfield": "items"},
-                                   ["name", "item_code", "qty", "stock_qty", "rejected_qty", "warehouse", "conversion_factor", "base_net_rate"],
+                                   ["name", "item_code", "qty", "received_qty", "stock_qty", "rejected_qty", "warehouse", "conversion_factor", "base_net_rate"],
                                    as_dict=True, order_by="idx asc")
     result, seen_items, seen_lines = [], set(), set()
     for row in received:
@@ -70,12 +70,14 @@ def verified_native_receipt_lines(access, receipt_id, native_supplier, warehouse
             raise _unverified()
         try:
             qty = Decimal(str(row.qty))
+            received_qty = Decimal(str(row.received_qty))
             stock_qty = Decimal(str(row.stock_qty))
             rejected_qty = Decimal(str(row.rejected_qty if row.rejected_qty is not None else 0))
             rate = Decimal(str(row.base_net_rate))
         except (InvalidOperation, ValueError):
             raise _unverified() from None
-        if (not all(value.is_finite() for value in (qty, stock_qty, rejected_qty, rate)) or qty != source.quantity or stock_qty != qty
+        if (not all(value.is_finite() for value in (qty, received_qty, stock_qty, rejected_qty, rate))
+            or qty != source.quantity or received_qty != qty or stock_qty != qty
             or rejected_qty != 0 or rate != source.unit_rate):
             raise _unverified()
         seen_items.add(row.item_code)
