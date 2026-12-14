@@ -2,13 +2,14 @@
 
 import argparse
 import json
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
 
 from smartstock.pilot_counts import compare_count_cycles
+from smartstock.pilot_matching import WORKFLOWS, match_registers
 
-WORKFLOWS = ("stocked", "build")
 CHECKS = ("inventory_integrity", "finance_reconciled", "one_day_migration", "training_passed")
 
 
@@ -42,7 +43,7 @@ def example():
 
 
 def example_with_rounds():
-    """Show the scheduled count-cycle structure using only fictional records."""
+    """Show count cycles and matched-job registers with fictional records."""
     data = example()
     paired = data.pop("counts")[0]
     key = {field: paired[field] for field in ("sku", "location")}
@@ -58,6 +59,20 @@ def example_with_rounds():
         "scope": "Full cycle A", "fixed_rates": [{**key, "rate_cents": paired["rate_cents"]}],
         "baseline": period("B", [-1, 3]), "pilot": period("P", [1, 1, 0, 2]),
     }]
+    for phase, start in (("baseline", 1), ("pilot", 15)):
+        weeks = data[phase]["weeks"]
+        start_date = datetime(2026, 6, start, tzinfo=timezone.utc)
+        jobs = data[phase].pop("orders")
+        register = []
+        for index, row in enumerate(jobs):
+            week = int(row["ref"].rsplit("-", 1)[1]) % weeks
+            time = start_date + timedelta(weeks=week, minutes=index)
+            register.append({
+                **row, "ref": phase + "-" + row["ref"], "week": week + 1, "started_at": time.isoformat(),
+                "picker_or_team": "Team A", "shift_type": "Day", "workload_band": "Medium",
+                "subtype": "Standard", "planned_lines": row["lines"],
+            })
+        data[phase]["register"] = register
     return data
 
 
@@ -81,34 +96,47 @@ def identifier(row, key):
     return value.strip()
 
 
-def sample_metrics(sample):
+def sample_metrics(sample, *, permit_gaps=False):
     seconds = {kind: [] for kind in WORKFLOWS}
     seen = set()
     lines = dict.fromkeys(WORKFLOWS, 0)
     corrections = dict.fromkeys(WORKFLOWS, 0)
+    jobs = dict.fromkeys(WORKFLOWS, 0)
+    missing_timing = dict.fromkeys(WORKFLOWS, 0)
+    missing_accuracy = dict.fromkeys(WORKFLOWS, 0)
     for order in sample["orders"]:
         ref = identifier(order, "ref")
         kind = order["workflow"]
         if ref in seen or kind not in WORKFLOWS:
             raise ValueError(f"Duplicate order or unknown workflow at {ref}")
         seen.add(ref)
-        seconds[kind].append(Fraction(integer(order, "seconds", 1)))
-        count = integer(order, "lines", 1)
-        errors = integer(order, "corrected")
-        if errors > count:
+        jobs[kind] += 1
+        if permit_gaps and order.get("seconds") is None:
+            missing_timing[kind] += 1
+        else:
+            seconds[kind].append(Fraction(integer(order, "seconds", 1)))
+        count = None if permit_gaps and order.get("lines") is None else integer(order, "lines", 0 if permit_gaps else 1)
+        errors = None if permit_gaps and order.get("corrected") is None else integer(order, "corrected")
+        if count is not None and errors is not None and errors > count:
             raise ValueError(f"Too many corrected lines at {ref}")
-        lines[kind] += count
-        corrections[kind] += errors
+        if not count or errors is None:
+            missing_accuracy[kind] += 1
+        else:
+            lines[kind] += count
+            corrections[kind] += errors
 
     return {
         "weeks": integer(sample, "weeks"),
-        "orders": {**{k: len(times) for k, times in seconds.items()}, "all": sum(map(len, seconds.values()))},
-        "median_seconds": {k: median(times) if times else None for k, times in seconds.items()},
+        "orders": {**jobs, "all": sum(jobs.values())},
+        "median_seconds": {k: median(times) if times and not missing_timing[k] else None for k, times in seconds.items()},
         "accuracy_by_workflow": {
             kind: {"confirmed_lines": lines[kind], "corrected_lines": corrections[kind],
-                   "errors_per_100": Fraction(100 * corrections[kind], lines[kind]) if lines[kind] else None}
+                   "errors_per_100": Fraction(100 * corrections[kind], lines[kind])
+                   if lines[kind] and not missing_accuracy[kind] else None}
             for kind in WORKFLOWS
         },
+        "missing_timing_by_workflow": missing_timing,
+        "missing_accuracy_by_workflow": missing_accuracy,
     }
 
 
@@ -153,11 +181,38 @@ def reduction(before, after):
     return 100 * (1 - Fraction(after, before)) if before and after is not None else None
 
 
+def _workload(data, extension):
+    base, evaluation = (data[name] for name in ("baseline", "pilot"))
+    has_register = "register" in base or "register" in evaluation
+    if not has_register:
+        return sample_metrics(base), sample_metrics(evaluation), None, data["source"] == "synthetic"
+    if "orders" in base or "orders" in evaluation:
+        raise ValueError("Choose full registers or the synthetic orders example, not both")
+    baseline_weeks, elapsed_weeks = integer(base, "weeks"), integer(evaluation, "weeks")
+    # At retest only the new corrective weeks are registered, never the initial four.
+    comparison_weeks = integer(evaluation, "comparison_weeks") if extension else elapsed_weeks
+    if extension and comparison_weeks > max(elapsed_weeks - 4, 0):
+        raise ValueError("Corrective register must use only fresh weeks after the initial four")
+    correction_started = identifier(evaluation, "comparison_started_at") if extension else None
+    base_jobs, pilot_jobs, report = match_registers(
+        base.get("register", []), evaluation.get("register", []), max(1, baseline_weeks), max(1, comparison_weeks),
+        correction_started_at=correction_started,
+    )
+    complete = (
+        report["baseline"]["registered"] == report["baseline"]["matched"]
+        and not any(report[name]["missing_weeks"][kind] for name in ("baseline", "pilot") for kind in WORKFLOWS)
+        and (not extension or comparison_weeks >= 2)
+    )
+    return (sample_metrics({"weeks": baseline_weeks, "orders": base_jobs}, permit_gaps=True),
+            sample_metrics({"weeks": elapsed_weeks, "orders": pilot_jobs}, permit_gaps=True), report, complete)
+
+
 def evaluate(data):
     """Compare exact ratios. Round only for display in the CLI."""
     if data["source"] not in ("synthetic", "observed"):
         raise ValueError("Specify synthetic or observed source")
-    baseline, pilot = (sample_metrics(data[k]) for k in ("baseline", "pilot"))
+    extension = flag(data, "extension_used")
+    baseline, pilot, matching, matches_complete = _workload(data, extension)
     if "count_cycles" in data:
         if "counts" in data:
             raise ValueError("Use either count cycles or the synthetic paired-count example, not both")
@@ -168,7 +223,6 @@ def evaluate(data):
         variance = variances(paired) if paired and data["source"] == "synthetic" else None
         count_coverage = None
     money = financials(data["costs"])
-    extension = flag(data, "extension_used")
     comparable = flag(data, "comparable_evidence")
     missing = []
     timing_period = baseline["weeks"] >= 2 and pilot["weeks"] >= (6 if extension else 4)
@@ -178,6 +232,12 @@ def evaluate(data):
         missing.append("observation_period")
     if not timing_sample:
         missing.append("order_sample")
+    if not matches_complete:
+        missing.append("matched_job_coverage")
+    if any(phase["missing_timing_by_workflow"][kind] for phase in (baseline, pilot) for kind in WORKFLOWS):
+        missing.append("picking_timing")
+    if any(phase["missing_accuracy_by_workflow"][kind] for phase in (baseline, pilot) for kind in WORKFLOWS):
+        missing.append("picking_corrections")
     if variance is None or not comparable:
         missing.append("comparable_counts_and_workload")
 
@@ -205,12 +265,13 @@ def evaluate(data):
         if before is not None and after is not None and after > before:
             accuracy_regressions.append(kind)
 
-    measurements_ready = timing_period and timing_sample and comparable
+    measurements_ready = timing_period and timing_sample and comparable and matches_complete
     if measurements_ready and accuracy_regressions:
         failures.append("picking_accuracy")
     if variance is not None and comparable and variance["pilot"] > variance["baseline"]:
         failures.append("inventory_accuracy")
-    if measurements_ready and speed is not None and speed < (30 if extension else 25):
+    if measurements_ready and any(value is not None and value < (30 if extension else 25)
+                                  for value in speed_by_workflow.values()):
         failures.append("picking_speed")
 
     if failures:
@@ -238,7 +299,7 @@ def evaluate(data):
 
     return {
         "source": data["source"], "baseline": baseline, "pilot": pilot,
-        "variance_cents": variance, "count_round_coverage": count_coverage, "financials": money,
+        "variance_cents": variance, "count_round_coverage": count_coverage, "job_matching": matching, "financials": money,
         "reduction_percent": {"picking": speed, "picking_by_workflow": speed_by_workflow,
                               "errors_by_workflow": error_reductions, "variance": stock},
         "accuracy_regressions_by_workflow": accuracy_regressions if measurements_ready else None,
@@ -254,7 +315,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--example", action="store_true", help="print a synthetic input file")
-    source.add_argument("--rounds-example", action="store_true", help="print a synthetic input file with count rounds")
+    source.add_argument("--rounds-example", action="store_true", help="print synthetic matched-job registers and count rounds")
     source.add_argument("evidence", nargs="?", type=Path, help="anonymized pilot JSON file")
     args = parser.parse_args()
     try:

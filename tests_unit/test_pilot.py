@@ -141,15 +141,18 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(evaluate(self.data)["commercial_outcome"], "rehearsal_only")
         self.data["source"] = "observed"
         self.assertEqual(evaluate(self.data)["commercial_outcome"], "pending")
-        del self.data["counts"]
-        self.data["count_cycles"] = example_with_rounds()["count_cycles"]
-        self.assertEqual(evaluate(self.data)["commercial_outcome"], "retained")
+        measured = example_with_rounds()
+        for row in measured["pilot"]["register"]:
+            if row["workflow"] == "build":
+                row["seconds"] = 588
+        measured.update(source="observed", owner=owner)
+        self.assertEqual(evaluate(measured)["commercial_outcome"], "retained")
         owner["subscription_paid"] = False
-        self.assertEqual(evaluate(self.data)["commercial_outcome"], "pending")
+        self.assertEqual(evaluate(measured)["commercial_outcome"], "pending")
         owner.update(subscription_paid=True, continued_days=29)
-        self.assertEqual(evaluate(self.data)["commercial_outcome"], "pending")
+        self.assertEqual(evaluate(measured)["commercial_outcome"], "pending")
         owner["decision"] = "reject"
-        self.assertEqual(evaluate(self.data)["commercial_outcome"], "declined")
+        self.assertEqual(evaluate(measured)["commercial_outcome"], "declined")
 
     def test_invalid_measurements(self):
         for field, value in (("corrected", 6), ("lines", 0), ("seconds", 0), ("seconds", True),

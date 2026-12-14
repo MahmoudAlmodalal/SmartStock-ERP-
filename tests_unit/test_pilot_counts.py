@@ -2,7 +2,7 @@ from copy import deepcopy
 from fractions import Fraction
 import unittest
 
-from smartstock.pilot import evaluate, example
+from smartstock.pilot import evaluate, example_with_rounds
 from smartstock.pilot_counts import compare_count_cycles
 
 
@@ -66,12 +66,12 @@ class TestPilotCountCycles(unittest.TestCase):
                     compare_count_cycles(scopes)
 
     def test_complete_cycles_gate_observed_purchase_or_extension(self):
-        data = example()
-        for row in data["pilot"]["orders"]:
+        data = example_with_rounds()
+        for row in data["pilot"]["register"]:
             row["seconds"] = 430 if row["workflow"] == "stocked" else 570
         data["source"] = "observed"
+        del data["count_cycles"]
         self.assertEqual(evaluate(data)["recommendation"], "collect_evidence")
-        del data["counts"]
         scope = count_scope("north", "N", [0, 0], [0, 0, 0, 0])
         data["count_cycles"] = [scope]
         self.assertEqual(evaluate(data)["recommendation"], "extend_two_weeks")
