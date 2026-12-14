@@ -28,21 +28,23 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
     shelf = _assigned_shelf(access, baseline.location)
     rows = frappe.get_all(
         ATTEMPT, {"company": access.company_id, "baseline": baseline_id},
-        ["name", "phase", "counted_by", "observed_quantity"], limit_page_length=3,
+        ["name", "phase", "counted_by", "observed_quantity", "investigation_reference"], limit_page_length=4,
     )
     by_phase = {row.phase: row for row in rows}
-    if len(by_phase) != len(rows) or set(by_phase) - {"first", "recount"}:
+    if len(by_phase) != len(rows) or set(by_phase) - {"first", "recount", "final"}:
         raise AccessError("count_evidence_invalid", 409, "The count stages could not be verified.")
     first_row = by_phase.get("first")
     recount_row = by_phase.get("recount")
+    final_row = by_phase.get("final")
     if not first_row:
-        if recount_row:
+        if recount_row or final_row:
             raise AccessError("count_evidence_invalid", 409, "The first count could not be verified.")
         return {"state": "first_count_required"}
     # The opener submitted the original evidence in this rehearsal workflow.
     first = CountAttempt(first_row.counted_by, Observation(first_row.observed_quantity))
     recount = CountAttempt(recount_row.counted_by, Observation(recount_row.observed_quantity)) if recount_row else None
-    participants = (first, recount) if recount else (first,)
+    final = CountAttempt(final_row.counted_by, Observation(final_row.observed_quantity)) if final_row else None
+    participants = tuple(attempt for attempt in (first, recount, final) if attempt is not None)
     if not independent_of_evidence(access.actor, discrepancy_reporter=baseline.opened_by, attempts=participants):
         raise denied
 
@@ -51,14 +53,19 @@ def preview_quantity_review(company_id: str, baseline_id: str) -> dict:
         return {"state": "baseline_changed"}
     expected = Observation(snapshot["quantity"])
     try:
-        state = review_state(expected, first, recount=recount)
+        state = review_state(expected, first, recount=recount, final=final,
+                             investigation_reference=final_row.investigation_reference if final_row else None)
     except ValueError as error:
         raise AccessError("count_evidence_invalid", 409, "The count stages could not be verified.") from error
     if not recount or state not in {"independent_review", "investigation_required"}:
         return {"state": state}
-    return {
+    proof = {
         "state": state, "location_id": baseline.location, "product_id": baseline.product,
         "expected_quantity": expected.quantity,
         "first": {"attempt_id": first_row.name, "counted_by": first.actor, "quantity": first.observation.quantity},
         "recount": {"attempt_id": recount_row.name, "counted_by": recount.actor, "quantity": recount.observation.quantity},
     }
+    if final:
+        proof["final"] = {"attempt_id": final_row.name, "counted_by": final.actor, "quantity": final.observation.quantity,
+                          "investigation_reference": final_row.investigation_reference}
+    return proof

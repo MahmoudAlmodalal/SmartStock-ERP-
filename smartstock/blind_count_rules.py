@@ -71,6 +71,12 @@ class CountAttempt:
             raise ValueError("A count requires an authenticated actor identifier.")
 
 
+def validate_investigation_reference(reference: object) -> str:
+    if not isinstance(reference, str) or not fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", reference):
+        raise ValueError("A final verified count needs an opaque investigation reference.")
+    return reference
+
+
 def review_state(
     expected: Observation,
     first: CountAttempt,
@@ -96,8 +102,7 @@ def review_state(
     if final is None:
         return "investigation_required"
     compare(expected, final.observation)
-    if not isinstance(investigation_reference, str) or not fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", investigation_reference):
-        raise ValueError("A final verified count needs an opaque investigation reference.")
+    validate_investigation_reference(investigation_reference)
     return "independent_review"
 
 

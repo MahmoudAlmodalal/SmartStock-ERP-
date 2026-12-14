@@ -12,7 +12,8 @@
     "phase",
     "counted_by",
     "observed_quantity",
-    "review_state"
+    "review_state",
+    "investigation_reference"
   ],
   "fields": [
     {
@@ -49,7 +50,7 @@
       "fieldname": "phase",
       "label": "Count stage",
       "fieldtype": "Select",
-      "options": "first\nrecount",
+      "options": "first\nrecount\nfinal",
       "reqd": 1
     },
     {
@@ -70,6 +71,12 @@
       "label": "Internal review state",
       "fieldtype": "Data",
       "reqd": 1
+    },
+    {
+      "fieldname": "investigation_reference",
+      "label": "Investigation reference",
+      "fieldtype": "Data",
+      "length": 80
     }
   ],
   "permissions": []
