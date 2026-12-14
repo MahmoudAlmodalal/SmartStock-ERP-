@@ -8,3 +8,7 @@ This is a default-off API rehearsal for the [V1 purchasing decision](https://git
 - The fixture asserts an order for ten at 100, with separate receipts for six and four at the original rate despite catalog changes. This is **not** the later approval scenario: the second lot may not use 110 until an independent price-amendment workflow exists and is verified separately.
 
 Separate work remains for outstanding-quantity amendments, partial invoice posting, role separation, refunds and linked ERPNext landed-cost adjustments. Do not enable this profile in a customer pilot on the strength of a disposable fixture.
+
+## Offline amendment rules
+
+The amendment policy example is synthetic: six previously received units remain at 100 (600), and an independent reviewer may approve 110 for the four still open (440). The decision record keeps the original and amended pricing versions, maker, reviewer, and reason. Any change to the order line, open quantity, currency, or pricing revision makes the proposal stale; a fully received line cannot be repriced. This policy is not wired into the API or stock ledger. Server-side role enforcement, audit timestamps and an atomic receipt/pricing revision check are still required.
