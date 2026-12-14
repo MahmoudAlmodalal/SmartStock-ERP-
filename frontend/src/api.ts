@@ -36,6 +36,10 @@ export type ApiErrorCode =
   | "repair_state"
   | "repair_parts_available"
   | "repair_invoice_setup"
+  | "repair_diagnosis_only"
+  | "repair_approval_required"
+  | "repair_approval_chronology"
+  | "repair_charge_approval_required"
   | "reorder_changed"
   | "marketplace_hold"
   | "quote_not_found"
@@ -43,6 +47,11 @@ export type ApiErrorCode =
   | "invoice_not_found"
   | "count_below_reserved"
   | "count_rate_missing"
+  | "count_review_required"
+  | "count_discrepancy_pending"
+  | "count_lease_busy"
+  | "count_guard_configuration"
+  | "count_reservation_blocked"
   | "transfer_not_found"
   | "transfer_not_retryable"
   | "transfer_rehearsal_disabled"
@@ -50,6 +59,11 @@ export type ApiErrorCode =
   | "bom_mismatch"
   | "bom_not_approved"
   | "work_order_state"
+  | "build_serial_unsupported"
+  | "assembly_inspection_state"
+  | "assembly_inspection_serial"
+  | "assembly_dispatch_inspection"
+  | "assembly_dispatch_serial"
   | "work_order_not_found"
   | "review_not_found"
   | "datev_batch_not_found"
@@ -89,6 +103,10 @@ const KNOWN: ApiErrorCode[] = [
   "repair_state",
   "repair_parts_available",
   "repair_invoice_setup",
+  "repair_diagnosis_only",
+  "repair_approval_required",
+  "repair_approval_chronology",
+  "repair_charge_approval_required",
   "reorder_changed",
   "marketplace_hold",
   "quote_not_found",
@@ -96,6 +114,11 @@ const KNOWN: ApiErrorCode[] = [
   "invoice_not_found",
   "count_below_reserved",
   "count_rate_missing",
+  "count_review_required",
+  "count_discrepancy_pending",
+  "count_lease_busy",
+  "count_guard_configuration",
+  "count_reservation_blocked",
   "transfer_not_found",
   "transfer_not_retryable",
   "transfer_rehearsal_disabled",
@@ -103,6 +126,11 @@ const KNOWN: ApiErrorCode[] = [
   "bom_mismatch",
   "bom_not_approved",
   "work_order_state",
+  "build_serial_unsupported",
+  "assembly_inspection_state",
+  "assembly_inspection_serial",
+  "assembly_dispatch_inspection",
+  "assembly_dispatch_serial",
   "work_order_not_found",
   "review_not_found",
   "datev_batch_not_found",
@@ -199,18 +227,116 @@ export interface CompanyProfile { company_id: string; name: string; legal_name: 
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
 export interface Product { product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
-export interface InventoryTrace { sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean; movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[] }
+export interface OriginalAssembly {
+  work_order: string;
+  stock_entry: string;
+  components: {
+    item_code: string;
+    warehouse: string;
+    quantity: string;
+    serial_numbers: string[];
+    batch_numbers: string[];
+  }[];
+}
+export interface RepairComponentCheckRequest {
+  company_id: string; repair_id: string; host_product_id: string; device_serial: string;
+  operation_reference: string; evidence_reference: string; physical_check_confirmed: true;
+  components: { slot: string; product_id: string; part_serial: string }[];
+}
+export interface ObservedComponentSlots {
+  component_check_id: string;
+  repair_id: string;
+  checked_at: string;
+  observed_slots: { slot: string; product_id: string; sku: string | null; part_serial: string }[];
+}
+export interface InventoryTrace {
+  sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
+  original_assembly?: OriginalAssembly | null;
+  latest_component_check?: ObservedComponentSlots | null;
+  repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
+  installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; recorded_date: string })[];
+    has_more: boolean } | null;
+  movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
+}
 export interface PortalAccount { account_id: string; company: string; customer: string }
 export interface PortalShipment { shipment_id: string | null; delivery_note: string; invoice: string | null; status: string }
 export interface PortalOrder { order_id: string; reference: string; status: string; lines: { sku: string; quantity: number }[]; shipments: PortalShipment[]; return_requests: { request_id: string; delivery_note: string; status: string }[] }
 export interface PortalContact { grant_id: string; user: string; active: boolean }
 export interface PortalReturn { name: string; delivery_note: string; reason: string; status: string }
 export interface Repair { repair_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; diagnosis: string | null; status: "received" | "in_repair" | "ready" | "returned"; invoice: string | null }
-export type RepairDetail = Repair & { parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; quantity: number } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
+export type RepairApprovalRequest = {
+  company_id: string;
+  repair_id: string;
+  operation_reference: string;
+  approved_at: string;
+  channel: "in_person" | "phone" | "email" | "written";
+  evidence_reference: string;
+  currency: string;
+  max_gross: string;
+  parts: { product_id: string; quantity: number }[];
+};
+export interface RepairApprovalSummary {
+  approval_id: string;
+  max_gross: string;
+  currency: string;
+  parts: { product_id: string; sku: string | null; quantity: number }[];
+}
+export interface RepairInstallation {
+  installation_id: string; issue_activity_id: string; stock_entry: string; device_serial: string;
+  part_serial: string; evidence_reference: string; recorded_by: string; recorded_at: string;
+  stock_issue_state: "posted" | "cancelled" | "unverified";
+}
+export interface RepairInstallationRequest {
+  company_id: string; repair_id: string; issue_activity_id: string; operation_reference: string;
+  part_serial: string; evidence_reference: string; physical_check_confirmed: true;
+}
+export interface RepairReplacementCandidate {
+  slot: string; observed_before_serial: string; installed_serial: string;
+  before_check_id: string; after_check_id: string;
+}
+export interface RepairReplacementRequest {
+  company_id: string; repair_id: string; installation_id: string; before_check_id: string; after_check_id: string;
+  operation_reference: string; slot: string; removed_serial: string; evidence_reference: string;
+  physical_replacement_confirmed: true;
+}
+export interface RepairReplacement {
+  replacement_id: string; installation_id: string; before_check_id: string; after_check_id: string;
+  slot: string; removed_serial: string; installed_serial: string; evidence_reference: string;
+  recorded_by: string; recorded_at: string; stock_issue_state: RepairInstallation["stock_issue_state"];
+}
+export type RepairDetail = Repair & { replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
-export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string> }
+export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
+export type QuoteSubmission = {
+  company_id: string;
+  customer_id: string;
+  valid_until: string;
+  price_list_id?: string;
+  operation_ref?: string;
+  lines: { product_id: string; quantity: number }[];
+};
 export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
+export type AssemblyInspectionCheck = { check: string; result: "pass" | "fail"; evidence_reference: string };
+export type AssemblyInspectionRequest = {
+  company_id: string;
+  order_id: string;
+  operation_reference: string;
+  device_serial: string;
+  checks: AssemblyInspectionCheck[];
+};
+export interface AssemblyInspection {
+  work_order: string | null;
+  can_record: boolean;
+  latest: null | {
+    inspection_id: string;
+    device_serial: string;
+    passed: boolean;
+    serial_status?: "matched" | "mismatch" | "unverified";
+    recorded_at: string;
+    checks: AssemblyInspectionCheck[];
+  };
+}
 export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
@@ -323,16 +449,29 @@ async function requestReset(user: string): Promise<void> {
 }
 
 export const api = {
-  repairs: (company_id: string, page = 1) =>
-    call<{ repairs: Repair[]; page: number; has_more: boolean }>("GET", "list_repairs", { company_id, page }).then((r) => r.data),
+  repairs: (company_id: string, page = 1, serial_number = "") =>
+    call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>
     call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
+  repairIntakeResult: (company_id: string, operation_reference: string) =>
+    call<{ repair_id: string | null }>("GET", "repair_intake_result", { company_id, operation_reference }).then((r) => r.data),
   receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>
     call<Repair>("POST", "receive_repair", body).then((r) => r.data),
+  recordRepairApproval: (body: RepairApprovalRequest) =>
+    call<{ approval_id: string }>("POST", "record_repair_approval", body).then((r) => r.data),
   updateRepair: (body: { company_id: string; repair_id: string; status: Repair["status"]; diagnosis?: string }) =>
     call<Repair>("POST", "update_repair", body).then((r) => r.data),
-  issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string }) =>
-    call<{ activity_id: string; stock_entry: string }>("POST", "issue_repair_part", body).then((r) => r.data),
+  recordRepairComponentCheck: (body: RepairComponentCheckRequest) =>
+    call<{ component_check_id: string }>("POST", "record_repair_component_check", { ...body }).then((r) => r.data),
+  recordRepairInstallation: (body: RepairInstallationRequest) =>
+    call<{ installation_id: string }>("POST", "record_repair_installation", { ...body }).then((r) => r.data),
+  repairReplacementCandidates: (company_id: string, repair_id: string, installation_id: string) =>
+    call<{ candidates: RepairReplacementCandidate[] }>("GET", "repair_replacement_candidates",
+      { company_id, repair_id, installation_id }).then((r) => r.data),
+  recordRepairReplacement: (body: RepairReplacementRequest) =>
+    call<{ replacement_id: string }>("POST", "record_repair_replacement", { ...body }).then((r) => r.data),
+  issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string; part_serial?: string }) =>
+    call<{ activity_id: string; stock_entry: string; part_serial?: string }>("POST", "issue_repair_part", body).then((r) => r.data),
   recordRepairLabor: (body: { company_id: string; repair_id: string; minutes: number; hourly_cost: string; operation_reference: string }) =>
     call<{ activity_id: string }>("POST", "record_repair_labor", body).then((r) => r.data),
   issueRepairInvoice: (body: { company_id: string; repair_id: string; fee: string; billing?: BillingDetails }) =>
@@ -393,12 +532,14 @@ export const api = {
       company_id, page, page_size: 100, order_reference, status,
     }).then((r) => r.data),
   sales: (company_id: string) =>
-    call<{ customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),
+    call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id }).then((r) => r.data),
+  getSalesQuote: (company_id: string, quote_id: string) =>
+    call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
   saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; prices: Record<string, string> }) =>
     call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
-  createSalesQuote: (body: { company_id: string; customer_id: string; valid_until: string; price_list_id?: string; lines: { product_id: string; quantity: number }[] }) =>
+  createSalesQuote: (body: QuoteSubmission) =>
     call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),
   convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
     call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),
@@ -482,12 +623,18 @@ export const api = {
     call<{ rows: AuditRow[]; page: number; page_size: number; total: number }>("GET", "operations_audit", { company_id, page }).then((r) => r.data),
   stockAgeing: (company_id: string, as_of: string) =>
     call<{ filename: string; csv: string }>("GET", "stock_ageing_csv", { company_id, as_of }).then((r) => r.data),
+  recordAssemblyInspection: (body: AssemblyInspectionRequest) =>
+    call<{ inspection_id: string; passed: boolean }>("POST", "record_assembly_inspection", body).then((r) => r.data),
+  latestAssemblyInspection: (company_id: string, order_id: string) =>
+    call<AssemblyInspection>("GET", "latest_assembly_inspection", { company_id, order_id }).then((r) => r.data),
   assembleOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string; work_order: string | null; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
   pickBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
     call<{ work_order: string; status: string }>("POST", "pick_build", body).then((r) => r.data),
-  completeBuild: (body: { company_id: string; work_order: string; operation_reference: string }) =>
-    call<{ work_order: string; status: string }>("POST", "complete_build", body).then((r) => r.data),
+  buildCompletionOptions: (company_id: string, work_order: string) =>
+    call<{ serial_mode: "none" | "serial" | "unsupported" }>("GET", "build_completion_options", { company_id, work_order }).then((r) => r.data),
+  completeBuild: (body: { company_id: string; work_order: string; operation_reference: string; device_serial?: string }) =>
+    call<{ work_order: string; status: string; device_serial?: string }>("POST", "complete_build", body).then((r) => r.data),
   confirmOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string }>("POST", "confirm_order", body).then((r) => r.data),
   cancelOrder: (body: { company_id: string; order_id: string }) =>

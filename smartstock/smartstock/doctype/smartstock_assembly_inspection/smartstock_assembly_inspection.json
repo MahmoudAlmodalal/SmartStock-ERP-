@@ -1,0 +1,92 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Assembly Inspection",
+  "field_order": [
+    "company",
+    "order",
+    "work_order",
+    "manufacturing_entry",
+    "device_serial",
+    "serial_key",
+    "technician",
+    "reference",
+    "passed",
+    "checks_json"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "order",
+      "label": "Order",
+      "fieldtype": "Link",
+      "options": "SmartStock Order",
+      "reqd": 1
+    },
+    {
+      "fieldname": "work_order",
+      "label": "Work Order",
+      "fieldtype": "Link",
+      "options": "Work Order",
+      "reqd": 1
+    },
+    {
+      "fieldname": "manufacturing_entry",
+      "label": "Manufacturing entry",
+      "fieldtype": "Link",
+      "options": "Stock Entry",
+      "reqd": 1
+    },
+    {
+      "fieldname": "device_serial",
+      "label": "Captured device serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "serial_key",
+      "label": "Normalized label",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "technician",
+      "label": "Technician",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "passed",
+      "label": "Passed all checks",
+      "fieldtype": "Check"
+    },
+    {
+      "fieldname": "checks_json",
+      "label": "Check results and references",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

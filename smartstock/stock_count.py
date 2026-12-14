@@ -12,6 +12,16 @@ COUNT = "SmartStock Stock Count"
 LOCATION = "SmartStock Location"
 PRODUCT = "SmartStock Company Product"
 WAREHOUSE = "SmartStock Warehouse"
+SUPERVISED_COUNT_PROFILE = "smartstock_supervised_count_required"
+
+
+def _require_legacy_posting(company_id: str) -> None:
+    # Evidence capture is a separate opt-in. Only this setting changes the
+    # legacy path; malformed configured policy never enables direct posting.
+    profiles = getattr(frappe, "conf", {}).get(SUPERVISED_COUNT_PROFILE)
+    if profiles is None or (isinstance(profiles, dict) and profiles.get(company_id, False) is False):
+        return
+    raise AccessError("count_review_required", 409, "This company requires independent count review. No adjustment was posted.")
 
 
 def _counter(company_id: str):
@@ -69,6 +79,7 @@ def count_stock(payload: dict[str, Any]) -> dict[str, Any]:
         if (saved.location, saved.product, int(saved.counted_quantity)) != (location_id, product_id, counted):
             raise AccessError("idempotency_conflict", 409, "This count reference was used for a different count.")
         return _view(saved, replayed=True)
+    _require_legacy_posting(access.company_id)
     location = frappe.db.get_value(LOCATION, location_id, ["name", "warehouse", "erpnext_warehouse", "active"], as_dict=True)
     if not location or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")

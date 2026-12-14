@@ -10,7 +10,9 @@
     "currency",
     "lines_json",
     "shipping_address",
-    "order"
+    "order",
+    "operation_ref",
+    "request_hash"
   ],
   "fields": [
     {
@@ -63,6 +65,20 @@
       "fieldtype": "Link",
       "label": "Converted order",
       "options": "SmartStock Order"
+    },
+    {
+      "fieldname": "operation_ref",
+      "fieldtype": "Data",
+      "label": "Submission reference",
+      "length": 36,
+      "search_index": 1
+    },
+    {
+      "fieldname": "request_hash",
+      "fieldtype": "Data",
+      "label": "Canonical request hash",
+      "length": 64,
+      "hidden": 1
     }
   ],
   "module": "SmartStock",

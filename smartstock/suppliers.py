@@ -8,12 +8,15 @@ import frappe
 
 from smartstock import payables
 from smartstock.access import AccessError, public_uuid, require_company_access
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.members import _record_audit
 from smartstock.catalog import PRODUCT
 from smartstock.locations import LOCATION, WAREHOUSE
 from smartstock.orders import _as_erpnext, _invalid
+from smartstock.receipts import count_rehearsal_receipts_enabled
 
 SUPPLIER = "SmartStock Supplier"
+RETURN_COUNT_GUARD_PROFILE = "smartstock_blind_count_supplier_return_guard"
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,63}$")
 
 
@@ -367,6 +370,13 @@ def receive_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
     if not location or not location.active or frappe.db.get_value(WAREHOUSE, location.warehouse, "company") != access.company_id:
         raise AccessError("location_not_found", 404, "The location was not found in this company.")
     wanted = _receipt_lines(order.name, given)
+    if count_rehearsal_receipts_enabled(access.company_id):
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        # The company lock is already held; check every line before any ERPNext
+        # write so one blocked SKU never posts an incomplete supplier delivery.
+        for product_id in sorted(wanted):
+            require_stock_scope_clear(access.company_id, location.name, product_id)
     items = []
     for product_id, quantity in wanted.items():
         product = frappe.db.get_value(PRODUCT, product_id, ["item", "approved_rate", "sku"], as_dict=True)
@@ -499,6 +509,13 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
         return _order_row(order.name)
     receipts = _receipts(order.name, for_update=True)
+    if rehearsal_movement_guard_enabled(access.company_id, RETURN_COUNT_GUARD_PROFILE):
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        # Preflight every original receipt scope before changing stock or payables.
+        scopes = {(receipt["location"], product_id) for receipt in receipts for product_id in receipt["lines"]}
+        for location_id, product_id in sorted(scopes):
+            require_stock_scope_clear(access.company_id, location_id, product_id)
     needed: dict[tuple[str, str], int] = {}
     shelves: dict[str, Any] = {}
     position: dict[tuple[str, str], tuple[str, str]] = {}

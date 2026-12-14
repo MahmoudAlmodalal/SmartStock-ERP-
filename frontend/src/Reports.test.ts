@@ -10,9 +10,9 @@ const createObjectURL = vi.fn(() => "blob:stock-ageing");
 const revokeObjectURL = vi.fn();
 const report = { filename: "stock-ageing.csv", csv: "sku,on_hand\nSAMPLE,3\n", rows: 1 };
 
-async function mount() {
+async function mount(canSchedule = false) {
   root = document.createElement("div");
-  app = createApp(Reports, { companyId: "company-a" });
+  app = createApp(Reports, { companyId: "company-a", canSchedule });
   app.mount(root);
   await flush();
 }
@@ -98,6 +98,34 @@ describe("stock ageing report download", () => {
     expect(load).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-02");
     expect(dates.map(input => input.value)).toEqual(["2027-01-01", "2027-01-02"]);
     expect(download().disabled).toBe(false);
+  });
+
+  it("starts manufacturing on the site month and preserves a manually chosen period", async () => {
+    vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
+    const summary = {
+      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
+    };
+    const summaryRequest = vi.spyOn(api, "operationsSummary").mockResolvedValue(summary);
+    const overview = vi.spyOn(api, "manufacturingOverview").mockResolvedValue({
+      currency: "EUR", work_orders: [], capacity: [],
+    });
+    await mount(true);
+    const plan = root.querySelector('[data-test="manufacturing-plan"]')!;
+    const from = plan.querySelector<HTMLInputElement>('[data-test="planning-period-start"]')!;
+    const to = plan.querySelector<HTMLInputElement>('[data-test="planning-period-end"]')!;
+    expect([from.value, to.value]).toEqual(["2027-01-01", "2027-01-01"]);
+    await flush();
+    to.value = "2027-01-05";
+    to.dispatchEvent(new Event("input"));
+    summaryRequest.mockResolvedValue({ ...summary, business_date: "2027-01-02" });
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect([from.value, to.value]).toEqual(["2027-01-01", "2027-01-05"]);
+    plan.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(overview).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-05");
   });
 
   it("downloads the file and releases its URL while the view remains active", async () => {

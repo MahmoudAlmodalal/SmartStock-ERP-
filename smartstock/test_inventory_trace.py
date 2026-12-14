@@ -10,6 +10,7 @@ from smartstock.invoice import inspect_return, issue_invoice, print_invoice, ret
 from smartstock.orders import confirm_order, list_orders
 from smartstock.picking import confirm_pick, dispatch_order, get_pick_list
 from smartstock.receipts import post_receipt
+from smartstock.stock_reads import list_products
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code, run
 from smartstock.test_receiving import signed_in_as
@@ -78,6 +79,17 @@ class TestInventoryTrace(IntegrationTestCase):
             movements = trace(COMPANY_A, product["product_id"], "serial", serial_number)["movements"]
             self.assertEqual(sum(int(m["quantity"]) for m in movements), 1)
             self.assertEqual(movements[0]["voucher_no"], returned["stock_entry"])
+
+            # Catalog history stays reachable even after the company product is archived.
+            frappe.db.set_value("SmartStock Company Product", product["product_id"], "active", 0)
+            try:
+                archived, = list_products(COMPANY_A, search=product["sku"])["products"]
+                self.assertFalse(archived["active"])
+                self.assertEqual(archived["tracking"], "serial_batch")
+                self.assertEqual(list_products(COMPANY_A, search=product["sku"], active=1)["products"], [])
+                self.assertEqual(trace(COMPANY_A, archived["product_id"], "serial", serial_number)["movements"], movements)
+            finally:
+                frappe.db.set_value("SmartStock Company Product", product["product_id"], "active", 1)
 
     def test_partial_return_uses_exact_original_serials_and_lots(self):
         with signed_in_as(ADMINISTRATOR):

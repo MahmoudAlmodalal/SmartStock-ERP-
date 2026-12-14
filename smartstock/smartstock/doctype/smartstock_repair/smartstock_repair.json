@@ -36,7 +36,8 @@
     {
       "fieldname": "serial_number",
       "label": "Serial number",
-      "fieldtype": "Data"
+      "fieldtype": "Data",
+      "search_index": 1
     },
     {
       "fieldname": "intake_condition",

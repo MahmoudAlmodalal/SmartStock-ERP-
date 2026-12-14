@@ -1,0 +1,69 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Repair Component Check",
+  "field_order": [
+    "company",
+    "repair",
+    "host_product",
+    "device_serial",
+    "reference",
+    "evidence_reference",
+    "components_json"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Company"
+    },
+    {
+      "fieldname": "repair",
+      "label": "Repair",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Repair"
+    },
+    {
+      "fieldname": "host_product",
+      "label": "Manufactured device product",
+      "fieldtype": "Link",
+      "reqd": 1,
+      "options": "SmartStock Company Product"
+    },
+    {
+      "fieldname": "device_serial",
+      "label": "Device serial",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "evidence_reference",
+      "label": "Physical evidence reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "components_json",
+      "label": "Observed slots",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

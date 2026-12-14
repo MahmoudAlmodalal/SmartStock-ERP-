@@ -333,21 +333,53 @@ def reset_browser_memberships():
     frappe.db.commit()
 
 
-def seed_browser_assembly() -> str:
-    """Create a dedicated device using two pieces and a known component balance for the real browser smoke."""
+def set_browser_diagnosis_membership(action: str):
+    """Temporarily grant the synthetic administrator access for Company B browser tests."""
     _require_browser_fixture()
-    part_item = "SS-BROWSER-PART"
-    device_item = "SS-BROWSER-DEVICE"
+    if action not in ("grant", "revoke"):
+        raise ValueError("Use grant or revoke for the browser fixture membership.")
+    table = "SmartStock Company Membership"
+    scope = {"company": data.COMPANY_B, "user": data.ADMINISTRATOR}
+    existing = frappe.db.get_value(table, scope, ["name", "role", "can_receive"], as_dict=True)
+    if action == "grant":
+        if existing:
+            raise ValueError("Unexpected diagnosis-only membership already exists.")
+        frappe.get_doc({"doctype": table, **scope, "role": "Administrator", "active": 1, "can_receive": 0}).insert(ignore_permissions=True)
+    elif existing:
+        if existing.role != "Administrator" or existing.can_receive:
+            raise ValueError("Refusing to remove a membership that does not match the diagnosis fixture.")
+        frappe.delete_doc(table, existing.name, ignore_permissions=True)
+    frappe.db.commit()
+
+
+def seed_browser_assembly(profile="untracked") -> str:
+    """Seed a separate one-device BOM and component balance for each browser profile."""
+    _require_browser_fixture()
+    if profile not in ("untracked", "tracked", "component_check"):
+        raise ValueError("Use a supported disposable browser fixture profile.")
+    gated = profile == "tracked"
+    tracked = profile != "untracked"
+    company_id = data.COMPANY_B if gated else data.COMPANY_A
+    location_id = data.LOCATION_B_A01 if gated else data.LOCATION_A1_A01
+    code_family = {"untracked": "BUILD", "tracked": "TRACKED", "component_check": "CHECK"}[profile]
+    prefix = {"untracked": "SS-BROWSER", "tracked": "SS-BROWSER-TRACKED", "component_check": "SS-BROWSER-CHECK"}[profile]
+    part_item, device_item = f"{prefix}-PART", f"{prefix}-DEVICE"
+    first_product = {"untracked": 1, "tracked": 3, "component_check": 6}[profile]
+    if gated and frappe.conf.get("smartstock_require_assembly_inspection", {}).get(company_id) is not True:
+        raise ValueError("The tracked browser fixture requires Company B's inspection policy.")
+    if tracked:
+        frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
     group = frappe.db.get_value("Item Group", {"is_group": 0})
     for number, (item, sku, name, rates) in enumerate((
-        (part_item, "SMOKE-BUILD-PART", "Synthetic assembly part", {"approved_rate": 10}),
-        (device_item, "SMOKE-BUILD-DEVICE", "Synthetic assembled device", {"sales_rate": 40}),
-    ), start=1):
-        _record("Item", item, item_code=item, item_name=name, item_group=group, stock_uom="Nos", is_stock_item=1, disabled=0)
-        _record("SmartStock Company Product", f"a0000000-0000-4000-8f00-{number:012d}", company=data.COMPANY_A,
+        (part_item, f"SMOKE-{code_family}-PART", "Synthetic assembly part", {"approved_rate": 10}),
+        (device_item, f"SMOKE-{code_family}-DEVICE", "Synthetic assembled device", {"sales_rate": 40}),
+    ), start=first_product):
+        _record("Item", item, item_code=item, item_name=name, item_group=group, stock_uom="Nos", is_stock_item=1,
+                disabled=0, has_serial_no=int(tracked and item == device_item))
+        _record("SmartStock Company Product", f"a0000000-0000-4000-8f00-{number:012d}", company=company_id,
                 sku=sku, item=item, unit_code="pcs", active=1, **rates)
 
-    shelf = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    shelf = frappe.db.get_value("SmartStock Location", location_id, "erpnext_warehouse")
     company = frappe.db.get_value("Warehouse", shelf, "company")
     receipt = frappe.get_doc({
         "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company, "to_warehouse": shelf,
@@ -365,3 +397,34 @@ def seed_browser_assembly() -> str:
     bom.submit()
     frappe.db.commit()
     return bom.name
+
+
+def seed_browser_repair_serials() -> str:
+    """Put two synthetic, individually tracked repair parts on a fixture shelf."""
+    _require_browser_fixture()
+    profile = frappe.conf.get("smartstock_repairs", {}).get(data.COMPANY_A, {})
+    if profile.get("require_approval") is not True:
+        raise ValueError("The repair scan fixture needs Company A's approval policy.")
+    frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+    item = "SS-BROWSER-REPAIR-SERIAL"
+    product = "a0000000-0000-4000-8f00-000000000005"
+    if frappe.db.exists("SmartStock Company Product", product):
+        raise ValueError("Start this browser check with a fresh fixture site.")
+    group = frappe.db.get_value("Item Group", {"is_group": 0})
+    _record("Item", item, item_code=item, item_name="Synthetic serialized repair part", item_group=group,
+            stock_uom="Nos", is_stock_item=1, has_serial_no=1, disabled=0)
+    _record("SmartStock Company Product", product, company=data.COMPANY_A, sku="SMOKE-SERIAL-REPAIR",
+            item=item, unit_code="pcs", active=1, approved_rate=10)
+    shelf = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    company = frappe.db.get_value("Warehouse", shelf, "company")
+    receipt = frappe.get_doc({
+        "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company,
+        "items": [{"item_code": item, "qty": 2, "t_warehouse": shelf, "basic_rate": 10,
+                   "set_basic_rate_manually": 1, "use_serial_batch_fields": 1,
+                   "serial_no": "FIXTURE-BROWSER-REPAIR-A\nFIXTURE-BROWSER-REPAIR-B"}],
+    })
+    receipt.flags.ignore_permissions = True
+    receipt.insert()
+    receipt.submit()
+    frappe.db.commit()
+    return receipt.name

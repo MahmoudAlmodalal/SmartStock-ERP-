@@ -1,6 +1,6 @@
 import { createApp, h, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type ReorderRule } from "./api";
+import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./api";
 import Replenishment from "./Replenishment.vue";
 import { locale } from "./i18n";
 
@@ -12,11 +12,11 @@ const flush = async () => {
   for (let i = 0; i < 10; ++i) await Promise.resolve();
   await nextTick();
 };
-function setup() {
+function setup(products: Product[] = [], suppliers: Supplier[] = []) {
   const revision = ref(0);
   const root = document.createElement("div");
   const app = createApp({ setup: () => () => h(Replenishment, {
-    companyId: "company", userLogin: "admin", coverageRevision: revision.value, products: [], suppliers: [], input: "", button: "",
+    companyId: "company", userLogin: "admin", coverageRevision: revision.value, products, suppliers, input: "", button: "",
   }) });
   app.mount(root);
   const toggle = () => root.querySelector<HTMLButtonElement>("button")!.click();
@@ -28,6 +28,57 @@ function setup() {
 describe("replenishment coverage", () => {
   beforeEach(() => { locale.value = "en"; });
   afterEach(() => { locale.value = "de"; vi.restoreAllMocks(); });
+
+  it("saves thresholds for a searched SKU outside the page and reopens its rule", async () => {
+    const offPage: Product = { product_id: "B", sku: "SKU-101", name: "Relay", active: true, unit_code: "pcs" };
+    const baseline = { ...offPage, product_id: "A", sku: "SKU-1" };
+    const supplier: Supplier = { supplier_id: "supplier", name: "Fixture", email: "", active: true };
+    const saved = { ...rule(0), product_id: "B", sku: "SKU-101", minimum: 10, target: 22, lead_days: 5 };
+    const catalog = vi.spyOn(api, "catalog").mockImplementation(async (_company, query) =>
+      query === "101" ? { products: [offPage], total: 1 } : { products: [], total: 0 });
+    vi.spyOn(api, "reorderRules").mockResolvedValueOnce({ rules: [] }).mockResolvedValue({ rules: [saved] });
+    const write = vi.spyOn(api, "setReorderRule").mockResolvedValue({ product_id: "B" });
+    const panel = setup([baseline], [supplier]);
+    try {
+      panel.toggle();
+      await flush();
+      const picker = panel.root.querySelector<HTMLSelectElement>('[data-test="reorder-product"]')!;
+      const search = panel.root.querySelector<HTMLInputElement>('[data-test="reorder-sku-search"]')!;
+      const set = (el: HTMLInputElement | HTMLSelectElement, value: string) => {
+        el.value = value;
+        el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input"));
+      };
+      const lookup = async (query: string) => {
+        set(search, query);
+        search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        await flush();
+      };
+      expect(Array.from(picker.options, option => option.value)).toEqual(["", "A"]);
+      await lookup("101");
+      expect(catalog).toHaveBeenCalledWith("company", "101", 1);
+      set(picker, "B");
+      await flush();
+      set(panel.root.querySelectorAll("select")[1], "supplier");
+      const fields = Array.from(panel.root.querySelectorAll<HTMLInputElement>('input[type="number"]'));
+      ["10", "22", "5"].forEach((value, i) => set(fields[i], value));
+      await lookup("missing");
+      expect(picker.value).toBe("B");
+      expect(fields.map(field => field.value)).toEqual(["10", "22", "5"]);
+      panel.root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await flush();
+      expect(write).toHaveBeenCalledExactlyOnceWith({
+        company_id: "company", product_id: "B", supplier_id: "supplier", minimum: 10, target: 22, lead_days: 5,
+      });
+      set(picker, "");
+      await flush();
+      Array.from(panel.root.querySelectorAll("button")).find(button => button.textContent?.trim() === "SKU-101")!.click();
+      await flush();
+      expect(picker.value).toBe("B");
+      expect(fields.map(field => field.value)).toEqual(["10", "22", "5"]);
+    } finally {
+      panel.app.unmount();
+    }
+  });
 
   it("ignores an older coverage reply after the supplier order changes", async () => {
     let resolve!: (value: { rules: ReorderRule[] }) => void;

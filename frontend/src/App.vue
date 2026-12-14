@@ -6,6 +6,7 @@ import {
 } from "./api";
 import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
 import SignIn from "./SignIn.vue";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import Members from "./Members.vue";
 import Catalog from "./Catalog.vue";
 import Orders from "./Orders.vue";
@@ -14,7 +15,7 @@ import Finance from "./Finance.vue";
 import Reports from "./Reports.vue";
 import Repairs from "./Repairs.vue";
 import Quotes from "./Quotes.vue";
-import { formatRoute, parseRoute, VIEWS, type View } from "./route";
+import { formatRoute, parseRoute, VIEWS, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
@@ -38,7 +39,8 @@ const locations = ref<Location[]>([]);
 const balances = ref<Balance[]>([]);
 const movements = ref<Movement[]>([]);
 
-const productId = ref("");
+const receiptProduct = ref<SkuSelection | null>(null);
+const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
 const shelfSearch = ref("");
 const quantity = ref("");
@@ -60,7 +62,7 @@ const canManageCatalog = computed(() => caps.value.includes("manage_catalog"));
 const canManageOrders = computed(() => caps.value.includes("manage_orders"));
 const canManageFinance = computed(() => caps.value.includes("manage_invoices"));
 const canReceive = computed(() => caps.value.includes("receive_stock"));
-const product = computed(() => products.value.find((p) => p.product_id === productId.value));
+const product = computed(() => products.value.find((p) => p.product_id === productId.value) ?? receiptProduct.value);
 const needsSerial = computed(() => ["serial", "serial_batch"].includes(product.value?.tracking ?? "none"));
 const needsBatch = computed(() => ["batch", "serial_batch"].includes(product.value?.tracking ?? "none"));
 const serialNumbers = computed(() => serialText.value.split(/[\r\n,]+/).map((value) => value.trim()).filter(Boolean));
@@ -83,15 +85,21 @@ const shelfName = (id: string) => {
   return l ? { code: l.location_code, warehouse: l.warehouse_name } : { code: id, warehouse: "" };
 };
 
+const linkedOrder = ref<Pick<Route, "companyId" | "orderReference">>();
+const linkedOrderReference = computed(() => view.value === "orders" && linkedOrder.value?.companyId === companyId.value
+  ? linkedOrder.value.orderReference : undefined);
+
 async function boot() {
   try {
     ctx.value = await api.context();
     const stored = localStorage.getItem("smartstock:company");
-    const wanted = parseRoute(location.hash).companyId || new URLSearchParams(location.search).get("company") || stored;
+    const route = parseRoute(location.hash);
+    linkedOrder.value = route.orderReference ? route : undefined;
+    const wanted = route.companyId || new URLSearchParams(location.search).get("company") || stored;
     companyId.value =
       ctx.value.companies.find((c) => c.company_id === wanted)?.company_id ??
       ctx.value.companies[0]?.company_id ?? "";
-    view.value = parseRoute(location.hash).view;
+    view.value = route.view;
     if (companyId.value) await loadCompany();
   } catch (e) {
     if (e instanceof ApiError && e.code === "authentication_required") authError.value = true;
@@ -106,7 +114,8 @@ async function loadCompany() {
   const epoch = ++companyEpoch;
   loadingCompany.value = true;
   reportPending.value = reportFailed.value = false;
-  productId.value = locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
+  receiptProduct.value = null;
+  locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   products.value = [];
   locations.value = [];
   balances.value = [];
@@ -167,7 +176,7 @@ async function acceptInvite() {
 
 function syncHash() {
   if (inviteToken.value) return;
-  const next = formatRoute({ companyId: companyId.value, view: view.value });
+  const next = formatRoute({ companyId: companyId.value, view: view.value, orderReference: linkedOrderReference.value });
   if (next && location.hash !== next) history.replaceState(null, "", next);
 }
 
@@ -179,6 +188,7 @@ function onHashChange() {
   const invite = location.hash.match(/^#\/invite\/([\w-]{20,100})$/)?.[1];
   if (invite) { inviteToken.value = invite; return; }
   const route = parseRoute(location.hash);
+  linkedOrder.value = route.orderReference ? route : undefined;
   view.value = route.view;
   if (route.companyId && route.companyId !== companyId.value && ctx.value?.companies.some((c) => c.company_id === route.companyId)) {
     companyId.value = route.companyId;
@@ -209,7 +219,7 @@ async function refresh() {
   locations.value = l.locations;
   balances.value = b.balances;
   movements.value = m.movements;
-  if (products.value.length === 1 && !productId.value) productId.value = products.value[0].product_id;
+  if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
 }
 
 async function downloadReport() {
@@ -238,7 +248,7 @@ async function downloadReport() {
 
 function validate(): boolean {
   fieldErrors.value = {
-    product: !product.value,
+    product: !product.value?.unit_code,
     shelf: !selectedShelf.value,
     quantity: !/^[1-9]\d{0,8}$/.test(quantity.value.trim()),
     serials: needsSerial.value && (serialNumbers.value.length !== Number(quantity.value) || serialNumbers.value.length > 1000
@@ -293,7 +303,16 @@ async function send(request: ReceiptRequest) {
     } else {
       pending.value = null;
       step.value = failure.code === "unit_mismatch" ? "form" : "review";
-      if (failure.code === "unit_mismatch") await refresh();
+      if (failure.code === "unit_mismatch") {
+        await refresh();
+        const selected = receiptProduct.value;
+        if (isCurrentReceipt() && selected && !products.value.some(row => row.product_id === selected.product_id)) {
+          const catalog = await api.products(request.company_id, selected.sku).catch(() => undefined);
+          if (isCurrentReceipt() && receiptProduct.value?.product_id === selected.product_id) {
+            receiptProduct.value = catalog?.products.find(row => row.product_id === selected.product_id && row.active) ?? null;
+          }
+        }
+      }
     }
   } finally {
     busy.value = false;
@@ -301,15 +320,16 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
-  if (expired.value || busy.value || pending.value || !companyReady.value) return;
+  const unit = product.value?.unit_code;
+  if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value) return;
   const request: ReceiptRequest = {
     company_id: companyId.value,
     product_id: productId.value,
-    warehouse_id: selectedShelf.value!.warehouse_id,
+    warehouse_id: selectedShelf.value.warehouse_id,
     location_id: locationId.value,
     operation_ref: newOperationRef(),
     quantity: quantity.value.trim(),
-    expected_unit_code: product.value!.unit_code,
+    expected_unit_code: unit,
     ...(needsSerial.value ? { serial_numbers: serialNumbers.value } : {}),
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
   };
@@ -350,8 +370,13 @@ function again() {
   error.value = null;
 }
 
-watch(companyId, (next, previous) => previous && next && ctx.value && loadCompany());
-watch(productId, () => { serialText.value = batchNumber.value = ""; });
+watch(companyId, (next, previous) => {
+  if (linkedOrder.value && linkedOrder.value.companyId !== next) linkedOrder.value = undefined;
+  if (previous && next && ctx.value) void loadCompany();
+});
+watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => {
+  serialText.value = batchNumber.value = "";
+});
 watch(view, syncHash);
 onMounted(() => {
   window.addEventListener("hashchange", onHashChange);
@@ -431,11 +456,14 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
 
       <template v-else-if="ctx && companyReady">
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
-        <Orders v-if="view === 'orders'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" />
+        <Orders v-if="view === 'orders'" :key="companyId + ':' + (linkedOrderReference ?? '')" :company-id="companyId"
+          :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" :initial-order-reference="linkedOrderReference" />
         <Finance v-if="view === 'finance'" :key="companyId" :company-id="companyId" />
-        <Reports v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
-        <Quotes v-if="view === 'quotes'" :key="companyId" :company-id="companyId" />
-        <Repairs v-if="view === 'repairs' && canManageOrders" :key="companyId" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <Reports v-if="view === 'reports'" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
+          :user-login="ctx.user.login" :can-schedule="canManageOrders" />
+        <Quotes v-if="view === 'quotes'" :key="companyId + ':' + ctx.user.login" :company-id="companyId" :user-login="ctx.user.login" />
+        <Repairs v-if="view === 'repairs' && canManageOrders" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
+          :user-login="ctx.user.login" :billing-required="ctx.sales_billing_required" />
         <Catalog v-if="view === 'catalog'" :key="companyId" :company-id="companyId" :user-login="ctx.user.login" />
         <Warehouse v-if="view === 'warehouse'" :key="companyId" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities" />
@@ -473,14 +501,11 @@ const button = "min-h-11 rounded px-4 font-medium focus:outline-none focus:ring-
             </div>
 
             <template v-if="step === 'form'">
-              <label class="block">
-                <span class="font-medium">{{ t("product") }}</span>
-                <select v-model="productId" :class="input" :aria-invalid="!!fieldErrors.product" aria-describedby="e-product" data-test="product">
-                  <option value="">{{ t("productPlaceholder") }}</option>
-                  <option v-for="p in products" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
-                </select>
-                <span v-if="fieldErrors.product" id="e-product" class="text-sm text-red-700">✕ {{ t("fieldErrors.product") }}</span>
-              </label>
+              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products"
+                search-test="receiving" select-test="product" :input-class="input" :button-class="button"
+                :invalid="fieldErrors.product" :described-by="fieldErrors.product ? 'e-product' : undefined"
+                :placeholder="t('productPlaceholder')" />
+              <span v-if="fieldErrors.product" id="e-product" class="text-sm text-red-700">✕ {{ t("fieldErrors.product") }}</span>
 
               <p v-if="product" class="text-sm">{{ t("unit") }}: <span class="code" data-test="unit">{{ product.unit_code }}</span></p>
 

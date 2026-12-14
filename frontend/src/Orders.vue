@@ -2,11 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
+import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string }>();
 const orders = ref<Order[]>([]);
+const inspectionTarget = ref("");
 const orderHeading = ref<HTMLElement>();
 const orderPage = ref(1);
 const ordersTotal = ref(0);
@@ -23,13 +25,20 @@ const orderRange = computed(() => {
   });
 });
 let requestedOrderPage = 1;
-const orderQuery = ref("");
+const orderQuery = ref(props.initialOrderReference ?? "");
 const selectedOrderStatus = ref("");
 const appliedOrderQuery = ref("");
 const appliedOrderStatus = ref("");
 let requestedOrderQuery = "";
 let requestedOrderStatus = "";
 const error = ref<ApiError | null>(null);
+const dispatchInspectionOrder = ref("");
+const isDispatchInspectionError = (failure: unknown) => failure instanceof ApiError &&
+  (failure.code === "assembly_dispatch_inspection" || failure.code === "assembly_dispatch_serial");
+const inlineDispatchInspectionOrder = computed(() => isDispatchInspectionError(error.value) ? dispatchInspectionOrder.value : "");
+const showDispatchInspectionInline = computed(() => orders.value.some(
+  (order) => order.order_id === inlineDispatchInspectionOrder.value && order.work_order,
+));
 const refreshError = ref<ApiError | null>(null);
 const busy = ref(false);
 const actionsBlocked = computed(() => busy.value || !!refreshError.value);
@@ -159,6 +168,7 @@ async function run(action: () => Promise<unknown>, refreshAfterImport?: () => bo
   if (actionsBlocked.value) return;
   busy.value = true;
   error.value = null;
+  dispatchInspectionOrder.value = "";
   try {
     try {
       await action();
@@ -432,7 +442,85 @@ const assemble = (o: Order) =>
     buildShort.value = r.shortages.length ? { order_id: o.order_id, count: r.shortages.reduce((n, s) => n + s.missing, 0) } : null;
   });
 const pickParts = (o: Order) => run(() => api.pickBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
-const completeBuild = (o: Order) => run(() => api.completeBuild({ company_id: props.companyId, work_order: o.work_order ?? "", operation_reference: crypto.randomUUID() }));
+type TrackedCompletion = { orderId: string; request: Parameters<typeof api.completeBuild>[0] & { device_serial: string } };
+const buildCompletionKey = "smartstock:pending-tracked-completion:" + JSON.stringify([props.companyId, props.userLogin]);
+const finishedSerialPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+const buildUuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function readTrackedCompletion(): TrackedCompletion | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(buildCompletionKey) ?? "null");
+    const request = saved?.request;
+    if (request?.company_id === props.companyId &&
+        typeof saved.orderId === "string" && buildUuidPattern.test(saved.orderId) &&
+        typeof request.work_order === "string" && request.work_order.length > 0 && request.work_order.length <= 140 &&
+        typeof request.operation_reference === "string" && buildUuidPattern.test(request.operation_reference) &&
+        typeof request.device_serial === "string" && finishedSerialPattern.test(request.device_serial)) {
+      const { company_id, work_order, operation_reference, device_serial } = request;
+      return { orderId: saved.orderId, request: { company_id, work_order, operation_reference, device_serial } };
+    }
+  } catch { /* No usable recovery record. */ }
+  return null;
+}
+function clearTrackedCompletion(attempt: TrackedCompletion) {
+  try {
+    if (readTrackedCompletion()?.request.operation_reference === attempt.request.operation_reference) {
+      sessionStorage.removeItem(buildCompletionKey);
+    }
+  } catch { /* The confirmed request can still be replayed safely after a reload. */ }
+  pendingTrackedCompletion.value = null;
+}
+const buildSerialForm = ref<{ orderId: string; workOrder: string; serial: string } | null>(null);
+const pendingTrackedCompletion = ref<TrackedCompletion | null>(readTrackedCompletion());
+const buildSerialStorageError = ref(false);
+const finishedSerial = ref<{ orderId: string; serial: string } | null>(null);
+const validBuildSerial = computed(() => finishedSerialPattern.test(buildSerialForm.value?.serial ?? ""));
+const completeBuild = (o: Order) => run(async () => {
+  if (!o.work_order || pendingTrackedCompletion.value) return;
+  buildSerialStorageError.value = false;
+  const scope = { company_id: props.companyId, work_order: o.work_order };
+  const options = await api.buildCompletionOptions(scope.company_id, scope.work_order);
+  if (options?.serial_mode === "serial") {
+    buildSerialForm.value = { orderId: o.order_id, workOrder: o.work_order, serial: "" };
+    return;
+  }
+  if (options?.serial_mode !== "none") throw new ApiError("build_serial_unsupported", 409, "This serial tracking setup is not supported.");
+  buildSerialForm.value = null;
+  await api.completeBuild({ ...scope, operation_reference: crypto.randomUUID() });
+});
+async function sendTrackedCompletion(attempt: TrackedCompletion) {
+  try {
+    const result = await api.completeBuild(attempt.request);
+    if (result?.device_serial !== attempt.request.device_serial) {
+      throw new ApiError("server", 502, "Missing native serial confirmation.");
+    }
+    finishedSerial.value = { orderId: attempt.orderId, serial: result.device_serial };
+    clearTrackedCompletion(attempt);
+    buildSerialForm.value = null;
+  } catch (error) {
+    if (error instanceof ApiError && !error.uncertain
+      && !["authentication_required", "permission_denied"].includes(error.code)) clearTrackedCompletion(attempt);
+    throw error;
+  }
+}
+const retryTrackedCompletion = () => run(async () => {
+  if (pendingTrackedCompletion.value) await sendTrackedCompletion(pendingTrackedCompletion.value);
+});
+const confirmBuildSerial = (o: Order) => run(async () => {
+  if (!buildSerialForm.value || buildSerialForm.value.orderId !== o.order_id || buildSerialForm.value.workOrder !== o.work_order
+    || !validBuildSerial.value || !o.work_order || pendingTrackedCompletion.value) return;
+  const attempt = { orderId: o.order_id, request: { company_id: props.companyId, work_order: o.work_order,
+    operation_reference: crypto.randomUUID(), device_serial: buildSerialForm.value.serial } };
+  buildSerialStorageError.value = false;
+  // Never post a scanned unit until its exact request can be recovered in this tab.
+  try {
+    sessionStorage.setItem(buildCompletionKey, JSON.stringify(attempt));
+  } catch {
+    buildSerialStorageError.value = true;
+    return;
+  }
+  pendingTrackedCompletion.value = attempt;
+  await sendTrackedCompletion(attempt);
+});
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
 const cancel = (o: Order) => run(() => {
   if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
@@ -553,9 +641,25 @@ function discardShipment() {
     error.value = null;
   }
 }
+async function reviewDispatchInspection(orderId: string, event: Event) {
+  const row = (event.currentTarget as HTMLElement).closest('[data-test="order"]');
+  inspectionTarget.value = orderId;
+  await nextTick();
+  row?.querySelector<HTMLElement>('[data-test="assembly-inspection-heading"]')?.focus();
+}
+async function requestDispatch(request: Parameters<typeof api.dispatchOrder>[0]) {
+  try {
+    return await api.dispatchOrder(request);
+  } catch (failure) {
+    if (isDispatchInspectionError(failure)) {
+      dispatchInspectionOrder.value = request.order_id;
+    }
+    throw failure;
+  }
+}
 async function postShipment(attempt: DispatchAttempt, retry: boolean) {
   try {
-    await api.dispatchOrder(attempt.request);
+    await requestDispatch(attempt.request);
     clearShipment(attempt);
     pendingShipment.value = null;
     dispatchSelection.value = null;
@@ -572,7 +676,7 @@ const retryShipment = () => run(async () => {
   if (pendingShipment.value) await postShipment(pendingShipment.value, true);
 });
 const dispatch = (o: Order) => run(async () => {
-  if (!pendingShipment.value) await api.dispatchOrder({ company_id: props.companyId, order_id: o.order_id });
+  if (!pendingShipment.value) await requestDispatch({ company_id: props.companyId, order_id: o.order_id });
 });
 const chooseShipment = (o: Order) => run(async () => {
   if (pendingShipment.value) return;
@@ -611,14 +715,14 @@ function closeOrderPanels() {
   carrierTarget.value = "";
 }
 onMounted(() => {
-  void load();
+  void load(1, orderQuery.value);
   void loadReviews();
 });
 </script>
 
 <template>
   <section class="space-y-6" data-test="orders">
-    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="orders-error">✕ {{ t("errors." + error.code) }}</div>
+    <div v-if="error && !showDispatchInspectionInline" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="orders-error">✕ {{ t("errors." + error.code) }}</div>
 
     <div v-if="refreshError" class="rounded border border-amber-600 p-3">
       <p role="alert" data-test="orders-refresh-error">{{ t(
@@ -722,6 +826,11 @@ onMounted(() => {
           <span v-if="orders.length">{{ orderRange }}</span>
           <span v-else data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
         </p>
+        <div v-if="pendingTrackedCompletion && !busy" class="mt-2 space-y-2" data-test="build-serial-pending">
+          <p role="status">{{ t("buildSerialPending") }} <bdi>{{ pendingTrackedCompletion.request.device_serial }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+            @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
+        </div>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
             <div class="flex flex-wrap items-center gap-3">
@@ -733,7 +842,10 @@ onMounted(() => {
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-pick" @click="pickParts(o)">{{ t("buildPick") }}</button>
-                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingTrackedCompletion || buildSerialForm?.orderId === o.order_id" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
+                <button v-if="o.work_order" type="button" :class="[button, 'me-1 border border-slate-500']"
+                  :aria-expanded="inspectionTarget === o.order_id" data-test="assembly-inspection-open"
+                  @click="inspectionTarget = inspectionTarget === o.order_id ? '' : o.order_id">{{ t("buildInspectionTitle") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
                 <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
@@ -768,6 +880,27 @@ onMounted(() => {
                 </template>
               </div>
             </section>
+            <p v-if="finishedSerial?.orderId === o.order_id" role="status" class="mt-2" data-test="build-serial-confirmed">
+              {{ t("buildSerialConfirmed") }} <bdi>{{ finishedSerial.serial }}</bdi>
+            </p>
+            <form v-if="buildSerialForm?.orderId === o.order_id && o.status === 'assembling'" class="mt-2 space-y-2"
+              @submit.prevent="confirmBuildSerial(o)" data-test="build-serial-form">
+              <fieldset :disabled="actionsBlocked || !!pendingTrackedCompletion">
+                <label>{{ t("buildSerialScan") }}
+                  <input v-model.trim="buildSerialForm.serial" :class="input" dir="ltr" autocomplete="off" maxlength="80" required data-test="build-serial-value">
+                </label>
+                <p v-if="buildSerialStorageError" role="alert" class="text-red-900 dark:text-red-300" data-test="build-serial-storage-error">{{ t("buildSerialStorageError") }}</p>
+                <button :class="[button, 'me-2 border border-slate-500']" :disabled="!validBuildSerial" data-test="build-serial-confirm">{{ t("buildComplete") }}</button>
+                <button type="button" :class="[button, 'border border-slate-500']" @click="buildSerialForm = null">{{ t("cancel") }}</button>
+              </fieldset>
+            </form>
+            <div v-if="error && o.work_order && inlineDispatchInspectionOrder === o.order_id" class="mt-2 space-y-2 rounded border border-red-600 p-3">
+              <p role="alert" class="text-red-900 dark:text-red-300" data-test="assembly-dispatch-block">{{ t("errors." + error.code) }}</p>
+              <button type="button" :class="[button, 'border border-slate-500']" data-test="assembly-dispatch-review"
+                v-if="inspectionTarget !== o.order_id" @click="reviewDispatchInspection(o.order_id, $event)">{{ t("buildInspectionTitle") }}</button>
+            </div>
+            <AssemblyInspectionStatus v-if="o.work_order && inspectionTarget === o.order_id"
+              :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
             <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
               <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">

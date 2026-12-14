@@ -1,0 +1,44 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Blind Count Lease",
+  "field_order": [
+    "scope_key",
+    "baseline",
+    "counter",
+    "last_activity"
+  ],
+  "fields": [
+    {
+      "fieldname": "scope_key",
+      "label": "Company shelf and product",
+      "fieldtype": "Data",
+      "length": 112,
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "baseline",
+      "label": "Baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline",
+      "reqd": 1
+    },
+    {
+      "fieldname": "counter",
+      "label": "Counter",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "last_activity",
+      "label": "Last counter activity (UTC)",
+      "fieldtype": "Datetime",
+      "reqd": 1
+    }
+  ],
+  "permissions": []
+}

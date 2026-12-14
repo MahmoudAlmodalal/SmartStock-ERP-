@@ -1,49 +1,66 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { api, type ApiError, type InventoryTrace, type Product } from "./api";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ companyId: string; products: Product[]; input: string; button: string }>();
-const products = computed(() => props.products.filter((item) => item.tracking && item.tracking !== "none"));
-const productId = ref("");
+const selected = shallowRef<SkuSelection | null>(null);
+const productId = computed(() => selected.value?.product_id ?? "");
 const kind = ref<"serial" | "batch">("serial");
 const identity = ref("");
 const result = ref<InventoryTrace | null>(null);
 const query = ref<{ productId: string; kind: string; identity: string } | null>(null);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
-const selected = computed(() => products.value.find((product) => product.product_id === productId.value));
-
-function chooseProduct() {
+const identifier = computed(() => identity.value.trim());
+let searchRevision = 0;
+watch(productId, () => {
   kind.value = selected.value?.tracking === "batch" ? "batch" : "serial";
+}, { flush: "sync" });
+
+function clearSearch() {
+  ++searchRevision;
+  busy.value = false;
+  error.value = null;
+  result.value = null;
+  query.value = null;
 }
+watch([productId, kind, identifier], clearSearch, { flush: "sync" });
+onBeforeUnmount(() => { ++searchRevision; });
 
 async function search(page?: number) {
-  const criteria = page === undefined ? { productId: productId.value, kind: kind.value, identity: identity.value.trim() } : query.value;
-  if (!criteria) return;
+  const criteria = page === undefined
+    ? { productId: productId.value, kind: kind.value, identity: identifier.value } : query.value;
+  if (!criteria?.productId || !criteria.identity || busy.value) return;
+  const revision = ++searchRevision;
+  if (page === undefined) {
+    result.value = null;
+    query.value = null;
+  }
   busy.value = true;
   error.value = null;
   try {
-    result.value = await api.traceInventory(props.companyId, criteria.productId, criteria.kind, criteria.identity, page ?? 1);
+    const response = await api.traceInventory(props.companyId, criteria.productId, criteria.kind, criteria.identity, page ?? 1);
+    if (revision !== searchRevision) return;
+    result.value = response;
     query.value = criteria;
   } catch (e) {
-    error.value = e as ApiError;
+    if (revision === searchRevision) error.value = e as ApiError;
   } finally {
-    busy.value = false;
+    if (revision === searchRevision) busy.value = false;
   }
 }
 </script>
 
 <template>
-  <section v-if="products.length" class="space-y-3" data-test="inventory-trace">
+  <section class="space-y-3" data-test="inventory-trace">
     <h2 class="text-lg font-semibold">{{ t("trackingTitle") }}</h2>
     <form class="grid gap-2 sm:grid-cols-2" @submit.prevent="search()">
-      <label>{{ t("colSku") }}
-        <select v-model="productId" :class="input" required @change="chooseProduct">
-          <option value="">–</option>
-          <option v-for="product in products" :key="product.product_id" :value="product.product_id">{{ product.sku }}</option>
-        </select>
-      </label>
+      <div class="space-y-2 sm:col-span-2">
+        <ActiveSkuPicker v-model="selected" :company-id="companyId" :products="products"
+          :input-class="input" :button-class="button" search-test="trace" select-test="trace-product" required tracked />
+      </div>
       <label>{{ t("trackingMode") }}
         <select v-model="kind" :class="input">
           <option v-if="selected?.tracking !== 'batch'" value="serial">{{ t("trackingSerialNumber") }}</option>
@@ -53,10 +70,80 @@ async function search(page?: number) {
       <label>{{ t(kind === "serial" ? "trackingSerialNumber" : "trackingBatchNumber") }}<input v-model="identity" :class="input" maxlength="80" required data-test="trace-identifier"></label>
       <button :class="[button, 'self-end bg-blue-700 text-white']" :disabled="busy">{{ t("trackingFind") }}</button>
     </form>
+    <p v-if="busy" role="status">{{ t("loading") }}</p>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
     <template v-if="result">
-      <p class="font-medium code">{{ result.sku }} · {{ result.identifier }}</p>
+      <p class="font-medium code" data-test="trace-result">{{ result.sku }} · {{ result.identifier }}</p>
       <p v-if="result.warranty_expiry">{{ t("trackingWarranty") }} {{ result.warranty_expiry }}</p>
+      <section v-if="query?.kind === 'serial' && result.original_assembly" class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-original-assembly" aria-labelledby="trace-original-heading">
+        <h3 id="trace-original-heading" class="font-semibold">{{ t("trackingOriginalAssembly") }}</h3>
+        <p class="text-sm">{{ t("trackingOriginalNote") }}</p>
+        <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+          <dt>{{ t("trackingWorkOrder") }}</dt><dd><bdi class="code break-all">{{ result.original_assembly.work_order }}</bdi></dd>
+          <dt>{{ t("trackingManufactureEntry") }}</dt><dd><bdi class="code break-all">{{ result.original_assembly.stock_entry }}</bdi></dd>
+        </dl>
+        <ul class="space-y-2">
+          <li v-for="(component, index) in result.original_assembly.components" :key="index" class="border-s border-slate-400 ps-3 text-sm"
+            data-test="trace-original-component">
+            <p><bdi class="code break-all">{{ component.item_code }}</bdi> × <bdi>{{ component.quantity }}</bdi></p>
+            <p><bdi>{{ component.warehouse }}</bdi></p>
+            <p v-if="component.serial_numbers.length">{{ t("trackingSerialNumber") }}: <bdi class="code break-all">{{ component.serial_numbers.join(", ") }}</bdi></p>
+            <p v-if="component.batch_numbers.length">{{ t("trackingBatchNumber") }}: <bdi class="code break-all">{{ component.batch_numbers.join(", ") }}</bdi></p>
+            <p v-if="!component.serial_numbers.length && !component.batch_numbers.length">{{ t("trackingOriginalNoIdentities") }}</p>
+          </li>
+        </ul>
+      </section>
+      <section v-if="query?.kind === 'serial' && result.latest_component_check"
+        class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-component-check" aria-labelledby="trace-component-check-heading">
+        <h3 id="trace-component-check-heading" class="font-semibold">{{ t("trackingLatestComponentCheck") }}</h3>
+        <p class="text-sm">{{ t("trackingComponentCheckLimit") }}</p>
+        <p class="text-sm">
+          {{ t("trackingComponentCheckedAt") }} <bdi>{{ result.latest_component_check.checked_at }}</bdi> ·
+          {{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ result.latest_component_check.repair_id }}</bdi>
+        </p>
+        <dl class="grid gap-2 sm:grid-cols-[auto_1fr] text-sm">
+          <template v-for="row in result.latest_component_check.observed_slots" :key="row.slot">
+            <dt class="font-medium" data-test="trace-observed-slot"><bdi>{{ row.slot }}</bdi></dt>
+            <dd><bdi class="code break-all">{{ row.sku ?? row.product_id }}</bdi> ·
+              {{ t("trackingSerialNumber") }}: <bdi class="code break-all">{{ row.part_serial }}</bdi></dd>
+          </template>
+        </dl>
+      </section>
+      <p v-else-if="query?.kind === 'serial' && result.original_assembly && result.latest_component_check === null"
+        class="text-sm" data-test="trace-no-component-check">{{ t("trackingComponentCheckNone") }}</p>
+      <section v-if="query?.kind === 'serial' && result.repair_history?.visits.length"
+        class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-device-repairs" aria-labelledby="trace-repairs-heading">
+        <h3 id="trace-repairs-heading" class="font-semibold">{{ t("trackingRepairHistory") }}</h3>
+        <p class="text-sm">{{ t("trackingRepairHistoryNote") }}</p>
+        <ul class="space-y-1 text-sm">
+          <li v-for="visit in result.repair_history.visits" :key="visit.repair_id" data-test="trace-device-repair">
+            <time :datetime="visit.received_date">{{ visit.received_date }}</time> ·
+            {{ t("repairStatus." + visit.status) }} · <bdi class="code break-all">{{ visit.repair_id }}</bdi>
+          </li>
+        </ul>
+        <p v-if="result.repair_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
+      </section>
+      <section v-if="query?.kind === 'serial' && result.installation_history?.checks.length"
+        class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-device-installations" aria-labelledby="trace-installations-heading">
+        <h3 id="trace-installations-heading" class="font-semibold">{{ t("trackingInstallationHistory") }}</h3>
+        <p class="text-sm">{{ t("trackingInstallationHistoryNote") }}</p>
+        <ul class="space-y-2 text-sm">
+          <li v-for="record in result.installation_history.checks" :key="record.installation_id"
+            data-test="trace-device-installation" class="border-s border-slate-400 ps-3">
+            <p><time :datetime="record.recorded_date">{{ record.recorded_date }}</time> · <bdi class="code">{{ record.part_serial }}</bdi></p>
+            <p>{{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ record.repair_id }}</bdi></p>
+            <p>{{ t("trackingInstallationIssue") }} <bdi class="code break-all">{{ record.stock_entry }}</bdi></p>
+            <p v-if="record.stock_issue_state !== 'posted'" class="text-amber-900 dark:text-amber-200">
+              {{ t("repairStockIssue." + record.stock_issue_state) }}
+            </p>
+          </li>
+        </ul>
+        <p v-if="result.installation_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
+      </section>
       <p v-if="!result.movements.length">{{ t("trackingEmpty") }}</p>
       <ul class="space-y-2">
         <li v-for="move in result.movements" :key="move.movement_id" class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600">

@@ -49,4 +49,39 @@ The scheduled job reads one page per run, preserves its cursor on failure, and u
 
 ## Direct sales quotes
 
-In **Quotes**, register a customer and their shipping address. A price list may supply per-product net unit prices. Unlisted products use their catalog net selling price. Creating a quote saves its line prices, shipping address, currency, and expiry. The PDF uses these saved values. Convert a valid quote to a warehouse order to reserve, pick, and dispatch. Conversion can be retried safely and preserves the quoted prices through invoicing. Company tax rules still apply when the invoice is issued.
+In **Quotes**, register a customer and their shipping address. Then:
+
+1. **Set prices.** Search by SKU in the price list or quote form, including products outside the initial catalog page. A price list supplies per-product net unit prices; other products use the catalog net selling price. If a saved price list marks an item as archived, review and remove that entry explicitly before saving changes. This does not remove the item or change the price on an existing quote.
+2. **Save the quote.** The expiry uses the ERPNext site's business date. Check it before saving. The saved quote and its PDF retain the line prices, shipping address, currency, and expiry. If the browser reports that the save is awaiting confirmation, stay in the same tab and use **Retry this quote**, even after reloading. Do not re-enter it in a new tab. If the screen says the quote was saved but could not clear the retry reference, use **Retry clearing the reference**; this does not send the quote again.
+3. **Find an existing quote.** The recent list displays up to 100 quotes. Paste the reference printed on the quote into **Quote reference** to retrieve that exact document and its saved price. Use **Show recent quotes** to return to the list. Downloads are available for the selected company only.
+4. **Convert once.** Convert a valid, accepted quote to a warehouse order. If the first response was missed, reopen the same quote rather than creating another one. Use the converted quote's link to find its order by reference, including after reload. Conversion creates the order; stock is not reserved or moved until the warehouse proceeds through its normal confirmation and fulfillment steps. The agreed net prices carry through to the invoice, where the company tax rules still apply.
+
+See the [synthetic acceptance record](../pilot/acceptance-evidence.md#direct-sales-quotes-and-order-handoff) for what was tested. It is not approval to use live customer data or issue invoices on a pilot site.
+
+## Device repairs
+
+In **Repairs**, select the right company and customer, then enter the device model, full serial number, and condition on arrival. **Receive device** records custody. It does not receive the device into saleable stock. Keep the repair ID with the custody record. **Find repairs by complete device serial** matches the full serial and can show multiple visits; use the repair ID to distinguish them.
+
+| What you see | What to do |
+|---|---|
+| Intake is not confirmed after an interruption | Keep the original browser tab, company and sign-in. After reconnecting or reloading, choose **Check intake result**. This is a read, not another intake. |
+| No record is visible yet | Check again first. If a retry is needed, enter the original details and use **Retry the same intake**, which reuses the reference. Do not start a new intake from another tab to bypass the check. If the original details cannot be confirmed, pause and reconcile against the custody record. |
+| The intake ID, stock voucher, labor confirmation or invoice is shown, but history did not load | Use **Reload repair history**. Do not receive the device, use the part, record the labor or issue the invoice again. If the intake was confirmed but the tab could not clear its reference, retry clearing the reference only. |
+| A part issue or labor entry is awaiting confirmation | Keep the same tab and retry the pending entry. It reuses the original details and reference. After a confirmed part issue, check the stock voucher and the shelf quantity moved before starting a separate issue. |
+
+For diagnosis-only scope, set the company's `smartstock_repairs` profile to `{"diagnosis_only": true}`. The server then blocks new repair part issues and service invoices, including for administrators; custody, diagnosis records, internal diagnostic time, and handover remain available. Existing records stay readable. Verify the flag on the candidate site before letting operators rehearse. A missing flag does not enforce customer approval. Do not open replacement or invoicing to pilot operators until the [consent release gate](../pilot/acceptance-evidence.md#repair-consent-release-gate) is met.
+
+For a service invoice, configure `smartstock_repairs` by SmartStock company ID. Each profile's `service_item` must be an active ERPNext sales item that does not track stock. Finance must verify the item, price, currency, and approved billing treatment separately. A service invoice does not move parts; the part issue is recorded independently during the repair. Record handover only when the device physically leaves your custody.
+
+See the [synthetic repair acceptance record](../pilot/acceptance-evidence.md#device-custody-and-repair-recovery) before rehearsing with operators. These instructions do not approve live repairs, stock postings, or invoicing.
+
+### Rehearse recording a customer's approval
+
+Use the approval form only on the isolated candidate configured with `require_approval`. Begin in the correct company's repair record. Use it to record a decision the customer has **already made**, not to request consent or contact the customer.
+
+1. Enter the time the customer approved, with its UTC offset, the channel, and the internal reference for the evidence. Keep the message, phone number, recording, and device contents out of the form.
+2. Enter the approved total including tax, in the displayed currency. For an explicitly approved free warranty replacement, enter zero and add the exact approved SKU and quantity. Add each approved SKU once. For a renewal, enter the full revised scope and the later approval time, not just the difference.
+3. Verify the details against the evidence before checking the attestation and saving. Check the approved quantity and the remaining allowance in the repair record before opening a separate part issue. Saving the approval itself moves no stock and creates no invoice. Keep the confirmation reference. If the reply was interrupted, use **Retry the same approval**. If the confirmation appears but details do not refresh, use **Reload repair history** rather than saving again.
+4. In the rehearsal, compare each separately posted replacement against its stock voucher and charge the customer only within the recorded total. If the scope changes, pause until the customer's renewed approval is actually received and recorded.
+
+This technical rehearsal is not authorization to open paid repairs. Diagnosis-only remains the pilot fallback until the exact candidate, consent procedure, and operator and Finance checks are approved.

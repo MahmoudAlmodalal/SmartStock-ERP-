@@ -66,13 +66,82 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
     if kind == "serial" and movements:
         expiry = frappe.db.get_value("Serial No", {"name": identifier, "item_code": product.item}, "warranty_expiry_date")
         warranty = str(expiry) if expiry else None
+    original_assembly = _original_assembly(access, product.item, identifier) if kind == "serial" else None
+    repair_history = installation_history = component_check = None
+    if original_assembly is not None:
+        from smartstock.repair_component_checks import latest
+        from smartstock.repairs import device_installation_summary, device_trace_summary
+
+        repair_history = device_trace_summary(access, identifier)
+        installation_history = device_installation_summary(access, identifier)
+        component_check = latest(access, product_id, identifier)
     return {
         "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
+        "original_assembly": original_assembly, "repair_history": repair_history, "installation_history": installation_history, "latest_component_check": component_check,
         "movements": [{
             "movement_id": row.name, "posting_date": str(row.posting_date), "warehouse": row.warehouse,
             "voucher_type": row.voucher_type, "voucher_no": row.voucher_no, "quantity": format_quantity(Decimal(str(row.quantity))),
             "invoices": invoices.get(row.voucher_detail_no, []), "work_order": works.get(row.voucher_no),
         } for row in movements],
+    }
+
+
+def _original_assembly(access, finished_item, serial):
+    """Attribute only posted consumption in an unambiguous single-device Manufacture voucher."""
+    company = access.erpnext_company
+    ledger = frappe.qb.DocType("Stock Ledger Entry")
+    identity = frappe.qb.DocType("Serial and Batch Entry")
+    voucher = frappe.qb.DocType("Stock Entry")
+    work = frappe.qb.DocType("Work Order")
+    matches = (
+        frappe.qb.from_(ledger).join(identity).on(identity.parent == ledger.serial_and_batch_bundle)
+        .join(voucher).on(voucher.name == ledger.voucher_no)
+        .join(work).on(work.name == voucher.work_order)
+        .select(voucher.name.as_("stock_entry"), work.name.as_("work_order"), identity.serial_no,
+                work.qty.as_("work_quantity"), ledger.actual_qty, identity.qty.as_("serial_quantity"))
+        .where((ledger.voucher_type == "Stock Entry") & (ledger.company == company)
+               & (ledger.item_code == finished_item) & (ledger.actual_qty > 0) & (ledger.is_cancelled == 0)
+               & (identity.parenttype == "Serial and Batch Bundle") & (identity.qty > 0) & (identity.serial_no == serial)
+               & (voucher.company == company) & (voucher.docstatus == 1) & (voucher.purpose == "Manufacture")
+               & (work.company == company) & (work.docstatus == 1) & (work.production_item == finished_item))
+        .limit(2).run(as_dict=True)
+    )
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    if match.serial_no != serial or (match.work_quantity, match.actual_qty, match.serial_quantity) != (1, 1, 1):
+        return None
+    scope = ((ledger.voucher_type == "Stock Entry") & (ledger.voucher_no == match.stock_entry)
+             & (ledger.company == company) & (ledger.is_cancelled == 0))
+    # Co-products, multiple finished units, or another positive output make per-device attribution unsafe.
+    outputs = (frappe.qb.from_(ledger).select(ledger.name).where(scope & (ledger.actual_qty > 0)).limit(2).run())
+    if len(outputs) != 1:
+        return None
+    consumed = (
+        frappe.qb.from_(ledger).select(ledger.name, ledger.item_code, ledger.warehouse,
+                                      ledger.actual_qty, ledger.serial_and_batch_bundle)
+        .where(scope & (ledger.actual_qty < 0)).orderby(ledger.item_code, ledger.name).run(as_dict=True)
+    )
+    if not consumed:
+        return None
+    bundles = {row.serial_and_batch_bundle for row in consumed if row.serial_and_batch_bundle}
+    identities = defaultdict(list)
+    if bundles:
+        for row in frappe.get_all("Serial and Batch Entry",
+                                  {"parent": ["in", sorted(bundles)], "parenttype": "Serial and Batch Bundle", "qty": ["<", 0]},
+                                  ["parent", "serial_no", "batch_no"]):
+            identities[row.parent].append(row)
+    return {
+        "work_order": match.work_order, "stock_entry": match.stock_entry,
+        "components": [{
+            "item_code": row.item_code, "warehouse": row.warehouse,
+            "quantity": format_quantity(-Decimal(str(row.actual_qty))),
+            "serial_numbers": sorted({value.serial_no for value in identities[row.serial_and_batch_bundle] if value.serial_no}),
+            "batch_numbers": sorted({
+                value.batch_no.removeprefix(batch_name(row.item_code, ""))
+                for value in identities[row.serial_and_batch_bundle] if value.batch_no
+            }),
+        } for row in consumed],
     }
 
 

@@ -1210,9 +1210,149 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await parts.close();
   await shot(admin, "erp-orders-assembling");
   await build.locator('[data-test="build-pick"]').click();
-  await build.locator('[data-test="build-complete"]').click();
-  await admin.waitForFunction(() => document.querySelector('[data-test="order-dispatch"]'));
+  const buildPostBodies = [];
+  const watchBuildPost = request => { if (isFixturePost(request, "complete_build")) buildPostBodies.push(request.postDataJSON()); };
+  admin.on("request", watchBuildPost);
+  try {
+    await admin.route(url => url.pathname.endsWith(".build_completion_options"),
+      route => route.fulfill({ json: { message: { serial_mode: "serial" } } }), { times: 1 });
+    await build.locator('[data-test="build-complete"]').click();
+    const serialForm = build.locator('[data-test="build-serial-form"]');
+    const scan = serialForm.locator('[data-test="build-serial-value"]');
+    const confirmSerial = serialForm.locator('[data-test="build-serial-confirm"]');
+    await scan.fill("invalid serial");
+    check("serial-tracked assembly asks for a valid label before sending completion",
+      await confirmSerial.isDisabled() && buildPostBodies.length === 0);
+    await scan.fill("FINISHED-FIXTURE-001");
+    await admin.evaluate(() => {
+      const set = Storage.prototype.setItem;
+      window.restoreTrackedCompletionSet = () => { Storage.prototype.setItem = set; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-tracked-completion:")) {
+          throw new DOMException("Fixture storage unavailable", "QuotaExceededError");
+        }
+        return set.call(this, key, value);
+      };
+    });
+    await confirmSerial.click();
+    await serialForm.locator('[data-test="build-serial-storage-error"]').waitFor();
+    check("a scanned completion is not sent if the browser cannot preserve its retry reference",
+      buildPostBodies.length === 0 && await scan.inputValue() === "FINISHED-FIXTURE-001");
+    await admin.evaluate(() => window.restoreTrackedCompletionSet());
+
+    const sellerInput = admin.locator('[data-test="import-seller"]');
+    const marketInput = admin.locator('[data-test="import-marketplace"]');
+    const [savedSeller, savedMarket] = await Promise.all([sellerInput.inputValue(), marketInput.inputValue()]);
+    const lostCompletion = await fixturePostReply(admin, "complete_build", () => confirmSerial.click(), { loseReply: true });
+    const pendingBuild = admin.locator('[data-test="build-serial-pending"]');
+    await pendingBuild.waitFor();
+    await admin.reload();
+    await pendingBuild.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
+    check("a reload recovers the scanned completion without posting it automatically", buildPostBodies.length === 1);
+    const replay = await fixturePostReply(admin, "complete_build", () => admin.locator('[data-test="build-serial-retry"]').click(), {
+      failNextRead: "list_orders",
+    });
+    const acknowledged = build.locator('[data-test="build-serial-confirmed"]');
+    await acknowledged.getByText("FINISHED-FIXTURE-001", { exact: true }).waitFor();
+    await admin.locator('[data-test="orders-refresh"]').waitFor();
+    check("an interrupted assembly completion after reload reuses the scanned serial and original request",
+      JSON.stringify(replay.body) === JSON.stringify(lostCompletion.body) && buildPostBodies.length === 2
+        && replay.data.device_serial === "FINISHED-FIXTURE-001");
+    await admin.locator('[data-test="orders-refresh"]').click();
+    await acknowledged.waitFor();
+    await admin.locator('[data-test="orders-refresh"]').waitFor({ state: "detached" });
+    const recoveryCleared = await admin.evaluate(() => !Object.keys(sessionStorage).some(
+      key => key.startsWith("smartstock:pending-tracked-completion:")));
+    check("after confirming the serial, a plain order refresh sends no further completion",
+      buildPostBodies.length === 2 && recoveryCleared);
+    await sellerInput.fill(savedSeller);
+    await marketInput.fill(savedMarket);
+  } finally { admin.off("request", watchBuildPost); }
+  await build.locator('[data-status="picked"]').waitFor();
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
+  const inspectionButton = build.locator('[data-test="assembly-inspection-open"]');
+  const inspectionPanel = build.locator('[data-test="assembly-inspection-status"]');
+  const dispatchRoute = url => url.pathname.endsWith(".dispatch_order");
+  const denyDispatch = code => admin.route(dispatchRoute, route => route.fulfill({
+    status: 409, json: { error: { code, message: "Fixture dispatch blocked" } },
+  }), { times: 1 });
+  await denyDispatch("assembly_dispatch_inspection");
+  await build.locator('[data-test="order-dispatch"]').click();
+  const hold = build.locator('[data-test="assembly-dispatch-block"]');
+  await hold.waitFor();
+  assert.equal(await hold.innerText(), "Save a complete passing inspection before shipping this build.");
+  check("the shipping refusal marks only the affected build without changing its status",
+    (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked"
+      && (await admin.locator('[data-test="assembly-dispatch-block"]').count()) === 1
+      && (await admin.locator('[data-test="orders-error"]').count()) === 0);
+  await build.locator('[data-test="assembly-dispatch-review"]').click();
+  await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+  check("a completed build shows a missing inspection without claiming clearance",
+    await inspectionButton.getAttribute("aria-expanded") === "true"
+      && await inspectionPanel.locator('[data-test="assembly-inspection-heading"]').evaluate(heading => document.activeElement === heading)
+      && (await short.locator('[data-test="assembly-inspection-open"]').count()) === 0);
+  const inspectionRoute = url => url.pathname.endsWith(".latest_assembly_inspection");
+  await admin.route(inspectionRoute, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const latest = { inspection_id: "FIXTURE-INSPECTION", device_serial: "DEVICE-FIXTURE-9", passed: false,
+      recorded_at: "2026-12-13 21:10:00", checks: [{ check: "memory", result: "fail", evidence_reference: "MEM-FAIL-9" }] };
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, latest } } });
+  }, { times: 1 });
+  await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+  await inspectionPanel.getByText("The latest inspection failed.", { exact: true }).waitFor();
+  check("refreshing inspection shows the failed check and label on the selected device",
+    (await inspectionPanel.innerText()).includes("DEVICE-FIXTURE-9")
+      && /Memory\s*·\s*Fail/.test(await inspectionPanel.locator('[data-test="assembly-inspection-checks"]').innerText()));
+  await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+  await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+  await inspectionPanel.locator('[data-test="assembly-inspection-record"]').click();
+  const inspectionForm = inspectionPanel.locator('[data-test="assembly-inspection-form"]');
+  const saveInspection = inspectionForm.locator('[data-test="assembly-inspection-save"]');
+  await inspectionForm.locator('[data-test="assembly-inspection-serial"]').fill("DEVICE-FIXTURE-9");
+  const fillChecks = async failedCheck => {
+    const rows = await inspectionForm.locator("[data-check]").all();
+    assert.equal(rows.length, 7);
+    for (const row of rows) {
+      const checkName = await row.getAttribute("data-check");
+      await row.locator('[data-test="assembly-inspection-result"]').selectOption(checkName === failedCheck ? "fail" : "pass");
+      await row.locator('[data-test="assembly-inspection-evidence"]').fill(`FIXTURE-${failedCheck ?? "RETEST"}-${checkName}`);
+    }
+  };
+  check("the inspection form will not send partial results", await saveInspection.isDisabled());
+  await fillChecks("memory");
+  const failedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
+  const retry = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');
+  await retry.waitFor();
+  const replayed = await fixturePostReply(admin, "record_assembly_inspection", () => retry.click(), { failNextRead: "latest_assembly_inspection" });
+  await inspectionPanel.getByText("Could not load the inspection. Try again.", { exact: true }).waitFor();
+  check("recording an inspection with a lost reply keeps the same ID and confirms it independently of reading history",
+    failedInspection.data.passed === false && replayed.data.inspection_id === failedInspection.data.inspection_id
+      && (await inspectionPanel.locator('[data-test="assembly-inspection-confirmed"]').innerText()).includes(failedInspection.data.inspection_id));
+  await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+  await inspectionPanel.getByText("The latest inspection failed.", { exact: true }).waitFor();
+  await inspectionPanel.locator('[data-test="assembly-inspection-record"]').click();
+  const serialInput = inspectionForm.locator('[data-test="assembly-inspection-serial"]');
+  assert.equal(await serialInput.inputValue(), "DEVICE-FIXTURE-9");
+  assert(await serialInput.getAttribute("readonly") !== null);
+  await fillChecks(null);
+  const passedInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click());
+  await inspectionPanel.getByText("Latest checks passed. This is not shipment clearance.", { exact: true }).waitFor();
+  check("a complete retest preserves the device label and creates a separate inspection", passedInspection.data.passed
+    && passedInspection.data.inspection_id !== failedInspection.data.inspection_id && passedInspection.body.device_serial === "DEVICE-FIXTURE-9");
+  await inspectionButton.click();
+  await inspectionPanel.waitFor({ state: "detached" });
+  await build.locator('[data-test="shipment-select"]').click();
+  const buildShipment = build.locator('[data-test="shipment-quantities"]');
+  await buildShipment.locator("input").fill("1");
+  await denyDispatch("assembly_dispatch_serial");
+  await buildShipment.locator('button[type="submit"], button:not([type])').click();
+  await hold.waitFor();
+  assert.equal(await hold.innerText(), "The serial selected for delivery must match the inspected and manufactured unit.");
+  check("a definitive serial refusal preserves the split draft without queuing another shipment",
+    await buildShipment.locator("input").inputValue() === "1"
+      && (await admin.locator('[data-test="shipment-pending"]').count()) === 0
+      && (await build.locator('[data-test="order-shipment"]').count()) === 0);
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
   for (const ref of ["400-1", "400-2", "400-3"]) {
@@ -1395,23 +1535,216 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.fill('[data-test="quote-customer-country"]', "DE");
   await admin.click('[data-test="quote-customer-save"]');
   await admin.locator('[data-test="quote-select-customer"]').getByText("Quote buyer · DE").waitFor({ state: "attached" });
-  await admin.fill('[data-test="quote-price-list-name"]', "Trade prices");
-  const quotedProduct = await admin.selectOption('[data-test="quote-price-product"]', { index: 1 });
-  await admin.fill('[data-test="quote-price-value"]', "16.50");
-  await admin.click('[data-test="quote-price-add"]');
-  await admin.click('[data-test="quote-price-list-save"]');
-  await admin.getByRole('button', { name: "Trade prices" }).waitFor();
-  await admin.selectOption('[data-test="quote-product"]', quotedProduct[0]);
-  await admin.fill('[data-test="quote-quantity"]', "2");
-  await admin.click('[data-test="quote-line-add"]');
-  await admin.click('[data-test="quote-create"]');
+  const quoteCatalog = url => url.pathname.endsWith(".list_products");
+  const quotePicker = admin.locator('[data-test="quote-product"]');
+  const pricePicker = admin.locator('[data-test="quote-price-product"]');
+  const priceRows = admin.locator('[data-test="quote-price-lines"]');
+  const quotedProduct = await pricePicker.locator("option").filter({ hasText: "RAM-001" }).getAttribute("value");
+  const findQuoteSku = async (testId) => {
+    const response = admin.waitForResponse(reply => {
+      const query = new URL(reply.url());
+      return quoteCatalog(query) && query.searchParams.get("search") === "RAM-001" && query.searchParams.get("active") === "1";
+    });
+    await admin.locator(`[data-test="${testId}"]`).fill("RAM-001");
+    await response;
+  };
+  const lacksQuotedProduct = picker => picker.locator("option").evaluateAll(
+    (options, id) => options.every(option => option.value !== id), quotedProduct);
+  const saveTradePrices = async () => {
+    const saved = admin.waitForResponse(reply => new URL(reply.url()).pathname.endsWith(".save_sales_price_list") && reply.ok());
+    await admin.click('[data-test="quote-price-list-save"]');
+    await saved;
+  };
   const quotation = admin.locator('[data-test="quote-result"]');
-  await quotation.waitFor();
-  check("a quote uses the selected price list", (await quotation.innerText()).includes("33.00 EUR"));
-  await quotation.locator('[data-test="quote-convert"]').click();
-  await quotation.locator('[data-test="quote-converted"]').click();
-  await admin.locator('[data-test="order"]').filter({ hasText: "DIRECT" }).waitFor();
-  check("a converted quote appears with the warehouse orders", true);
+  await admin.route(quoteCatalog, async route => {
+    const search = new URL(route.request().url()).searchParams.get("search");
+    if (search) return route.continue();
+    const response = await route.fetch();
+    const payload = await response.json();
+    const rows = payload.message.products.filter(product => product.product_id !== quotedProduct);
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products: rows } } });
+  });
+  try {
+    await admin.reload();
+    await pricePicker.waitFor();
+    check("the SKU is absent from both initial sales pickers",
+      await lacksQuotedProduct(pricePicker) && await lacksQuotedProduct(quotePicker));
+    await admin.fill('[data-test="quote-price-list-name"]', "Trade prices");
+    await findQuoteSku("quote-price-sku-search");
+    await pricePicker.selectOption(quotedProduct);
+    await admin.fill('[data-test="quote-price-value"]', "15.50");
+    await admin.click('[data-test="quote-price-add"]');
+    await admin.locator('[data-test="quote-price-sku-search"]').fill("NO-MATCH-SMARTSTOCK");
+    await admin.locator('[data-test="quote-price-search-empty"]').waitFor();
+    check("a searched price-list draft keeps the SKU after changing the search",
+      (await priceRows.innerText()).includes("RAM-001 · 15.50"));
+    await saveTradePrices();
+    const tradePrices = admin.getByRole("button", { name: "Trade prices", exact: true });
+    await tradePrices.waitFor();
+    await admin.reload();
+    await tradePrices.click();
+    check("reopening a saved price list shows the SKU outside the initial page",
+      (await priceRows.innerText()).includes("RAM-001 · 15.50") && await lacksQuotedProduct(pricePicker));
+    await admin.selectOption('[data-test="quote-select-customer"]', { label: "Quote buyer · DE" });
+    await admin.selectOption('[data-test="quote-select-price-list"]', { label: "Trade prices" });
+    await findQuoteSku("quote-sku-search");
+    await quotePicker.selectOption(quotedProduct);
+    await admin.fill('[data-test="quote-quantity"]', "2");
+    await admin.click('[data-test="quote-line-add"]');
+    check("quote lookup excludes a line once staged", await lacksQuotedProduct(quotePicker));
+    await admin.locator('[data-test="quote-sku-search"]').fill("NO-MATCH-SMARTSTOCK");
+    await admin.locator('[data-test="quote-search-empty"]').waitFor();
+    check("an off-page quote line keeps its SKU after another search",
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2"));
+    let quotePosts = 0;
+    const countQuotePosts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".create_sales_quote")) quotePosts++;
+    };
+    const blockQuoteStorage = options => admin.evaluate(({ clear }) => {
+      const set = Storage.prototype.setItem;
+      const remove = Storage.prototype.removeItem;
+      window.restoreQuoteStorage = () => { Storage.prototype.setItem = set; Storage.prototype.removeItem = remove; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-quote:")) throw new Error("Fixture: quote persistence blocked");
+        return set.call(this, key, value);
+      };
+      if (clear) Storage.prototype.removeItem = function (key) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-quote:")) throw new Error("Fixture: quote cleanup blocked");
+        return remove.call(this, key);
+      };
+    }, options);
+    const restoreQuoteStorage = () => admin.evaluate(() => window.restoreQuoteStorage());
+    admin.on("request", countQuotePosts);
+    await blockQuoteStorage({ clear: false });
+    try {
+      await admin.click('[data-test="quote-create"]');
+      await admin.locator('[data-test="quote-storage-error"]').waitFor();
+      check("quote save sends nothing when its retry reference cannot be persisted", quotePosts === 0);
+    } finally { await restoreQuoteStorage(); }
+
+    const lostQuote = await fixturePostReply(admin, "create_sales_quote",
+      () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+    const submitted = lostQuote.body;
+    check("the off-page quote submits only product identity and quantity for each line",
+      submitted.lines.length === 1 && submitted.lines[0].product_id === quotedProduct
+        && submitted.lines[0].quantity === 2 && Object.keys(submitted.lines[0]).length === 2);
+    const pending = admin.locator('[data-test="quote-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.waitFor();
+    check("a lost quote reply survives reload and blocks a new submission",
+      (await pending.innerText()).includes("RAM-001 × 2") && (await admin.locator('[data-test="quote-create"]').count()) === 0);
+    let retry;
+    const resolved = admin.locator('[data-test="quote-resolved"]');
+    await blockQuoteStorage({ clear: true });
+    try {
+      retry = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-retry"]'));
+      await resolved.waitFor();
+      check("a saved quote still shows confirmation when the browser cannot clear its reference",
+        (await resolved.innerText()).includes("The quote was saved") && (await admin.locator('[data-test="quote-retry"]').count()) === 0);
+      await admin.click('[data-test="quote-retry-cleanup"]');
+      check("retrying blocked browser cleanup does not resend the quote", quotePosts === 2 && (await resolved.count()) === 1);
+    } finally { await restoreQuoteStorage(); }
+    await admin.click('[data-test="quote-retry-cleanup"]');
+    await resolved.waitFor({ state: "detached" });
+    check("successful browser cleanup restores the form without resending the quote", quotePosts === 2);
+    admin.off("request", countQuotePosts);
+    await quotation.waitFor();
+    check("retrying a quote reuses the exact request and shows one original quote",
+      JSON.stringify(retry.body) === JSON.stringify(submitted) && retry.data.quote_id === lostQuote.data.quote_id
+        && (await quotation.count()) === 1);
+    await admin.getByRole("button", { name: "Trade prices", exact: true }).click();
+    check("a two-unit quote uses the searched SKU's negotiated price",
+      (await quotation.innerText()).includes("RAM-001 × 2 · 15.50 EUR") && (await quotation.innerText()).includes("31.00 EUR"));
+    await findQuoteSku("quote-price-sku-search");
+    await pricePicker.selectOption(quotedProduct);
+    await admin.fill('[data-test="quote-price-value"]', "28.00");
+    await admin.click('[data-test="quote-price-add"]');
+    await saveTradePrices();
+    await admin.reload();
+    check("changing the negotiated price leaves the saved quote unchanged",
+      (await quotation.innerText()).includes("31.00 EUR"));
+  } finally {
+    await admin.unroute(quoteCatalog);
+  }
+  const quoteReference = await quotation.locator('[data-test="quote-reference"]').innerText();
+  const recentSales = url => url.pathname.endsWith(".list_sales");
+  await admin.route(recentSales, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const quotes = payload.message.quotes.filter(row => row.quote_id !== quoteReference);
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, quotes } } });
+  });
+  try {
+    await admin.reload();
+    const lookup = admin.locator('[data-test="quote-lookup-reference"]');
+    await lookup.waitFor();
+    check("a saved quote can be absent from the recent rows", (await quotation.count()) === 0);
+    await lookup.fill("00000000-0000-4000-8000-000000000000");
+    await admin.click('[data-test="quote-lookup-submit"]');
+    await admin.locator('[data-test="quote-lookup-empty"]').waitFor();
+    check("an unmatched quote reference is reported without displaying another record", (await quotation.count()) === 0);
+    await admin.click('[data-test="quote-lookup-clear"]');
+    await lookup.fill(" " + quoteReference.toUpperCase() + " ");
+    await lookup.press("Enter");
+    await quotation.waitFor();
+    check("exact reference lookup returns the original quote and its saved price",
+      (await quotation.locator('[data-test="quote-reference"]').innerText()) === quoteReference
+        && (await quotation.innerText()).includes("31.00 EUR"));
+    await quotation.locator('[data-test="quote-convert"]').click();
+    await quotation.locator('[data-test="quote-converted"]').click();
+  } finally {
+    await admin.unroute(recentSales);
+  }
+  const quoteOrder = admin.locator('[data-test="order"]').filter({ hasText: quoteReference });
+  await quoteOrder.waitFor();
+  const onlyQuoteOrder = async () => (await admin.locator('[data-test="order-ref"]').allTextContents()).join() === quoteReference
+    && (await admin.locator('[data-test="orders-search"]').inputValue()) === quoteReference;
+  check("the converted quote link opens warehouse orders filtered by its exact reference", await onlyQuoteOrder());
+  await admin.reload();
+  await quoteOrder.waitFor();
+  check("reloading a linked warehouse order keeps its exact reference filter", await onlyQuoteOrder());
+  await admin.click('[data-test="nav-orders"]');
+  await admin.waitForFunction(() => document.querySelector('[data-test="orders-search"]')?.value === ""
+    && document.querySelectorAll('[data-test="order"]').length > 1);
+  check("orders navigation clears the quote link filter", true);
+  await admin.click('[data-test="nav-quotes"]');
+  const printQuote = admin.locator('[data-test="quote-result"]').filter({ hasText: quoteReference }).locator('[data-test="quote-pdf"]');
+  const expectedQuotePdf = `quote-${quoteReference}.pdf`;
+  const [pdfFile] = await Promise.all([admin.waitForEvent("download"), printQuote.click()]);
+  check("the open quote downloads a PDF named for its reference", pdfFile.suggestedFilename() === expectedQuotePdf);
+  const quotePdfEndpoint = url => url.pathname.endsWith(".print_sales_quote");
+  let releaseQuotePdf;
+  const heldQuotePdf = new Promise(resolve => { releaseQuotePdf = resolve; });
+  await admin.evaluate(filename => {
+    window.lateQuoteDownloads = 0;
+    const click = HTMLAnchorElement.prototype.click;
+    window.restoreQuoteClick = () => { HTMLAnchorElement.prototype.click = click; };
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download === filename) window.lateQuoteDownloads++;
+      return click.call(this);
+    };
+  }, expectedQuotePdf);
+  await admin.route(quotePdfEndpoint, async route => {
+    await heldQuotePdf;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    const requested = admin.waitForRequest(request => quotePdfEndpoint(new URL(request.url())));
+    await printQuote.click();
+    await requested;
+    await admin.click('[data-test="nav-orders"]');
+    await admin.locator('[data-test="orders-search"]').waitFor();
+    const lateReply = admin.waitForResponse(response => quotePdfEndpoint(new URL(response.url())));
+    releaseQuotePdf();
+    await (await lateReply).finished();
+    await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("leaving Quotes prevents a late PDF download", (await admin.evaluate(() => window.lateQuoteDownloads)) === 0);
+  } finally {
+    releaseQuotePdf();
+    await admin.unroute(quotePdfEndpoint);
+    await admin.evaluate(() => window.restoreQuoteClick());
+  }
   await admin.click('[data-test="nav-quotes"]');
   const contacts = admin.locator('[data-test="portal-contacts"]');
   await contacts.getByRole("combobox").selectOption({ label: "Quote buyer" });
@@ -1427,26 +1760,504 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a granted customer sees their direct order in the portal", (await portalOrder.count()) === 1);
   await portalContext.close();
   await scenario({ user: "admin" });
+  const repairProducts = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
+  await admin.route(repairProducts, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const products = payload.message.products.filter(row => row.sku !== "RAM-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+  });
   await admin.click('[data-test="nav-repairs"]');
   const repairsPanel = admin.locator('[data-test="repairs"]');
   await repairsPanel.getByRole("combobox").first().selectOption({ label: "Quote buyer" });
   await repairsPanel.getByLabel("Device and model", { exact: true }).fill("Workshop terminal");
   await repairsPanel.getByLabel("Serial number", { exact: true }).fill("TERMINAL-001");
   await repairsPanel.getByLabel("Condition on arrival", { exact: true }).fill("No power");
-  await repairsPanel.getByRole("button", { name: "Receive device", exact: true }).click();
+  const receiveDevice = repairsPanel.getByRole("button", { name: "Receive device", exact: true });
   const repair = repairsPanel.locator('[data-test="repair-detail"]');
+  let intakeWrites = 0;
+  const observeRepairIntakes = request => { if (isFixturePost(request, "receive_repair")) intakeWrites++; };
+  admin.on("request", observeRepairIntakes);
+  try {
+    const received = await fixturePostReply(admin, "receive_repair", () => receiveDevice.click(), { failNextRead: "repair_detail" });
+    const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    const confirmation = await repairsPanel.locator('[data-test="repair-intake-confirmed"]').innerText();
+    check("the received device keeps its serial and exact repair ID when repair detail fails",
+      confirmation.includes("TERMINAL-001") && confirmation.includes(received.data.repair_id)
+        && (await repair.count()) === 0 && await receiveDevice.isDisabled()
+        && (await repairsPanel.getByLabel("Serial number", { exact: true }).inputValue()) === "");
+    await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+    await repair.getByRole("heading", { name: /Workshop terminal.*TERMINAL-001/ }).waitFor();
+    check("refreshing the acknowledged repair opens its record without repeating intake",
+      intakeWrites === 1 && (await stale.count()) === 0 && await receiveDevice.isEnabled());
+  } finally { admin.off("request", observeRepairIntakes); }
   await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+  try {
+    const picker = repair.locator('[data-test="repair-part-product"]');
+    await picker.waitFor();
+    check("the repair part is absent from the initial catalog page",
+      !(await picker.locator("option").allTextContents()).some(label => label.includes("RAM-001")));
+    const search = admin.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_products") && url.searchParams.get("search") === "RAM-001" && url.searchParams.get("active") === "1";
+    });
+    await repair.locator('[data-test="repair-part-sku-search"]').fill("RAM-001");
+    await search;
+    const part = await picker.locator("option").filter({ hasText: /^RAM-001 ·/ }).getAttribute("value");
+    await picker.selectOption(part);
+    await repair.locator('[data-test="repair-part-shelf"]').selectOption({ index: 1 });
+    const selectedShelf = await repair.locator('[data-test="repair-part-shelf"]').inputValue();
+    const posted = await fixturePostReply(admin, "issue_repair_part",
+      () => repair.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
+    check("the searched part is posted to the selected repair and shelf",
+      posted.body.product_id === part && posted.body.location_id === selectedShelf && posted.body.quantity === 1
+        && !!posted.data.stock_entry);
+    const pending = repairsPanel.locator('[data-test="repair-part-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.waitFor();
+    check("a lost repair part reply retains its pending SKU and quantity after reload",
+      (await pending.innerText()).includes("RAM-001 × 1"));
+    let issuePosts = 0;
+    const observeParts = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".issue_repair_part")) issuePosts++;
+    };
+    admin.on("request", observeParts);
+    try {
+      const retried = await fixturePostReply(admin, "issue_repair_part",
+        () => repairsPanel.locator('[data-test="repair-part-retry"]').click(), { failNextRead: "repair_detail" });
+      const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+      await stale.waitFor();
+      await pending.waitFor({ state: "detached" });
+      check("retry returns the original repair stock entry and keeps confirmation on a failed history read",
+        JSON.stringify(retried.body) === JSON.stringify(posted.body) && retried.data.stock_entry === posted.data.stock_entry
+          && (await repairsPanel.locator('[data-test="repair-part-confirmed"]').innerText()).includes(posted.data.stock_entry));
+      await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+      await stale.waitFor({ state: "detached" });
+      const history = repair.getByText(/RAM-001 × 1 · REPAIR-ISSUE-MOCK/);
+      await history.waitFor();
+      await repair.getByText("Issued from stock. Installation not confirmed.", { exact: true }).waitFor();
+      check("the repair history says stock was issued without claiming installation", true);
+      check("repair history refreshed read-only and still shows one issue with its SKU",
+        issuePosts === 1 && (await history.count()) === 1 && (await picker.inputValue()) === "");
+      await repair.locator('[data-test="repair-part-sku-search"]').fill("RAM-001");
+      await picker.selectOption(part);
+      await repair.locator('[data-test="repair-part-shelf"]').selectOption(selectedShelf);
+      const another = await fixturePostReply(admin, "issue_repair_part",
+        () => repair.getByRole("button", { name: "Use part", exact: true }).click());
+      await history.nth(1).waitFor();
+      check("a deliberate second repair issue of the same part gets its own stock entry",
+        another.body.operation_reference !== posted.body.operation_reference
+          && another.data.stock_entry !== posted.data.stock_entry && (await history.count()) === 2);
+    } finally { admin.off("request", observeParts); }
+  } finally { await admin.unroute(repairProducts); }
   await repair.getByLabel("Cost per hour", { exact: true }).fill("60");
-  await repair.getByRole("button", { name: "Record labor", exact: true }).click();
-  await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
+  let laborWrites = 0;
+  const observeLabor = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".record_repair_labor")) laborWrites++;
+  };
+  admin.on("request", observeLabor);
+  try {
+    const laborReply = await fixturePostReply(admin, "record_repair_labor",
+      () => repair.getByRole("button", { name: "Record labor", exact: true }).click(), { loseReply: true });
+    const pending = repairsPanel.locator('[data-test="repair-labor-pending"]');
+    await pending.waitFor();
+    await admin.reload();
+    await pending.waitFor();
+    check("an unconfirmed labor entry retains its minutes after reload", (await pending.innerText()).includes("30"));
+    const replay = await fixturePostReply(admin, "record_repair_labor",
+      () => repairsPanel.locator('[data-test="repair-labor-retry"]').click(), { failNextRead: "repair_detail" });
+    const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    await pending.waitFor({ state: "detached" });
+    const confirmation = repairsPanel.locator('[data-test="repair-labor-confirmed"]');
+    check("labor retry reuses the same request and preserves confirmation when history cannot refresh",
+      JSON.stringify(replay.body) === JSON.stringify(laborReply.body) && replay.data.activity_id === laborReply.data.activity_id
+        && (await confirmation.innerText()).includes(laborReply.data.activity_id));
+    await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+    await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
+    check("refreshing labor history does not record or charge labor twice",
+      laborWrites === 2 && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
+  } finally { admin.off("request", observeLabor); }
   await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Replaced failed power supply.");
   await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
   await repair.getByLabel("Service fee", { exact: true }).fill("80");
-  await repair.getByRole("button", { name: "Issue invoice", exact: true }).click();
-  await repair.getByRole("button", { name: /REPAIR-INV-MOCK-1/ }).waitFor();
+  let invoiceWrites = 0;
+  const observeRepairInvoices = request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".issue_repair_invoice")) invoiceWrites++;
+  };
+  admin.on("request", observeRepairInvoices);
+  try {
+    const issued = await fixturePostReply(admin, "issue_repair_invoice",
+      () => repair.getByRole("button", { name: "Issue invoice", exact: true }).click(), { failNextRead: "repair_detail" });
+    const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+    await stale.waitFor();
+    const invoiceConfirmation = repairsPanel.locator('[data-test="repair-invoice-confirmed"]');
+    check("the acknowledged repair invoice remains visible and printable when its history refresh fails",
+      (await invoiceConfirmation.innerText()).includes(issued.data.invoice)
+        && await repair.getByRole("button", { name: /REPAIR-INV-MOCK-1/ }).isEnabled()
+        && (await repair.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
+    await Promise.all([
+      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".repair_detail") && response.ok()),
+      repairsPanel.locator('[data-test="repair-history-retry"]').click(),
+    ]);
+    await admin.waitForFunction(() => document.querySelector('[data-test="repair-invoice-print"]')?.disabled === false);
+    check("refreshing repair invoice history does not issue the invoice again",
+      invoiceWrites === 1 && (await stale.count()) === 0);
+  } finally { admin.off("request", observeRepairInvoices); }
   await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
   await repair.getByText(/Returned · No power/).waitFor();
   check("repair tracks customer custody, labor and the service invoice through handover", true);
+  const recentRepairs = url => url.pathname.endsWith(".list_repairs") && !url.searchParams.has("serial_number");
+  await admin.route(recentRepairs, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const repairs = payload.message.repairs.filter(row => row.serial_number !== "TERMINAL-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, repairs } } });
+  });
+  try {
+    const initialList = admin.waitForResponse(response => recentRepairs(new URL(response.url())) && response.ok());
+    await admin.reload();
+    await initialList;
+    const serial = repairsPanel.locator('[data-test="repair-serial-search"]');
+    check("the returned device may be absent from the recent repair page",
+      (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+    await serial.fill("TERMINAL");
+    await repairsPanel.locator('[data-test="repair-search-submit"]').click();
+    await repairsPanel.locator('[data-test="repair-search-empty"]').waitFor();
+    check("a partial device serial does not return another repair", (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+    await serial.fill(" TERMINAL-001 ");
+    await serial.press("Enter");
+    const recovered = repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ });
+    await recovered.click();
+    await repair.getByText(/Returned · No power/).waitFor();
+    check("the full device serial retrieves a returned repair beyond the initial list",
+      (await repair.innerText()).includes("REPAIR-INV-MOCK-1"));
+    await repairsPanel.locator('[data-test="repair-search-clear"]').click();
+    await repair.waitFor({ state: "detached" });
+    check("clearing repair search returns to recent rows and closes the hidden result",
+      (await serial.inputValue()) === "" && (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+  } finally { await admin.unroute(recentRepairs); }
+
+  const intakeSubmit = repairsPanel.locator('[data-test="repair-intake-submit"]');
+  const intakePending = repairsPanel.locator('[data-test="repair-intake-pending"]');
+  const intakeCheck = repairsPanel.locator('[data-test="repair-intake-check"]');
+  const intakeSaved = repairsPanel.locator('[data-test="repair-intake-confirmed"]');
+  const intakePrefix = "smartstock:pending-repair-intake:";
+  const readIntakeSlot = () => admin.evaluate(prefix =>
+    Object.keys(sessionStorage).filter(key => key.startsWith(prefix)).map(key => sessionStorage.getItem(key)), intakePrefix);
+  async function fillIntake(serial) {
+    await repairsPanel.getByRole("combobox").first().selectOption({ label: "Quote buyer" });
+    await repairsPanel.getByLabel("Device and model", { exact: true }).fill("Fixture recovery device");
+    await repairsPanel.getByLabel("Serial number", { exact: true }).fill(serial);
+    await repairsPanel.getByLabel("Condition on arrival", { exact: true }).fill("Fixture condition notes");
+  }
+  const intakePosts = [];
+  const trackIntake = request => { if (isFixturePost(request, "receive_repair")) intakePosts.push(request.postDataJSON()); };
+  admin.on("request", trackIntake);
+  try {
+    await fillIntake("INTAKE-ACK-LOST");
+    await admin.evaluate(prefix => {
+      const set = Storage.prototype.setItem;
+      window.restoreIntakeSet = () => { Storage.prototype.setItem = set; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith(prefix)) throw new Error("Fixture: intake reference storage blocked");
+        return set.call(this, key, value);
+      };
+    }, intakePrefix);
+    await intakeSubmit.click();
+    await repairsPanel.locator('[data-test="repair-intake-storage-error"]').waitFor();
+    check("intake sends nothing if its recovery reference cannot be saved", intakePosts.length === 0);
+    await admin.evaluate(() => window.restoreIntakeSet());
+    const lost = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click(), { loseReply: true });
+    await intakePending.waitFor();
+    check("the intake slot stores only the reference, not customer or condition details",
+      JSON.stringify(await readIntakeSlot()) === JSON.stringify([lost.body.operation_reference]));
+    await admin.reload();
+    await intakePending.waitFor();
+    check("a pending intake survives reload and blocks a new submission", await intakeSubmit.isDisabled());
+    await admin.evaluate(prefix => {
+      const remove = Storage.prototype.removeItem;
+      window.restoreIntakeRemove = () => { Storage.prototype.removeItem = remove; };
+      Storage.prototype.removeItem = function (key) {
+        if (this === sessionStorage && key.startsWith(prefix)) throw new Error("Fixture: intake cleanup blocked");
+        return remove.call(this, key);
+      };
+    }, intakePrefix);
+    await intakeCheck.click();
+    await repair.getByRole("heading", { name: /INTAKE-ACK-LOST/ }).waitFor();
+    await repairsPanel.locator('[data-test="repair-intake-storage-error"]').waitFor();
+    check("reloading and checking the original intake restores its exact ID with no second write",
+      intakePosts.length === 1 && (await intakeSaved.innerText()).includes(lost.data.repair_id)
+        && (await intakeSaved.innerText()).includes("INTAKE-ACK-LOST") && await intakeSubmit.isDisabled());
+    await admin.evaluate(() => window.restoreIntakeRemove());
+    await intakeCheck.click();
+    await intakePending.waitFor({ state: "detached" });
+    check("retrying intake cleanup does not write and removes its tab reference",
+      intakePosts.length === 1 && (await readIntakeSlot()).length === 0);
+
+    await fillIntake("INTAKE-REQUEST-LOST");
+    await admin.route(url => url.pathname.endsWith(".receive_repair"), route => route.abort(), { times: 1 });
+    await intakeSubmit.click();
+    await intakePending.waitFor();
+    await intakeCheck.click();
+    await intakePending.getByText(/No record is visible yet/).waitFor();
+    check("no intake result is not shown as success and the check does not send a write",
+      intakePosts.length === 2 && (await intakeSaved.count()) === 0);
+    const sent = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click());
+    await repair.getByRole("heading", { name: /INTAKE-REQUEST-LOST/ }).waitFor();
+    check("explicit intake retry after a missing result reuses the exact original request",
+      intakePosts.length === 3 && JSON.stringify(intakePosts[1]) === JSON.stringify(sent.body)
+        && (await intakeSaved.innerText()).includes(sent.data.repair_id));
+  } finally { admin.off("request", trackIntake); }
+
+  const repairList = url => url.pathname.endsWith(".list_repairs");
+  await admin.route(repairList, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, diagnosis_only: true } } });
+  });
+  try {
+    await admin.reload();
+    await repairsPanel.locator('[data-test="repair-diagnosis-only"]').waitFor();
+    await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ }).click();
+    await repair.locator('[data-test="repair-invoice-print"]').waitFor();
+    check("diagnosis-only mode names the restriction and keeps an existing invoice available",
+      (await repair.locator('[data-test="repair-invoice-print"]').innerText()).includes("REPAIR-INV-MOCK-1"));
+    await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /INTAKE-REQUEST-LOST/ }).click();
+    await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+    await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Checked power safely; did not replace parts.");
+    check("diagnosis-only mode leaves diagnosis and internal labor visible, without a part issue form",
+      (await repair.locator('[data-test="repair-part-product"]').count()) === 0
+        && await repair.getByLabel("Labor minutes", { exact: true }).isVisible());
+    await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
+    await repair.getByText(/Returned · Fixture condition notes/).waitFor();
+    check("diagnosis-only mode allows handover and does not offer a new invoice",
+      (await repair.getByRole("button", { name: "Issue invoice", exact: true }).count()) === 0);
+  } finally { await admin.unroute(repairList); }
+
+  const repairDetailRoute = url => url.pathname.endsWith(".repair_detail");
+  const serialRepairProducts = url => url.pathname.endsWith(".list_products");
+  const componentHostId = "a0000000-0000-4000-8f00-000000000019";
+  const componentHostTrace = url => url.pathname.endsWith(".trace_inventory");
+  await admin.route(componentHostTrace, route => {
+    const url = new URL(route.request().url());
+    const identifier = url.searchParams.get("identifier");
+    const matches = url.searchParams.get("product_id") === componentHostId && identifier === "INTAKE-ACK-LOST";
+    return route.fulfill({ json: { message: {
+      sku: "FIXTURE-CHECK-HOST", identifier, movements: [], warranty_expiry: null, page: 1, has_more: false,
+      original_assembly: matches ? { work_order: "FIXTURE-HOST-WORK", stock_entry: "FIXTURE-HOST-VOUCHER", components: [] } : null,
+    } } });
+  });
+  await admin.route(serialRepairProducts, async route => {
+    const response = await route.fetch();
+    const { message } = await response.json();
+    await route.fulfill({ response, json: { message: {
+      ...message, products: [...message.products.map(product => product.sku === "RAM-001" ? { ...product, tracking: "serial" } : product),
+        { product_id: componentHostId, sku: "FIXTURE-CHECK-HOST", name: "Fixture host", active: true, tracking: "serial", unit_code: "pcs" }],
+    } } });
+  });
+  await admin.route(repairDetailRoute, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const installation = payload.message.installations?.[0];
+    const replacements = installation && payload.message.serial_number === "INTAKE-ACK-LOST" ? [{
+      replacement_id: "FIXTURE-REPLACEMENT", slot: "MEMORY-2",
+      removed_serial: "FIXTURE-OLD-MEMORY", installed_serial: installation.part_serial,
+      before_check_id: "FIXTURE-BEFORE", after_check_id: "FIXTURE-AFTER",
+      evidence_reference: "FIXTURE-SWAP-CHECK", recorded_by: "administrator@smartstock.example.com",
+      recorded_at: "2026-12-14 08:00:00", stock_issue_state: "cancelled",
+    }] : [];
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, requires_approval: true, replacements } } });
+  });
+  try {
+    await admin.reload();
+    const savedDevice = repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /INTAKE-ACK-LOST/ });
+    await savedDevice.click();
+    const summary = repair.locator('[data-test="repair-approval-summary"]');
+    await summary.getByText(/No current approval/).waitFor();
+    await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+    const partPicker = repair.locator('[data-test="repair-part-product"]');
+    await partPicker.waitFor();
+    const ramId = await partPicker.locator("option").filter({ hasText: "RAM-001" }).first().getAttribute("value");
+    assert(ramId);
+    const usePart = repair.getByRole("button", { name: "Use part", exact: true });
+    await partPicker.selectOption(ramId);
+    check("an unapproved repair keeps diagnosis available but cannot issue the selected part",
+      await usePart.isDisabled() && await repair.getByLabel("Diagnosis and work performed", { exact: true }).isVisible());
+    const form = repair.locator('[data-test="repair-approval-form"]');
+    const save = form.locator('[data-test="repair-approval-submit"]');
+    const pending = repairsPanel.locator('[data-test="repair-approval-pending"]');
+    const writes = [];
+    const watchApproval = request => {
+      for (const method of ["record_repair_approval", "issue_repair_part", "issue_repair_invoice"]) {
+        if (isFixturePost(request, method)) writes.push({ method, body: request.postDataJSON() });
+      }
+    };
+    admin.on("request", watchApproval);
+    try {
+      await form.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
+      await form.locator('[data-test="repair-approval-channel"]').selectOption({ label: "Written" });
+      await form.locator('[data-test="repair-approval-evidence"]').fill("FIXTURE-CONSENT-42");
+      await form.locator('[data-test="repair-approval-amount"]').fill("96.00");
+      await form.locator('[data-test="repair-approval-product"]').selectOption(ramId);
+      await form.locator('[data-test="repair-approval-add-part"]').click();
+      check("recording approval requires the operator to attest the customer already approved", await save.isDisabled());
+      await form.locator('[data-test="repair-approval-attest"]').check();
+      const lost = await fixturePostReply(admin, "record_repair_approval", () => save.click(), { loseReply: true });
+      await pending.waitFor();
+      check("a lost approval reply blocks editing until the same approval is retried",
+        await save.isDisabled() && await usePart.isDisabled());
+      const retried = await fixturePostReply(admin, "record_repair_approval",
+        () => repairsPanel.locator('[data-test="repair-approval-retry"]').click(), { failNextRead: "repair_detail" });
+      const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
+      await stale.waitFor();
+      const confirmed = repairsPanel.locator('[data-test="repair-approval-saved"]');
+      check("approval confirmation survives a failed history read and exact replay returns its original ID",
+        retried.data.approval_id === lost.data.approval_id && JSON.stringify(retried.body) === JSON.stringify(lost.body)
+          && (await confirmed.innerText()).includes(lost.data.approval_id));
+      await repairsPanel.locator('[data-test="repair-history-retry"]').click();
+      await summary.getByText(lost.data.approval_id, { exact: true }).waitFor();
+      await partPicker.selectOption(ramId);
+      check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
+        (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
+          && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
+      const remaining = summary.locator('[data-test="repair-approval-remaining"]');
+      const qty = repair.locator('[data-test="repair-part-quantity"]');
+      const scan = repair.locator('[data-test="repair-part-serial"]');
+      const shelf = repair.locator('[data-test="repair-part-shelf"]');
+      check("a serial-only issue is one unit and needs a shelf before scanning",
+        (await remaining.innerText()).includes("Remaining approved quantity: 1")
+          && await qty.inputValue() === "1" && !await qty.isEditable() && await scan.isDisabled());
+      await shelf.selectOption({ index: 1 });
+      await scan.fill("serial with spaces");
+      assert(await usePart.isDisabled());
+      await scan.fill("FIXTURE-OLD-SHELF");
+      await shelf.selectOption({ index: 2 });
+      check("switching shelves clears the previous part scan and prevents sending",
+        await scan.inputValue() === "" && await usePart.isDisabled());
+      await scan.fill("FIXTURE-REPAIR-SCAN");
+      const issue = await fixturePostReply(admin, "issue_repair_part", () => usePart.click(), { loseReply: true });
+      const pendingPart = repairsPanel.locator('[data-test="repair-part-pending"]');
+      await pendingPart.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      await admin.reload();
+      await pendingPart.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      check("a lost scanned repair issue preserves its exact label after reload without resending",
+        writes.filter(row => row.method === "issue_repair_part").length === 1);
+      const replayed = await fixturePostReply(admin, "issue_repair_part",
+        () => repairsPanel.locator('[data-test="repair-part-retry"]').click());
+      const recorded = repairsPanel.locator('[data-test="repair-part-confirmed"]');
+      await recorded.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      check("replaying the scanned part returns the same native reference and serial",
+        JSON.stringify(issue.body) === JSON.stringify(replayed.body) && replayed.data.stock_entry === issue.data.stock_entry
+          && replayed.data.part_serial === "FIXTURE-REPAIR-SCAN");
+      await summary.getByText("Remaining approved quantity: 0", { exact: true }).waitFor();
+      await partPicker.selectOption(ramId);
+      check("the issued quantity exhausts approval for that SKU until the customer renews it",
+        await usePart.isDisabled() && writes.filter(row => row.method === "issue_repair_part").length === 2);
+      await repair.locator('[data-test="repair-installation-open"]').click();
+      const install = repair.locator('[data-test="repair-installation-form"]');
+      const saveInstall = install.locator('[data-test="repair-installation-submit"]');
+      await install.locator('[data-test="repair-installation-evidence"]').fill("FIXTURE-PHYSICAL-CHECK");
+      await install.locator('[data-test="repair-installation-serial"]').fill("WRONG-PART");
+      await install.locator('[data-test="repair-installation-attest"]').check();
+      assert(await saveInstall.isDisabled());
+      await install.locator('[data-test="repair-installation-serial"]').fill("FIXTURE-REPAIR-SCAN");
+      const lostInstall = await fixturePostReply(admin, "record_repair_installation", () => saveInstall.click(), { loseReply: true });
+      const waiting = repairsPanel.locator('[data-test="repair-installation-pending"]');
+      await waiting.waitFor();
+      await admin.reload();
+      await waiting.getByText("FIXTURE-REPAIR-SCAN", { exact: true }).waitFor();
+      const savedInstall = await fixturePostReply(admin, "record_repair_installation",
+        () => waiting.locator('[data-test="repair-installation-retry"]').click());
+      assert.deepEqual(savedInstall, lostInstall);
+      const installed = repair.locator('[data-test="repair-installations"]');
+      await installed.getByText("FIXTURE-PHYSICAL-CHECK", { exact: true }).waitFor();
+      check("the separately attested installation replays to one record without another part issue",
+        (await installed.locator("li").count()) === 1 && (await repair.locator('[data-test="repair-installation-open"]').count()) === 0
+          && writes.filter(row => row.method === "issue_repair_part").length === 2);
+      const replacement = repair.locator('[data-test="repair-replacement-row"]');
+      await replacement.getByText("FIXTURE-OLD-MEMORY", { exact: true }).waitFor();
+      const replacementText = await replacement.innerText();
+      check("repair history distinguishes removed and installed serials and flags a cancelled stock issue",
+        ["MEMORY-2", "Removed serial", "Installed serial", "FIXTURE-REPAIR-SCAN",
+          "FIXTURE-BEFORE", "FIXTURE-AFTER", "Stock issue cancelled."].every(value => replacementText.includes(value)));
+      const previewRoute = url => url.pathname.endsWith(".repair_replacement_candidates");
+      let previewCalls = 0;
+      await admin.route(previewRoute, route => {
+        const url = new URL(route.request().url());
+        assert.equal(route.request().method(), "GET");
+        assert.equal(url.searchParams.get("repair_id"), savedInstall.body.repair_id);
+        assert.equal(url.searchParams.get("company_id"), savedInstall.body.company_id);
+        assert.equal(url.searchParams.get("installation_id"), savedInstall.data.installation_id);
+        return route.fulfill({ json: { message: { candidates: ++previewCalls === 1 ? [] : [{
+          slot: "MEMORY-1", observed_before_serial: "FIXTURE-OBSERVED-ONLY", installed_serial: "FIXTURE-REPAIR-SCAN",
+          before_check_id: "PREVIEW-BEFORE", after_check_id: "PREVIEW-AFTER",
+        }] } } });
+      });
+      try {
+        const preview = installed.locator('[data-test="repair-replacement-preview"]');
+        const openPreview = preview.locator('[data-test="repair-replacement-preview-open"]');
+        const result = preview.locator('[data-test="repair-replacement-preview-result"]');
+        assert.equal(previewCalls, 0);
+        await openPreview.click();
+        await result.getByText(/No matching before and after checks/).waitFor();
+        await preview.locator('[data-test="repair-replacement-preview-close"]').click();
+        await openPreview.click();
+        await result.getByText("FIXTURE-OBSERVED-ONLY", { exact: true }).waitFor();
+        const previewText = await result.innerText();
+        check("installation preview reads exact evidence on demand without claiming the old serial was removed",
+          previewCalls === 2 && ["MEMORY-1", "Observed serial before installation", "PREVIEW-BEFORE",
+            "PREVIEW-AFTER", "does not confirm"].every(value => previewText.includes(value))
+            && !previewText.includes("Removed serial") && (await replacement.count()) === 1);
+      } finally { await admin.unroute(previewRoute); }
+      const physical = repairsPanel.locator('[data-test="repair-component-check"]');
+      const host = physical.locator('[data-test="repair-component-host-product"]');
+      await host.selectOption(ramId);
+      await physical.locator('[data-test="repair-component-verify"]').click();
+      await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
+      assert.equal(await physical.locator('[data-test="repair-component-slot"]').count(), 0);
+      await host.selectOption(componentHostId);
+      await physical.locator('[data-test="repair-component-verify"]').click();
+      const slot = physical.locator('[data-test="repair-component-slot"]');
+      const p = physical.locator('[data-test="repair-component-part-product"]');
+      const label = physical.locator('[data-test="repair-component-serial"]');
+      const add = physical.locator('[data-test="repair-component-add"]');
+      await slot.fill("memory-2");
+      await p.selectOption(ramId);
+      await label.fill("FIXTURE-REPAIR-SCAN");
+      await add.click();
+      await slot.fill("MEMORY-2");
+      await p.selectOption(ramId);
+      await label.fill("FIXTURE-OTHER-SLOT-PART");
+      assert(await add.isDisabled());
+      await slot.fill("");
+      await label.fill("");
+      await p.selectOption("");
+      await physical.locator('[data-test="repair-component-evidence"]').fill("FIXTURE-CHECKED-SLOTS");
+      const saveSlots = physical.locator('[data-test="repair-component-save"]');
+      assert(await saveSlots.isDisabled());
+      await physical.locator('[data-test="repair-component-attest"]').check();
+      const savedSlots = await fixturePostReply(admin, "record_repair_component_check", () => saveSlots.click(), { loseReply: true });
+      assert.deepEqual(savedSlots.body.components, [{ slot: "MEMORY-2", product_id: ramId, part_serial: "FIXTURE-REPAIR-SCAN" }]);
+      await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
+      await admin.reload();
+      await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
+      const replaySlots = await fixturePostReply(admin, "record_repair_component_check",
+        () => physical.locator('[data-test="repair-component-check-retry"]').click());
+      assert.deepEqual(replaySlots, savedSlots);
+      await physical.locator('[data-test="repair-component-check-confirmed"]').getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
+      check("a technician records only the scanned slot on a verified device and can recover the same check after reload",
+        writes.filter(row => row.method === "issue_repair_part").length === 2);
+    } finally { admin.off("request", watchApproval); }
+  } finally {
+    await admin.unroute(repairDetailRoute);
+    await admin.unroute(serialRepairProducts);
+    await admin.unroute(componentHostTrace);
+  }
+
   const viewer = await open("viewer");
   check("viewer has no orders navigation", (await viewer.locator('[data-test="nav-orders"]').count()) === 0);
   check("viewer has no finance navigation", (await viewer.locator('[data-test="nav-finance"]').count()) === 0);
@@ -1461,10 +2272,35 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.fill('[data-test="product-name"]', "Tracked device");
   await admin.locator('[data-test="product-tracking"]').selectOption("serial_batch");
   await admin.click('[data-test="product-add"]');
-  await admin.locator('[data-test="inventory-trace"]').waitFor();
+  await admin.locator('[data-test="trace-product"] option').filter({ hasText: "TRACE-001" }).waitFor({ state: "attached" });
 
   const receiver = await open("both", "en", false);
-  await receiver.selectOption('[data-test="product"]', { label: "TRACE-001 · Tracked device" });
+  const receivingProducts = url => url.pathname.endsWith(".list_products");
+  await receiver.route(receivingProducts, async route => {
+    if (new URL(route.request().url()).searchParams.get("search")) return route.continue();
+    const response = await route.fetch();
+    const payload = await response.json();
+    const products = payload.message.products.filter(product => product.sku !== "TRACE-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+  });
+  await receiver.reload();
+  const receivingPicker = receiver.locator('[data-test="product"]');
+  await receivingPicker.waitFor();
+  check("the tracked SKU is missing from the first receiving page",
+    !(await receivingPicker.locator("option").allTextContents()).some(label => label.includes("TRACE-001")));
+  const receivingSearch = receiver.locator('[data-test="receiving-sku-search"]');
+  const matchingSku = receiver.waitForResponse(response => {
+    const url = new URL(response.url());
+    return receivingProducts(url) && url.searchParams.get("search") === "TRACE-001" && url.searchParams.get("active") === "1";
+  });
+  await receivingSearch.fill("TRACE-001");
+  await matchingSku;
+  const chosen = await receivingPicker.selectOption({ label: "TRACE-001 · Tracked device" });
+  await receivingSearch.fill("");
+  check("a searched receipt SKU keeps its selection, unit and tracking after clearing the search",
+    (await receivingPicker.inputValue()) === chosen[0] && (await receiver.locator('[data-test="unit"]').innerText()) === "pcs"
+      && await receiver.locator('[data-test="receipt-serials"]').isVisible() && await receiver.locator('[data-test="receipt-batch"]').isVisible());
+  await receiver.unroute(receivingProducts);
   await receiver.fill('[data-test="shelf-search"]', "A-01");
   await receiver.getByRole("radio").first().check();
   await receiver.fill('[data-test="quantity"]', "2");
@@ -1478,17 +2314,124 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await scenario({ user: "admin" });
   const trace = admin.locator('[data-test="inventory-trace"]');
   await trace.getByRole("combobox").first().selectOption({ label: "TRACE-001" });
+  await admin.route(url => url.pathname.endsWith(".trace_inventory") && url.searchParams.get("identifier") === "TEST-B", async route => {
+    const response = await route.fetch();
+    const { message } = await response.json();
+    await route.fulfill({ response, json: { message: {
+      ...message,
+      repair_history: { has_more: true, visits: [{ repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
+      latest_component_check: { component_check_id: "FIXTURE-SLOT-CHECK", repair_id: "FIXTURE-REPAIR-001",
+        checked_at: "2026-12-14 08:12:00", observed_slots: [{ slot: "MEMORY-2", product_id: "FIXTURE-MEMORY",
+          sku: "FIXTURE-MEMORY", part_serial: "FIXTURE-OBSERVED-PART-2" }] },
+      installation_history: { has_more: false, checks: [
+        { installation_id: "FIXTURE-CHECK-001", repair_id: "FIXTURE-REPAIR-001", part_serial: "FIXTURE-REPLACEMENT-001",
+          stock_entry: "FIXTURE-ISSUE-001", recorded_date: "2026-12-14", stock_issue_state: "cancelled" },
+      ] },
+      original_assembly: { work_order: "FIXTURE-BUILD", stock_entry: "FIXTURE-MANUFACTURE",
+        components: [{ item_code: "FIXTURE-CASE", warehouse: "Assembly", quantity: "1", serial_numbers: [], batch_numbers: [] },
+          { item_code: "FIXTURE-BOARD", warehouse: "Assembly", quantity: "1", serial_numbers: ["FIXTURE-BOARD-201"], batch_numbers: [] }] },
+    } } });
+  }, { times: 1 });
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-B");
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.getByText(/MOCK-SLE-/).waitFor();
   check("serials and batch are captured on a receipt and traced in Catalog", true);
+  const originalPanel = trace.locator('[data-test="trace-original-assembly"]');
+  await originalPanel.getByRole("heading", { name: "Original assembly", exact: true }).waitFor();
+  const projected = await originalPanel.innerText();
+  check("a serial trace separates the original native parts and preserves the absence of unrecorded identities",
+    ["FIXTURE-BUILD", "FIXTURE-MANUFACTURE", "FIXTURE-BOARD-201", "No serial or batch recorded.",
+      "These may differ from the parts currently installed."].every(value => projected.includes(value)));
 
+  const visitPanel = trace.locator('[data-test="trace-device-repairs"]');
+  await visitPanel.getByText("FIXTURE-REPAIR-001", { exact: true }).waitFor();
+  check("the original serial has a capped custody history which does not claim a part was installed",
+    (await visitPanel.innerText()).includes("They do not confirm which parts were installed.")
+      && (await visitPanel.innerText()).includes("Older visits are available in Repairs."));
+  const installPanel = trace.locator('[data-test="trace-device-installations"]');
+  await installPanel.getByText("Stock issue cancelled.", { exact: true }).waitFor();
+  check("a historical installation keeps a cancelled issue visible and does not replace the original build record",
+    (await installPanel.innerText()).includes("FIXTURE-REPLACEMENT-001")
+      && (await installPanel.innerText()).includes("They do not list all parts currently installed.")
+      && !(await originalPanel.innerText()).includes("FIXTURE-REPLACEMENT-001"));
+  const componentPanel = trace.locator('[data-test="trace-component-check"]');
+  await componentPanel.getByText("FIXTURE-OBSERVED-PART-2", { exact: true }).waitFor();
+  check("the latest physical check lists only observed slots and does not infer parts from older evidence",
+    (await componentPanel.locator('[data-test="trace-observed-slot"]').count()) === 1
+      && (await componentPanel.innerText()).includes("Other slots are unknown, not empty.")
+      && !(await componentPanel.innerText()).includes("FIXTURE-BOARD-201"));
+  await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
+  check("editing a serial lookup clears original parts, service visits and movements",
+    (await originalPanel.count()) === 0 && (await visitPanel.count()) === 0 && (await installPanel.count()) === 0
+      && (await componentPanel.count()) === 0 && (await trace.locator('[data-test="trace-result"]').count()) === 0
+      && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
+  await trace.getByRole("button", { name: "Find movements" }).click();
+  await trace.locator('[data-test="trace-result"]').filter({ hasText: "TEST-A" }).waitFor();
+  check("a second serial lookup shows only the new identifier",
+    !(await trace.locator('[data-test="trace-result"]').innerText()).includes("TEST-B"));
+
+  const traceProductList = url => url.pathname.endsWith(".list_products");
+  await admin.route(traceProductList, async route => {
+    const search = new URL(route.request().url()).searchParams.get("search");
+    const response = await route.fetch();
+    const payload = await response.json();
+    const rows = payload.message.products;
+    const products = search ? rows.map(product => product.sku === "TRACE-001" ? { ...product, active: false } : product)
+      : rows.filter(product => product.sku !== "TRACE-001");
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
+  });
+  try {
+    await admin.reload();
+    const picker = trace.locator('[data-test="trace-product"]');
+    await picker.waitFor();
+    check("the tracked SKU is absent from the initial picker",
+      (await picker.locator("option").allTextContents()).every(label => !label.includes("TRACE-001")));
+    const catalogSearch = admin.waitForResponse(response => {
+      const query = new URL(response.url());
+      return traceProductList(query) && query.searchParams.get("search") === "TRACE-001" && !query.searchParams.has("active");
+    });
+    await trace.locator('[data-test="trace-sku-search"]').fill("TRACE-001");
+    await catalogSearch;
+    await picker.selectOption({ label: "TRACE-001" });
+    await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
+    await trace.getByRole("button", { name: "Find movements" }).click();
+    await trace.getByText(/MOCK-SLE-/).waitFor();
+    check("trace search finds an archived SKU omitted from the first Catalog page",
+      (await trace.locator('[data-test="trace-result"]').innerText()).includes("TRACE-001 · TEST-A"));
+  } finally {
+    await admin.unroute(traceProductList);
+  }
+
+  await admin.route(url => url.pathname.endsWith(".operations_summary"), async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: {
+      ...payload.message, business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+    } } });
+  }, { times: 1 });
   await admin.click('[data-test="nav-reports"]');
   const planning = admin.locator('[data-test="manufacturing-plan"]');
+  await admin.waitForFunction(() => document.querySelector('[data-test="planning-period-start"]')?.value === "2027-01-01");
+  check("manufacturing defaults to the ERPNext site's day and month",
+    (await planning.locator('[data-test="planning-period-end"]').inputValue()) === "2027-01-01");
   await planning.getByRole("button", { name: "Schedule a build" }).click();
   await planning.locator('[data-test="planning-bom"]').selectOption("BOM-MOCK-001");
-  await planning.locator('[data-test="planning-time"]').fill("2026-12-16T09:00");
-  await planning.getByRole("button", { name: "Release work order" }).click();
+  await planning.locator('[data-test="planning-time"]').fill("2027-01-02T09:00");
+  const lostBuild = await fixturePostReply(admin, "schedule_build",
+    () => planning.getByRole("button", { name: "Release work order" }).click(), { loseReply: true });
+  const pendingBuild = planning.locator('[data-test="planning-pending"]');
+  await pendingBuild.waitFor();
+  await admin.reload();
+  await pendingBuild.waitFor();
+  check("a lost build confirmation survives reload and blocks another release",
+    (await pendingBuild.innerText()).includes("2027-01-02T09:00")
+      && await planning.getByRole("button", { name: "Schedule a build" }).isDisabled());
+  const retriedBuild = await fixturePostReply(admin, "schedule_build",
+    () => planning.locator('[data-test="planning-retry"]').click());
+  await pendingBuild.waitFor({ state: "detached" });
+  check("retrying a build uses the original reference and returns the same work order",
+    JSON.stringify(retriedBuild.body) === JSON.stringify(lostBuild.body)
+      && retriedBuild.data.work_order === lostBuild.data.work_order);
   await planning.getByText(/30 of 480 minutes scheduled/).waitFor();
   await planning.getByText("JOB-MOCK-1", { exact: true }).waitFor();
   check("a scheduled build shows its work order, operating costs and workstation load", (await planning.getByRole("table").count()) === 1);

@@ -8,10 +8,12 @@ import frappe
 
 from smartstock import order_import_rules as rules
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.members import _record_audit
 from smartstock.receipt_rules import page_window
 
 ORDER = "SmartStock Order"
+RESERVATION_GUARD_PROFILE = "smartstock_blind_count_reservation_guard"
 ORDER_LINE = "SmartStock Order Line"
 REVIEW = "SmartStock Import Review"
 PRODUCT = "SmartStock Company Product"
@@ -389,13 +391,26 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
     if not frappe.get_single_value("Stock Settings", "enable_stock_reservation"):
         raise AccessError("reservation_disabled", 409, "Stock reservation is switched off on this site.")
     shelves = _shelves(access.company_id)
+    guarded = rehearsal_movement_guard_enabled(access.company_id, RESERVATION_GUARD_PROFILE)
+    eligible_by_product = {}
     # Plan every line before writing, so one shortage stops the whole order.
     plan, shortages = [], []
     taken: dict[str, int] = {}
     for line in order.lines:
         item, _unit = frappe.db.get_value(PRODUCT, line.product, ["item", "unit_code"])
+        eligible = shelves
+        if guarded:
+            from smartstock.blind_count_allocation import available_reservation_shelves
+
+            if line.product not in eligible_by_product:
+                eligible_by_product[line.product] = available_reservation_shelves(access.company_id, line.product, shelves)
+            eligible = eligible_by_product[line.product]
         # Earlier lines of the same order count as taken.
-        picks, missing = _allocate(item, line.quantity, shelves, taken)
+        picks, missing = _allocate(item, line.quantity, eligible, taken)
+        if missing and len(eligible) < len(shelves):
+            _, unrestricted_missing = _allocate(item, line.quantity, shelves, taken)
+            if not unrestricted_missing:
+                raise AccessError("count_reservation_blocked", 409, "Count protection leaves too few available units. No reservation was created.")
         for warehouse, qty in picks:
             taken[(item, warehouse)] = taken.get((item, warehouse), 0) + qty
         plan.append((line, item, picks))

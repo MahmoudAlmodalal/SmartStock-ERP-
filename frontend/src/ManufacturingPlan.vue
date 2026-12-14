@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { api, type ApiError, type ManufacturingOverview } from "./api";
+import { onMounted, ref, watch } from "vue";
+import { api, ApiError, type ManufacturingOverview } from "./api";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; input: string; button: string }>();
-const today = new Date().toISOString().slice(0, 10);
-const start = ref(today.slice(0, 8) + "01");
-const end = ref(today);
+const props = defineProps<{ companyId: string; userLogin?: string; businessDate?: string; input: string; button: string }>();
+const start = ref("");
+const end = ref("");
+watch(() => props.businessDate, (day) => {
+  if (!day) return;
+  // Initial defaults use the ERPNext site day, not UTC in the browser.
+  if (!start.value) start.value = day.slice(0, 8) + "01";
+  if (!end.value) end.value = day;
+}, { immediate: true });
 const report = ref<ManufacturingOverview | null>(null);
 const busy = ref(false);
 const error = ref<ApiError | null>(null);
@@ -19,7 +24,24 @@ const planned = ref("");
 const quantity = ref(1);
 const choices = ref<{ name: string; item_name: string }[]>([]);
 const scheduled = ref<Awaited<ReturnType<typeof api.scheduleBuild>> | null>(null);
-const refs = new Map<string, string>();
+type ScheduleRequest = Parameters<typeof api.scheduleBuild>[0];
+type PendingBuild = { request: ScheduleRequest; label: string };
+const pending = ref<PendingBuild | null>(null);
+const settled = ref(false);
+const storageIssue = ref<"blocked" | "cleanup" | null>(null);
+const pendingKey = `smartstock:pending-build:${props.companyId}:${props.userLogin ?? ""}`;
+
+function readPending(): PendingBuild | null {
+  const value = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null") as PendingBuild | null;
+  if (value && (value.request?.company_id !== props.companyId || typeof value.request.operation_reference !== "string"
+    || typeof value.request.bom !== "string" || typeof value.request.planned_start !== "string"
+    || !Number.isInteger(value.request.quantity) || typeof value.label !== "string")) throw new Error("Invalid pending build.");
+  return value;
+}
+onMounted(() => {
+  try { pending.value = readPending(); }
+  catch { storageIssue.value = "blocked"; }
+});
 
 async function run(action: () => Promise<void>) {
   busy.value = true;
@@ -33,6 +55,7 @@ async function run(action: () => Promise<void>) {
   }
 }
 const load = () => run(async () => {
+  if (!start.value || !end.value) return;
   report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
   selected.value = "";
 });
@@ -41,36 +64,116 @@ const findBoms = () => run(async () => {
   if (!choices.value.some((candidate) => candidate.name === bom.value)) bom.value = "";
 });
 function toggleSchedule() {
+  if (pending.value) return;
   arranging.value = !arranging.value;
   if (arranging.value && !choices.value.length) void findBoms();
 }
-const schedule = () => run(async () => {
-  const body = { company_id: props.companyId, bom: bom.value, quantity: quantity.value, planned_start: planned.value };
-  const key = JSON.stringify(body);
-  const reference = refs.get(key) ?? crypto.randomUUID();
-  refs.set(key, reference);
-  scheduled.value = await api.scheduleBuild({ ...body, operation_reference: reference });
-  refs.delete(key);
-  if (scheduled.value.work_order) {
+function clearBuild(build: PendingBuild) {
+  try {
+    const recorded = readPending();
+    if (recorded && recorded.request.operation_reference !== build.request.operation_reference) {
+      pending.value = recorded;
+    } else {
+      if (recorded) {
+        try { sessionStorage.removeItem(pendingKey); }
+        catch { sessionStorage.setItem(pendingKey, "null"); }
+      }
+      pending.value = null;
+    }
+    settled.value = false;
+    storageIssue.value = null;
+  } catch {
+    storageIssue.value = "cleanup";
+  }
+}
+
+function restoreDraft(build: PendingBuild) {
+  const request = build.request;
+  if (!choices.value.some(row => row.name === request.bom)) {
+    choices.value = [...choices.value, { name: request.bom, item_name: build.label }];
+  }
+  bom.value = request.bom;
+  planned.value = request.planned_start;
+  quantity.value = request.quantity;
+  arranging.value = true;
+}
+
+const sendBuild = (build: PendingBuild) => run(async () => {
+  let reply: Awaited<ReturnType<typeof api.scheduleBuild>>;
+  try {
+    reply = await api.scheduleBuild(build.request);
+    if (!reply || !["released", "awaiting_stock"].includes(reply.status)
+      || (reply.status === "released" && !reply.work_order)) throw new ApiError("server", 502, "Missing build confirmation.");
+  } catch (failure) {
+    if (failure instanceof ApiError && !failure.uncertain
+      && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
+      restoreDraft(build);
+      settled.value = true;
+      clearBuild(build);
+    }
+    throw failure;
+  }
+  scheduled.value = reply;
+  settled.value = true;
+  if (!reply.work_order) restoreDraft(build);
+  clearBuild(build);
+  if (reply.work_order) {
     arranging.value = false;
-    const day = planned.value.slice(0, 10);
-    if (day < start.value || day > end.value) start.value = end.value = day;
+    const day = build.request.planned_start.slice(0, 10);
+    if (!start.value || !end.value || day < start.value || day > end.value) start.value = end.value = day;
     report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
-    selected.value = scheduled.value.work_order;
+    selected.value = reply.work_order;
   }
 });
+
+function schedule() {
+  if (busy.value || pending.value || !bom.value || !planned.value
+    || !Number.isInteger(quantity.value) || quantity.value < 1 || quantity.value > 9999) return;
+  storageIssue.value = null;
+  const build: PendingBuild = {
+    request: { company_id: props.companyId, bom: bom.value, quantity: quantity.value,
+      planned_start: planned.value, operation_reference: crypto.randomUUID() },
+    label: choices.value.find(row => row.name === bom.value)?.item_name ?? bom.value,
+  };
+  try {
+    const saved = readPending();
+    if (saved) { pending.value = saved; return; }
+    sessionStorage.setItem(pendingKey, JSON.stringify(build));
+  } catch {
+    storageIssue.value = "blocked";
+    return;
+  }
+  pending.value = build;
+  scheduled.value = null;
+  return sendBuild(build);
+}
+
+function retryBuild() {
+  if (busy.value || !pending.value) return;
+  if (settled.value) { clearBuild(pending.value); return; }
+  storageIssue.value = null;
+  return sendBuild(pending.value);
+}
 </script>
 
 <template>
   <section class="space-y-3" data-test="manufacturing-plan">
     <h3 class="font-semibold">{{ t("manufacturingTitle") }}</h3>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="load">
-      <label>{{ t("datevStart") }}<input v-model="start" :class="input" type="date" required></label>
-      <label>{{ t("datevEnd") }}<input v-model="end" :class="input" type="date" :min="start" required></label>
-      <button :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
-      <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
+      <label>{{ t("datevStart") }}<input v-model="start" :class="input" type="date" required data-test="planning-period-start"></label>
+      <label>{{ t("datevEnd") }}<input v-model="end" :class="input" type="date" :min="start" required data-test="planning-period-end"></label>
+      <button :class="button" :disabled="busy || !start || !end">{{ t("reportApplyPeriod") }}</button>
+      <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy || !!pending" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
     </form>
-    <template v-if="arranging">
+    <p v-if="storageIssue" role="alert" data-test="planning-storage-error">{{ t(storageIssue === "cleanup" ? "manufacturingCleanupError" : "manufacturingStorageError") }}</p>
+    <div v-if="pending" class="space-y-2" data-test="planning-pending">
+      <p v-if="!settled" role="status">{{ t("manufacturingPending") }}</p>
+      <p>{{ pending.label }} × {{ pending.request.quantity }} · <bdi>{{ pending.request.planned_start }}</bdi></p>
+      <button type="button" :class="button" :disabled="busy" data-test="planning-retry" @click="retryBuild">
+        {{ t(settled ? "quoteRetryCleanup" : "manufacturingRetry") }}
+      </button>
+    </div>
+    <template v-else-if="arranging">
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="findBoms">
         <label>{{ t("manufacturingFindBom") }}<input v-model="search" :class="input" maxlength="100"></label>
         <button :class="button" :disabled="busy">{{ t("manufacturingSearch") }}</button>

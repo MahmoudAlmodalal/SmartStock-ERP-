@@ -1,0 +1,88 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Blind Count Baseline",
+  "field_order": [
+    "company",
+    "operation_key",
+    "location",
+    "product",
+    "opened_by",
+    "snapshot_json",
+    "recaptured_from",
+    "investigation_root",
+    "recaptured_by",
+    "investigation_reference"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "operation_key",
+      "label": "Company and operation reference",
+      "fieldtype": "Data",
+      "length": 80,
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "location",
+      "label": "Location",
+      "fieldtype": "Link",
+      "options": "SmartStock Location",
+      "reqd": 1
+    },
+    {
+      "fieldname": "product",
+      "label": "Product",
+      "fieldtype": "Link",
+      "options": "SmartStock Company Product",
+      "reqd": 1
+    },
+    {
+      "fieldname": "opened_by",
+      "label": "Opened by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "snapshot_json",
+      "label": "Private ERPNext baseline",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "recaptured_from",
+      "label": "Previous baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline"
+    },
+    {
+      "fieldname": "investigation_root",
+      "label": "Original baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline"
+    },
+    {
+      "fieldname": "recaptured_by",
+      "label": "Recaptured by",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "investigation_reference",
+      "label": "Investigation reference",
+      "fieldtype": "Data",
+      "length": 80
+    }
+  ],
+  "permissions": []
+}

@@ -6,11 +6,23 @@ from math import isclose
 import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
+from smartstock.catalog import PRODUCT
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _allocate, _as_erpnext, _invalid, _locked_order, _manager, _shelves, require_marketplace_clearance
 
+from smartstock.receipt_rules import stock_identity
+
 ASSEMBLY_NAME = "SmartStock Assembly"
 MAX_BUILD = 9999
+ASSEMBLY_COUNT_GUARD_PROFILE = "smartstock_blind_count_assembly_guard"
+
+
+def _count_scope_product(company_id: str, item: str) -> str:
+    product_id = frappe.db.get_value(PRODUCT, {"company": company_id, "item": item}, "name")
+    if not product_id:
+        raise _invalid("bom", "A component does not have a SmartStock product mapping for count protection.")
+    return product_id
 
 
 def _warehouse(erp_company: str, title: str) -> str:
@@ -62,13 +74,27 @@ def _release(access, bom_name: Any, quantity: Any, planned_start=None) -> dict[s
     if not wo.required_items:
         raise AccessError("bom_not_approved", 409, "The bill of materials has no stock components to reserve.")
     shelves = _shelves(access.company_id)
+    guarded = rehearsal_movement_guard_enabled(access.company_id, ASSEMBLY_COUNT_GUARD_PROFILE)
+    eligible_by_item = {}
     plan, shortages, taken = [], [], {}
     for component in wo.required_items:
         required = float(component.required_qty)
         needed = round(required)
         if needed < 1 or not isclose(required, needed, rel_tol=0, abs_tol=1e-8):
             raise _invalid("bom", "Assembly reservations require whole quantities in the stock unit.")
-        picks, missing = _allocate(component.item_code, needed, shelves, taken)
+        eligible = shelves
+        if guarded:
+            from smartstock.blind_count_allocation import available_reservation_shelves
+
+            if component.item_code not in eligible_by_item:
+                product_id = _count_scope_product(access.company_id, component.item_code)
+                eligible_by_item[component.item_code] = available_reservation_shelves(access.company_id, product_id, shelves)
+            eligible = eligible_by_item[component.item_code]
+        picks, missing = _allocate(component.item_code, needed, eligible, taken)
+        if missing and len(eligible) < len(shelves):
+            _, unrestricted_missing = _allocate(component.item_code, needed, shelves, taken)
+            if not unrestricted_missing:
+                raise AccessError("count_reservation_blocked", 409, "Count protection leaves too few components. No build was released.")
         for warehouse, qty in picks:
             taken[(component.item_code, warehouse)] = taken.get((component.item_code, warehouse), 0) + qty
         plan.append((component.item_code, needed, picks))
@@ -188,6 +214,18 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     entries = _reservations(wo)
     if not entries:
         raise AccessError("reservation_failed", 409, "The build has no reservations to pick.")
+    if rehearsal_movement_guard_enabled(access.company_id, ASSEMBLY_COUNT_GUARD_PROFILE):
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        shelves = _shelves(access.company_id)
+        scopes = set()
+        for entry in entries:
+            shelf = shelves.get(entry.warehouse)
+            if not shelf:
+                raise _invalid("work_order", "A reserved component does not have a mapped shelf for count protection.")
+            scopes.add((shelf["location_id"], _count_scope_product(access.company_id, entry.item_code)))
+        for location_id, product_id in sorted(scopes):
+            require_stock_scope_clear(access.company_id, location_id, product_id)
     with _as_erpnext():
         draft = frappe.get_doc(make_stock_entry(wo.name, "Material Transfer for Manufacture", wo.qty))
         template = {r.item_code: r for r in draft.items}
@@ -213,29 +251,73 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
     return _view(wo)
 
 
+def completion_options(company_id, work_order):
+    access = _manager(public_uuid(company_id, "company_id"))
+    wo = frappe.db.get_value("Work Order", {"name": work_order, "company": access.erpnext_company},
+                            ["name", "qty", "production_item"], as_dict=True)
+    if not wo:
+        raise AccessError("work_order_not_found", 404, "The Work Order was not found in this company.")
+    item = frappe.db.get_value("Item", wo.production_item, ["has_serial_no", "has_batch_no"], as_dict=True)
+    if not item:
+        raise AccessError("work_order_state", 409, "The finished item is unavailable.")
+    return {"serial_mode": "none" if not item.has_serial_no else
+            ("serial" if wo.qty == 1 and not item.has_batch_no else "unsupported")}
+
+
 def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
-    """Consume the staged components once and receive the finished unit. A repeat changes nothing."""
-    access, wo = _order_lock(payload, {"operation_reference"})
-    ref = _reference(payload)
-    state = _state(wo)
-    if state == "completed":
-        return {**_view(wo), "stock_entry": (_entry(wo.name, "Manufacture") or [None])[0]}
-    if state != "picked":
-        raise AccessError("work_order_state", 409, "Only a picked build can be completed.")
+    """Consume the staged components once and record the finished unit."""
+    from smartstock.assembly_inspections import _manufactured_serials
     from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
-    with _as_erpnext():
-        for e in _reservations(wo):
-            frappe.get_doc("Stock Reservation Entry", e.name).cancel()
-        entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty))
-        entry.remarks = f"SmartStock completion of {wo.name} [{ref}] by {access.actor}"
-        entry.flags.ignore_permissions = True
-        entry.insert()
-        entry.submit()
-        wo.reload()
-    _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_completed", {}, {"stock_entry": entry.name, "reference": ref})
-    _allocate_finished(access, wo)
-    return {**_view(wo), "stock_entry": entry.name}
+    access, wo = _order_lock(payload, {"operation_reference", "device_serial"})
+    ref = _reference(payload)
+    state = _state(wo)
+    serial = stock_identity(payload["device_serial"], "device_serial") if "device_serial" in payload else None
+    if state == "completed":
+        entry = (_entry(wo.name, "Manufacture") or [None])[0]
+        native = _manufactured_serials(access.erpnext_company, wo.name, entry, for_update=True) if entry else []
+        if serial and native != [serial]:
+            raise AccessError("idempotency_conflict", 409, "This build was completed with a different finished serial.")
+        return {**_view(wo), "stock_entry": entry, **({"device_serial": native[0]} if len(native) == 1 else {})}
+    if state != "picked":
+        raise AccessError("work_order_state", 409, "Only a picked build can be completed.")
+
+    item = frappe.db.get_value("Item", wo.production_item, ["has_serial_no", "has_batch_no"], as_dict=True)
+    if item.has_serial_no:
+        if wo.qty != 1 or item.has_batch_no:
+            raise _invalid("device_serial", "Scanned completion currently supports one serial-tracked finished unit without a batch.")
+        if not serial:
+            raise _invalid("device_serial", "Scan the finished unit's serial before completing the build.")
+        if frappe.db.exists("Serial No", serial):
+            raise _invalid("device_serial", "This serial is already registered.")
+    elif serial:
+        raise _invalid("device_serial", "The finished item is not configured for serial tracking.")
+
+    frappe.db.savepoint("smartstock_complete_build")
+    try:
+        with _as_erpnext():
+            for e in _reservations(wo):
+                frappe.get_doc("Stock Reservation Entry", e.name).cancel()
+            entry = frappe.get_doc(make_stock_entry(wo.name, "Manufacture", wo.qty))
+            if serial:
+                output = [row for row in entry.items if row.is_finished_item and row.item_code == wo.production_item and row.t_warehouse == wo.fg_warehouse]
+                if len(output) != 1 or output[0].qty != 1:
+                    raise AccessError("work_order_state", 409, "The finished Stock Entry does not contain the one expected unit.")
+                output[0].update({"serial_no": serial, "use_serial_batch_fields": 1})
+            entry.remarks = f"SmartStock completion of {wo.name} [{ref}] by {access.actor}"
+            entry.flags.ignore_permissions = True
+            entry.insert()
+            entry.submit()
+            wo.reload()
+        if serial and _manufactured_serials(access.erpnext_company, wo.name, entry.name, for_update=True) != [serial]:
+            raise AccessError("work_order_state", 409, "ERPNext did not post the scanned finished serial.")
+        result = {"stock_entry": entry.name, **({"device_serial": serial} if serial else {})}
+        _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_completed", {}, {**result, "reference": ref})
+        _allocate_finished(access, wo, serial=serial)
+    except Exception:
+        frappe.db.rollback(save_point="smartstock_complete_build")
+        raise
+    return {**_view(wo), **result}
 
 
 def cancel_build(payload: dict[str, Any]) -> dict[str, Any]:
@@ -328,12 +410,12 @@ def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
     return {"order_id": order.name, "status": "assembling", "work_order": built["work_order"], "shortages": []}
 
 
-def _allocate_finished(access, wo) -> None:
+def _allocate_finished(access, wo, *, serial=None) -> None:
     """Give the finished units to the order that asked for them, ready for the existing dispatch."""
     name = frappe.db.get_value(ORDER, {"work_order": wo.name, "company": access.company_id, "status": "assembling"})
     if not name:
         return
-    from smartstock.picking import _staging
+    from smartstock.picking import _reserve, _staging
 
     order = frappe.get_doc(ORDER, name)
     staging = _staging(access.erpnext_company)
@@ -353,14 +435,20 @@ def _allocate_finished(access, wo) -> None:
             "delivery_date": frappe.utils.add_days(today, 7),
             "po_no": order.external_order_id,
             "selling_price_list": frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling",
-            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": 1, "delivery_date": frappe.utils.add_days(today, 7)}],
+            "items": [{"item_code": wo.production_item, "qty": int(line.quantity), "warehouse": staging, "rate": line.agreed_rate or 0, "reserve_stock": int(not serial), "delivery_date": frappe.utils.add_days(today, 7)}],
         }
     )
     with _as_erpnext():
         so.flags.ignore_permissions = True
         so.insert()
         so.submit()
-        if not frappe.db.count("Stock Reservation Entry", {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}):
+        reservations = {"voucher_type": "Sales Order", "voucher_no": so.name, "docstatus": 1}
+        if serial:
+            # Do not substitute a previously stocked unit for the newly built one.
+            if frappe.db.count("Stock Reservation Entry", reservations):
+                raise AccessError("reservation_failed", 409, "ERPNext reserved a unit before the exact serial could be staged.")
+            _reserve(access, so.name, wo.production_item, staging, so.items[0].name, 1, [(serial, None)])
+        elif not frappe.db.count("Stock Reservation Entry", reservations):
             so.reload()
             so._create_stock_reservation_entries(notify=False)
     record = [

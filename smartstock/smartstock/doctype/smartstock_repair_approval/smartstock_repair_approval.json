@@ -1,0 +1,55 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "company",
+    "repair",
+    "customer",
+    "reference",
+    "request_json"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "repair",
+      "label": "Repair",
+      "fieldtype": "Link",
+      "options": "SmartStock Repair",
+      "reqd": 1
+    },
+    {
+      "fieldname": "customer",
+      "label": "Customer",
+      "fieldtype": "Link",
+      "options": "SmartStock Sales Customer",
+      "reqd": 1
+    },
+    {
+      "fieldname": "reference",
+      "label": "Operation reference",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "request_json",
+      "label": "Approved scope and evidence reference",
+      "fieldtype": "Long Text",
+      "reqd": 1
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Repair Approval",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ]
+}

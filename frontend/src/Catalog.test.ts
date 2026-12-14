@@ -402,11 +402,11 @@ describe("catalog warehouse switching", () => {
     expect(root.querySelector<HTMLInputElement>(qtySelector)!.value).toBe("2");
   });
 
-  it("replays a full supplier receipt with unchanged quantities and reference after reloading", async () => {
+  it("replays a full supplier receipt with its off-page SKU label and unchanged payload after reloading", async () => {
     sessionStorage.clear();
     const draft: SupplierOrder = {
-      order_id: "full-fixture", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "A", quantity: 4,
-      lines: [{ product_id: "A", quantity: 4, received_quantity: 1 }], status: "partial", location_id: "A-01",
+      order_id: "full-fixture", supplier_id: "fixture-supplier", supplier: "Fixture", product_id: "off-page-id", quantity: 4,
+      lines: [{ product_id: "off-page-id", sku: "SKU-101", quantity: 4, received_quantity: 1 }], status: "partial", location_id: "A-01",
       stock_entry: null, invoice_amount: null, invoice_reference: null,
     };
     const received = { ...draft, status: "received", stock_entry: "latest-order-entry", receipt_stock_entry: "same-receipt" };
@@ -422,15 +422,26 @@ describe("catalog warehouse switching", () => {
     };
     await mount();
     await select("order-shelf", "A-01");
+    const quantity = root.querySelector<HTMLInputElement>('[data-test="part-qty"]')!;
+    quantity.value = "4";
+    quantity.dispatchEvent(new Event("input"));
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="order-receive-part"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="part-input-error"]')?.textContent).toContain("SKU-101");
+    expect(receive).not.toHaveBeenCalled();
+    quantity.value = "";
+    quantity.dispatchEvent(new Event("input"));
+    await flush();
     root.querySelector<HTMLButtonElement>('[data-test="order-receive"]')!.click();
     await flush();
-    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')?.textContent).toContain("SKU-101 × 3");
     const first = receive.mock.calls[0][0];
-    expect(first.lines).toEqual([{ product_id: "A", quantity: 3 }]);
+    expect(first.lines).toEqual([{ product_id: "off-page-id", quantity: 3 }]);
     expect(first.reference).toBeTruthy();
     app.unmount();
     await mount();
-    expect(root.querySelector('[data-test="supplier-receipt-pending"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-receipt-pending"]')?.textContent).toContain("SKU-101 × 3");
     expect(receive).toHaveBeenCalledTimes(1);
     root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-retry"]')!.click();
     await flush();

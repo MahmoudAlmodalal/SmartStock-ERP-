@@ -48,7 +48,7 @@ const reset = () => {
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
     { user: "viewer@smartstock.example.com", name: "Viewer", role: "Viewer", active: true, can_receive: false, enabled: true },
-  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
+  ], catalog: [], orders: [], reviews: [], suppliers: [], supplierOrders: [], supplierDrafts: new Map(), supplierReceipts: new Map(), supplierReceiptHistory: new Map(), reorderRules: new Map(), datevBatches: [], sales: { customers: [], price_lists: [], quotes: [] }, quoteAttempts: new Map(), pOver: {}, newLocs: [], lOver: {}, profile: { legal_name: "", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 }, invites: [], expired: false, user: "both", dropNext: false, receipts: new Map(), stock: new Map(), movements: [], seq: 0 };
 };
 reset();
 
@@ -229,6 +229,8 @@ createServer(async (req, res) => {
       return send(res, 200, { message: { company_id: A, role: inv.role } });
     }
     case "list_sales":
+    case "get_sales_quote":
+    case "print_sales_quote":
     case "create_sales_customer":
     case "save_sales_price_list":
     case "create_sales_quote":
@@ -236,25 +238,52 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Sales access is required.");
       const sales = state.sales;
-      if (m[1] === "list_sales") return send(res, 200, { message: sales });
+      if (m[1] === "list_sales") return send(res, 200, { message: {
+        ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId).slice(0, 100),
+        price_lists: sales.price_lists.map(row => ({
+          ...row, archived_product_ids: Object.keys(row.prices).filter(id =>
+            (state.pOver[id]?.active ?? state.catalog.find(product => product.product_id === id)?.active) === false),
+        })),
+        business_date: new Date().toISOString().slice(0, 10),
+      } });
+      if (["get_sales_quote", "print_sales_quote"].includes(m[1])) {
+        const id = q.get("quote_id")?.toLowerCase();
+        const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === id);
+        if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
+        if (m[1] === "print_sales_quote") return send(res, 200, {
+          message: { pdf_base64: Buffer.from("%PDF-1.4\nSynthetic test quote\n%%EOF").toString("base64") },
+        });
+        return send(res, 200, { message: quote });
+      }
       if (m[1] === "create_sales_customer") {
         const customer = { customer_id: randomUUID(), display_name: body.display_name, destination_country: body.destination_country };
         sales.customers.push(customer);
         return send(res, 200, { message: customer });
       }
       if (m[1] === "save_sales_price_list") {
-        const prices = { price_list_id: body.price_list_id ?? randomUUID(), title: body.title, prices: body.prices };
+        const product_skus = Object.fromEntries(Object.keys(body.prices).map(id => [
+          id, PRODUCTS[id]?.sku ?? state.catalog.find(product => product.product_id === id)?.sku,
+        ]).filter(([, sku]) => sku));
+        const prices = { price_list_id: body.price_list_id ?? randomUUID(), title: body.title, prices: body.prices, product_skus, archived_product_ids: [] };
         sales.price_lists = [...sales.price_lists.filter(row => row.price_list_id !== prices.price_list_id), prices];
         return send(res, 200, { message: prices });
       }
       if (m[1] === "create_sales_quote") {
+        const operation = body.operation_ref ? `${companyId}:${body.operation_ref}` : null;
+        const fingerprint = JSON.stringify([body.customer_id, body.price_list_id ?? null, body.valid_until, body.lines]);
+        const earlier = operation && state.quoteAttempts.get(operation);
+        if (earlier) {
+          if (earlier.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Quote reference already used.");
+          return send(res, 200, { message: earlier.quote });
+        }
         const prices = sales.price_lists.find(row => row.price_list_id === body.price_list_id)?.prices ?? {};
         const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: prices[line.product_id] ?? "10.00" }));
-        const quote = { quote_id: randomUUID(), customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
+        const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
         sales.quotes.unshift(quote);
+        if (operation) state.quoteAttempts.set(operation, { fingerprint, quote });
         return send(res, 200, { message: quote });
       }
-      const quote = sales.quotes.find(row => row.quote_id === body.quote_id);
+      const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === body.quote_id);
       if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
       if (!quote.order_id) {
         quote.order_id = randomUUID();
@@ -314,47 +343,116 @@ createServer(async (req, res) => {
     }
     case "list_repairs":
     case "repair_detail":
+    case "repair_intake_result":
     case "receive_repair":
     case "update_repair":
+    case "record_repair_approval":
     case "record_repair_labor":
+    case "record_repair_installation":
+    case "record_repair_component_check":
     case "issue_repair_part":
     case "issue_repair_invoice":
     case "print_repair_invoice": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Repair changes are not allowed.");
       const repairs = state.repairs ??= [];
-      if (m[1] === "list_repairs") return send(res, 200, { message: { repairs, page: 1, has_more: false } });
+      if (m[1] === "list_repairs") {
+        const serial = q.get("serial_number")?.trim().toLowerCase();
+        const matching = repairs.filter(row => row.company_id === companyId
+          && (!serial || row.serial_number.toLowerCase() === serial));
+        const found = page(matching, q);
+        return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length, diagnosis_only: false } });
+      }
+      if (m[1] === "repair_intake_result") {
+        const record = repairs.find(item => item.company_id === companyId && item.owner === u.login
+          && item.operation_reference === q.get("operation_reference"));
+        return send(res, 200, { message: { repair_id: record?.repair_id ?? null } });
+      }
       if (m[1] === "receive_repair") {
-        let record = repairs.find((item) => item.operation_reference === body.operation_reference);
+        let record = repairs.find(item => item.company_id === companyId && item.operation_reference === body.operation_reference);
         if (!record) {
-          record = { ...body, repair_id: randomUUID(), status: "received", currency: "EUR", invoice: null,
+          record = { ...body, owner: u.login, repair_id: randomUUID(), status: "received", currency: "EUR", invoice: null,
                      parts_cost: "0.00", labor_cost: "0.00", activities: [] };
           repairs.unshift(record);
         }
         return send(res, 200, { message: record });
       }
-      const repair = repairs.find((item) => item.repair_id === (q.get("repair_id") ?? body.repair_id));
+      const repair = repairs.find((item) => item.company_id === companyId && item.repair_id === (q.get("repair_id") ?? body.repair_id));
       if (!repair) return fail(res, 404, "repair_not_found", "Repair not found.");
+      if (m[1] === "record_repair_approval") {
+        const history = repair.approvals ??= [];
+        const { operation_reference, company_id, repair_id, ...terms } = body;
+        const snapshot = JSON.stringify(terms);
+        const reused = history.find(row => row.operation_reference === operation_reference);
+        if (reused && reused.snapshot !== snapshot) return fail(res, 409, "idempotency_conflict", "Conflicting approval.");
+        const previous = reused ?? history.find(row => row.snapshot === snapshot);
+        if (previous) return send(res, 200, { message: { approval_id: previous.approval_id } });
+        const approval = { approval_id: randomUUID(), max_gross: body.max_gross, currency: body.currency,
+          parts: body.parts.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku ?? null })) };
+        history.push({ operation_reference, snapshot, approval_id: approval.approval_id });
+        repair.current_approval = approval;
+        return send(res, 200, { message: { approval_id: approval.approval_id } });
+      }
       if (m[1] === "update_repair") {
         repair.status = body.status;
         if (body.diagnosis) repair.diagnosis = body.diagnosis;
       }
       if (["record_repair_labor", "issue_repair_part"].includes(m[1])) {
-        const activity = { ...body, activity_id: randomUUID(), kind: m[1] === "record_repair_labor" ? "labor" : "parts" };
+        const kind = m[1] === "record_repair_labor" ? "labor" : "parts";
+        const fields = kind === "labor" ? ["minutes", "hourly_cost"] : ["product_id", "location_id", "quantity", "part_serial"];
+        const earlier = repair.activities.find(row => row.operation_reference === body.operation_reference);
+        if (earlier) {
+          if (earlier.kind !== kind || fields.some(field => earlier[field] !== body[field])) {
+            return fail(res, 409, "idempotency_conflict", "Repair activity reference already used.");
+          }
+          return send(res, 200, { message: earlier });
+        }
+        const activity = { ...body, activity_id: randomUUID(), kind };
         if (activity.kind === "labor") {
           repair.labor_cost = (Number(repair.labor_cost) + body.minutes * Number(body.hourly_cost) / 60).toFixed(2);
         } else {
-          activity.stock_entry = "REPAIR-ISSUE-MOCK";
+          activity.stock_entry = `REPAIR-ISSUE-MOCK-${repair.activities.length + 1}`;
+          activity.stock_issue_state = "posted";
+          activity.sku = PRODUCTS[body.product_id]?.sku ?? state.catalog.find(p => p.product_id === body.product_id)?.sku ?? null;
           repair.parts_cost = (Number(repair.parts_cost) + body.quantity * 10).toFixed(2);
         }
         repair.activities.push(activity);
         return send(res, 200, { message: activity });
+      }
+      if (m[1] === "record_repair_component_check") {
+        const checks = repair.component_checks ??= [];
+        const { operation_reference, ...payload } = body;
+        const snapshot = JSON.stringify(payload);
+        const saved = checks.find(row => row.operation_reference === operation_reference);
+        if (saved) return saved.snapshot === snapshot
+          ? send(res, 200, { message: { component_check_id: saved.component_check_id } })
+          : fail(res, 409, "idempotency_conflict", "Different component check.");
+        const component_check_id = randomUUID();
+        checks.push({ operation_reference, snapshot, component_check_id });
+        return send(res, 200, { message: { component_check_id } });
+      }
+      if (m[1] === "record_repair_installation") {
+        const installations = repair.installations ??= [];
+        const prior = installations.find(row => row.reference === body.operation_reference);
+        if (prior) return send(res, 200, { message: { installation_id: prior.installation_id } });
+        const issue = repair.activities.find(row => row.activity_id === body.issue_activity_id && row.part_serial === body.part_serial);
+        if (!issue || !body.physical_check_confirmed) return fail(res, 400, "validation_error", "Invalid installation evidence.");
+        const record = { installation_id: randomUUID(), reference: body.operation_reference, issue_activity_id: issue.activity_id,
+          stock_entry: issue.stock_entry, device_serial: repair.serial_number, part_serial: issue.part_serial,
+          evidence_reference: body.evidence_reference, recorded_by: u.login, recorded_at: "2026-12-14 08:00:00",
+          stock_issue_state: "posted" };
+        installations.push(record);
+        return send(res, 200, { message: { installation_id: record.installation_id } });
       }
       if (m[1] === "issue_repair_invoice") {
         repair.invoice ??= "REPAIR-INV-MOCK-1";
         return send(res, 200, { message: { invoice: repair.invoice, total: body.fee, currency: "EUR" } });
       }
       if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
+      if (m[1] === "repair_detail") {
+        const { approvals, current_approval, component_checks, ...view } = repair;
+        return send(res, 200, { message: { ...view, requires_approval: false, current_approval: current_approval ?? null } });
+      }
       return send(res, 200, { message: repair });
     }
     case "import_orders": {
@@ -603,6 +701,43 @@ createServer(async (req, res) => {
       else { o.status = "confirmed"; o.shortages = []; o.sales_order = "SAL-ORD-MOCK-" + (state.orders.indexOf(o) + 1); }
       return send(res, 200, { message: { order_id: o.order_id, status: o.status } });
     }
+    case "latest_assembly_inspection":
+    case "record_assembly_inspection": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Inspection history is not available.");
+      const order = state.orders.find(row => row.order_id === (q.get("order_id") ?? body.order_id));
+      if (!order) return fail(res, 404, "order_not_found", "Order not found.");
+      const records = order.device_inspections ??= [];
+      const newest = records.at(-1);
+      const can_record = !!order.work_order && order.status === "picked"
+        && order.lines.length === 1 && order.lines[0].quantity === 1;
+      if (m[1] === "latest_assembly_inspection") {
+        const latest = newest ? { inspection_id: newest.inspection_id, device_serial: newest.device_serial,
+          passed: newest.passed, checks: newest.checks, recorded_at: newest.recorded_at } : null;
+        return send(res, 200, { message: { work_order: order.work_order ?? null, can_record, latest } });
+      }
+      const earlier = records.find(row => row.operation_reference === body.operation_reference);
+      if (earlier) {
+        if (earlier.device_serial !== body.device_serial || JSON.stringify(earlier.checks) !== JSON.stringify(body.checks)) {
+          return fail(res, 409, "idempotency_conflict", "The inspection reference already belongs to different results.");
+        }
+        return send(res, 200, { message: { inspection_id: earlier.inspection_id, passed: earlier.passed } });
+      }
+      if (!can_record) return fail(res, 409, "assembly_inspection_state", "Build is not ready for inspection.");
+      if (newest && newest.device_serial !== body.device_serial) {
+        return fail(res, 409, "assembly_inspection_serial", "Retest needs the same label.");
+      }
+      const row = { ...body, inspection_id: randomUUID(), passed: body.checks.every(item => item.result === "pass"),
+        recorded_at: new Date().toISOString() };
+      records.push(row);
+      return send(res, 200, { message: { inspection_id: row.inspection_id, passed: row.passed } });
+    }
+    case "build_completion_options": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
+      if (!state.orders.some(order => order.work_order === q.get("work_order"))) return fail(res, 404, "work_order_not_found", "Not found.");
+      return send(res, 200, { message: { serial_mode: "none" } });
+    }
     case "assemble_order":
     case "pick_build":
     case "complete_build": {
@@ -617,11 +752,16 @@ createServer(async (req, res) => {
         o.status = "assembling"; o.work_order = "MFG-WO-MOCK-" + (state.orders.indexOf(o) + 1);
         return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: o.work_order, shortages: [] } });
       }
+      if (m[1] === "complete_build" && o.build_completion) {
+        if (body.device_serial !== o.build_completion.device_serial) return fail(res, 409, "idempotency_conflict", "Different finished serial.");
+        return send(res, 200, { message: o.build_completion });
+      }
       if (o.status !== "assembling") return fail(res, 409, "work_order_state", "Not allowed in this state.");
       if (m[1] === "pick_build") { o.parts = true; return send(res, 200, { message: { work_order: o.work_order, status: "picked" } }); }
       if (!o.parts) return fail(res, 409, "work_order_state", "Not allowed in this state.");
       o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
-      return send(res, 200, { message: { work_order: o.work_order, status: "completed" } });
+      o.build_completion = { work_order: o.work_order, status: "completed", device_serial: body.device_serial };
+      return send(res, 200, { message: o.build_completion });
     }
     case "print_build_pick_list": {
       if (company(companyId) !== true) return;

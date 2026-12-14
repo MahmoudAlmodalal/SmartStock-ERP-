@@ -7,7 +7,8 @@ from typing import Any
 
 import frappe
 
-from smartstock.access import AccessError
+from smartstock.access import AccessError, COMPANY
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_USER
 from smartstock.receipt_rules import (
     batch_name,
@@ -20,6 +21,11 @@ from smartstock.receiving import authorize_receiving
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
 RECEIPT = "SmartStock Receipt"
+RECEIPT_GUARD_PROFILE = "smartstock_blind_count_receipt_guard"
+
+
+def count_rehearsal_receipts_enabled(company_id: str) -> bool:
+    return rehearsal_movement_guard_enabled(company_id, RECEIPT_GUARD_PROFILE)
 
 
 def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
@@ -28,9 +34,13 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
     access = authorize_receiving(
         request["company_id"], request["warehouse_id"], request["product_id"]
     )
+    guarded = count_rehearsal_receipts_enabled(access.company_id)
+    if guarded:
+        frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
+        access = authorize_receiving(request["company_id"], request["warehouse_id"], request["product_id"])
     location = _location(request["location_id"], access.warehouse_id)
 
-    # Lock the product first so receipts, replays and unit changes take turns.
+    # After the optional rehearsal company lock, serialize receipt and unit changes.
     product = frappe.db.get_value(
         PRODUCT,
         access.product.product_id,
@@ -49,6 +59,10 @@ def post_receipt(payload: dict[str, Any]) -> tuple[int, dict[str, str]]:
             )
         return 200, json.loads(saved.response)
 
+    if guarded:
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        require_stock_scope_clear(access.company_id, location.name, access.product.product_id)
     if product.unit_code != request["expected_unit_code"]:
         raise AccessError(
             "unit_mismatch",

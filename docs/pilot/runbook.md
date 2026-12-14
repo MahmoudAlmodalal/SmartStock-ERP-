@@ -46,6 +46,24 @@ For each order record:
 
 Exceptions (short pick, return, unclear transfer) are recorded with the decision owner, what was observed, and what was done.
 
+## Serialized repair replacement rehearsal
+
+Run this on an isolated site with a synthetic visit and an exact, traceable manufactured device. These steps are for training and evidence. They do not open repair posting or billing for the real pilot. Keep the real site diagnosis-only until the [repair consent gate](acceptance-evidence.md#repair-consent-release-gate) is signed off.
+
+1. Open **Repairs** using the device's full serial. Confirm the company, visit and physical device. Before replacing anything, record approval for the part and quantity, even for a free warranty replacement. Use a reference to evidence kept in the approved system, not the customer's message or device contents.
+2. In **Record checked component slots**, verify the device and record the slot and full serial actually observed before installation. Issue the approved replacement by scanning its exact serial from the selected shelf. Match that one issue to its ERPNext stock voucher.
+3. After fitting the part, choose **Record installation** on that issue. Rescan the installed serial and confirm the installation in that visit. In **Record checked component slots**, record what you physically see in the same slot after installation. The screen does not infer the state of any other slot.
+4. On the installation, select **Preview replacement evidence** and compare the slot, before and after check IDs and both serials. No matching pair means there is nothing to document from the recorded evidence; do not fabricate an earlier check or assume a part was removed. If it matches the physical work, choose **Document replacement**, rescan the removed part's full serial, enter the evidence reference and explicitly attest the replacement.
+5. Check **Documented replacements** against the original evidence: one record, one linked issue, both check IDs, and no new stock or invoice posting from the attestation. An issue cancelled later remains marked as cancelled. The replacement record is historical, not proof of what is installed now.
+
+If the tab cannot save the retry reference, nothing new was sent; leave the draft in place and fix storage access before trying. If confirmation is pending, keep the same tab and use **Retry the same replacement**, without starting another record. If saving was confirmed but history did not load, use **Reload repair history** instead. If the original attempt cannot be recovered, stop and have a supervisor reconcile the visit, issue and replacement history before proceeding.
+
+Record the candidate revision, visit and voucher references, replacement ID, before and after check IDs, and the number of stock and invoice postings before and after. Leave the technician and Finance outcomes pending until each reviewer signs off.
+
+## Blind count rehearsal
+
+Use the [blind count rehearsal checklist](blind-count-rehearsal.md) on a disposable site to verify operator independence, stale-baseline recovery and which stock routes respect a scoped count. Complete the remaining workflow and operator checks before opening customer writes.
+
 ## Release checks before customer writes open
 
 - Same versioned image in hosted and customer-installed setups: install, upgrade and isolated restore pass. Evidence: link each run here.
