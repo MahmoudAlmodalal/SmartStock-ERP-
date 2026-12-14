@@ -182,8 +182,12 @@ class TestSupplierInvoice(IntegrationTestCase):
         update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "25.00"})
         doctypes = ("Stock Ledger Entry", "Stock Entry", "Purchase Invoice", "GL Entry")
         before = [frappe.db.count(doctype) for doctype in doctypes]
-        self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
-        self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
+        # The browser fixture opts in during setup. Prove the real default with
+        # the key absent, then restore the fixture profile for the other checks.
+        with patch.dict(frappe.conf):
+            frappe.conf.pop(SUPPLIER_BILL_PREVIEW_PROFILE, None)
+            self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
+            self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
         with patch.dict(frappe.conf, {SUPPLIER_BILL_PREVIEW_PROFILE: {COMPANY_A: True}}):
             expected_line = {"receipt_line_id": line, "quantity": 2, "unit_rate": str(Decimal(str(entry.items[0].basic_rate)))}
             self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"][0]["bill_preview_lines"], [expected_line])
