@@ -74,7 +74,10 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
         raise AccessError("permission_denied", 403, "Not allowed.")
     currency = _price_agreement_currency(access)
     options = {"pricing_currency": currency} if currency else {}
-    names = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, pluck="name", order_by="creation asc")
+    with_finance = "manage_invoices" in access.capabilities
+    named = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id},
+                           fields=["name", "agreed_currency"] if with_finance else ["name"], order_by="creation asc")
+    names = [row.name for row in named]
     if not names:
         return {"orders": [], **options}
     # Fetch only the searchable movement identifiers, not each receipt's details.
@@ -88,12 +91,13 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
         if row.stock_entry:
             movements.setdefault(row.order, []).append(row.stock_entry)
     orders = []
-    with_finance = "manage_invoices" in access.capabilities
     for name in names:
-        row = _order_row(name, with_payments=with_finance, with_agreement=with_finance, with_products=False)
+        row = _order_row(name, with_payments=with_finance, with_products=False)
         row["receipt_stock_entries"] = movements.get(name, [row["stock_entry"]] if row["stock_entry"] else [])
         orders.append(row)
     _add_line_labels(access.company_id, orders)
+    if with_finance:
+        _add_price_agreement_summaries(orders, {row.name: row.agreed_currency for row in named if row.agreed_currency})
     return {"orders": orders, **options}
 
 
@@ -135,6 +139,10 @@ def _agreed_rate(value: object) -> str:
 def _stored_agreements(order_name: str, *, for_update: bool = True) -> dict[str, str]:
     rows = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": order_name, "parenttype": SUPPLIER_ORDER},
                                ["product", "agreed_unit_rate"], as_dict=True, order_by="idx asc", for_update=for_update)
+    return _exact_agreements(rows)
+
+
+def _exact_agreements(rows) -> dict[str, str]:
     agreements = {row.product: row.agreed_unit_rate for row in rows if row.agreed_unit_rate}
     if not agreements or len(agreements) != len(rows):
         raise AccessError("receipt_agreement_mismatch", 409, "The original line prices could not be verified.")
@@ -315,13 +323,13 @@ def _received(order_name: str, *, for_update: bool = False) -> dict[str, int]:
     return total
 
 
-def _show_price_agreement(result, currency, name, *, for_update=False):
+def _show_price_agreement(result, currency, name, *, for_update=False, prefetched=None):
     if not currency:
         return
     try:
         if not isinstance(currency, str) or re.fullmatch(r"[A-Z]{3}", currency) is None:
             raise ValueError("Invalid historical currency")
-        rates = _stored_agreements(name, for_update=for_update)
+        rates = _stored_agreements(name, for_update=for_update) if prefetched is None else _exact_agreements(prefetched)
         if set(rates) != {line["product_id"] for line in result["lines"]}:
             raise ValueError("Historical order lines do not match")
         verified = {product: _agreed_rate(rate) for product, rate in rates.items()}
@@ -331,6 +339,22 @@ def _show_price_agreement(result, currency, name, *, for_update=False):
     result["agreed_currency"] = currency
     for line in result["lines"]:
         line["agreed_unit_rate"] = verified[line["product_id"]]
+
+
+def _add_price_agreement_summaries(orders, currencies):
+    """Read priced lines together, using only previously selected company order IDs."""
+    if not currencies:
+        return
+    found = frappe.db.get_values("SmartStock Supplier Order Line", {"parent": ["in", list(currencies)], "parenttype": SUPPLIER_ORDER},
+                                ["parent", "product", "agreed_unit_rate"], as_dict=True)
+    grouped = {name: [] for name in currencies}
+    for row in found:
+        if row.parent in grouped:
+            grouped[row.parent].append(row)
+    for order in orders:
+        name = order["order_id"]
+        if name in currencies:
+            _show_price_agreement(order, currencies[name], name, prefetched=grouped[name])
 
 
 def _order_row(name: str, *, with_payments: bool = False, with_agreement: bool = False, for_update: bool = False,

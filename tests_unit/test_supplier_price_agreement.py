@@ -54,3 +54,19 @@ class TestSupplierPriceAgreement(unittest.TestCase):
                     evidence.return_value = wrong
                     suppliers._show_price_agreement(read, "EUR", "order-1")
                     self.assertEqual(read, {"agreement_unavailable": True, "lines": [{"product_id": "A"}, {"product_id": "B"}]})
+
+    def test_price_readback_batches_only_scoped_order_ids_and_keeps_bad_rows_separate(self):
+        orders = [{"order_id": order, "lines": [{"product_id": "A"}]} for order in ("A1", "A2", "legacy")]
+        with patch.object(suppliers.frappe, "db", Mock(), create=True) as db:
+            db.get_values.return_value = [
+                SimpleNamespace(parent="A1", product="A", agreed_unit_rate="10.00"),
+                SimpleNamespace(parent="OUTSIDE", product="A", agreed_unit_rate="999.00"),
+            ]
+            suppliers._add_price_agreement_summaries(orders, {"A1": "EUR", "A2": "EUR"})
+            self.assertEqual(db.get_values.call_count, 1)
+            self.assertEqual(db.get_values.call_args.args[1], {"parent": ["in", ["A1", "A2"]], "parenttype": suppliers.SUPPLIER_ORDER})
+        self.assertEqual(orders, [
+            {"order_id": "A1", "agreed_currency": "EUR", "lines": [{"product_id": "A", "agreed_unit_rate": "10"}]},
+            {"order_id": "A2", "agreement_unavailable": True, "lines": [{"product_id": "A"}]},
+            {"order_id": "legacy", "lines": [{"product_id": "A"}]},
+        ])
