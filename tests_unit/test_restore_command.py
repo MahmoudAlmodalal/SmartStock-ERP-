@@ -1,5 +1,6 @@
 """Exercise the real restore driver with an option-like synthetic backup key."""
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -27,8 +28,11 @@ set -euo pipefail
 if [[ $1 == --site ]]; then shift 2; fi
 case "$1" in
     execute)
-        if [[ $2 == smartstock.restore_fixture.snapshot ]]; then
-            echo '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1}}}'
+        if [[ $2 == smartstock.restore_putaway_fixture.seed_putaway ]]; then
+            touch putaway-seeded
+        elif [[ $2 == smartstock.restore_fixture.snapshot ]]; then
+            [[ -f putaway-seeded ]]
+            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1}},"putaway_evidence":{"count":%s}}\n' "${PUTAWAY_ROWS:-1}"
         fi
         ;;
     backup)
@@ -53,3 +57,9 @@ esac
             self.assertIn("PASS restored site has an empty background queue", completed.stdout)
             self.assertIn("2 invoice lot links, 1 price proposal records", completed.stdout)
             self.assertNotIn("-qsynthetic-test-key==", completed.stdout + completed.stderr)
+            self.assertIn("PASS put-away evidence snapshot: 1 register record", completed.stdout)
+            empty = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
+                                   env={**os.environ, "PUTAWAY_ROWS": "0"})
+            self.assertNotEqual(empty.returncode, 0)
+            self.assertIn("Missing populated put-away evidence", empty.stderr)
+            self.assertNotIn("PASS put-away evidence snapshot", empty.stdout)

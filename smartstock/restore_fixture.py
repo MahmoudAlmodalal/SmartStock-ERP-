@@ -8,6 +8,7 @@ from frappe.utils.background_jobs import get_jobs
 from frappe.utils.file_manager import get_content_hash, save_file
 
 from smartstock.fixture_data import COMPANY_A
+from smartstock.restore_putaway_fixture import putaway_snapshot
 from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
 
 ATTACHMENTS = {
@@ -107,4 +108,5 @@ def snapshot():
         "transfer": transfer,
         "notification": notification,
         "supplier_evidence": supplier_evidence_snapshot(COMPANY_A),
+        "putaway_evidence": putaway_snapshot(),
     }
