@@ -377,6 +377,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       beforeProposal.includes("3 × 10 EUR") && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
       proposedRate.data.proposed_unit_rate === "11" && (await two.locator('[data-test="supplier-saved-agreement"]').innerText()).includes("10 EUR"));
     await proposalPanel.locator('[data-test="supplier-proposal-close"]').click();
+    const reviewerContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+    try {
+      const reviewer = await reviewerContext.newPage();
+      const company = "a0000000-0000-4000-8000-000000000001";
+      await reviewer.goto(`${BASE}/smartstock?company=${company}`);
+      await reviewer.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+      await reviewer.fill('[data-test="usr"]', "owner@smartstock.example.com");
+      await reviewer.fill('[data-test="pwd"]', PASSWORD);
+      await reviewer.click('[data-test="signin-submit"]');
+      await reviewer.waitForFunction((id) =>
+        document.querySelector('[data-test="company"]')?.value === id &&
+        document.querySelector('[data-test="nav-members"]')?.hash === `#/${id}/members`, company, { timeout: 45000 });
+      await reviewer.click('[data-test="nav-members"]');
+      const storedProposal = reviewer.locator('[data-test="supplier-price-review"]');
+      await storedProposal.locator('[data-test="supplier-review-reference"]').fill(proposedRate.data.proposal_id);
+      await storedProposal.locator('[data-test="supplier-review-load"]').click();
+      const evidence = await storedProposal.locator('[data-test="supplier-review-evidence"]').innerText();
+      check("real: a separate owner can review the exact proposal in Members, but an approval needs a reason",
+        evidence.includes("10 → 11 EUR") && evidence.includes("3 outstanding units") &&
+        evidence.includes("Synthetic supplier proposal in fixture") &&
+        await storedProposal.locator('[data-test="supplier-review-approve"]').isDisabled());
+      // Do not approve in this browser journey. The seller invoice below must remain at its original value.
+    } finally {
+      await reviewerContext.close();
+    }
     const previewHistory = two.locator('[data-test="supplier-receipt-history"]');
     await previewHistory.click();
     const previewLot = two.locator('[data-test="supplier-receipt-row"]').filter({ hasText: firstPart.data.stock_entry });
