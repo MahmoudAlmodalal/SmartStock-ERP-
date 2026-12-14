@@ -1837,6 +1837,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await stale.waitFor({ state: "detached" });
       const history = repair.getByText(/RAM-001 × 1 · REPAIR-ISSUE-MOCK/);
       await history.waitFor();
+      await repair.getByText("Issued from stock. Installation not confirmed.", { exact: true }).waitFor();
+      check("the repair history says stock was issued without claiming installation", true);
       check("repair history refreshed read-only and still shows one issue with its SKU",
         issuePosts === 1 && (await history.count()) === 1 && (await picker.inputValue()) === "");
       await repair.locator('[data-test="repair-part-sku-search"]').fill("RAM-001");

@@ -303,6 +303,7 @@ const de: typeof en = {
   repairCondition: "Zustand bei Annahme",
   repairDiagnosis: "Diagnose und durchgeführte Arbeiten",
   repairPartsCost: "Teilekosten",
+  repairStockIssue: { posted: "Aus dem Lager entnommen. Einbau nicht bestätigt.", cancelled: "Lagerentnahme storniert.", unverified: "Lagerentnahme nicht bestätigt." },
   repairLaborCost: "Arbeitskosten",
   repairMinutes: "Arbeitsminuten",
   repairHourlyCost: "Kosten je Stunde",

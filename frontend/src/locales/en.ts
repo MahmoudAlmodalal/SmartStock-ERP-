@@ -301,6 +301,7 @@ export default {
   repairCondition: "Condition on arrival",
   repairDiagnosis: "Diagnosis and work performed",
   repairPartsCost: "Parts cost",
+  repairStockIssue: { posted: "Issued from stock. Installation not confirmed.", cancelled: "Stock issue cancelled.", unverified: "Stock issue not verified." },
   repairLaborCost: "Labor cost",
   repairMinutes: "Labor minutes",
   repairHourlyCost: "Cost per hour",

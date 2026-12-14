@@ -257,7 +257,7 @@ export interface RepairApprovalSummary {
   currency: string;
   parts: { product_id: string; sku: string | null; quantity: number }[];
 }
-export type RepairDetail = Repair & { requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
+export type RepairDetail = Repair & { requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified" } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }

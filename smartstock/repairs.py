@@ -1,5 +1,6 @@
 """Customer-owned device custody, repair labor, inventory use and service invoicing."""
 
+from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
@@ -11,7 +12,7 @@ from frappe.query_builder.functions import Sum
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.catalog import PRODUCT, _rate
 from smartstock.members import _record_audit
-from smartstock.orders import _as_erpnext, _invalid, _manager, _shelves
+from smartstock.orders import LOCATION, WAREHOUSE, _as_erpnext, _invalid, _manager, _shelves
 from smartstock.quotes import CUSTOMER
 from smartstock.repair_approval_rules import ApprovedPart, RepairApproval, RepairScope, allows_charge, allows_replacement
 from smartstock.receipt_rules import page_window, stock_identity
@@ -381,6 +382,44 @@ def repair_intake_result(company_id, operation_reference):
     return {"repair_id": repair_id or None}
 
 
+def _part_issue_states(access, parts, products):
+    """Check the posted issue, without claiming that a technician installed anything."""
+    entries = sorted({part["stock_entry"] for part in parts if part.get("stock_entry")})
+    locations = sorted({part["location_id"] for part in parts if part.get("location_id")})
+    if not entries:
+        return {}
+    vouchers = {row.name: row.docstatus for row in frappe.get_all("Stock Entry", {
+        "name": ["in", entries], "company": access.erpnext_company, "purpose": "Material Issue",
+    }, ["name", "docstatus"])}
+    ledger = defaultdict(list)
+    for row in frappe.get_all("Stock Ledger Entry", {
+        "company": access.erpnext_company, "voucher_type": "Stock Entry", "voucher_no": ["in", entries], "is_cancelled": 0,
+    }, ["voucher_no", "item_code", "warehouse", "actual_qty"]):
+        ledger[row.voucher_no].append(row)
+
+    # Use the historical location even if it has since been archived.
+    location = frappe.qb.DocType(LOCATION)
+    warehouse = frappe.qb.DocType(WAREHOUSE)
+    shelves = {row.name: row.erpnext_warehouse for row in (
+        frappe.qb.from_(location).join(warehouse).on(warehouse.name == location.warehouse)
+        .select(location.name, location.erpnext_warehouse)
+        .where((warehouse.company == access.company_id) & location.name.isin(locations)).run(as_dict=True)
+    )} if locations else {}
+    states = {}
+    for part in parts:
+        voucher = part.get("stock_entry")
+        status = vouchers.get(voucher)
+        states[part["activity_id"]] = "cancelled" if status == 2 else "unverified"
+        item = products.get(part.get("product_id"))
+        shelf = shelves.get(part.get("location_id"))
+        rows = ledger.get(voucher, [])
+        if status == 1 and item and shelf and rows and all(
+            row.item_code == item and row.warehouse == shelf and row.actual_qty < 0 for row in rows
+        ) and sum(-Decimal(str(row.actual_qty)) for row in rows) == part.get("quantity"):
+            states[part["activity_id"]] = "posted"
+    return states
+
+
 def repair_detail(company_id, repair_id):
     access = _staff(company_id)
     row = _repair(access, repair_id)
@@ -392,11 +431,13 @@ def repair_detail(company_id, repair_id):
     approved_ids = {part.product_id for part in approval.parts} if approval else set()
     product_ids = sorted(approved_ids | {activity["product_id"] for activity in parts})
     # Previously used or approved parts stay identifiable after they leave the active catalog.
-    skus = {product.name: product.sku for product in frappe.get_all(
-        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku"],
-    )} if product_ids else {}
+    products = frappe.get_all(PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]},
+                              fields=["name", "sku", "item"]) if product_ids else []
+    skus = {product.name: product.sku for product in products}
+    issue_states = _part_issue_states(access, parts, {product.name: product.item for product in products})
     for activity in parts:
         activity["sku"] = skus.get(activity["product_id"])
+        activity["stock_issue_state"] = issue_states.get(activity["activity_id"], "unverified")
     summary = None
     if approval:
         summary = {"approval_id": approval_id, "max_gross": format(approval.max_gross, "f"), "currency": approval.currency,

@@ -52,6 +52,7 @@ class TestRepairs(IntegrationTestCase):
             part_history = next(row for row in detail["activities"] if row["kind"] == "parts")
             self.assertEqual((part_history["sku"], part_history["quantity"], part_history["stock_entry"]),
                              ("RAM-001", 1, issued["stock_entry"]))
+            self.assertEqual(part_history["stock_issue_state"], "posted")
             frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 0)
             try:
                 self.assertIn(part_history, repairs.repair_detail(**base)["activities"])
@@ -178,6 +179,16 @@ class TestRepairs(IntegrationTestCase):
                 second = repairs.issue_part(second_request)
                 self.assertNotEqual(first["stock_entry"], second["stock_entry"])
                 self.assertEqual(float(balance()[0]), initial - 2)
+                with _as_erpnext():
+                    native = frappe.get_doc("Stock Entry", second["stock_entry"])
+                    native.flags.ignore_permissions = True
+                    native.cancel()
+                entry_count = frappe.db.count("Stock Entry")
+                self.assertEqual(repairs.issue_part(second_request), second)
+                self.assertEqual(frappe.db.count("Stock Entry"), entry_count)
+                states = {row["stock_entry"]: row["stock_issue_state"] for row in repairs.repair_detail(**base)["activities"]}
+                self.assertEqual(states, {first["stock_entry"]: "posted", second["stock_entry"]: "cancelled"})
+                self.assertEqual(float(balance()[0]), initial - 1)
                 repairs.status_update({**base, "status": "ready", "diagnosis": "Replaced approved modules."})
                 self.assertEqual(code(self, lambda: repairs.issue_invoice({**base, "fee": "1.00"})), "repair_charge_approval_required")
                 self.assertIsNone(repairs.repair_detail(**base)["invoice"])

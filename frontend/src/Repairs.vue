@@ -586,7 +586,10 @@ function searchRepairs(clear = false) {
       <p>{{ t("repairPartsCost") }} {{ detail.parts_cost }} {{ detail.currency }} · {{ t("repairLaborCost") }} {{ detail.labor_cost }} {{ detail.currency }}</p>
       <ul v-if="detail.activities.length" class="space-y-1 text-sm">
         <li v-for="entry in detail.activities" :key="entry.activity_id">
-          <template v-if="entry.kind === 'parts'">{{ entry.sku ?? skuOf(entry.product_id) }} × {{ entry.quantity }} · <span class="code">{{ entry.stock_entry }}</span></template>
+          <template v-if="entry.kind === 'parts'">
+            {{ entry.sku ?? skuOf(entry.product_id) }} × {{ entry.quantity }} · <bdi class="code">{{ entry.stock_entry }}</bdi>
+            <p data-test="repair-stock-issue-state">{{ t("repairStockIssue." + (entry.stock_issue_state ?? "unverified")) }}</p>
+          </template>
           <template v-else>{{ t("repairMinutes") }} {{ entry.minutes }} · {{ t("repairHourlyCost") }} {{ entry.hourly_cost }} {{ detail.currency }}</template>
         </li>
       </ul>

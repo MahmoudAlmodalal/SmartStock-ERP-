@@ -303,6 +303,7 @@ const ar: typeof en = {
   repairCondition: "حالة الجهاز عند الاستلام",
   repairDiagnosis: "التشخيص والعمل المنفّذ",
   repairPartsCost: "تكلفة القطع",
+  repairStockIssue: { posted: "صُرفت من المخزون. التركيب غير مؤكّد.", cancelled: "تم إلغاء صرف القطعة من المخزون.", unverified: "صرف القطعة غير مؤكّد في المخزون." },
   repairLaborCost: "تكلفة العمل",
   repairMinutes: "دقائق العمل",
   repairHourlyCost: "تكلفة الساعة",

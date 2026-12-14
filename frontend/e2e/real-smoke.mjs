@@ -1864,6 +1864,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         has: admin.getByText(sentPart.data.stock_entry, { exact: true }),
       });
       await issuedLine.waitFor();
+      await issuedLine.getByText("Issued from stock. Installation not confirmed.", { exact: true }).waitFor();
+      check("real: a posted repair issue is not described as an installed part", activities[0].stock_issue_state === "posted");
       const afterRepair = await readShelf();
       check("real: repair history refresh sends no part issue and stock falls by one unit only",
         extraPosts === 0 && activities.length === 1 && activities[0].stock_entry === sentPart.data.stock_entry
