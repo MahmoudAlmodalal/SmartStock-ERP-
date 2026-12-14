@@ -7,6 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 from statistics import median
 
+from smartstock.pilot_benefits import derive_benefits
 from smartstock.pilot_counts import compare_count_cycles
 from smartstock.pilot_matching import WORKFLOWS, match_registers
 
@@ -158,7 +159,7 @@ def variances(counts):
     return totals
 
 
-def financials(costs, *, synthetic=False):
+def financials(costs, *, synthetic=False, derived_benefits=None):
     """Compute both accepted gates without substituting zero for missing costs."""
     if not isinstance(costs, dict):
         raise ValueError("Costs must be a map of named, whole-cent amounts")
@@ -186,7 +187,13 @@ def financials(costs, *, synthetic=False):
     else:
         currency = identifier(costs, "currency")
     subscription = sum_known(amount("subscription_cents", 1), amount("extra_seats_cents"))
-    savings = sum_known(amount("labor_saved_cents", None), amount("errors_saved_cents", None))
+    if derived_benefits is None:
+        savings = sum_known(amount("labor_saved_cents", None), amount("errors_saved_cents", None))
+    else:
+        if {"labor_saved_cents", "errors_saved_cents"} & costs.keys():
+            raise ValueError("Enter derived benefit evidence or verified aggregate savings, not both")
+        savings = derived_benefits["monthly_savings_cents"]
+        missing.extend(derived_benefits["missing_fields"])
     setup = sum_known(amount("onboarding_cents"), amount("hardware_cents"))
     fee, credit = amount("pilot_fee_cents"), amount("credit_cents")
     if credit is not None and any(limit is not None and credit > limit for limit in (fee, subscription)):
@@ -259,12 +266,16 @@ def evaluate(data):
         paired = data.get("counts", [])
         variance = variances(paired) if paired and data["source"] == "synthetic" else None
         count_coverage = None
-    money = financials(data.get("costs", {}), synthetic=data["source"] == "synthetic")
     comparable = flag(data, "comparable_evidence")
     missing = []
     timing_period = baseline["weeks"] >= 2 and pilot["weeks"] >= (6 if extension else 4)
     timing_sample = all(baseline["orders"][k] >= n and pilot["orders"][k] >= 2 * n
                         for k, n in (("stocked", 50), ("build", 5)))
+    measurements_ready = timing_period and timing_sample and comparable and matches_complete
+    benefits = (derive_benefits(data["benefit_evidence"], baseline, pilot,
+                                matched_evidence_ready=measurements_ready and matching is not None)
+                if "benefit_evidence" in data else None)
+    money = financials(data.get("costs", {}), synthetic=data["source"] == "synthetic", derived_benefits=benefits)
     if not timing_period:
         missing.append("observation_period")
     if not timing_sample:
@@ -307,7 +318,6 @@ def evaluate(data):
         if before is not None and after is not None and after > before:
             accuracy_regressions.append(kind)
 
-    measurements_ready = timing_period and timing_sample and comparable and matches_complete
     if measurements_ready and accuracy_regressions:
         failures.append("picking_accuracy")
     if variance is not None and comparable and variance["pilot"] > variance["baseline"]:
@@ -341,7 +351,8 @@ def evaluate(data):
 
     return {
         "source": data["source"], "baseline": baseline, "pilot": pilot,
-        "variance_cents": variance, "count_round_coverage": count_coverage, "job_matching": matching, "financials": money,
+        "variance_cents": variance, "count_round_coverage": count_coverage, "job_matching": matching,
+        "benefit_evidence_result": benefits, "financials": money,
         "reduction_percent": {"picking": speed, "picking_by_workflow": speed_by_workflow,
                               "errors_by_workflow": error_reductions, "variance": stock},
         "accuracy_regressions_by_workflow": accuracy_regressions if measurements_ready else None,

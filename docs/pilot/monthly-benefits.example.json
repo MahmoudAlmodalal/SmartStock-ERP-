@@ -1,0 +1,12 @@
+{
+  "switch_date": "2026-06-15",
+  "history": [
+    {"month": "2026-03", "stocked": {"jobs": 0, "confirmed_lines": 0}, "build": {"jobs": 0, "confirmed_lines": 0}},
+    {"month": "2026-04", "stocked": {"jobs": 500, "confirmed_lines": 2500}, "build": {"jobs": 50, "confirmed_lines": 400}},
+    {"month": "2026-05", "stocked": {"jobs": 700, "confirmed_lines": 3500}, "build": {"jobs": 70, "confirmed_lines": 560}}
+  ],
+  "rates": {
+    "stocked": {"loaded_hourly_cents": 1200, "correction_cost_per_line_cents": 200},
+    "build": {"loaded_hourly_cents": 1200, "correction_cost_per_line_cents": 0}
+  }
+}
