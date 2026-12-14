@@ -82,3 +82,12 @@ export function loadBlindRecountDraft(storage: Storage, key: string): BlindRecou
     ...(receipt ? { attempt_id: receipt } : {}),
   };
 }
+
+export const blindRecountHandoffKey = (companyId: string, login: string) =>
+  "smartstock:blind-recount-handoff:" + JSON.stringify([companyId, login]);
+
+export function loadBlindRecountHandoff(storage: Storage, key: string): string | null {
+  const baseline = storage.getItem(key);
+  if (baseline !== null && !isBlindCountId(baseline)) throw new Error("Invalid blind recount handoff.");
+  return baseline;
+}

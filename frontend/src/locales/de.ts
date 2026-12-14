@@ -79,6 +79,14 @@ const de: typeof en = {
   blindRecountSave: "Nachzählung speichern",
   blindRecountAlreadyRecorded: "Eine Nachzählung wurde bereits erfasst.",
   blindRecountStale: "Die alte Bestandsbasis ist für diese Nachzählung nicht mehr nutzbar. Lass sie von einer Aufsicht prüfen.",
+  blindRecountFind: "Offene Nachzählung finden",
+  blindRecountLeave: "Zur Lagerplatzauswahl zurück",
+  blindRecountLookup: {
+    not_required: "Für diesen Lagerplatz und Artikel ist keine Nachzählung offen.",
+    recorded: "Eine Nachzählung wurde erfasst. Es wurde kein Bestand gebucht.",
+    changed: "Der Bestand hat sich geändert. Lass die Zählung von einer Aufsicht prüfen.",
+    superseded: "Die Aufsicht hat die Bestandsbasis ersetzt. Warte auf eine neue Zählung.",
+  },
   blindCountState: {
     active: "Bereit zum Zählen.",
     idle_warning: "Die Reservierung läuft bald ab.",

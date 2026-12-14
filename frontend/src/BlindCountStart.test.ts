@@ -1,8 +1,8 @@
-import { createApp, nextTick, type App } from "vue";
+import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./api";
 import BlindCountStart from "./BlindCountStart.vue";
-import { blindCountDraftKey, loadBlindCountDraft, storeBlindCountDraft } from "./blind-count-draft";
+import { blindCountDraftKey, blindRecountHandoffKey, loadBlindCountDraft, storeBlindCountDraft } from "./blind-count-draft";
 
 const company = "a0000000-0000-4000-8000-000000000001";
 const l = "a0000000-0000-4000-8003-000000000001";
@@ -193,4 +193,66 @@ it("renders the authorized warehouse and isolates the exact SKU when a same-code
   expect(recovery.querySelector('[data-test="blind-count-scope-warehouse"] bdi')?.textContent).toBe("المستودع الشمالي");
   expect(recovery.querySelector('[data-test="blind-count-scope-shelf"] bdi')?.textContent).toBe("A-01");
   expect(recovery.querySelector('[data-test="blind-count-scope-sku"] bdi.code')?.textContent).toBe("RAM-001");
+});
+
+describe("assigned-worker recount handoff", () => {
+  it("opens a blank recount for the selected shelf, and recovers an unresolved save in this account only", async () => {
+    const lookup = vi.spyOn(api, "findBlindRecount").mockResolvedValue({ state: "required", baseline_id: baseline, scope });
+    vi.spyOn(api, "blindRecountStatus").mockResolvedValueOnce({ state: "required", scope })
+      .mockResolvedValue({ state: "recorded" });
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(saveToken);
+    const save = vi.spyOn(api, "saveBlindRecount").mockRejectedValueOnce(new ApiError("network", 0, "Reply lost"))
+      .mockResolvedValueOnce({ attempt_id: attempt });
+    mount("second-worker");
+    button("blind-count-find-recount")!.click();
+    await settle();
+    expect(lookup).toHaveBeenCalledWith({ company_id: company, location_id: l, product_id: p });
+    expect(button("blind-count-start")).toBeNull();
+    button("blind-recount-begin")!.click();
+    await settle();
+    const field = host.querySelector<HTMLInputElement>('[data-test="blind-recount-observed"]')!;
+    expect(field.value).toBe("");
+    field.value = "١";
+    field.dispatchEvent(new Event("input"));
+    await settle();
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(button("blind-count-leave-handoff")).toBeNull();
+    unmount();
+    mount("other-worker");
+    await settle();
+    expect(button("blind-recount-retry")).toBeNull();
+    expect(button("blind-count-start")).not.toBeNull();
+    unmount();
+    mount("second-worker");
+    await settle();
+    button("blind-recount-retry")!.click();
+    await settle();
+    const exact = { company_id: company, baseline_id: baseline, operation_reference: saveToken, quantity: 1 };
+    expect(save.mock.calls).toEqual([[exact], [exact]]);
+    expect(host.querySelector('[data-test="blind-recount-recorded"]')).not.toBeNull();
+    button("blind-count-leave-handoff")!.click();
+    await settle();
+    expect(sessionStorage.getItem(blindRecountHandoffKey(company, "second-worker"))).toBeNull();
+    expect(button("blind-count-start")).not.toBeNull();
+  });
+
+  it("ignores a delayed lookup when the selected shelf changes", async () => {
+    let resolve!: (value: Awaited<ReturnType<typeof api.findBlindRecount>>) => void;
+    vi.spyOn(api, "findBlindRecount").mockImplementation(() => new Promise(done => { resolve = done; }));
+    const status = vi.spyOn(api, "blindRecountStatus");
+    const selected = ref(scope);
+    host = document.createElement("div");
+    document.body.append(host);
+    app = createApp({ render: () => h(BlindCountStart, { companyId: company, login: "counter", scope: selected.value, buttonClass: "" }) });
+    app.mount(host);
+    button("blind-count-find-recount")!.click();
+    selected.value = { ...scope, location_id: "a0000000-0000-4000-8003-000000000002" };
+    await settle();
+    resolve({ state: "required", baseline_id: baseline, scope });
+    await settle();
+    expect(status).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(blindRecountHandoffKey(company, "counter"))).toBeNull();
+    expect(button("blind-count-start")).not.toBeNull();
+  });
 });

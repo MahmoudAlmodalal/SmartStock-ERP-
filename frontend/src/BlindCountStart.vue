@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BlindRecount from "./BlindRecount.vue";
 import BlindCountScopeCard from "./BlindCountScopeCard.vue";
-import { api, ApiError, type BlindCountScope, type BlindCountState } from "./api";
-import { blindCountDraftKey, blindRecountDraftKey, isBlindCountId, loadBlindCountDraft, observedUnits, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
+import { api, ApiError, type BlindCountScope, type BlindCountState, type BlindRecountLookup } from "./api";
+import { blindCountDraftKey, blindRecountDraftKey, blindRecountHandoffKey, isBlindCountId, loadBlindCountDraft, loadBlindRecountHandoff, observedUnits, storeBlindCountDraft, type BlindCountDraft } from "./blind-count-draft";
 import { t } from "./i18n";
 import { newOperationRef } from "./pending";
 
@@ -18,6 +18,13 @@ const busy = ref(false);
 const confirmedHere = ref("");
 const sessionVerified = ref(true);
 const recountClear = ref(false);
+const handoffId = ref<string | null>(null);
+const handoffLeave = ref(false);
+const lookupState = ref<Exclude<BlindRecountLookup, { state: "required" }>["state"] | null>(null);
+const lookupBusy = ref(false);
+const handoffKey = blindRecountHandoffKey(props.companyId, props.login);
+let lookupRevision = 0;
+
 let current = true;
 let statusRevision = 0;
 let interval: ReturnType<typeof setInterval>;
@@ -32,10 +39,16 @@ const canClear = computed(() => !pendingSave.value && (timing.value === "changed
 const observed = computed(() => draft.value?.observed ?? "");
 const quantity = computed(() => observedUnits(observed.value));
 watch([receipt, sessionVerified], () => { recountClear.value = false; }, { flush: "sync" });
+watch([() => props.scope, sessionVerified], () => {
+  ++lookupRevision;
+  lookupBusy.value = false;
+  lookupState.value = null;
+  handoffLeave.value = false;
+}, { flush: "sync" });
+watch([draft, handoffId], () => emit("has-draft", !!(draft.value || handoffId.value)), { flush: "sync" });
 
 function setDraft(value: BlindCountDraft | null) {
   draft.value = value;
-  emit("has-draft", value !== null);
 }
 
 function canAct() {
@@ -63,7 +76,8 @@ function keep(value: BlindCountDraft) {
 }
 
 function localStart() {
-  if (!canAct() || !props.scope || draft.value) return;
+  if (!canAct() || !props.scope || draft.value || handoffId.value || lookupBusy.value
+    || (lookupState.value && lookupState.value !== "not_required")) return;
   const scope = props.scope;
   if (!isBlindCountId(scope.location_id) || !isBlindCountId(scope.product_id)) {
     error.value = "validation_error";
@@ -77,6 +91,51 @@ function localStart() {
     if (!keep({ request })) return;
     savedScope.value = scope;
     void start();
+  } catch {
+    storageError.value = true;
+  }
+}
+
+async function findHandoff() {
+  const target = props.scope;
+  if (!target || !canAct() || draft.value || handoffId.value || lookupBusy.value) return;
+  const revision = ++lookupRevision;
+  lookupBusy.value = true;
+  lookupState.value = null;
+  error.value = "";
+  try {
+    const result = await api.findBlindRecount({
+      company_id: props.companyId, location_id: target.location_id, product_id: target.product_id,
+    });
+    if (!current || revision !== lookupRevision || props.scope !== target || draft.value) return;
+    if (result.state !== "required") {
+      lookupState.value = result.state;
+      return;
+    }
+    if (!isBlindCountId(result.baseline_id) || result.scope.location_id !== target.location_id
+      || result.scope.warehouse_id !== target.warehouse_id || result.scope.product_id !== target.product_id) {
+      throw new ApiError("unknown", 0, "The recount scope no longer matches the selection.");
+    }
+    try {
+      sessionStorage.setItem(handoffKey, result.baseline_id);
+      handoffId.value = result.baseline_id;
+    } catch {
+      storageError.value = true;
+    }
+  } catch (e) {
+    if (revision === lookupRevision) report(e);
+  } finally {
+    if (current && revision === lookupRevision) lookupBusy.value = false;
+  }
+}
+
+function leaveHandoff() {
+  if (!handoffId.value || !handoffLeave.value || !canAct()) return;
+  try {
+    sessionStorage.removeItem(handoffKey);
+    handoffId.value = null;
+    handoffLeave.value = false;
+    // Do not discard an unsent recount draft; the same scope can reopen it.
   } catch {
     storageError.value = true;
   }
@@ -261,6 +320,7 @@ function visibility() {
 onMounted(() => {
   try {
     setDraft(loadBlindCountDraft(sessionStorage, props.companyId, props.login));
+    if (!draft.value) handoffId.value = loadBlindRecountHandoff(sessionStorage, handoffKey);
     if (draft.value) {
       void restoreScope();
       void checkStatus();
@@ -277,6 +337,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   current = false;
   ++statusRevision;
+  ++lookupRevision;
   clearInterval(interval);
   document.removeEventListener("visibilitychange", visibility);
   window.removeEventListener("focus", checkSession);
@@ -290,6 +351,11 @@ onBeforeUnmount(() => {
     <p v-if="storageError" role="alert" data-test="blind-count-storage-error">{{ t("blindCountStorageError") }}</p>
     <template v-else-if="!sessionVerified">
       <button type="button" :class="buttonClass" @click="checkSession">{{ t("blindCountVerifySession") }}</button>
+    </template>
+    <template v-else-if="handoffId">
+      <BlindRecount :key="handoffId" :company-id="companyId" :login="login" :baseline-id="handoffId" :button-class="buttonClass"
+        @leave-ready="handoffLeave = $event" @session-changed="emit('session-changed')" />
+      <button v-if="handoffLeave" type="button" :class="buttonClass" data-test="blind-count-leave-handoff" @click="leaveHandoff">{{ t("blindRecountLeave") }}</button>
     </template>
     <template v-else-if="draft">
       <BlindCountScopeCard v-if="savedScope && !receipt" :scope="savedScope" data-test="blind-count-recovery-scope" />
@@ -322,7 +388,15 @@ onBeforeUnmount(() => {
         <button type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-retry-start" @click="start">{{ t("retry") }}</button>
       </template>
     </template>
-    <button v-else-if="scope" type="button" :class="buttonClass" :disabled="busy" data-test="blind-count-start" @click="localStart">{{ t("blindCountStart") }}</button>
+    <template v-else-if="scope">
+      <div class="flex flex-wrap gap-2">
+        <button v-if="!lookupState || lookupState === 'not_required'" type="button" :class="buttonClass" :disabled="busy || lookupBusy"
+          data-test="blind-count-start" @click="localStart">{{ t("blindCountStart") }}</button>
+        <button type="button" :class="buttonClass" :disabled="busy || lookupBusy" data-test="blind-count-find-recount" @click="findHandoff">{{ t("blindRecountFind") }}</button>
+      </div>
+      <p v-if="lookupBusy" role="status">{{ t("blindCountChecking") }}</p>
+      <p v-else-if="lookupState" role="status" data-test="blind-count-lookup-state">{{ t("blindRecountLookup." + lookupState) }}</p>
+    </template>
     <p v-if="error && sessionVerified" role="alert" data-test="blind-count-start-error">{{ t("errors." + error) }}</p>
   </div>
 </template>

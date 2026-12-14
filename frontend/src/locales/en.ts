@@ -77,6 +77,14 @@ export default {
   blindRecountSave: "Save recount",
   blindRecountAlreadyRecorded: "A recount was already recorded.",
   blindRecountStale: "This recount can no longer use the old stock reference. Ask a supervisor to review it.",
+  blindRecountFind: "Find a pending recount",
+  blindRecountLeave: "Return to shelf selection",
+  blindRecountLookup: {
+    not_required: "There is no open recount for this shelf and item.",
+    recorded: "A recount was already recorded. The case remains separate from stock posting.",
+    changed: "Stock changed. Ask a supervisor to check this count.",
+    superseded: "A supervisor replaced the stock reference. Wait for their next count.",
+  },
   blindCountState: {
     active: "Ready to count.",
     idle_warning: "The hold is about to expire.",

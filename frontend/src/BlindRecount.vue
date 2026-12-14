@@ -7,7 +7,7 @@ import { t } from "./i18n";
 import { newOperationRef } from "./pending";
 
 const props = defineProps<{ companyId: string; login: string; baselineId: string; buttonClass: string }>();
-const emit = defineEmits<{ "session-changed": []; "clear-ready": [ready: boolean] }>();
+const emit = defineEmits<{ "session-changed": []; "clear-ready": [ready: boolean]; "leave-ready": [ready: boolean] }>();
 const key = blindRecountDraftKey(props.companyId, props.login, props.baselineId);
 const refScope = { company_id: props.companyId, baseline_id: props.baselineId };
 const draft = ref<BlindRecountDraft | null>(null);
@@ -23,6 +23,8 @@ const quantity = computed(() => observedUnits(draft.value?.observed ?? ""));
 const receipt = computed(() => confirmedHere.value || draft.value?.attempt_id);
 const canClear = computed(() => !busy.value && !storageError.value && !draft.value?.pending &&
   (!!receipt.value || ["not_required", "recorded", "changed", "superseded"].includes(readiness.value?.state ?? "")));
+const canLeave = computed(() => !busy.value && !storageError.value && !draft.value?.pending && !checking.value);
+watch(canLeave, value => emit("leave-ready", value), { immediate: true, flush: "sync" });
 watch(canClear, value => emit("clear-ready", value), { immediate: true, flush: "sync" });
 
 function keep(value: BlindRecountDraft) {

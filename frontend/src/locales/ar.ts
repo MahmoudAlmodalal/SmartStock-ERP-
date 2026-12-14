@@ -79,6 +79,14 @@ const ar: typeof en = {
   blindRecountSave: "احفظ إعادة العدّ",
   blindRecountAlreadyRecorded: "إعادة العدّ مسجّلة من قبل.",
   blindRecountStale: "ما بنقدر نستخدم مرجع الجرد القديم لإعادة العدّ. خلّي المشرف يراجعه.",
+  blindRecountFind: "ابحث عن إعادة عدّ معلّقة",
+  blindRecountLeave: "ارجع لاختيار الرف",
+  blindRecountLookup: {
+    not_required: "ما في إعادة عدّ معلّقة لهالرف والصنف.",
+    recorded: "إعادة العدّ مسجّلة من قبل. ما تم ترحيل أي حركة مخزون.",
+    changed: "تغيّر المخزون. خلّي المشرف يراجع الجرد.",
+    superseded: "المشرف استبدل مرجع المخزون. استنّى العدّ الجديد.",
+  },
   blindCountState: {
     active: "الجرد جاهز للعدّ.",
     idle_warning: "الحجز قرب ينتهي.",
