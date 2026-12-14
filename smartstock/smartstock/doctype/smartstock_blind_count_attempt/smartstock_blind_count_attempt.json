@@ -1,0 +1,76 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Blind Count Attempt",
+  "field_order": [
+    "company",
+    "baseline",
+    "operation_key",
+    "stage_key",
+    "phase",
+    "counted_by",
+    "observed_quantity",
+    "review_state"
+  ],
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "SmartStock Company",
+      "reqd": 1
+    },
+    {
+      "fieldname": "baseline",
+      "label": "Baseline",
+      "fieldtype": "Link",
+      "options": "SmartStock Blind Count Baseline",
+      "reqd": 1
+    },
+    {
+      "fieldname": "operation_key",
+      "label": "Company and operation reference",
+      "fieldtype": "Data",
+      "length": 80,
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "stage_key",
+      "label": "Baseline and count stage",
+      "fieldtype": "Data",
+      "length": 48,
+      "unique": 1,
+      "reqd": 1
+    },
+    {
+      "fieldname": "phase",
+      "label": "Count stage",
+      "fieldtype": "Select",
+      "options": "first\nrecount",
+      "reqd": 1
+    },
+    {
+      "fieldname": "counted_by",
+      "label": "Counted by",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "observed_quantity",
+      "label": "Observed quantity",
+      "fieldtype": "Int",
+      "reqd": 1
+    },
+    {
+      "fieldname": "review_state",
+      "label": "Internal review state",
+      "fieldtype": "Data",
+      "reqd": 1
+    }
+  ],
+  "permissions": []
+}
