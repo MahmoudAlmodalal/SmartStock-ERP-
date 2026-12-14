@@ -453,6 +453,124 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual([decimal(frappe.db.get_value("Purchase Receipt", doc.name, "base_grand_total"))
                           for doc in receipts], [Decimal("600.00"), Decimal("440.00")])
 
+    def test_native_late_freight_reposts_fifo_shipment_and_remaining_value_in_disposable_site(self):
+        import re
+        from datetime import timedelta
+
+        from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
+        from erpnext.stock.utils import get_valuation_method
+        from smartstock.catalog import create_product
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Late freight and valuation reposts are limited to the disposable test site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        currency, cost_center = frappe.db.get_value("Company", company, ["default_currency", "cost_center"])
+        self.assertEqual(currency, "EUR")
+        scope = {"company": company, "is_group": 0}
+        freight_account = frappe.db.get_value("Account", {**scope, "account_name": "Expenses Included In Valuation"}, "name")
+        cogs_account = frappe.db.get_value("Account", {**scope, "account_type": "Cost of Goods Sold"}, "name")
+        self.assertTrue(freight_account and cogs_account and cost_center)
+        product = create_product({"company_id": COMPANY_A, "sku": "LCV-FIFO-SHIPPED",
+                                  "name": "Synthetic FIFO late freight", "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        uom = frappe.db.get_value("Item", item, "stock_uom")
+        warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        self.assertTrue(item and uom and warehouse)
+        clock = frappe.utils.now_datetime().replace(microsecond=0) - timedelta(minutes=4)
+
+        def stamp(offset):
+            date = clock + timedelta(minutes=offset)
+            return {"posting_date": date.date(), "posting_time": date.time().isoformat(), "set_posting_time": 1}
+
+        def cents(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        def inventory_and_expense(delivery):
+            entries = frappe.get_all("Stock Ledger Entry", filters={"company": company, "item_code": item,
+                                                                     "warehouse": warehouse, "is_cancelled": 0},
+                                     fields=["voucher_type", "voucher_no", "stock_value_difference", "actual_qty"])
+            departures = [e for e in entries if e.voucher_type == "Delivery Note" and e.voucher_no == delivery.name]
+            self.assertEqual([e.actual_qty for e in departures], [-2])
+            expense = frappe.get_all("GL Entry", filters={"company": company, "voucher_type": "Delivery Note",
+                                                            "voucher_no": delivery.name, "account": cogs_account,
+                                                            "is_cancelled": 0}, fields=["debit", "credit"])
+            return (sum(e.actual_qty for e in entries), sum(cents(e.stock_value_difference) for e in entries),
+                    -cents(departures[0].stock_value_difference), sum(cents(e.debit) - cents(e.credit) for e in expense))
+
+        with _as_erpnext():
+            fixture_item = frappe.get_doc("Item", item)
+            fixture_item.valuation_method = "FIFO"
+            fixture_item.save(ignore_permissions=True)
+            self.assertEqual(get_valuation_method(item, company), "FIFO")
+            # Choose the native per-transaction queue mode in the uncommitted fixture.
+            frappe.db.set_single_value("Stock Reposting Settings", "item_based_reposting", 0)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic FIFO late freight supplier",
+                                       "supplier_type": "Company",
+                                       "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            customer = frappe.get_doc({"doctype": "Customer", "customer_name": "Synthetic FIFO late freight buyer",
+                                       "customer_type": "Company",
+                                       "customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}, "name"),
+                                       "territory": frappe.db.get_value("Territory", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            receipts = []
+            for offset, (quantity, rate) in enumerate(((6, 100), (4, 110))):
+                row = {"item_code": item, "qty": quantity, "received_qty": quantity, "rate": rate,
+                       "warehouse": warehouse, "uom": uom, "stock_uom": uom, "conversion_factor": 1}
+                receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                          "currency": currency, "conversion_rate": 1, "items": [row], **stamp(offset)})
+                receipt.flags.ignore_permissions = True
+                receipt.insert()
+                receipt.submit()
+                receipts.append(receipt)
+            delivery = frappe.get_doc({"doctype": "Delivery Note", "company": company, "customer": customer.name,
+                                       "currency": currency, "conversion_rate": 1, **stamp(2),
+                                       "items": [{"item_code": item, "qty": 2, "rate": 150, "warehouse": warehouse,
+                                                  "uom": uom, "stock_uom": uom, "conversion_factor": 1,
+                                                  "expense_account": cogs_account, "cost_center": cost_center}]})
+            delivery.flags.ignore_permissions = True
+            delivery.insert()
+            delivery.submit()
+            self.assertEqual(inventory_and_expense(delivery), (8, Decimal("840.00"), Decimal("200.00"), Decimal("200.00")))
+
+            receipt_ids = [doc.name for doc in receipts]
+            repost_scope = {"company": company, "voucher_type": "Purchase Receipt", "voucher_no": ["in", receipt_ids],
+                            "via_landed_cost_voucher": 1, "docstatus": 1}
+            self.assertFalse(frappe.db.exists("Repost Item Valuation", repost_scope))
+            untouched = ("Purchase Receipt", "Delivery Note", "Stock Entry", "Purchase Invoice", "Payment Entry")
+            counts = [frappe.db.count(doctype, {"company": company}) for doctype in untouched]
+            voucher = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": company, "distribute_charges_based_on": "Qty",
+                                      "purchase_receipts": [{"receipt_document_type": doc.doctype, "receipt_document": doc.name,
+                                                             "supplier": supplier.name, "posting_date": doc.posting_date,
+                                                             "grand_total": doc.base_grand_total} for doc in receipts],
+                                      "taxes": [{"description": "Synthetic late freight", "expense_account": freight_account,
+                                                 "amount": 60}]})
+            voucher.flags.ignore_permissions = True
+            voucher.insert()
+            voucher.submit()
+            self.assertEqual({(row.receipt_document, row.purchase_receipt_item): cents(row.applicable_charges)
+                              for row in voucher.items},
+                             {(doc.name, doc.items[0].name): Decimal(charge)
+                              for doc, charge in zip(receipts, ("36.00", "24.00"), strict=True)})
+            related = frappe.get_all("Repost Item Valuation", filters=repost_scope, pluck="name", order_by="posting_date, posting_time, creation")
+            self.assertTrue(related, "The late freight needs a native valuation repost for the later shipment.")
+            for identity in related:
+                job = frappe.get_doc("Repost Item Valuation", identity)
+                self.assertEqual(job.based_on, "Transaction")
+                self.assertIn(job.voucher_no, receipt_ids)
+                if job.status == "Queued":
+                    # Run only this exact fixture's native job, with commits disabled by frappe.in_test.
+                    repost(job)
+                self.assertIn(frappe.db.get_value("Repost Item Valuation", identity, "status"), ("Completed", "Skipped"))
+            self.assertIn("Completed", [frappe.db.get_value("Repost Item Valuation", identity, "status") for identity in related])
+
+        self.assertEqual(inventory_and_expense(delivery), (8, Decimal("888.00"), Decimal("212.00"), Decimal("212.00")))
+        self.assertEqual([frappe.db.count(doctype, {"company": company}) for doctype in untouched], counts)
+        self.assertEqual([cents(frappe.db.get_value("Purchase Receipt", name, "base_grand_total"))
+                          for name in receipt_ids], [Decimal("600.00"), Decimal("440.00")])
+
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
