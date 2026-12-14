@@ -83,7 +83,7 @@ def putaway_snapshot():
     if not re.fullmatch(f"{SOURCE}|{TARGET}", frappe.local.site):
         raise ValueError("Put-away snapshots require a disposable source or restored site.")
     access, shelf, _ = _fixture_scope()
-    rows = frappe.get_all(DOCTYPE, {"company": COMPANY_A, "operation_key": operation_key(COMPANY_A, REF)},
+    rows = frappe.get_all(DOCTYPE, filters={"company": COMPANY_A, "operation_key": operation_key(COMPANY_A, REF)},
                           fields=[*FIELDS, "name", "actor"])
     if len(rows) != 1 or rows[0].actor != SINGLE_RECEIVER:
         raise ValueError("Expected one populated put-away record for the synthetic operator.")
