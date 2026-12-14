@@ -2062,7 +2062,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.route(repairDetailRoute, async route => {
     const response = await route.fetch();
     const payload = await response.json();
-    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, requires_approval: true } } });
+    const installation = payload.message.installations?.[0];
+    const replacements = installation && payload.message.serial_number === "INTAKE-ACK-LOST" ? [{
+      replacement_id: "FIXTURE-REPLACEMENT", slot: "MEMORY-2",
+      removed_serial: "FIXTURE-OLD-MEMORY", installed_serial: installation.part_serial,
+      before_check_id: "FIXTURE-BEFORE", after_check_id: "FIXTURE-AFTER",
+      evidence_reference: "FIXTURE-SWAP-CHECK", recorded_by: "administrator@smartstock.example.com",
+      recorded_at: "2026-12-14 08:00:00", stock_issue_state: "cancelled",
+    }] : [];
+    await route.fulfill({ response, json: { ...payload, message: { ...payload.message, requires_approval: true, replacements } } });
   });
   try {
     await admin.reload();
@@ -2170,6 +2178,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       check("the separately attested installation replays to one record without another part issue",
         (await installed.locator("li").count()) === 1 && (await repair.locator('[data-test="repair-installation-open"]').count()) === 0
           && writes.filter(row => row.method === "issue_repair_part").length === 2);
+      const replacement = repair.locator('[data-test="repair-replacement-row"]');
+      await replacement.getByText("FIXTURE-OLD-MEMORY", { exact: true }).waitFor();
+      const replacementText = await replacement.innerText();
+      check("repair history distinguishes removed and installed serials and flags a cancelled stock issue",
+        ["MEMORY-2", "Removed serial", "Installed serial", "FIXTURE-REPAIR-SCAN",
+          "FIXTURE-BEFORE", "FIXTURE-AFTER", "Stock issue cancelled."].every(value => replacementText.includes(value)));
       const physical = repairsPanel.locator('[data-test="repair-component-check"]');
       const host = physical.locator('[data-test="repair-component-host-product"]');
       await host.selectOption(ramId);

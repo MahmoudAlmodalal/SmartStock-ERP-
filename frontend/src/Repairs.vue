@@ -751,6 +751,27 @@ function searchRepairs(clear = false) {
           </li>
         </ul>
       </section>
+      <section v-if="detail.replacements?.length" class="space-y-2" data-test="repair-replacements">
+        <h4 class="font-semibold">{{ t("repairReplacementHistory") }}</h4>
+        <p>{{ t("repairReplacementHistoryNote") }}</p>
+        <ul class="space-y-2">
+          <li v-for="record in detail.replacements" :key="record.replacement_id"
+            class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600" data-test="repair-replacement-row">
+            <h5 class="font-medium"><bdi>{{ record.slot }}</bdi></h5>
+            <dl class="grid gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr]">
+              <dt>{{ t("repairReplacementRemoved") }}</dt><dd><bdi class="code break-all">{{ record.removed_serial }}</bdi></dd>
+              <dt>{{ t("repairReplacementInstalled") }}</dt><dd><bdi class="code break-all">{{ record.installed_serial }}</bdi></dd>
+              <dt>{{ t("repairReplacementBefore") }}</dt><dd><bdi class="code break-all">{{ record.before_check_id }}</bdi></dd>
+              <dt>{{ t("repairReplacementAfter") }}</dt><dd><bdi class="code break-all">{{ record.after_check_id }}</bdi></dd>
+              <dt>{{ t("repairApprovalEvidence") }}</dt><dd><bdi class="code break-all">{{ record.evidence_reference }}</bdi></dd>
+            </dl>
+            <p class="mt-1"><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ record.recorded_at }}</bdi></p>
+            <p v-if="record.stock_issue_state !== 'posted'" class="mt-1 text-amber-900 dark:text-amber-200">
+              {{ t("repairStockIssue." + record.stock_issue_state) }}
+            </p>
+          </li>
+        </ul>
+      </section>
       <button v-if="detail.status === 'received'" type="button" :class="button" :disabled="busy" @click="advance('in_repair')">{{ t("repairStart") }}</button>
       <template v-if="detail.status === 'in_repair'">
         <form v-if="canPostRepair" class="space-y-2" @submit.prevent="addPart">
