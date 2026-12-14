@@ -1,0 +1,45 @@
+// Review the developer-only fixture with Chromium, independently of the ERPNext mock API.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const base = new URL(process.env.BASE ?? "http://127.0.0.1:5173/smartstock/");
+assert.equal(base.hostname, "127.0.0.1", "Put-away fixture smoke runs only on a loopback Vite server");
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || "/usr/bin/chromium",
+  headless: true,
+  args: ["--no-sandbox", "--disable-dev-shm-usage"],
+});
+
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(10000);
+  const outbound = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin !== base.origin || url.pathname.includes("/api/") || request.method() !== "GET") outbound.push(request.method());
+  });
+  assert.equal((await page.goto(new URL("putaway-demo.html", base).href))?.status(), 200);
+  const el = name => page.locator('[data-test="putaway-' + name + '"]');
+  const refresh = () => el("refresh").click();
+  await refresh();
+  await el("preview-quantity").fill("٢");
+  assert.match(await el("after-held").textContent(), /^[2٢]$/);
+  assert.match(await el("after-shelf").textContent(), /^[3٣]$/);
+  assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.locator("select").first().selectOption("en");
+  assert.equal(await page.locator("html").getAttribute("dir"), "ltr");
+  assert.equal(await el("preview-quantity").inputValue(), "٢");
+  assert.equal(await el("after-shelf").textContent(), "3");
+
+  await page.locator("select").nth(1).selectOption("demo-b");
+  await el("preview").waitFor({ state: "detached" });
+  await refresh();
+  assert.equal(await el("preview-quantity").inputValue(), "");
+  assert.equal(await el("movable").textContent(), "1");
+  assert.equal(await page.locator('form,button[type="submit"]').count(), 0);
+  assert.deepEqual(outbound, []);
+  console.log("PASS developer put-away preview: mobile RTL, receipt reset and no API or write");
+} finally {
+  await browser.close();
+}

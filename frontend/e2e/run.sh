@@ -14,6 +14,7 @@ for _ in $(seq 30); do
   kill -0 "$mock_pid" "$vite_pid" 2>/dev/null || break
   if curl -fsS --max-time 1 "http://127.0.0.1:$vite_port/api/method/smartstock.api.v1.context" >/dev/null 2>&1; then
     node e2e/receiving.mjs
+    node e2e/putaway-demo.mjs
     exit
   fi
   sleep 0.5
