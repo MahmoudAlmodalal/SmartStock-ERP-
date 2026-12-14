@@ -1,11 +1,12 @@
 """Assembly tests. Run on a fixture site: bench run-tests --app smartstock."""
 
 from uuid import uuid4
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import assembly_inspections
+from smartstock import assembly_inspections, inventory_trace
 from smartstock.assembly_quality_rules import REQUIRED_PC_CHECKS
 from smartstock.test_invitations import acting_as
 from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, completion_options, confirm_build_return, pick_build, release_build
@@ -233,6 +234,10 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertEqual(frappe.db.count(assembly_inspections.INSPECTION, {"order": order}), 2)
             self.assertEqual({table: frappe.db.count(table) for table in before}, before)
             self.assertEqual(device_qty(device), 1)
+            with patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):
+                self.assertEqual(code(self, lambda: dispatch_order({"company_id": COMPANY_A, "order_id": order})),
+                                 "assembly_dispatch_serial")
+            self.assertEqual({table: frappe.db.count(table) for table in before}, before)
 
     def test_one_serial_tracked_build_posts_and_reserves_the_exact_serial(self):
         with signed_in_as(ADMINISTRATOR):
@@ -269,9 +274,27 @@ class TestAssemblyToOrder(IntegrationTestCase):
                                                              for name in REQUIRED_PC_CHECKS]}
             self.assertEqual(code(self, lambda: assembly_inspections.record({**inspection, "device_serial": "WRONG-PC"})),
                              "assembly_inspection_serial")
-            result = assembly_inspections.record(inspection)
-            self.assertEqual(assembly_inspections.latest(COMPANY_A, order)["latest"]["serial_status"], "matched")
-            self.assertTrue(result["passed"])
+            shipment = {"company_id": COMPANY_A, "order_id": order, "operation_reference": str(uuid4()),
+                        "lines": [{"item_code": item, "quantity": 1}]}
+            native_counts = {table: frappe.db.count(table) for table in ("Delivery Note", "Stock Ledger Entry")}
+            with patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):
+                self.assertEqual(code(self, lambda: dispatch_order(shipment)), "assembly_dispatch_inspection")
+                failed = [{"check": row["check"], "result": "fail" if row["check"] == "memory" else "pass",
+                           "evidence_reference": "FIXTURE-FIRST-INSPECTION"} for row in inspection["checks"]]
+                assembly_inspections.record({**inspection, "operation_reference": str(uuid4()), "checks": failed})
+                self.assertEqual(code(self, lambda: dispatch_order(shipment)), "assembly_dispatch_inspection")
+                self.assertEqual({table: frappe.db.count(table) for table in native_counts}, native_counts)
+                result = assembly_inspections.record(inspection)
+                self.assertEqual(assembly_inspections.latest(COMPANY_A, order)["latest"]["serial_status"], "matched")
+                self.assertTrue(result["passed"])
+                delivery = dispatch_order(shipment)
+                self.assertEqual(dispatch_order(shipment), delivery)
+                self.assertEqual(delivery["status"], "dispatched")
+                posted = frappe.get_doc("Delivery Note", delivery["delivery_note"])
+                identities = inventory_trace.delivery_identities(posted.company, posted.name)
+                self.assertEqual([value for row in identities.values() for value in row["serial_numbers"]], [serial])
+                self.assertEqual(frappe.db.count("Delivery Note"), native_counts["Delivery Note"] + 1)
+                self.assertEqual(device_qty(item), 0)
 
     def test_a_short_build_leaves_the_order_imported_and_a_wrong_bom_is_refused(self):
         with signed_in_as(ADMINISTRATOR):

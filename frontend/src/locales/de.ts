@@ -604,6 +604,8 @@ const de: typeof en = {
     bom_mismatch: "Diese Stückliste baut ein anderes Produkt.",
     bom_not_approved: "Die Stückliste ist nicht freigegeben.",
     work_order_not_found: "Die Montage wurde nicht gefunden.",
+    assembly_dispatch_inspection: "Erfassen Sie vor dem Versand eine vollständige, bestandene Prüfung.",
+    assembly_dispatch_serial: "Die ausgewählte Seriennummer muss dem geprüften und gefertigten Gerät entsprechen.",
     assembly_inspection_state: "Nur ein fertiggestelltes und bereitgestelltes Einzelgerät kann geprüft werden.",
     assembly_inspection_serial: "Verwenden Sie für die Nachprüfung das ursprüngliche Geräteschild.",
     build_serial_unsupported: "Diese Art der Serienverfolgung wird von der Ansicht nicht unterstützt.",

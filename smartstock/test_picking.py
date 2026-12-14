@@ -1,5 +1,7 @@
 """Picking tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -103,7 +105,7 @@ class TestPicking(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, LOCATION_A1_A01)), "permission_denied")
 
     def test_dispatch_takes_the_staged_piece_out_and_a_repeat_changes_nothing(self):
-        with signed_in_as(ADMINISTRATOR):
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):
             (order,) = reserved_orders("D-1\ti1\t2026-12-01\tRAM-001\t1")
             self.assertEqual(code(self, lambda: dispatch_order({"company_id": COMPANY_A, "order_id": order})), "order_state")
             confirm_pick({"company_id": COMPANY_A, "order_id": order})

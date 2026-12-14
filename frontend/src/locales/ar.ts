@@ -604,6 +604,8 @@ const ar: typeof en = {
     bom_mismatch: "قائمة المواد هاي بتبني منتج ثاني.",
     bom_not_approved: "قائمة المواد مش معتمدة.",
     work_order_not_found: "ما انلقى التجميع.",
+    assembly_dispatch_inspection: "سجّل فحص كامل وناجح قبل شحن هالجهاز.",
+    assembly_dispatch_serial: "رقم الجهاز المحدد للتسليم لازم يطابق الجهاز المصنّع والمفحوص.",
     assembly_inspection_state: "الفحص متاح لجهاز واحد اكتمل تجميعه وانجهّز للشحن.",
     assembly_inspection_serial: "استخدم نفس رقم الجهاز بالفحص الجديد.",
     build_serial_unsupported: "طريقة تتبّع الأرقام لهالتجميع مش مدعومة بهالشاشة.",

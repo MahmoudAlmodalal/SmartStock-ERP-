@@ -57,6 +57,8 @@ export type ApiErrorCode =
   | "build_serial_unsupported"
   | "assembly_inspection_state"
   | "assembly_inspection_serial"
+  | "assembly_dispatch_inspection"
+  | "assembly_dispatch_serial"
   | "work_order_not_found"
   | "review_not_found"
   | "datev_batch_not_found"
@@ -117,6 +119,8 @@ const KNOWN: ApiErrorCode[] = [
   "build_serial_unsupported",
   "assembly_inspection_state",
   "assembly_inspection_serial",
+  "assembly_dispatch_inspection",
+  "assembly_dispatch_serial",
   "work_order_not_found",
   "review_not_found",
   "datev_batch_not_found",

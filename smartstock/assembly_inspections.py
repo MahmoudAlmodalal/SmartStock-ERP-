@@ -128,3 +128,41 @@ def latest(company_id, order_id):
     serial_status = "matched" if native == [row.device_serial] else ("mismatch" if native else "unverified")
     return {"work_order": order.work_order, "can_record": can_record, "latest": {**_result(row), "passed": checks.passes,
             "serial_status": serial_status, "recorded_at": str(row.creation), "checks": [asdict(check) for check in checks.checks]}}
+
+
+def clearance_for_dispatch(access, order):
+    """Under the existing company and order locks, require a real match before a new delivery."""
+    policies = frappe.conf.get("smartstock_require_assembly_inspection")
+    if not order.work_order or not isinstance(policies, dict) or policies.get(access.company_id) is not True:
+        return None
+    row = frappe.db.get_value(
+        INSPECTION, {"company": access.company_id, "order": order.name, "work_order": order.work_order},
+        ["name", "manufacturing_entry", "device_serial", "checks_json"],
+        order_by="creation desc, name desc", as_dict=True, for_update=True,
+    )
+    if row:
+        try:
+            if not parse_pc_checklist(json.loads(row.checks_json)).passes:
+                raise ChecklistError("The latest device inspection did not pass.")
+        except (TypeError, ValueError):
+            raise AccessError("assembly_dispatch_inspection", 409, "The latest device inspection must pass before shipping.") from None
+    else:
+        raise AccessError("assembly_dispatch_inspection", 409, "Record a complete device inspection before shipping.")
+    native = _manufactured_serials(access.erpnext_company, order.work_order, row.manufacturing_entry, for_update=True)
+    if len(order.lines) != 1 or order.lines[0].quantity != 1 or native != [row.device_serial]:
+        raise AccessError("assembly_dispatch_serial", 409, "The inspected serial was not verified against the single manufactured unit.")
+    return {"inspection_id": row.name, "serial": row.device_serial}
+
+
+def check_delivery_serials(access, note, clearance, *, posted=False):
+    if not clearance:
+        return
+    if posted:
+        from smartstock.inventory_trace import delivery_identities
+
+        rows = delivery_identities(access.erpnext_company, note.name)
+        serials = [serial for fields in rows.values() for serial in fields.get("serial_numbers", [])]
+    else:
+        serials = [serial for row in note.items for serial in (row.serial_no or "").split()]
+    if len(note.items) != 1 or (note.items[0].stock_qty or note.items[0].qty) != 1 or serials != [clearance["serial"]]:
+        raise AccessError("assembly_dispatch_serial", 409, "ERPNext did not select the verified serial for this delivery.")

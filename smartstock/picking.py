@@ -4,7 +4,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import notifications, pick_serials, shipments
+from smartstock import assembly_inspections, notifications, pick_serials, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.members import _record_audit
 from smartstock.receipt_rules import serial_numbers
@@ -265,6 +265,7 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     require_marketplace_clearance(order)
     if status not in ("picked", "partially_dispatched") or (status == "partially_dispatched" and not split):
         raise AccessError("order_state", 409, "Only a picked order can be dispatched.")
+    clearance = assembly_inspections.clearance_for_dispatch(access, order)
     staging = _staging(access.erpnext_company)
     from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
 
@@ -276,22 +277,32 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
         wanted = remaining if selected is None else selected
         if not wanted or any(qty > remaining.get(item, 0) for item, qty in wanted.items()):
             raise _invalid("lines", "The shipment exceeds the remaining staged quantities.")
-    with _as_erpnext():
-        note = make_delivery_note(order.sales_order)
-        if split:
-            shipments.select_note_lines(note, wanted, shipments.pending(reserved, "voucher_detail_no"))
-        note.shipping_address = _address_html(order.shipping_address) or note.shipping_address
-        for row in note.items:
-            row.warehouse = staging
-        pick_serials.dispatch(note)
-        note.flags.ignore_permissions = True
-        note.insert()
-        note.submit()
+    if clearance:
+        frappe.db.savepoint("smartstock_inspected_dispatch")
+    try:
+        with _as_erpnext():
+            note = make_delivery_note(order.sales_order)
+            if split:
+                shipments.select_note_lines(note, wanted, shipments.pending(reserved, "voucher_detail_no"))
+            note.shipping_address = _address_html(order.shipping_address) or note.shipping_address
+            for row in note.items:
+                row.warehouse = staging
+            pick_serials.dispatch(note)
+            assembly_inspections.check_delivery_serials(access, note, clearance)
+            note.flags.ignore_permissions = True
+            note.insert()
+            note.submit()
+        assembly_inspections.check_delivery_serials(access, note, clearance, posted=True)
+    except Exception:
+        if clearance:
+            frappe.db.rollback(save_point="smartstock_inspected_dispatch")
+        raise
     left = frappe.db.sql(
         "select coalesce(sum(actual_qty), 0) from `tabBin` where warehouse = %s", staging
     )[0][0]
     if note.docstatus != 1 or left < 0:
         raise AccessError("reservation_failed", 409, "The delivery did not match the staged stock.")
+    evidence = {"inspection": clearance["inspection_id"], "device_serial": clearance["serial"]} if clearance else {}
     if split:
         expected = {item: quantity - wanted.get(item, 0) for item, quantity in remaining.items() if quantity > wanted.get(item, 0)}
         actual = shipments.pending(shipments.open_reservations(order, staging, for_update=True), "item_code")
@@ -307,11 +318,11 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
         if not expected:
             notifications.queue_dispatched(access.company_id, order)
         _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched",
-                      {"status": status}, {"status": completed, "delivery_note": note.name, "shipment_id": shipment.name, "reference": ref})
+                      {"status": status}, {"status": completed, "delivery_note": note.name, "shipment_id": shipment.name, "reference": ref, **evidence})
         return {**shipments.public(shipment), "order_id": order.name, "status": completed}
     frappe.db.set_value(ORDER, order.name, {"status": "dispatched", "delivery_note": note.name})
     notifications.queue_dispatched(access.company_id, order)
-    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name})
+    _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "order_dispatched", {"status": status}, {"status": "dispatched", "delivery_note": note.name, **evidence})
     return {"order_id": order.name, "status": "dispatched", "delivery_note": note.name}
 
 

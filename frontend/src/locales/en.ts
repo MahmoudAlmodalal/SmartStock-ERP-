@@ -602,6 +602,8 @@ export default {
     bom_mismatch: "That bill of materials builds a different product.",
     bom_not_approved: "The bill of materials is not approved.",
     work_order_not_found: "The build was not found.",
+    assembly_dispatch_inspection: "Save a complete passing inspection before shipping this build.",
+    assembly_dispatch_serial: "The serial selected for delivery must match the inspected and manufactured unit.",
     assembly_inspection_state: "Only a completed, staged single-device build can be inspected.",
     assembly_inspection_serial: "Use the original device label for the retest.",
     build_serial_unsupported: "This assembly needs a serial tracking setup that this screen does not support.",
