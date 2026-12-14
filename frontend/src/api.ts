@@ -231,6 +231,7 @@ export interface OriginalAssembly {
 export interface InventoryTrace {
   sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
   original_assembly?: OriginalAssembly | null;
+  repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
   movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
 }
 export interface PortalAccount { account_id: string; company: string; customer: string }

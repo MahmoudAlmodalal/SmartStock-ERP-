@@ -2173,6 +2173,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const { message } = await response.json();
     await route.fulfill({ response, json: { message: {
       ...message,
+      repair_history: { has_more: true, visits: [{ repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
       original_assembly: { work_order: "FIXTURE-BUILD", stock_entry: "FIXTURE-MANUFACTURE",
         components: [{ item_code: "FIXTURE-CASE", warehouse: "Assembly", quantity: "1", serial_numbers: [], batch_numbers: [] },
           { item_code: "FIXTURE-BOARD", warehouse: "Assembly", quantity: "1", serial_numbers: ["FIXTURE-BOARD-201"], batch_numbers: [] }] },
@@ -2189,9 +2190,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     ["FIXTURE-BUILD", "FIXTURE-MANUFACTURE", "FIXTURE-BOARD-201", "No serial or batch recorded.",
       "These may differ from the parts currently installed."].every(value => projected.includes(value)));
 
+  const visitPanel = trace.locator('[data-test="trace-device-repairs"]');
+  await visitPanel.getByText("FIXTURE-REPAIR-001", { exact: true }).waitFor();
+  check("the original serial has a capped custody history which does not claim a part was installed",
+    (await visitPanel.innerText()).includes("They do not confirm which parts were installed.")
+      && (await visitPanel.innerText()).includes("Older visits are available in Repairs."));
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-A");
-  check("editing a serial lookup clears original parts, the previous serial and movements",
-    (await originalPanel.count()) === 0 && (await trace.locator('[data-test="trace-result"]').count()) === 0
+  check("editing a serial lookup clears original parts, service visits and movements",
+    (await originalPanel.count()) === 0 && (await visitPanel.count()) === 0
+      && (await trace.locator('[data-test="trace-result"]').count()) === 0
       && (await trace.getByText(/MOCK-SLE-/).count()) === 0);
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.locator('[data-test="trace-result"]').filter({ hasText: "TEST-A" }).waitFor();

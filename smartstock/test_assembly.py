@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import assembly_inspections, inventory_trace
+from smartstock import assembly_inspections, inventory_trace, repairs
 from smartstock.assembly_quality_rules import REQUIRED_PC_CHECKS
 from smartstock.test_invitations import acting_as
 from smartstock.assembly import print_build_pick_list, assemble_order, cancel_build, complete_build, completion_options, confirm_build_return, pick_build, release_build
@@ -14,6 +14,7 @@ from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATIO
 from smartstock.catalog import create_product
 from smartstock.orders import cancel_order, list_orders
 from smartstock.picking import confirm_return, dispatch_order, get_pick_list
+from smartstock.quotes import create_customer
 from smartstock.test_orders import balance, code, put_stock, run
 from smartstock.test_receiving import signed_in_as
 
@@ -276,7 +277,10 @@ class TestAssemblyToOrder(IntegrationTestCase):
                              "permission_denied")
             self.assertEqual(frappe.db.count("Stock Ledger Entry"), ledger_before_trace)
             self.assertIsNone(inventory_trace.trace(COMPANY_A, product, "serial", "OTHER-DEVICE")["original_assembly"])
-            self.assertIsNone(inventory_trace.trace(COMPANY_A, PRODUCT_A, "serial", serial)["original_assembly"])
+            unrelated = inventory_trace.trace(COMPANY_A, PRODUCT_A, "serial", serial)
+            self.assertIsNone(unrelated["original_assembly"])
+            self.assertIsNone(unrelated["repair_history"])
+            self.assertEqual(trace["repair_history"], {"visits": [], "has_more": False})
 
             sales_order = frappe.db.get_value("SmartStock Order", order, "sales_order")
             reservation = frappe.db.get_value("Stock Reservation Entry", {
@@ -313,6 +317,32 @@ class TestAssemblyToOrder(IntegrationTestCase):
                 self.assertEqual(frappe.db.count("Delivery Note"), native_counts["Delivery Note"] + 1)
                 self.assertEqual(device_qty(item), 0)
                 self.assertEqual(inventory_trace.trace(COMPANY_A, product, "serial", serial, page=2)["original_assembly"], original)
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture custody customer",
+                                        "shipping_address": "Fixture address, Berlin", "destination_country": "DE"})
+            visit_request = {"company_id": COMPANY_A, "customer_id": customer["customer_id"], "device": "Fixture unit",
+                             "intake_condition": "Private fixture note, must not be copied into the Catalog"}
+            prefix_visit = repairs.intake({**visit_request, "serial_number": serial + "-OTHER", "operation_reference": str(uuid4())})
+            visit = repairs.intake({**visit_request, "serial_number": serial, "operation_reference": str(uuid4())})
+            # A different tenant's matching label must not count as this device's visit.
+            frappe.get_doc({"doctype": repairs.REPAIR, "company": COMPANY_B, "device": "Other fixture unit",
+                            "serial_number": serial, "status": "received"}).insert(ignore_permissions=True)
+            frappe.get_doc({"doctype": repairs.REPAIR, "company": COMPANY_A, "device": "Different label case",
+                            "serial_number": serial.lower(), "status": "returned"}).insert(ignore_permissions=True)
+            actual = inventory_trace.trace(COMPANY_A, product, "serial", serial)
+            self.assertEqual(actual["original_assembly"], original)
+            summary = actual["repair_history"]
+            self.assertFalse(summary["has_more"])
+            self.assertEqual(len(summary["visits"]), 1)
+            row = summary["visits"][0]
+            self.assertEqual(set(row), {"repair_id", "received_date", "status"})
+            self.assertEqual((row["repair_id"], row["status"]), (visit["repair_id"], "received"))
+            self.assertNotEqual(row["repair_id"], prefix_visit["repair_id"])
+            for _ in range(5):
+                frappe.get_doc({"doctype": repairs.REPAIR, "company": COMPANY_A, "device": "Older fixture visit",
+                                "serial_number": serial, "status": "returned"}).insert(ignore_permissions=True)
+            bounded = inventory_trace.trace(COMPANY_A, product, "serial", serial)["repair_history"]
+            self.assertTrue(bounded["has_more"])
+            self.assertEqual(len(bounded["visits"]), 5)
 
     def test_a_short_build_leaves_the_order_imported_and_a_wrong_bom_is_refused(self):
         with signed_in_as(ADMINISTRATOR):

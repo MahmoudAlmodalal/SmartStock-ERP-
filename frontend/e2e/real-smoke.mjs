@@ -2076,6 +2076,22 @@ function setCompanyBFixtureMembership(enabled) {
       item_code, quantity, serial_numbers, batch_numbers,
     })), [{ item_code: "SS-BROWSER-TRACKED-PART", quantity: "2", serial_numbers: [], batch_numbers: [] }]);
     check("real: the serial retains its original posted components without inventing labels for untracked parts", true);
+    await admin.click('[data-test="nav-quotes"]');
+    const buyer = "Fixture original serial service";
+    await admin.fill('[data-test="quote-customer-name"]', buyer);
+    await admin.fill('[data-test="quote-customer-address"]', "Synthetic address, Berlin");
+    await admin.fill('[data-test="quote-customer-country"]', "DE");
+    const customer = await fixturePostReply(admin, "create_sales_customer", () => admin.click('[data-test="quote-customer-save"]'));
+    assert.equal(customer.body.company_id, company);
+    await admin.click('[data-test="nav-repairs"]');
+    const repair = admin.locator('[data-test="repairs"]');
+    await repair.getByRole("combobox").first().selectOption({ label: buyer });
+    await repair.getByLabel("Device and model", { exact: true }).fill("Fixture tracked unit");
+    await repair.getByLabel("Serial number", { exact: true }).fill(serial);
+    const privateNote = "Fixture intake detail not shown in Catalog";
+    await repair.getByLabel("Condition on arrival", { exact: true }).fill(privateNote);
+    const visit = await fixturePostReply(admin, "receive_repair", () => repair.locator('[data-test="repair-intake-submit"]').click());
+    assert.equal(visit.body.company_id, company);
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
     await catalogTrace.locator('[data-test="trace-product"]').selectOption(product);
@@ -2091,7 +2107,15 @@ function setCompanyBFixtureMembership(enabled) {
     assert.equal(await parts.count(), 1);
     await parts.getByText("No serial or batch recorded.", { exact: true }).waitFor();
     assert.match(await parts.innerText(), /SS-BROWSER-TRACKED-PART\s*×\s*2/);
+    const visits = catalogTrace.locator('[data-test="trace-device-repairs"]');
+    await visits.getByText(visit.data.repair_id, { exact: true }).waitFor();
+    assert.equal(await visits.locator('[data-test="trace-device-repair"]').count(), 1);
+    const visitText = await visits.innerText();
+    assert.match(visitText, /They do not confirm which parts were installed/);
+    assert.ok(!visitText.includes(privateNote) && !visitText.includes(buyer));
     await identity.fill("FIXTURE-OTHER-UNIT");
+    await visits.waitFor({ state: "detached" });
+    check("real: the exact manufactured serial shows only minimal service custody and hides it when the serial changes", true);
     await originalPanel.waitFor({ state: "detached" });
     await find.click();
     await catalogTrace.getByText("No matching movements.", { exact: true }).waitFor();

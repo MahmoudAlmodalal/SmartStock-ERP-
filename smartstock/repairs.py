@@ -350,6 +350,27 @@ def list_repairs(company_id, page=None, serial_number=None):
             "diagnosis_only": _repair_profile(access.company_id).get("diagnosis_only") is True}
 
 
+def device_trace_summary(access, serial):
+    """Return only recent custody milestones, not customer records or proof of installation."""
+    if "manage_orders" not in access.capabilities:
+        return None
+    limit = 5
+    # MariaDB's default collation can match differently cased labels. Keep the indexed
+    # equality for narrowing the query, but require the same complete label byte-for-byte.
+    rows = frappe.db.sql(
+        """
+        select name, creation, status from `tabSmartStock Repair`
+        where company = %s and serial_number = %s and binary serial_number = binary %s
+        order by creation desc, name desc limit %s
+        """,
+        (access.company_id, serial, serial, limit + 1), as_dict=True,
+    )
+    return {"visits": [
+        {"repair_id": row.name, "received_date": row.creation.date().isoformat(), "status": row.status}
+        for row in rows[:limit]
+    ], "has_more": len(rows) > limit}
+
+
 def repair_intake_result(company_id, operation_reference):
     """Resolve one intake from the caller's original submission reference."""
     access = _staff(company_id)

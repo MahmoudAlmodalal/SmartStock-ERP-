@@ -99,8 +99,10 @@ describe("inventory trace search", () => {
 
   it("shows original posted parts separately from current history and clears them when the serial changes", async () => {
     locale.value = "en";
-    vi.spyOn(api, "traceInventory").mockResolvedValueOnce({ ...trace("FIRST"), original_assembly: original })
-      .mockResolvedValueOnce({ ...trace("SECOND"), original_assembly: null });
+    vi.spyOn(api, "traceInventory").mockResolvedValueOnce({
+      ...trace("FIRST"), original_assembly: original,
+      repair_history: { has_more: true, visits: [{ repair_id: "REPAIR-001", received_date: "2026-12-14", status: "returned" }] },
+    }).mockResolvedValueOnce({ ...trace("SECOND"), original_assembly: null, repair_history: null });
     await setup();
     await edit("FIRST");
     await submit();
@@ -114,7 +116,13 @@ describe("inventory trace search", () => {
     expect(rows[0].textContent).toContain("LOT-1");
     expect(rows[1].textContent).toContain("CASE × 2");
     expect(rows[1].textContent).toContain("No serial or batch recorded.");
+    const service = () => root.querySelector('[data-test="trace-device-repairs"]')?.textContent;
+    expect(service()).toContain("REPAIR-001");
+    expect(service()).toContain("2026-12-14");
+    expect(service()).toContain("They do not confirm which parts were installed.");
+    expect(service()).toContain("Older visits are available in Repairs.");
     await edit("SECOND");
+    expect(service()).toBeUndefined();
     expect(originalPanel()).toBeNull();
     await submit();
     expect(result()).toContain("SECOND");

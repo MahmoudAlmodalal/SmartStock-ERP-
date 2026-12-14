@@ -94,6 +94,19 @@ async function search(page?: number) {
           </li>
         </ul>
       </section>
+      <section v-if="query?.kind === 'serial' && result.repair_history?.visits.length"
+        class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
+        data-test="trace-device-repairs" aria-labelledby="trace-repairs-heading">
+        <h3 id="trace-repairs-heading" class="font-semibold">{{ t("trackingRepairHistory") }}</h3>
+        <p class="text-sm">{{ t("trackingRepairHistoryNote") }}</p>
+        <ul class="space-y-1 text-sm">
+          <li v-for="visit in result.repair_history.visits" :key="visit.repair_id" data-test="trace-device-repair">
+            <time :datetime="visit.received_date">{{ visit.received_date }}</time> ·
+            {{ t("repairStatus." + visit.status) }} · <bdi class="code break-all">{{ visit.repair_id }}</bdi>
+          </li>
+        </ul>
+        <p v-if="result.repair_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
+      </section>
       <p v-if="!result.movements.length">{{ t("trackingEmpty") }}</p>
       <ul class="space-y-2">
         <li v-for="move in result.movements" :key="move.movement_id" class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600">
