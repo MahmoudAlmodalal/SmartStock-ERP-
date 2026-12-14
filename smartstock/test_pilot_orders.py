@@ -9,8 +9,8 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock import accounting, assembly, assembly_parts, invoice, orders, picking
-from smartstock.catalog import create_product
+from smartstock import accounting, assembly, assembly_parts, invoice, orders, picking, quotes
+from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     COMPANY_A,
@@ -129,7 +129,7 @@ class TestPilotOrders(IntegrationTestCase):
         picking.confirm_pick(order)
         self.deliver(order, items)
 
-    def pc_build(self, missing_gpu=False):
+    def pc_bom(self, missing_gpu=False):
         parts = {"CPU-1": 1, "BOARD-1": 1, "RAM-16": 2, "GPU-1": 1,
                  "SSD-1TB": 1, "PSU-1": 1, "CASE-1": 1, "COOLER-1": 1}
         if missing_gpu:
@@ -143,8 +143,11 @@ class TestPilotOrders(IntegrationTestCase):
         bom.flags.ignore_permissions = True
         bom.insert()
         bom.submit()
-        order = self.order({"PC-1": 1})
-        return parts, order, bom, rows
+        return parts, bom, rows
+
+    def pc_build(self, missing_gpu=False):
+        parts, bom, rows = self.pc_bom(missing_gpu)
+        return parts, self.order({"PC-1": 1}), bom, rows
 
     def test_nine_components_become_one_pc(self):
         parts, order, bom, _ = self.pc_build()
@@ -154,6 +157,51 @@ class TestPilotOrders(IntegrationTestCase):
         assembly.pick_build({**build, "operation_reference": "pilot-pick"})
         assembly.complete_build({**build, "operation_reference": "pilot-complete"})
         self.deliver(order, {"PC-1": 1})
+
+    def test_manual_pc_quote_keeps_buyer_price_and_one_native_invoice_through_retries(self):
+        _, bom, _ = self.pc_bom()
+        pc = frappe.db.get_value(orders.PRODUCT, {"company": COMPANY_A, "item": bom.item}, "name")
+        buyer = quotes.create_customer({
+            "company_id": COMPANY_A, "display_name": "Synthetic PC quote buyer",
+            "shipping_address": "Synthetic Fixture Address", "destination_country": "de", "buyer_type": "b2c",
+        })
+        price = quotes.save_price_list({"company_id": COMPANY_A, "title": "Synthetic PC price", "prices": {pc: "149.90"}})
+        quote = quotes.create_quote({
+            "company_id": COMPANY_A, "customer_id": buyer["customer_id"], "price_list_id": price["price_list_id"],
+            "valid_until": frappe.utils.nowdate(), "lines": [{"product_id": pc, "quantity": 1}],
+        })
+        self.assertEqual(Decimal(quote["total"]), Decimal("149.90"))
+        update_product({"company_id": COMPANY_A, "product_id": pc, "sales_rate": "220.00"})
+        conversion = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
+        converted = quotes.convert_quote(conversion)
+        self.assertEqual(quotes.convert_quote(conversion), converted)
+        self.assertEqual(frappe.db.count(orders.ORDER, {"company": COMPANY_A, "source_ref": quote["quote_id"]}), 1)
+        order = {"company_id": COMPANY_A, "order_id": converted["order_id"]}
+        wo = assembly.assemble_order({**order, "bom": bom.name})["work_order"]
+        build = {"company_id": COMPANY_A, "work_order": wo}
+        assembly.pick_build({**build, "operation_reference": "manual-pc-pick"})
+        complete = {**build, "operation_reference": "manual-pc-complete"}
+        first = assembly.complete_build(complete)
+        ledger = frappe.db.count("Stock Ledger Entry")
+        self.assertEqual(assembly.complete_build(complete)["stock_entry"], first["stock_entry"])
+        self.assertEqual(frappe.db.count("Stock Ledger Entry"), ledger)
+
+        shipment = picking.dispatch_order(order)
+        self.assertIn("Synthetic Fixture Address", picking.print_delivery_note(COMPANY_A, order["order_id"], locale="en")["html"])
+        body = {**order, "operation_reference": "manual-pc-invoice"}
+        ledger = frappe.db.count("Stock Ledger Entry")
+        bill = invoice.issue_invoice(body)
+        self.assertEqual(invoice.issue_invoice(body), bill)
+        self.assertEqual((bill["currency"], Decimal(bill["total"]), bill["delivery_note"]),
+                         ("EUR", Decimal("149.90"), shipment["delivery_note"]))
+        customer = frappe.db.get_value(quotes.CUSTOMER, buyer["customer_id"], "erp_customer")
+        saved = frappe.get_doc("Sales Invoice", bill["invoice"])
+        self.assertEqual((saved.customer, saved.update_stock, saved.docstatus), (customer, 0, 1))
+        self.assertEqual(len(saved.items), 1)
+        self.assertEqual((saved.items[0].item_code, int(saved.items[0].qty), Decimal(str(saved.items[0].rate))),
+                         (bom.item, 1, Decimal("149.90")))
+        self.assertEqual(frappe.db.count("Sales Invoice Item", {"delivery_note": shipment["delivery_note"], "docstatus": 1}), 1)
+        self.assertEqual(frappe.db.count("Stock Ledger Entry"), ledger)
 
     def test_reference_pc_waits_for_gpu_and_returns_only_inspected_parts(self):
         _, order, bom, rows = self.pc_build(missing_gpu=True)

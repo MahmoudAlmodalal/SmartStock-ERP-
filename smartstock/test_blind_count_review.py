@@ -6,7 +6,7 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.blind_count_attempts import ATTEMPT, submit_first_count, submit_recount
+from smartstock.blind_count_attempts import ATTEMPT, submit_final_count, submit_first_count, submit_recount
 from smartstock.blind_count_baseline import open_quantity_baseline, recapture_quantity_baseline
 from smartstock.blind_count_capture import REHEARSAL_PROFILE
 from smartstock.blind_count_review import RESERVATION_CONTEXT_PROFILE, preview_quantity_review
@@ -141,4 +141,31 @@ class TestBlindCountReview(IntegrationTestCase):
                 self.assertEqual(result["reservation_context"], {"reserved_quantity": 4, "shortfall_quantity": 2})
                 with patch.dict(frappe.conf, {RESERVATION_CONTEXT_PROFILE: {}}):
                     self.assertNotIn("reservation_context", review_count(COMPANY_A, baseline_id))
+            self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Reservation Entry")), before)
+
+    def test_final_verified_quantity_controls_the_shortfall_and_its_recorder_cannot_review(self):
+        profiles = {profile: {COMPANY_A: True} for profile in (REHEARSAL_PROFILE, WORKSPACE_PROFILE, RESERVATION_CONTEXT_PROFILE)}
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, profiles):
+            reserved_orders("COUNT-FINAL-1\ti1\t2026-12-01\tRAM-001\t4")
+            before = (balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Reservation Entry"))
+            self.assertEqual(before[0], ("5", "4", "1"))
+            with acting_as(SINGLE_RECEIVER):
+                baseline_id = open_quantity_baseline(baseline_request())["baseline_id"]
+                submit_first_count(attempt_request(baseline_id, 1))
+            with acting_as(BOTH_RECEIVER):
+                submit_recount(attempt_request(baseline_id, 2))
+            with acting_as(OWNER):
+                before_final = review_count(COMPANY_A, baseline_id)
+                self.assertEqual(before_final["reservation_context"], {"reserved_quantity": 4})
+                submit_final_count(attempt_request(baseline_id, 3) | {
+                    "physically_verified": True, "investigation_reference": "SYNTHETIC-FINAL-03",
+                })
+                self.assertEqual(code(self, lambda: review_count(COMPANY_A, baseline_id)), "permission_denied")
+            membership = frappe.db.get_value("SmartStock Company Membership",
+                                              {"company": COMPANY_A, "user": ADMINISTRATOR}, "name")
+            frappe.get_doc({"doctype": "SmartStock Warehouse Assignment", "membership": membership,
+                            "warehouse": WAREHOUSE_A1}).insert(ignore_permissions=True)
+            verified = review_count(COMPANY_A, baseline_id)
+            self.assertEqual((verified["state"], verified["final_quantity"]), ("independent_review", 3))
+            self.assertEqual(verified["reservation_context"], {"reserved_quantity": 4, "shortfall_quantity": 1})
             self.assertEqual((balance(), frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Reservation Entry")), before)
