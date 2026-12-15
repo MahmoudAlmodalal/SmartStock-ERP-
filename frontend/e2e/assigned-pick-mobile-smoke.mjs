@@ -14,6 +14,7 @@ const ISSUE = "/api/method/smartstock.api.v1.issue_assigned_pick_reference";
 const READ_REFERENCE = "/api/method/smartstock.api.v1.assigned_pick_by_reference";
 const handoff = process.env.PILOT_ASSIGNED_REFERENCE_HANDOFF === "true";
 const supervisorUi = process.env.PILOT_ASSIGNED_SUPERVISOR_UI === "true";
+const returnCheck = process.env.PILOT_ASSIGNED_RETURN_CHECK === "true";
 
 let stage = "configuration";
 async function run() {
@@ -148,6 +149,28 @@ async function run() {
     }
     if (await panel.locator("button").count() !== 1 || await worker.locator('[data-test="nav-orders"]').count()) {
       throw new Error("Unexpected write action or order-management navigation.");
+    }
+    if (handoff && returnCheck) {
+      stage = "return_rechecks_existing_code";
+      await worker.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+      await line.waitFor({ state: "hidden" });
+      let returnReads = 0;
+      const countRead = req => {
+        if (req.method() === "GET" && new URL(req.url()).pathname === READ_REFERENCE) returnReads++;
+      };
+      worker.on("request", countRead);
+      const pending = worker.waitForResponse(r => new URL(r.url()).pathname === READ_REFERENCE && r.request().method() === "GET");
+      await worker.evaluate(() => {
+        window.dispatchEvent(new Event("pageshow"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      const rechecked = await pending;
+      await line.getByText(SKU, { exact: true }).waitFor();
+      if (!rechecked.ok() || returnReads !== 1 || await field.inputValue() !== shortCode) {
+        throw new Error("Returning to the active page must recheck the same code once.");
+      }
+      worker.off("request", countRead);
+      console.log("PASS assigned fixture preview: hidden on page exit and rechecked once on return");
     }
     if (handoff) {
       stage = "unknown_reference_clears_preview";

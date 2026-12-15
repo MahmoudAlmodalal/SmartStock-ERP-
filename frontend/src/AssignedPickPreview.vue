@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type AssignedPickLine } from "./api";
 import { numberFormat, t } from "./i18n";
 
@@ -10,6 +10,7 @@ const result = ref<{ lines: AssignedPickLine[] } | null>(null);
 const error = ref<"invalid" | "unavailable" | "failed" | "">("");
 const busy = ref(false);
 let request = 0;
+let recheckOnReturn = false;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function shortReference(value: string) {
@@ -26,10 +27,47 @@ function reset() {
 }
 watch([() => props.companyId, () => props.login], () => {
   order.value = "";
+  recheckOnReturn = false;
   reset();
 }, { flush: "sync" });
-watch(order, reset, { flush: "sync" });
-onBeforeUnmount(reset);
+watch(order, () => {
+  recheckOnReturn = false;
+  reset();
+}, { flush: "sync" });
+
+function suspendPreview() {
+  // A reservation or warehouse assignment may change while the worker is away.
+  // Hide the previous shelf information and disregard any in-flight response.
+  recheckOnReturn ||= !!result.value || busy.value;
+  if (recheckOnReturn) reset();
+}
+
+async function resumePreview() {
+  if (document.visibilityState === "hidden" || !recheckOnReturn) return;
+  const suspendedRequest = request;
+  // Allow the parent to flush any company or session change before reusing input.
+  await nextTick();
+  if (document.hidden || !recheckOnReturn || suspendedRequest !== request) return;
+  recheckOnReturn = false;
+  void lookup();
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === "hidden") suspendPreview();
+  else resumePreview();
+}
+
+onMounted(() => {
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pagehide", suspendPreview);
+  window.addEventListener("pageshow", resumePreview);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener("pagehide", suspendPreview);
+  window.removeEventListener("pageshow", resumePreview);
+  reset();
+});
 
 async function lookup() {
   if (busy.value) return;

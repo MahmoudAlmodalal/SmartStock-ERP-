@@ -123,4 +123,54 @@ describe("assigned pick preview", () => {
     expect(expired).toHaveBeenCalledWith(auth);
     expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
   });
+
+  it("hides stale shelves while away and rechecks a retained code once on return", async () => {
+    const revoked = new ApiError("unknown", 404, "No fresh assigned pick was found.");
+    const lookup = vi.spyOn(api, "assignedPickByReference")
+      .mockResolvedValueOnce({ reference: "F3NW-T76A-JK2M-Q", lines: [{ sku: "RAM-001", shelf: "B-03", quantity: 1 }] })
+      .mockRejectedValueOnce(revoked);
+    let visibility: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    mount();
+    type("F3NW-T76A-JK2M-Q");
+    open();
+    await settle();
+    expect(host.textContent).toContain("B-03");
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    expect(host.textContent).not.toContain("B-03");
+    expect(lookup).toHaveBeenCalledTimes(1);
+    visibility = "visible";
+    window.dispatchEvent(new Event("pageshow"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(lookup).toHaveBeenLastCalledWith(company, "F3NWT76AJK2MQ");
+    expect(host.querySelector('[data-test="assigned-pick-error"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("B-03");
+  });
+
+  it("does not render a response that arrives while hidden or recheck for a different actor", async () => {
+    let finish!: (value: PickResult) => void;
+    const lookup = vi.spyOn(api, "assignedPickPreview").mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    let visibility: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    mount();
+    type(first);
+    open();
+    await settle();
+    visibility = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    finish(fixture(first, "OLD-ONLY"));
+    await settle();
+    expect(host.textContent).not.toContain("OLD-ONLY");
+    login.value = "replacement-worker";
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLInputElement>('[data-test="assigned-pick-reference"]')?.value).toBe("");
+  });
 });
