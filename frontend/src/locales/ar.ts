@@ -569,6 +569,7 @@ const ar: typeof en = {
   portalNoWarranty: "ما في أرقام سيريال مسجلة لهالشحنة.",
   portalWarrantyMissing: "تاريخ انتهاء الضمان غير متوفر",
   portalReturnShipmentReference: "مرجع الشحنة",
+  portalReturnDraftRestored: "التحقّق ما أظهر طلب محفوظ لهالشحنة. راجع السبب قبل ما تقرّر إذا بدك تعيد الإرسال.",
   portalReturnUncertain: "ما وصل تأكيد طلب الإرجاع. تحقّق من حالته قبل إعادة الإرسال.",
   portalReturnAcknowledged: "تم استلام طلب الإرجاع.",
   portalReturnRefresh: "تحديث حالة الإرجاع",

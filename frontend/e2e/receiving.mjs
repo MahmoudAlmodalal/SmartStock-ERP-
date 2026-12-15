@@ -2262,9 +2262,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await uncertain.locator("bdi").textContent() === draftShipment.delivery_note && await receipt.count() === 0);
     await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
     await reason.waitFor();
-    check("when the status check finds no saved return it restores the draft and never posts automatically",
+    const restored = switchPage.locator('[data-test="portal-return-draft-restored"]');
+    check("when the status check finds no saved return it restores the draft and explains why without posting",
       await reason.inputValue() === preservedReason && returnPosts === 3 && recoveredReturnReads === 3 &&
-      await receipt.count() === 0 && await uncertain.count() === 0);
+      await receipt.count() === 0 && await uncertain.count() === 0 &&
+      (await restored.textContent())?.includes("did not find a saved request") && await restored.getAttribute("role") === "status");
 
     await Promise.all([waitForPdfRequest(grants[1]), invoiceButton.click()]);
     await Promise.all([

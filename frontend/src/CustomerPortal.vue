@@ -12,7 +12,7 @@ const applied = ref("");
 const accountId = ref("");
 const view = ref<Awaited<ReturnType<typeof api.portalOrders>> | null>(null);
 const repairs = ref<Awaited<ReturnType<typeof api.portalRepairs>> | null>(null);
-const returned = ref<{ order: PortalOrder; shipment: PortalShipment; reason: string } | null>(null);
+const returned = ref<{ order: PortalOrder; shipment: PortalShipment; reason: string; checkedMissing?: boolean } | null>(null);
 const devices = ref<{ delivery: string; rows: Awaited<ReturnType<typeof api.portalWarranties>>["devices"] } | null>(null);
 const error = ref<ApiError | null>(null);
 const signIn = ref(false);
@@ -165,7 +165,7 @@ const checkReturn = () => run(async () => {
   if (order.return_requests.some(row => row.delivery_note === attempt.delivery && !attempt.known.includes(row.request_id))) {
     acknowledgedReturn.value = { page: attempt.page, delivery: attempt.delivery };
   } else if (["dispatched", "partially_returned"].includes(shipment.status) && !activeRequest(order, shipment)) {
-    returned.value = { order, shipment, reason: attempt.reason };
+    returned.value = { order, shipment, reason: attempt.reason, checkedMissing: true };
   }
   uncertainReturn.value = null;
 });
@@ -255,6 +255,7 @@ function selectLanguage(event: Event) {
                   <p v-for="row in devices.rows" :key="row.serial"><span class="code">{{ row.serial }}</span> · {{ row.warranty_expiry || t("portalWarrantyMissing") }}</p>
                 </div>
                 <form v-if="returned?.shipment.delivery_note === shipment.delivery_note" class="mt-2 space-y-2" @submit.prevent="requestReturn">
+                  <p v-if="returned.checkedMissing" role="status" data-test="portal-return-draft-restored">{{ t("portalReturnDraftRestored") }}</p>
                   <label>{{ t("portalReturnReason") }}<textarea v-model="returned.reason" :class="input" maxlength="500" required></textarea></label>
                   <button :class="button" :disabled="busy">{{ t("portalRequestReturn") }}</button>
                 </form>
