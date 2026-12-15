@@ -2232,8 +2232,49 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("refreshing repair invoice history does not issue the invoice again",
       invoiceWrites === 1 && (await stale.count()) === 0);
   } finally { admin.off("request", observeRepairInvoices); }
-  await checkPrintLocales(admin, repair.locator('[data-test="repair-invoice-print"]'),
-    { ar: "فاتورة", de: "Rechnung", en: "Invoice" });
+  const repairPrintButton = repair.locator('[data-test="repair-invoice-print"]');
+  const staffRepairPrint = url => url.pathname.endsWith(".print_repair_invoice");
+  async function assertAbandonedRepairPrint(label, leave) {
+    let releaseStaffRepairPrint;
+    const heldStaffRepairPrint = new Promise(resolve => { releaseStaffRepairPrint = resolve; });
+    await admin.route(staffRepairPrint, async route => {
+      await heldStaffRepairPrint;
+      await route.continue();
+    }, { times: 1 });
+    await admin.evaluate(() => {
+      window.fixtureLateRepairPrint = 0;
+      const open = window.open;
+      window.restoreRepairPrint = () => { window.open = open; };
+      window.open = (...args) => {
+        if (String(args[0]).startsWith("blob:")) window.fixtureLateRepairPrint++;
+        return open.apply(window, args);
+      };
+    });
+    try {
+      const requested = admin.waitForRequest(req => staffRepairPrint(new URL(req.url())));
+      await repairPrintButton.click();
+      await requested;
+      await leave();
+      const late = admin.waitForResponse(res => staffRepairPrint(new URL(res.url())));
+      releaseStaffRepairPrint();
+      await (await late).finished();
+      await admin.waitForFunction(() => !document.querySelector('[data-test="repair-invoice-print"]')?.disabled);
+      await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      check(label, await admin.evaluate(() => window.fixtureLateRepairPrint) === 0);
+    } finally {
+      releaseStaffRepairPrint();
+      await admin.evaluate(() => window.restoreRepairPrint());
+    }
+  }
+  await assertAbandonedRepairPrint("a delayed service invoice does not open after a language change",
+    () => admin.selectOption('[data-test="locale"]', "ar"));
+  await assertAbandonedRepairPrint("leaving Repairs discards a delayed service invoice without opening a tab", async () => {
+    await admin.click('[data-test="nav-stock"]');
+    await repairsPanel.waitFor({ state: "detached" });
+  });
+  await admin.click('[data-test="nav-repairs"]');
+  await repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ }).click();
+  await checkPrintLocales(admin, repairPrintButton, { ar: "فاتورة", de: "Rechnung", en: "Invoice" });
   await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
   await repair.getByText(/Returned · No power/).waitFor();
   check("repair tracks customer custody, labor and the service invoice through handover", true);

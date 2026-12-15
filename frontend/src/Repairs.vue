@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { useDraft } from "./useDraft";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
 import RepairReplacementPreview from "./RepairReplacementPreview.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type RepairReplacementRequest, type SalesCustomer } from "./api";
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean; printingAllowed?: boolean }>();
 const input = "field";
 const button = "action";
 const term=ref(props.initial??"");
@@ -18,6 +18,15 @@ const canPostRepair = computed(() => rows.value?.diagnosis_only === false);
 const serialSearch = ref("");
 const appliedSerial = ref("");
 const detail = ref<RepairDetail | null>(null);
+let printRevision = 0;
+function invalidatePrint() { ++printRevision; }
+watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, () => detail.value?.repair_id, locale],
+  invalidatePrint, { flush: "sync" });
+onMounted(() => window.addEventListener("pagehide", invalidatePrint));
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", invalidatePrint);
+  invalidatePrint();
+});
 const customers = ref<SalesCustomer[]>([]);
 const products = ref<Product[]>([]);
 const shelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"]>([]);
@@ -614,12 +623,24 @@ function invoice() {
     await refreshActivityHistory(repair.repair_id);
   });
 }
-const print = (repairId: string) => run(async () => {
-  const html = await api.printRepairInvoice(props.companyId, repairId);
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-  window.open(url, "_blank", "noopener,noreferrer");
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+function print(repairId: string) {
+  if (busy.value || props.printingAllowed === false || detail.value?.repair_id !== repairId) return;
+  const revision = ++printRevision;
+  return run(async () => {
+    try {
+      const html = await api.printRepairInvoice(props.companyId, repairId);
+      if (revision !== printRevision) return;
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      try {
+        window.open(url, "_blank", "noopener,noreferrer");
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+    } catch (e) {
+      if (revision === printRevision) throw e;
+    }
+  });
+}
 const page = (number: number) => run(async () => {
   rows.value = await api.repairs(props.companyId, number, appliedSerial.value, term.value || undefined);
 });
@@ -916,7 +937,7 @@ function searchRepairs(clear = false) {
       <button v-if="detail.status === 'ready'" type="button" :class="button"
         :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id"
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
-      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
+      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy || printingAllowed === false" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
       <form v-else-if="canIssueInvoice && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
         <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
         <template v-if="billingRequired">
