@@ -66,6 +66,68 @@ class TestInventoryTrace(IntegrationTestCase):
             self.assertEqual(result["issues"]["shelf_changed"], 2)
             self.assertEqual(frappe.db.count("Stock Ledger Entry"), baseline)
 
+    def test_batch_opening_reconciliation_reads_native_shelf_allocations_and_expiry(self):
+        from datetime import date
+
+        from smartstock.batch_opening_rehearsal import BatchOpeningRow, compare_batch_opening
+        from smartstock.receipt_rules import batch_name
+
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            product_id = create_product({"company_id": COMPANY_A, "sku": "OPENING-BATCH-FIXTURE",
+                                         "name": "Opening batch reconciliation fixture", "tracking": "batch",
+                                         "unit_code": "pcs", "approved_rate": "10.00"})["product_id"]
+            batch = "OPENING-TEST-LOT"
+            expiry = date(2099, 1, 31)
+            manifest = [
+                BatchOpeningRow(COMPANY_A, product_id, LOCATION_A1_A01, batch, expiry, 2, "EUR", Decimal("10")),
+                BatchOpeningRow(COMPANY_A, product_id, LOCATION_A1_B03, batch, expiry, 3, "EUR", Decimal("10")),
+            ]
+            movements = []
+            with acting_as(BOTH_RECEIVER):
+                for row in manifest:
+                    status, receipt = post_receipt({
+                        "company_id": COMPANY_A, "product_id": product_id, "warehouse_id": WAREHOUSE_A1,
+                        "location_id": row.location_id, "operation_ref": str(uuid4()), "quantity": str(row.quantity),
+                        "expected_unit_code": "pcs", "batch_number": batch,
+                    })
+                    self.assertEqual(status, 201)
+                    movements.append(receipt["movement_id"])
+            item = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+            frappe.db.set_value("Batch", batch_name(item, batch), "expiry_date", expiry)
+            observed = []
+            for movement in movements:
+                ledger = frappe.db.get_value("Stock Ledger Entry", movement,
+                                             ["company", "item_code", "warehouse", "serial_and_batch_bundle",
+                                              "actual_qty", "stock_value_difference", "is_cancelled"], as_dict=True)
+                self.assertEqual(ledger.is_cancelled, 0)
+                self.assertTrue(ledger.serial_and_batch_bundle)
+                entry, = frappe.get_all("Serial and Batch Entry",
+                                        filters={"parent": ledger.serial_and_batch_bundle, "parenttype": "Serial and Batch Bundle"},
+                                        fields=["batch_no", "serial_no", "qty"])
+                self.assertEqual((entry.batch_no, bool(entry.serial_no), entry.qty),
+                                 (batch_name(ledger.item_code, batch), False, ledger.actual_qty))
+                company_id = frappe.db.get_value("SmartStock Company", {"company": ledger.company}, "name")
+                product_key = frappe.db.get_value("SmartStock Company Product",
+                                                  {"company": company_id, "item": ledger.item_code}, "name")
+                location_id = frappe.db.get_value("SmartStock Location",
+                                                   {"warehouse": WAREHOUSE_A1, "erpnext_warehouse": ledger.warehouse}, "name")
+                currency = frappe.db.get_value("Company", ledger.company, "default_currency")
+                unit_value = Decimal(str(ledger.stock_value_difference)) / int(ledger.actual_qty)
+                native_expiry = frappe.db.get_value("Batch", entry.batch_no, "expiry_date")
+                observed.append(BatchOpeningRow(company_id, product_key, location_id,
+                                                entry.batch_no.removeprefix(batch_name(ledger.item_code, "")),
+                                                date.fromisoformat(str(native_expiry)), int(entry.qty), currency, unit_value))
+            baseline = frappe.db.count("Stock Ledger Entry")
+            self.assertTrue(compare_batch_opening(manifest, observed)["match"])
+            first, second = observed
+            swapped = [replace(first, quantity=second.quantity), replace(second, quantity=first.quantity)]
+            self.assertEqual(compare_batch_opening(manifest, swapped)["issues"]["quantity_changed"], 2)
+            missing_expiry = compare_batch_opening(manifest, [first, replace(second, expiry=None)])
+            self.assertFalse(missing_expiry["match"])
+            self.assertEqual(missing_expiry["issues"]["expiry_changed"], 1)
+            self.assertEqual(frappe.db.count("Stock Ledger Entry"), baseline)
+
     def test_receive_serials_and_batch_and_trace_them_in_the_same_company(self):
         with signed_in_as(ADMINISTRATOR):
             frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
