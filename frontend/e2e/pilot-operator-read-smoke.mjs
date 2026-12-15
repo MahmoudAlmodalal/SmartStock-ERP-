@@ -30,11 +30,11 @@ export function confirmedOperator(message, operator) {
   return message.capabilities.includes("manage_orders") === (operator.role === "Administrator");
 }
 
-async function openOperator(browser, url, operator) {
+export async function openOperator(browser, url, operator, authorizeFixturePost) {
   const context = await browser.newContext({ locale: "en", ignoreHTTPSErrors: true, serviceWorkers: "block" });
   context.setDefaultTimeout(15000);
   let loginPosts = 0;
-  await context.route("**/*", route => {
+  await context.route("**/*", async route => {
     const target = new URL(route.request().url());
     const method = route.request().method();
     if (target.origin !== url.origin) return route.abort("blockedbyclient");
@@ -43,6 +43,7 @@ async function openOperator(browser, url, operator) {
       loginPosts++;
       return route.continue();
     }
+    if (method === "POST" && authorizeFixturePost && await authorizeFixturePost(route.request())) return route.continue();
     return route.abort("blockedbyclient");
   });
   const page = await context.newPage();

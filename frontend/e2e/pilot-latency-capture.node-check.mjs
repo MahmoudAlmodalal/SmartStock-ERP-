@@ -202,3 +202,12 @@ test("operator browser smoke matches Bench credentials and checks login identity
   assert.equal(confirmedOperator({ ...employee, capabilities: [] }, persons[9]), false);
   assert.throws(() => roster("invalid"));
 });
+
+test("fixture overlap requires genuinely intersecting browser-request intervals", async () => {
+  const { intervalsOverlap } = await import("./pilot-write-overlap-smoke.mjs");
+  const a = { started_us: 100, finished_us: 200 };
+  assert.equal(intervalsOverlap(a, { started_us: 150, finished_us: 240 }), true);
+  assert.equal(intervalsOverlap(a, { started_us: 200, finished_us: 240 }), false);
+  assert.equal(intervalsOverlap(a, { started_us: 150, finished_us: 150 }), false);
+  assert.equal(intervalsOverlap(a, { started_us: 150 }), false);
+});
