@@ -144,6 +144,13 @@ class PrintoutTests(unittest.TestCase):
                 self.assertIn("09-GPU-2", parts)
                 delivery = picking.render_delivery_note(order, None, "html", locale)["html"]
                 bill = invoice.render_invoice(data, None, "html", locale=locale)["html"]
+                repair_bill = invoice.render_invoice({**data, "delivery_note": "REPAIR-009"}, None, "html",
+                                                     locale=locale, reference_kind="repair")["html"]
+                repair_label = {"ar": "الصيانة", "en": "Repair", "de": "Reparatur"}[locale]
+                self.assertIn(f'lang="{locale}" dir="{direction}"', repair_bill)
+                for value in (repair_label, "INV-1", "REPAIR-009", "23.80", "09-GPU-1"):
+                    self.assertIn(value, repair_bill)
+                self.assertNotIn("DN-1", repair_bill)
                 align = "right" if locale == "ar" else "left"
                 self.assertIn(
                     f'<div style="text-align:{align};margin-bottom:0.6em">'

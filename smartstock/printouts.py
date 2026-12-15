@@ -11,6 +11,7 @@ _LABELS = {
     "parts": ("Kommissionierliste Montage", "Parts list", "قائمة القطع"),
     "delivery": ("Lieferschein", "Delivery note", "إشعار التسليم"),
     "invoice": ("Rechnung", "Invoice", "فاتورة"),
+    "repair": ("Reparatur", "Repair", "الصيانة"),
     "quote": ("Angebot", "Quote", "عرض سعر"),
     "valid_until": ("Gültig bis", "Valid until", "صالح حتى"),
     "net_unit_price": ("Nettopreis", "Unit price excl. tax", "سعر الوحدة بدون ضريبة"),

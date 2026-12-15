@@ -425,7 +425,7 @@ def print_invoice(company_id: str, order_id: str, format: str = "html", shipment
     return render_invoice(data, shipment_id, format, locale=locale)
 
 
-def render_invoice(data, shipment_id, format, reference_label=None, *, locale="de"):
+def render_invoice(data, shipment_id, format, *, locale="de", reference_kind="delivery"):
     from smartstock.picking import _document
     from smartstock.printouts import identifier, labels, page
 
@@ -448,6 +448,6 @@ def render_invoice(data, shipment_id, format, reference_label=None, *, locale="d
         separator = "\u200f · " if locale == "ar" else " · "
         facts = separator.join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
         details = f"<p>{frappe.utils.escape_html(facts)}</p>"
-    reference = f"{identifier(data['invoice'], locale)}, {reference_label or t['delivery']} {identifier(data['delivery_note'], locale)}"
+    reference = f"{identifier(data['invoice'], locale)}, {t[reference_kind]} {identifier(data['delivery_note'], locale)}"
     html = page(t["invoice"], reference, [t["description"], t["quantity"], t["price"], t["amount"]], rows, details, locale=locale)
     return _document(shipment_id or data["order_id"], "invoice", html, format)

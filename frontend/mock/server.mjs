@@ -476,7 +476,8 @@ createServer(async (req, res) => {
         repair.invoice ??= "REPAIR-INV-MOCK-1";
         return send(res, 200, { message: { invoice: repair.invoice, total: body.fee, currency: "EUR" } });
       }
-      if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
+      if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: printPage(q,
+        { ar: "فاتورة", en: "Invoice", de: "Rechnung" }, repair.invoice) } });
       if (m[1] === "repair_detail") {
         const { approvals, current_approval, component_checks, ...view } = repair;
         return send(res, 200, { message: { ...view, requires_approval: false, current_approval: current_approval ?? null } });

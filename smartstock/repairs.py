@@ -705,7 +705,7 @@ def issue_invoice(payload):
     return _financial_view(access, repair, invoice)
 
 
-def print_invoice(company_id, repair_id, format="html"):
+def print_invoice(company_id, repair_id, format="html", locale="de"):
     from smartstock.invoice import _finance, render_invoice
 
     access = _finance(public_uuid(company_id, "company_id"))
@@ -713,4 +713,4 @@ def print_invoice(company_id, repair_id, format="html"):
     if not repair.sales_invoice:
         raise AccessError("invoice_not_found", 404, "This repair has no invoice.")
     posted = frappe.get_doc("Sales Invoice", repair.sales_invoice)
-    return render_invoice(_financial_view(access, repair, posted), None, format, reference_label="Reparatur")
+    return render_invoice(_financial_view(access, repair, posted), None, format, locale=locale, reference_kind="repair")

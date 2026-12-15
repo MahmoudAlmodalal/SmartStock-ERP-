@@ -584,14 +584,14 @@ export const api = {
   issueRepairInvoice: (body: { company_id: string; repair_id: string; fee: string; billing?: BillingDetails }) =>
     call<Invoice>("POST", "issue_repair_invoice", body).then((r) => r.data),
   printRepairInvoice: (company_id: string, repair_id: string) =>
-    call<{ html: string }>("GET", "print_repair_invoice", { company_id, repair_id }).then((r) => r.data.html),
+    call<{ html: string }>("GET", "print_repair_invoice", { company_id, repair_id, locale: locale.value }).then((r) => r.data.html),
   portalAccounts: () => call<{ accounts: PortalAccount[] }>("GET", "portal_accounts", {}).then((r) => r.data),
   portalOrders: (account_id: string, page: number, search?:string) =>
     call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page, search }).then((r) => r.data),
   portalRepairs: (account_id: string, page: number, search?:string) =>
     call<{ repairs: Pick<Repair, "repair_id" | "device" | "serial_number" | "status" | "invoice">[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page, search }).then((r) => r.data),
   portalRepairInvoice: (account_id: string, repair_id: string) =>
-    call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id }).then((r) => r.data),
+    call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id, locale: locale.value }).then((r) => r.data),
   portalDocument: (scope: PortalScope, kind: "invoice" | "delivery_note") =>
     call<{ pdf_base64: string }>("GET", "portal_document", { ...scope, kind, format: "pdf", locale: locale.value }).then((r) => r.data),
   portalWarranties: (scope: PortalScope) =>

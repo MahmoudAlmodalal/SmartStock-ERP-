@@ -1,3 +1,4 @@
+from base64 import b64decode
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -76,6 +77,11 @@ class TestRepairs(IntegrationTestCase):
             with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
                 self.assertEqual(repairs.issue_invoice({**base, "fee": "80.00"})["invoice"], invoice["invoice"])
                 self.assertIn("Reparatur", repairs.print_invoice(**base)["html"])
+                arabic = repairs.print_invoice(**base, locale="ar")["html"]
+                self.assertIn('lang="ar" dir="rtl"', arabic)
+                self.assertIn("الصيانة", arabic)
+                self.assertIn(invoice["invoice"], arabic)
+                self.assertRegex(arabic, r"<td>80(?:\.0+)?</td>")
             self.assertEqual(balance(), ("4", "4", "0"))
             profile, period = test_invoice.TestReturn("shipped").datev_fixture([invoice["invoice"]])
             self.assertEqual(float(summary(**period)["sales"][0]["total"]), 80)
@@ -89,7 +95,18 @@ class TestRepairs(IntegrationTestCase):
                                                "user": contact, "active": True})["grant_id"]
             with acting_as(contact):
                 self.assertEqual(customer_portal.list_repairs(grant)["repairs"][0]["status"], "returned")
-                self.assertIn(invoice["invoice"], customer_portal.repair_invoice(grant, received["repair_id"], format="html")["html"])
+                for locale, direction, label in (("de", "ltr", "Reparatur"), ("en", "ltr", "Repair"),
+                                                  ("ar", "rtl", "الصيانة")):
+                    with self.subTest(locale=locale):
+                        html = customer_portal.repair_invoice(grant, received["repair_id"], format="html", locale=locale)["html"]
+                        self.assertIn(f'lang="{locale}" dir="{direction}"', html)
+                        self.assertIn(invoice["invoice"], html)
+                        self.assertIn(label, html)
+                        self.assertRegex(html, r"<td>80(?:\.0+)?</td>")
+                pdf = customer_portal.repair_invoice(grant, received["repair_id"], locale="ar")["pdf_base64"]
+                self.assertTrue(b64decode(pdf).startswith(b"%PDF-"))
+                self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"], locale="xx")),
+                                 "validation_error")
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repairs.list_repairs(COMPANY_A)), "permission_denied")
                 self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"])), "portal_not_found")

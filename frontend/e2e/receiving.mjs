@@ -2066,6 +2066,24 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally {
     releasePortalPdf();
   }
+  const repairInvoiceId = "FIXTURE-REPAIR-INVOICE";
+  const repairPrint = url => url.pathname.endsWith(".portal_repair_invoice");
+  await portalPage.route(url => url.pathname.endsWith(".portal_repairs"), route => route.fulfill({ json: {
+    message: { repairs: [{ repair_id: "fixture-repair-invoice", device: "Synthetic workshop terminal",
+      serial_number: "FIXTURE-TERMINAL", invoice: repairInvoiceId, status: "returned" }], page: 1, has_more: false },
+  } }));
+  await portalPage.route(repairPrint, route => route.fulfill({ json: {
+    message: { pdf_base64: Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64") },
+  } }));
+  await portalPage.reload();
+  const portalRepairList = portalPage.locator('section').filter({ has: portalPage.getByText("FIXTURE-TERMINAL", { exact: true }) });
+  const [serviceCopy, serviceRequest] = await Promise.all([
+    portalPage.waitForEvent("download"), portalPage.waitForRequest(req => repairPrint(new URL(req.url()))),
+    portalRepairList.getByRole("button", { name: "تحميل الفاتورة", exact: true }).click(),
+  ]);
+  check("the Arabic customer portal requests the repair invoice in Arabic under the original filename",
+    serviceCopy.suggestedFilename() === repairInvoiceId + ".pdf" &&
+    new URL(serviceRequest.url()).searchParams.get("locale") === "ar");
   await portalContext.close();
   await scenario({ user: "admin" });
   const repairProducts = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
@@ -2214,6 +2232,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("refreshing repair invoice history does not issue the invoice again",
       invoiceWrites === 1 && (await stale.count()) === 0);
   } finally { admin.off("request", observeRepairInvoices); }
+  await checkPrintLocales(admin, repair.locator('[data-test="repair-invoice-print"]'),
+    { ar: "فاتورة", de: "Rechnung", en: "Invoice" });
   await repair.getByRole("button", { name: "Hand device back", exact: true }).click();
   await repair.getByText(/Returned · No power/).waitFor();
   check("repair tracks customer custody, labor and the service invoice through handover", true);

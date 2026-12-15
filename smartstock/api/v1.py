@@ -215,8 +215,8 @@ def portal_repairs(account_id: str, page=None, search=None):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def portal_repair_invoice(account_id: str, repair_id: str):
-    return _guard(lambda: customer_portal.repair_invoice(account_id, repair_id))
+def portal_repair_invoice(account_id: str, repair_id: str, locale: str = "de"):
+    return _guard(lambda: customer_portal.repair_invoice(account_id, repair_id, locale=locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -316,8 +316,8 @@ def issue_repair_invoice():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_repair_invoice(company_id: str, repair_id: str, format="html"):
-    return _guard(lambda: repairs.print_invoice(company_id, repair_id, format))
+def print_repair_invoice(company_id: str, repair_id: str, format="html", locale: str = "de"):
+    return _guard(lambda: repairs.print_invoice(company_id, repair_id, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

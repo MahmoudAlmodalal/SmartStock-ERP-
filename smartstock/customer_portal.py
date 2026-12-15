@@ -152,7 +152,7 @@ def list_repairs(account_id, page=None, search=None):
             "page": page, "has_more": len(rows) > size}
 
 
-def repair_invoice(account_id, repair_id, format="pdf"):
+def repair_invoice(account_id, repair_id, format="pdf", locale="de"):
     from smartstock.repairs import REPAIR, _financial_view
 
     _, grant, company = _identity(account_id)
@@ -166,7 +166,7 @@ def repair_invoice(account_id, repair_id, format="pdf"):
     }):
         raise _not_found()
     data = _financial_view(frappe._dict(company_id=grant.company), repair, frappe.get_doc("Sales Invoice", repair.sales_invoice))
-    return invoice.render_invoice(data, None, format, reference_label="Reparatur")
+    return invoice.render_invoice(data, None, format, locale=locale, reference_kind="repair")
 
 
 def _document(account_id, order_id, shipment_id=None):
