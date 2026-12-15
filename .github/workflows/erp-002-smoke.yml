@@ -199,6 +199,13 @@ jobs:
         run: |
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_first_sale_fixture.verify
+      - name: Prepare independent native orders for a later write overlap probe
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+        timeout-minutes: 5
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_overlap_prep 1
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_write_overlap_fixture.prepare
       - name: Capture read-only search timings on the dedicated pilot fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
         timeout-minutes: 4
