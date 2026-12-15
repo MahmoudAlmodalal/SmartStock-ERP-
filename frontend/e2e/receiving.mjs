@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { countReply, fixturePostReply, isCountPost, isFixturePost } from "./count-recovery.mjs";
+import { createLatencySession } from "./pilot-latency-capture.mjs";
 
 const BASE = process.env.BASE ?? "http://127.0.0.1:5173/smartstock/";
 const SHOTS = process.env.SHOTS ?? "/downloads";
@@ -602,12 +603,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="edit-cancel"]');
   const catalogSearch = admin.locator('[data-test="catalog-search"]');
   const productRows = admin.locator('[data-test="product"]');
-  await catalogSearch.fill(" ram-002 ");
-  await admin.waitForFunction(() => {
-    const rows = document.querySelectorAll('[data-test="product"]');
-    return rows.length === 1 && rows[0].textContent.includes("RAM-002");
+  // Fixture proof of the recorder, not a representative workload or timing target.
+  const searchTiming = createLatencySession();
+  const searchConfirmed = await searchTiming.measure("search", "warm", () => catalogSearch.fill(" ram-002 "), async () => {
+    await admin.waitForFunction(() => {
+      const rows = document.querySelectorAll('[data-test="product"]');
+      return rows.length === 1 && rows[0].textContent.includes("RAM-002");
+    }, null, { timeout: 10000 });
+    return true;
   });
-  check("catalog search finds a SKU regardless of case or surrounding spaces", await productRows.count() === 1);
+  const capture = searchTiming.snapshot();
+  const sample = capture.attempts[0];
+  check("catalog search verifies the visible result and records no fixture product value",
+    searchConfirmed && await productRows.count() === 1 && capture.attempts.length === 1
+      && sample.ok && sample.action === "search" && sample.start === "warm" && Number.isSafeInteger(sample.elapsed_us)
+      && sample.elapsed_us > 0 && !JSON.stringify(capture).toUpperCase().includes("RAM-002"));
   await catalogSearch.fill("NO-SUCH-SKU");
   await admin.locator('[data-test="catalog-search-empty"]').waitFor();
   check("catalog search shows a clear empty result without removing other forms", await productRows.count() === 0 && await admin.locator('[data-test="product-add"]').isVisible());
