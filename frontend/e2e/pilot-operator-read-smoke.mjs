@@ -1,0 +1,122 @@
+// Verify actual logins, expected roles, and read-only activity on a disposable fixture.
+import { createHmac } from "node:crypto";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { createPilotActivityObserver } from "./pilot-activity-observer.mjs";
+
+const FIXTURE = /^fixture-perf-[a-z0-9](?:[a-z0-9-]{0,32}[a-z0-9])?-a\.smartstock\.localhost$/;
+const COMPANY_A = "a0000000-0000-4000-8000-000000000001";
+const SKUS = ["BENCH-PILOT-00001", "BENCH-PILOT-00002"];
+
+export function roster(seed) {
+  if (typeof seed !== "string" || !/^[0-9a-f]{64}$/.test(seed)) throw new Error("Private fixture seed required.");
+  const key = Buffer.from(seed, "hex");
+  return Array.from({ length: 10 }, (_, index) => {
+    const login = `fixture-pilot-operator-${String(index + 1).padStart(2, "0")}@smartstock.example.com`;
+    return {
+      login,
+      password: `Fx!${createHmac("sha256", key).update(login, "ascii").digest("hex")}`,
+      role: index < 3 ? "Administrator" : "Warehouse Employee",
+    };
+  });
+}
+
+export function confirmedOperator(message, operator) {
+  if (message?.user?.login !== operator.login || message.company_id !== COMPANY_A
+      || message.companies?.length !== 1 || message.companies[0].company_id !== COMPANY_A
+      || message.companies[0].role !== operator.role || !Array.isArray(message.capabilities)) return false;
+  return message.capabilities.includes("manage_orders") === (operator.role === "Administrator");
+}
+
+async function openOperator(browser, url, operator) {
+  const context = await browser.newContext({ locale: "en", ignoreHTTPSErrors: true, serviceWorkers: "block" });
+  context.setDefaultTimeout(15000);
+  let loginPosts = 0;
+  await context.route("**/*", route => {
+    const target = new URL(route.request().url());
+    const method = route.request().method();
+    if (target.origin !== url.origin) return route.abort("blockedbyclient");
+    if (method === "GET" || method === "HEAD") return route.continue();
+    if (method === "POST" && target.pathname === "/api/method/login" && loginPosts === 0) {
+      loginPosts++;
+      return route.continue();
+    }
+    return route.abort("blockedbyclient");
+  });
+  const page = await context.newPage();
+  await page.goto(url.href);
+  await page.locator('[data-test="usr"]').fill(operator.login);
+  await page.locator('[data-test="pwd"]').fill(operator.password);
+  await page.locator('[data-test="signin-submit"]').click();
+  await page.locator('[data-test="nav-catalog"]').click();
+  const info = await page.evaluate(async company => {
+    const response = await fetch(`/api/method/smartstock.api.v1.context?company_id=${company}`);
+    return response.ok ? (await response.json()).message : null;
+  }, COMPANY_A);
+  if (loginPosts !== 1 || !confirmedOperator(info, operator)) throw new Error("Unexpected fixture operator context.");
+  const products = page.locator('[data-test="product"]');
+  await products.filter({ hasText: SKUS[1] }).waitFor();
+  return { page, login: operator.login };
+}
+
+async function visibleSearch(page, url, sku) {
+  const reply = page.waitForResponse(response => {
+    const target = new URL(response.url());
+    return target.origin === url.origin && target.pathname.endsWith(".list_products") && target.searchParams.get("search") === sku;
+  }).catch(() => null);
+  await page.locator('[data-test="catalog-search"]').fill(sku);
+  if (!(await reply)?.ok()) throw new Error("Expected a successful fixture search response.");
+  await page.waitForFunction(expected => {
+    const rows = document.querySelectorAll('[data-test="product"]');
+    return rows.length === 1 && rows[0].textContent.includes(expected);
+  }, sku);
+}
+
+async function run() {
+  const { PILOT_FIXTURE_SITE: host, PILOT_FIXTURE_PORT: port, PILOT_OPERATOR_SEED_FILE: path,
+    PILOT_OPERATOR_RESULT: output } = process.env;
+  if (!FIXTURE.test(host ?? "") || !/^[0-9]{1,5}$/.test(port ?? "") || Number(port) < 1 || Number(port) > 65535
+      || !path || !output) throw new Error("Disposable fixture config required.");
+  const file = statSync(path);
+  if (!file.isFile() || (file.mode & 0o077) !== 0) throw new Error("Private fixture seed file required.");
+  const people = roster(readFileSync(path, "utf8").trim());
+  const url = new URL(`https://${host}:${port}/smartstock?company=${COMPANY_A}`);
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
+    args: ["--no-sandbox", `--host-resolver-rules=MAP ${host} 127.0.0.1`],
+  });
+  try {
+    const ready = [];
+    for (const person of people) ready.push(await openOperator(browser, url, person));
+    if (new Set(ready.map(({ login }) => login)).size !== 10) throw new Error("Expected ten distinct authenticated accounts.");
+    const observer = createPilotActivityObserver(process.hrtime.bigint());
+    const observe = ready.map(({ login }) => observer.register(login));
+    let reads = 0;
+    for (const sku of SKUS) {
+      await Promise.all(ready.map(async ({ page }, index) => {
+        await visibleSearch(page, url, sku);
+        observe[index]("search", true);
+        reads++;
+      }));
+    }
+    await delay(5100);
+    const peak = Math.max(0, ...observer.snapshot().map(window => window.actors.length));
+    writeFileSync(output, JSON.stringify({
+      mode: "operator_read_smoke_only", authenticated_operators: ready.length, confirmed_searches: reads,
+      peak_inspected_5s_window: peak,
+    }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    console.log("PASS disposable pilot operator browser smoke: ten authenticated accounts, 20 confirmed searches, no business writes");
+  } finally {
+    await browser.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run().catch(() => {
+    // Never report account names, credentials, page data, cookies, or network errors.
+    console.error("Dedicated pilot operator browser smoke failed.");
+    process.exitCode = 1;
+  });
+}

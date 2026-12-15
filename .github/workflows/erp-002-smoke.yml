@@ -165,16 +165,34 @@ jobs:
             execute smartstock.pilot_native_fixture_check.verify
       - name: Verify the synthetic pilot operator roster on the disposable fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') }}
-        timeout-minutes: 5
+        timeout-minutes: 7
+        env:
+          OPERATOR_READ_SMOKE: ${{ contains(github.event.head_commit.message, '[pilot-operator-reads-ci]') }}
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
-          python3 -c 'import secrets; print(secrets.token_hex(32))' |
-            runtime/compose exec -T backend bash -ec '
-              IFS= read -r SMARTSTOCK_PILOT_OPERATOR_SEED
-              export SMARTSTOCK_PILOT_OPERATOR_SEED
-              bench --site "$1" execute smartstock.pilot_fixture_operators.verify_seed
-            ' fixture-operator-seed "$site"
+          umask 077
+          seed_file=$(mktemp "$RUNNER_TEMP/smartstock-operator-seed.XXXXXX")
+          trap 'rm -f -- "$seed_file"' EXIT
+          python3 -c 'import secrets; print(secrets.token_hex(32))' > "$seed_file"
+          runtime/compose exec -T backend bash -ec '
+            IFS= read -r SMARTSTOCK_PILOT_OPERATOR_SEED
+            export SMARTSTOCK_PILOT_OPERATOR_SEED
+            bench --site "$1" execute smartstock.pilot_fixture_operators.verify_seed
+          ' fixture-operator-seed "$site" < "$seed_file"
+          if [[ "$OPERATOR_READ_SMOKE" == true ]]; then
+            export PILOT_FIXTURE_SITE="$site"
+            export PILOT_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+            export PILOT_OPERATOR_SEED_FILE="$seed_file"
+            export PILOT_OPERATOR_RESULT="$RUNNER_TEMP/pilot-operator-read-smoke.json"
+            node frontend/e2e/pilot-operator-read-smoke.mjs
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') && contains(github.event.head_commit.message, '[pilot-operator-reads-ci]') }}
+        with:
+          name: pilot-operator-read-smoke-only
+          path: ${{ runner.temp }}/pilot-operator-read-smoke.json
+          if-no-files-found: error
       - name: Verify real first pick and dispatch versus replay on the dedicated fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
         timeout-minutes: 5

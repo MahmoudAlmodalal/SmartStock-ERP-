@@ -178,3 +178,23 @@ test("first-post checks happen after the stop timestamp and replay success stays
     [8, true, true], [8, true, false],
   ]);
 });
+
+test("operator browser smoke matches Bench credentials and checks login identity, company and roles", async () => {
+  const { createHash } = await import("node:crypto");
+  const { roster, confirmedOperator } = await import("./pilot-operator-read-smoke.mjs");
+  const persons = roster("a7".repeat(32));
+  assert.equal(new Set(persons.map(p => p.login)).size, 10);
+  assert.equal(new Set(persons.map(p => p.password)).size, 10);
+  assert.equal(createHash("sha256").update(persons[0].password).digest("hex"),
+    "77f865a4e9770414cefe090096ef6afa15eccede0b0940dddbc6c0d9fdaa2946");
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const context = { user: { login: persons[0].login }, company_id: company,
+    companies: [{ company_id: company, role: "Administrator" }], capabilities: ["manage_orders"] };
+  assert.equal(confirmedOperator(context, persons[0]), true);
+  assert.equal(confirmedOperator(context, persons[1]), false);
+  assert.equal(confirmedOperator({ ...context, capabilities: [] }, persons[0]), false);
+  assert.equal(confirmedOperator({ ...context, companies: [...context.companies, { company_id: "other" }] }, persons[0]), false);
+  assert.equal(confirmedOperator({ ...context, user: { login: persons[9].login },
+    companies: [{ company_id: company, role: "Warehouse Employee" }] }, persons[9]), false);
+  assert.throws(() => roster("invalid"));
+});
