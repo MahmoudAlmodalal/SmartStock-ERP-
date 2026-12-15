@@ -16,8 +16,10 @@ const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
 let searchRevision = 0;
 watch(productId, () => {
+  identity.value = "";
   kind.value = selected.value?.tracking === "batch" ? "batch" : "serial";
 }, { flush: "sync" });
+watch(kind, () => { identity.value = ""; }, { flush: "sync" });
 
 function clearSearch() {
   ++searchRevision;
@@ -62,7 +64,7 @@ async function search(page?: number) {
           :input-class="input" :button-class="button" search-test="trace" select-test="trace-product" required tracked />
       </div>
       <label>{{ t("trackingMode") }}
-        <select v-model="kind" :class="input">
+        <select v-model="kind" :class="input" data-test="trace-kind">
           <option v-if="selected?.tracking !== 'batch'" value="serial">{{ t("trackingSerialNumber") }}</option>
           <option v-if="selected?.tracking !== 'serial'" value="batch">{{ t("trackingBatchNumber") }}</option>
         </select>

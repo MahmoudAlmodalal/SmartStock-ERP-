@@ -103,6 +103,35 @@ describe("inventory trace search", () => {
     expect(componentPanel()).toBeNull();
   });
 
+  it("requires a fresh scan after changing product or switching between serial and batch", async () => {
+    const replacementProduct = { ...product, product_id: "replacement", sku: "TRACE-002" };
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("OLD"))
+      .mockResolvedValueOnce({ ...trace("NEW-LOT"), sku: replacementProduct.sku });
+    await setup([product, replacementProduct]);
+    await edit("OLD");
+    await submit();
+    expect(result()).toContain("OLD");
+    chooseProduct(replacementProduct.product_id);
+    await flush();
+    expect(root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!.value).toBe("");
+    expect(result()).toBeUndefined();
+    await submit();
+    expect(search).toHaveBeenCalledTimes(1);
+
+    await edit("UNSENT-SERIAL");
+    const kind = root.querySelector<HTMLSelectElement>('[data-test="trace-kind"]')!;
+    kind.value = "batch";
+    kind.dispatchEvent(new Event("change"));
+    await flush();
+    expect(root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!.value).toBe("");
+    await submit();
+    expect(search).toHaveBeenCalledTimes(1);
+    await edit("NEW-LOT");
+    await submit();
+    expect(search).toHaveBeenLastCalledWith("company", replacementProduct.product_id, "batch", "NEW-LOT", 1);
+    expect(result()).toBe("TRACE-002 · NEW-LOT");
+  });
+
   it("shows original posted parts separately from current history and clears them when the serial changes", async () => {
     locale.value = "en";
     vi.spyOn(api, "traceInventory").mockResolvedValueOnce({
