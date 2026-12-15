@@ -26,10 +26,8 @@ class TestPilotPDFEvidence(unittest.TestCase):
         verify = VERIFIER["verify"]
         with TemporaryDirectory() as directory:
             path = Path(directory)
-            for flow, kinds in VERIFIER["KINDS"].items():
-                for language in VERIFIER["LANGUAGES"]:
-                    for kind in kinds:
-                        (path / f"{flow}-{language}-{kind}.pdf").write_bytes(b"%PDF-1.4\n%%EOF")
+            for name in VERIFIER["_expected_pdfs"]():
+                (path / name).write_bytes(b"%PDF-1.4\n%%EOF")
 
             def extract(file, mode):
                 flow, language, kind = file.stem.split("-")
@@ -65,3 +63,17 @@ class TestPilotPDFEvidence(unittest.TestCase):
         self.assertEqual(edges(split, "de"), (12, 20))
         with self.assertRaisesRegex(ValueError, "anchor is missing"):
             edges(base.replace("PILOT-LATIN-LINE", "missing"), "ar")
+
+    def test_quoted_invoice_requires_exact_serial_quantity_rate_and_original_total(self):
+        verify = VERIFIER["_verify_quoted_invoice"]
+        serial = "DIRECT-QUOTE-PC-001"
+        english = "Fixture quoted PC\nSerial numbers DIRECT-QUOTE-PC-001  1  425.5  425.50\nTotal  EUR  425.50"
+        arabic = "425.50  425.50  1  DIRECT-QUOTE-PC-001\n425.50  EUR   الإجمالي"
+        verify(english, english)
+        verify(arabic, arabic)
+        with self.assertRaisesRegex(ValueError, "serial"):
+            verify(english.replace(serial, "DIRECT-QUOTE-PC-010"), english)
+        with self.assertRaisesRegex(ValueError, "one unit"):
+            verify(english, english.replace("  1  ", "  2  "))
+        with self.assertRaisesRegex(ValueError, "total"):
+            verify(english, english.replace("Total  EUR  425.50", "Total  EUR  499.00"))

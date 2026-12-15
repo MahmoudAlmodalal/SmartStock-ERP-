@@ -9,6 +9,11 @@ from xml.etree import ElementTree
 
 LANGUAGES = ("ar", "en", "de")
 KINDS = {"stocked": ("pick", "delivery", "invoice"), "assembled": ("parts", "delivery", "invoice")}
+QUOTED_LANGUAGES = ("ar", "en")
+QUOTED_SERIAL = "DIRECT-QUOTE-PC-001"
+QUOTED_AMOUNT = Decimal("425.50")
+REPLACEMENT_PRICE = Decimal("499.00")
+_NUMBER = re.compile(r"(?<![\w.\-+])\d+(?:\.\d+)?(?![\w.])")
 STOCKED_CODES = ("MOUSE-LOGI", "KEYBOARD-MECH", "SSD-1TB", "HDMI-1", "MONITOR-27")
 PART_CODES = ("CPU-1", "BOARD-1", "RAM-16", "GPU-1", "SSD-1TB", "PSU-1", "CASE-1", "COOLER-1")
 SHELF_CODES = ("A-01", "B-03")
@@ -85,9 +90,25 @@ def _verify_address(path: Path, language: str) -> None:
         raise ValueError("the two synthetic address lines do not share the document margin")
 
 
-def verify(directory: Path) -> int:
+def _expected_pdfs():
     expected = {f"{flow}-{language}-{kind}.pdf": (flow, kind)
                 for flow, kinds in KINDS.items() for language in LANGUAGES for kind in kinds}
+    expected.update({f"quoted-{language}-invoice.pdf": ("quoted", "invoice") for language in QUOTED_LANGUAGES})
+    return expected
+
+
+def _verify_quoted_invoice(text: str, layout_text: str) -> None:
+    if not _contains(text, QUOTED_SERIAL):
+        raise ValueError("quoted device serial is not extractable in its original order")
+    rows = [tuple(map(Decimal, _NUMBER.findall(line))) for line in layout_text.splitlines()]
+    if not any(row.count(QUOTED_AMOUNT) == 2 and Decimal(1) in row for row in rows):
+        raise ValueError("quoted invoice line does not show one unit at the agreed amount")
+    if _summary_amounts(layout_text) != (QUOTED_AMOUNT,) or any(REPLACEMENT_PRICE in row for row in rows):
+        raise ValueError("quoted invoice total differs from the agreed amount")
+
+
+def verify(directory: Path) -> int:
+    expected = _expected_pdfs()
     found = {path.name for path in directory.glob("*.pdf")}
     if found != expected.keys():
         raise ValueError(f"Missing synthetic PDFs: {sorted(expected.keys() - found)}; unexpected: {sorted(found - expected.keys())}")
@@ -99,13 +120,20 @@ def verify(directory: Path) -> int:
         layout_text = _extract(path, "-layout")
         text = f"{layout_text}\n{_extract(path, '-raw')}"
         internal = kind in {"pick", "parts"}
+        if not internal and any(_contains(text, shelf) for shelf in SHELF_CODES):
+            raise ValueError(f"{name}: a customer PDF exposed an internal shelf code")
+        if flow == "quoted":
+            try:
+                _verify_quoted_invoice(text, layout_text)
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
+            print(f"PASS {name}: quoted serial, one unit and agreed total verified")
+            continue
         codes = STOCKED_CODES if flow == "stocked" else PART_CODES if internal else ("PC-1",)
         required = codes + (SHELF_CODES if internal else ())
         missing = [code for code in required if not _contains(text, code)]
         if missing:
             raise ValueError(f"{name}: required identifiers not extractable in their original order: {missing}")
-        if not internal and any(_contains(text, shelf) for shelf in SHELF_CODES):
-            raise ValueError(f"{name}: a customer PDF exposed an internal shelf code")
         if kind == "invoice" and _summary_amounts(layout_text) != INVOICE_SUMMARIES[flow]:
             raise ValueError(f"{name}: net, tax and total EUR rows differ from the synthetic postings")
         if kind == "delivery":

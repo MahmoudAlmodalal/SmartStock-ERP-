@@ -5,6 +5,8 @@ from uuid import uuid4
 from decimal import Decimal
 import base64
 import hashlib
+import os
+from pathlib import Path
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -179,6 +181,24 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual((native_invoice.customer, native_invoice.update_stock, native_invoice.docstatus),
                              (native_customer, 0, 1))
             self.assertEqual(native_invoice.items[0].delivery_note, note.name)
+            self.assertEqual(Decimal(line["rate"]), Decimal("425.50"))
+            self.assertEqual(Decimal(line["amount"]), Decimal("425.50"))
+            for locale, direction, serial_label in (("ar", "rtl", "الأرقام التسلسلية"), ("en", "ltr", "Serial numbers")):
+                html = print_invoice(COMPANY_A, order["order_id"], locale=locale)["html"]
+                self.assertIn(f'lang="{locale}" dir="{direction}"', html)
+                self.assertIn(serial_label, html)
+                self.assertIn(f"\u202a{serial}\u202c" if locale == "ar" else serial, html)
+                self.assertIn(f'<td>1</td><td>{line["rate"]}</td><td>{line["amount"]}</td>', html)
+                self.assertNotRegex(html, r"<td>499(?:\.0+)?</td>")
+                document = base64.b64decode(print_invoice(COMPANY_A, order["order_id"], "pdf", locale=locale)["pdf_base64"])
+                self.assertTrue(document.startswith(b"%PDF-"))
+                if os.environ.get("SMARTSTOCK_PILOT_PDF_EVIDENCE") == "1":
+                    from smartstock.fixtures import _require_browser_fixture
+
+                    _require_browser_fixture()
+                    directory = Path("/tmp/smartstock-synthetic-pilot-pdfs")
+                    directory.mkdir(mode=0o700, exist_ok=True)
+                    (directory / f"quoted-{locale}-invoice.pdf").write_bytes(document)
             self.assertEqual(frappe.db.count("Sales Invoice"), invoices + 1)
             self.assertEqual(frappe.db.count("Payment Entry"), payments)
             self.assertEqual(ledger(), moves)
