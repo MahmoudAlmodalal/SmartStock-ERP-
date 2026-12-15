@@ -8,7 +8,7 @@ import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.datev_format import DatevFormatError, postings, render
-from smartstock.invoice import TRANSFER, _finance
+from smartstock.invoice import _finance
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _invalid
 from smartstock.shipment_returns import credit_notes
@@ -33,7 +33,8 @@ def _view(batch):
     return {
         "batch_id": batch.name, "period_start": str(batch.period_start), "period_end": str(batch.period_end),
         "status": batch.status, "decision_reference": batch.decision_reference, "row_count": batch.row_count,
-        "file_sha256": batch.file_sha256,
+        "file_sha256": batch.file_sha256, "provider": "datev", "file_format": "csv",
+        "summary": frappe.parse_json(batch.reconciliation or "null"),
     }
 
 
@@ -48,7 +49,7 @@ def list_batches(company_id):
     access = _finance(public_uuid(company_id, "company_id"))
     batches = frappe.get_all(
         BATCH, filters={"company": access.company_id},
-        fields=["name", "period_start", "period_end", "status", "decision_reference", "row_count", "file_sha256"],
+        fields=["name", "period_start", "period_end", "status", "decision_reference", "row_count", "file_sha256", "reconciliation"],
         order_by="creation desc, name asc", limit_page_length=100,
     )
     return {"batches": [_view(batch) for batch in batches]}
@@ -78,25 +79,9 @@ def create_batch(payload):
     if frappe.conf.get("smartstock_accounting_destination"):
         raise AccessError("datev_configuration", 409, "Disable automatic accounting delivery before using DATEV batches on this site.")
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
-    orders = frappe.get_all(ORDER, filters={"company": access.company_id}, fields=["name", "sales_invoice", "credit_note", "billing_snapshot"])
-    sources = orders + financial_rows(access.company_id) + repair_financial_rows(access.company_id)
-    refs = {ref for source in sources for ref in (source.sales_invoice, source.credit_note) if ref}
-    approved_refs = {ref for source in sources if source.billing_snapshot for ref in (source.sales_invoice, source.credit_note) if ref}
-    approved_sources = {source.name for source in sources if source.billing_snapshot}
-    for row in credit_notes(access.company_id):
-        refs.add(row.credit_note)
-        if (row.shipment or row.order) in approved_sources:
-            approved_refs.add(row.credit_note)
+    from smartstock.exports import select_documents, summary
+    docs, approved_refs, skipped = select_documents(access, start, end)
     approved_refs.update(profile.get("approved_legacy_documents") or [])
-    batches = frappe.get_all(BATCH, filters={"company": access.company_id, "status": ["!=", "voided"]}, fields=["name", "documents"])
-    reserved = {ref for batch in batches for ref in frappe.parse_json(batch.documents)}
-    refs -= reserved
-    if refs:
-        refs -= set(frappe.get_all(TRANSFER, filters={"company": access.company_id, "invoice": ["in", sorted(refs)], "status": ["in", ["confirmed", "in_flight", "needs_reconciliation"]]}, pluck="invoice"))
-    docs = frappe.get_all(
-        "Sales Invoice", filters={"name": ["in", sorted(refs)], "company": access.erpnext_company, "docstatus": 1, "posting_date": ["between", [start, end]]},
-        fields=["name", "currency", "debit_to", "posting_date"], order_by="posting_date asc, name asc",
-    ) if refs else []
     if not docs:
         raise AccessError("datev_empty", 409, "There are no unassigned posted invoices or credit notes in this period.")
     rows = []
@@ -116,7 +101,7 @@ def create_batch(payload):
     except DatevFormatError as error:
         raise AccessError("datev_configuration", 409, str(error)) from error
     batch = frappe.get_doc({
-        "doctype": BATCH, "company": access.company_id, "period_start": start, "period_end": end,
+        "doctype": BATCH, "reconciliation": frappe.as_json(summary(access, docs, skipped)), "company": access.company_id, "period_start": start, "period_end": end,
         "status": "prepared", "documents": frappe.as_json([doc.name for doc in docs]), "row_count": len(rows),
         "file_base64": base64.b64encode(content).decode("ascii"), "file_sha256": hashlib.sha256(content).hexdigest(),
     }).insert(ignore_permissions=True)
@@ -158,3 +143,16 @@ def decide_batch(payload):
     batch.save(ignore_permissions=True)
     _record_audit(access.company_id, batch.name, batch.name, access.actor, "datev_batch_decided", {"status": previous}, {"status": status, "reference": batch.decision_reference})
     return _view(batch)
+
+
+def source_references(access):
+    orders = frappe.get_all(ORDER, filters={"company": access.company_id}, fields=["name", "sales_invoice", "credit_note", "billing_snapshot"])
+    sources = orders + financial_rows(access.company_id) + repair_financial_rows(access.company_id)
+    refs = {ref for source in sources for ref in (source.sales_invoice, source.credit_note) if ref}
+    approved_refs = {ref for source in sources if source.billing_snapshot for ref in (source.sales_invoice, source.credit_note) if ref}
+    approved_sources = {source.name for source in sources if source.billing_snapshot}
+    for row in credit_notes(access.company_id):
+        refs.add(row.credit_note)
+        if (row.shipment or row.order) in approved_sources:
+            approved_refs.add(row.credit_note)
+    return refs, approved_refs

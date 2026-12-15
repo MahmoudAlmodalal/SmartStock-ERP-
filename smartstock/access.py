@@ -25,7 +25,7 @@ ROLE_CAPABILITIES = {
         "manage_locations",
         "manage_orders",
         "manage_invoices",
-        "manage_stock_counts",
+        "manage_stock_counts", "configure_pc", "assemble_pc",
     ),
     "Warehouse Employee": READ_CAPABILITIES,
     "Viewer": READ_CAPABILITIES,
@@ -69,6 +69,11 @@ class CompanyAccess:
     erpnext_company: str
     membership: str
     capabilities: tuple[str, ...]
+    role: str = ""
+
+    @property
+    def can_view_profit(self) -> bool:
+        return self.role in ("Owner", "Administrator")
 
 
 def public_uuid(value: object, field: str) -> str:
@@ -112,7 +117,7 @@ def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
     membership = frappe.db.get_value(
         MEMBERSHIP,
         {"user": actor, "company": company_id, "active": 1},
-        ["name", "role", "can_receive"],
+        ["name", "role", "can_receive", "configure_pc", "assemble_pc"],
         as_dict=True,
     )
     if membership is None or membership.role not in ROLE_CAPABILITIES:
@@ -125,6 +130,8 @@ def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
         raise AccessError("company_inactive", 403, "The selected company is inactive.")
 
     capabilities = ROLE_CAPABILITIES[membership.role]
+    if membership.role not in ("Administrator", "Viewer"):
+        capabilities += tuple(k for k in ("configure_pc", "assemble_pc") if membership.get(k))
     if membership.can_receive == 1 and membership.role != "Viewer":
         capabilities += (RECEIVE_STOCK,)
     return CompanyAccess(
@@ -132,6 +139,7 @@ def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
         company_id=company_id,
         erpnext_company=company.company,
         membership=membership.name,
+        role=membership.role,
         capabilities=capabilities,
     )
 
@@ -178,7 +186,8 @@ def get_context(company_id: str | None) -> CompanyContext:
             context["dashboard_view"] = saved
         context["company_id"] = selection.company_id
         context["capabilities"] = selection.capabilities
-        context["sales_billing_required"] = (
+        from smartstock.commerce import settings
+        context["sales_billing_required"] = not settings(selection)["tax_template"] and (
             selection.company_id in (frappe.conf.get("smartstock_sales_billing") or {})
             or selection.company_id in (frappe.conf.get("smartstock_datev") or {})
         )

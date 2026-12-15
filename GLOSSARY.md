@@ -34,6 +34,9 @@ These terms describe how customer organizations operate SmartStock and how wareh
 | Backorder | The unfulfilled quantity of an order line waiting for stock. |
 | Quarantine | Stock held unavailable pending inspection or disposition. |
 | Finished device | An assembled unit with a unique serial linked to its build, installed serialized components and sale. |
+| Custom PC configuration | The component quantities chosen for one customer device. Release produces an order-specific bill of materials and reserves the parts. |
+| Dead on arrival (DOA) | A component that fails inspection during assembly. The technician records the fault and moves the unit to quarantine. |
+| Warranty period | The number of days of coverage from the invoice posting date. An installed part without its own period inherits the finished device’s period. |
 | Sales invoice | The customer's billing document linked to the shipment. |
 
 ## Finance

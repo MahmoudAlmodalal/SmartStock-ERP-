@@ -244,11 +244,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForSelector('[data-test="nav-catalog"]', { timeout: 45000 });
     await admin.click('[data-test="nav-catalog"]');
+    await admin.click('[data-test="catalog-tab-suppliers"]');
     await admin.waitForSelector('[data-test="supplier-name"]', { timeout: 30000 });
     await admin.fill('[data-test="supplier-name"]', "Smoke Supplier");
     await admin.click('[data-test="supplier-add"]');
     await admin.waitForSelector('[data-test="supplier"]', { timeout: 30000 });
     check("real: a supplier is added", true);
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "4");
@@ -257,6 +259,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => admin.click('[data-test="order-add"]'), { loseReply: true });
     await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
     assert.ok(await admin.locator('[data-test="order-add"]').isDisabled());
     const retriedDraft = await fixturePostReply(admin, "create_supplier_order",
@@ -306,17 +309,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     // Partial receipt, then invoice, then return-and-void, through the real UI on a two-line order.
     const setRate = (dn, rate) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute frappe.db.set_value --kwargs '${JSON.stringify({ dt: "SmartStock Company Product", dn, field: { approved_rate: rate } })}'`, { stdio: "pipe" });
     const setRateSafe = (dn, rate) => { try { setRate(dn, rate); } catch (e) { console.log("set rate failed:", String(e.stderr ?? e.message).slice(-600)); throw e; } };
+    await admin.click('[data-test="catalog-tab-add"]');
     await admin.fill('[data-test="product-sku"]', "SMOKE-2");
     await admin.fill('[data-test="product-name"]', "Smoke second");
     await admin.click('[data-test="product-add"]');
+    await admin.click('[data-test="catalog-tab-products"]');
     await admin.waitForFunction(() => document.body.innerText.includes("SMOKE-2"), null, { timeout: 30000 });
     check("real: a second product is added", true);
     setRateSafe({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
     setRateSafe("a0000000-0000-4000-8002-000000000001", 10);
     // A reload must bring the suppliers and the earlier order back (they were only loaded after adding one).
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 45000 });
-    check("real: after a reload the suppliers and earlier orders are listed again", (await admin.locator('[data-test="supplier"]').count()) >= 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
+    check("real: after a reload the suppliers and earlier orders are listed again", (await admin.locator('[data-test="order-supplier"] option:not([value=""])').count()) >= 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "5");
@@ -335,6 +341,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.ok(firstPart.data.stock_entry, "the fixture partial delivery must create a Stock Entry");
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 45000 });
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     check("real: an unresolved partial delivery survives reload and blocks a new receipt", await two.locator('[data-test="order-receive"]').isDisabled());
@@ -374,6 +381,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.ok(fullRemainder.data.stock_entry);
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 45000 });
     const recoveredRemainder = await fixturePostReply(admin, "receive_supplier_order",
       () => admin.locator('[data-test="supplier-receipt-retry"]').click());
@@ -483,6 +491,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await raceOrder.locator('[data-test="part-line"]').filter({ hasText: "SMOKE-2" }).locator('[data-test="part-qty"]').fill("2");
     const staleTab = await adminCtx.newPage();
     await staleTab.goto(admin.url());
+    await staleTab.click('[data-test="catalog-tab-orders"]');
     const staleCancel = staleTab.locator('[data-test="order-cancel"]');
     await staleCancel.waitFor();
     let raceResults;
@@ -533,6 +542,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       contested?.received_quantity === 2 && contested.remaining_quantity === 1 &&
       raceHistory.length === 1 && raceHistory[0].stock_entry === winner.data.stock_entry);
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     const oneProduct = admin.locator('[data-test="supplier-order"]').filter({ hasText: "SMOKE-2 × 2/3" });
     await oneProduct.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     const finalSingle = await fixturePostReply(admin, "receive_supplier_order",
@@ -550,6 +560,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const proposed = await fixturePostReply(admin, "create_reorder_draft", () => suggest.click(), { loseReply: true });
     await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
     const replayed = await fixturePostReply(admin, "create_reorder_draft",
       () => replenishment.locator('[data-test="reorder-draft-retry"]').click());
@@ -584,6 +595,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     });
     try {
       await admin.reload();
+      await admin.click('[data-test="catalog-tab-orders"]');
       await admin.locator('[data-test="supplier-order-search"]').waitFor();
       await admin.fill('[data-test="supplier-order-search"]', "smoke-2");
       await admin.selectOption('[data-test="supplier-order-status"]', "returned");
@@ -681,6 +693,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForSelector('[data-test="nav-orders"]', { timeout: 45000 });
     await admin.route(url => url.pathname.endsWith(".list_import_reviews"), route => route.abort("failed"), { times: 1 });
     await admin.click('[data-test="nav-orders"]');
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.waitForSelector('[data-test="import-file"]', { timeout: 30000 });
     await admin.locator('[data-test="review-error"]').waitFor();
     check("real: a failed import review read leaves the orders screen available",
@@ -716,6 +729,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await unconfirmed.waitFor({ state: "hidden" });
     check("real: preview after a lost reply recognizes the saved order without adding another",
       reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
+    await admin.click('[data-test="tab-ordersTitle"]');
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
     // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
     const ord = admin.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
@@ -723,6 +737,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const found = await ord.count();
     console.log("imported orders matching:", found, "of", await admin.locator('[data-test="order"]').count());
     check("real: an order is imported", found === 1);
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-file"]', header);
     const [emptyImport] = await Promise.all([
       admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".import_orders") && response.status() === 400),
@@ -757,6 +772,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       JSON.stringify(affectedRefs) === JSON.stringify(problemPreview.data.problems.map(problem => problem.order_id)));
     await admin.fill('[data-test="import-file"]', "");
     // Fail only the first read after the confirmed write on the isolated site.
+    await admin.click('[data-test="tab-ordersTitle"]');
     const isOrdersList = (url) => url.pathname.endsWith(".list_orders");
     const confirmButton = ord.locator('[data-test="order-confirm"]');
     let confirmationPosts = 0;
@@ -775,10 +791,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: refreshing shows the confirmed order without a second confirmation request",
       confirmationPosts === 1 && (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
     admin.off("request", recordConfirm);
+    await ord.locator('[data-test="order-documents"]').click();
     const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
     await pl.waitForLoadState();
     check("real: the pick list printout opens from the backend", (await pl.content()).includes("Kommissionierliste"));
     await pl.close();
+    await ord.locator('[data-test="order-documents"]').click();
     await ord.locator('[data-test="order-picklist"]').click();
     await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
     const reserved = ord.locator('[data-test="collect-qty"]');
@@ -790,6 +808,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-test="order-dispatch"]').click();
     await admin.waitForSelector('[data-status="dispatched"]', { timeout: 45000 });
     check("real: the order is dispatched", true);
+    await ord.locator('[data-test="order-documents"]').click();
     const [dn] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-delivery"]').click()]);
     await dn.waitForLoadState();
     check("real: the delivery note printout opens from the backend", (await dn.content()).includes("Lieferschein"));
@@ -844,10 +863,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       try { setAccountingMode("accept"); } catch (e) { console.log("could not reset fixture mode", String(e).slice(0, 200)); }
       try { siteConf("set-config smartstock_accounting_destination ''"); } catch (e) { console.log("could not clear fixture destination", String(e).slice(0, 200)); }
     }
+    await ord.locator('[data-test="order-documents"]').click();
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
     check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
     await bill.close();
+    await ord.locator('[data-test="order-more"]').click();
     await ord.locator('[data-test="shipment-return"]').click();
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
     check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
@@ -859,13 +880,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // The same fixture browser must reconcile a lost split-shipment reply before shipping the remainder.
     const splitRef = "SMOKE-SPLIT-LOST-1";
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-file"]', [H, `${splitRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
     await admin.click('[data-test="import-run"]');
+    await admin.click('[data-test="tab-ordersTitle"]');
     const split = admin.locator('[data-test="order"]').filter({
       has: admin.getByText(splitRef, { exact: true }),
     });
     await split.locator('[data-test="order-confirm"]').click();
     await split.locator('[data-test="order-pick"]').click();
+    await split.locator('[data-test="order-more"]').click();
     await split.locator('[data-test="shipment-select"]').click();
     const splitForm = split.locator('[data-test="shipment-quantities"]');
     await splitForm.getByRole("spinbutton").fill("1");
@@ -918,13 +942,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForSelector('[data-test="nav-orders"]', { timeout: 45000 });
     await admin.click('[data-test="nav-orders"]');
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.waitForSelector('[data-test="import-file"]', { timeout: 30000 });
     const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     const importOrder = async (orderId) => {
+      await admin.click('[data-test="tab-sellerFiles"]');
       await admin.fill('[data-test="import-seller"]', "Smoke Seller");
       await admin.fill('[data-test="import-marketplace"]', "DE");
       await admin.fill('[data-test="import-file"]', [H, `${orderId}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
       await admin.click('[data-test="import-run"]');
+    await admin.click('[data-test="tab-ordersTitle"]');
       const ord = admin.locator('[data-test="order"]').filter({ hasText: orderId });
       await ord.first().waitFor({ timeout: 30000 });
       return ord;
@@ -932,6 +959,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const dispatch = async (ord) => {
       await ord.locator('[data-test="order-confirm"]').click();
       await ord.locator('[data-status="confirmed"]').waitFor({ timeout: 45000 });
+      await ord.locator('[data-test="order-documents"]').click();
       await ord.locator('[data-test="order-picklist"]').click();
       await ord.locator('[data-test="pick-collected"]').waitFor({ timeout: 30000 });
       await ord.locator('[data-test="pick-collected"]').click();
@@ -1148,6 +1176,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       } } });
     });
     await admin.click('[data-test="nav-catalog"]');
+    await admin.click('[data-test="catalog-tab-count"]');
     await admin.waitForSelector('[data-test="count-form"]', { timeout: 30000 });
     await admin.waitForFunction(() => document.querySelector('[data-test="count-shelf"]').options.length >= 2, null, { timeout: 30000 });
     await admin.click('[data-test="count-save"]');
@@ -1176,6 +1205,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.unroute(productList);
     await admin.locator('[data-test="count-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-count"]');
     await admin.locator('[data-test="count-pending"]').filter({ hasText: omitted.sku }).waitFor({ timeout: 45000 });
     check("real: an unconfirmed count survives a browser reload", await admin.locator('[data-test="count-save"]').isDisabled());
     const replay = await countReply(admin, '[data-test="count-retry"]');
@@ -1275,16 +1305,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="signin-submit"]');
     await admin.waitForURL(`**#/${company}/receiving`);
     await admin.click('[data-test="nav-orders"]');
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-seller"]', "Assembly Smoke Seller");
     await admin.fill('[data-test="import-marketplace"]', "DE");
     const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     await admin.fill('[data-test="import-file"]', `${header}\n${ref}\ti1\t2026-12-01\t${device}\t1`);
     await admin.click('[data-test="import-run"]');
+    await admin.click('[data-test="tab-ordersTitle"]');
     const order = admin.locator('[data-test="order"]').filter({ has: admin.getByText(ref, { exact: true }) });
     const action = (method, selector) => fixturePostReply(admin, method, () => order.locator(selector).click());
+    await order.locator('[data-test="order-more"]').click();
     const started = (await action("assemble_order", '[data-test="order-assemble"]')).data;
     await order.locator('[data-status="assembling"]').waitFor();
     check("real: assembly reserves a work order for the default BOM", started.status === "assembling" && !!started.work_order);
+    await order.locator('[data-test="order-documents"]').click();
     const [parts] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="build-print"]').click()]);
     await parts.getByRole("heading", { name: "Kommissionierliste Montage", exact: true }).waitFor();
     const partRow = parts.locator("tbody tr").filter({ hasText: part });
@@ -1299,6 +1333,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: picking and completion produce one finished device ready to ship",
       picked.work_order === started.work_order && picked.status === "picked" && completed.work_order === started.work_order &&
       completed.status === "completed" && completed.produced === 1 && !!completed.stock_entry);
+    await order.locator('[data-test="order-more"]').click();
     await order.locator('[data-test="assembly-inspection-open"]').click();
     const inspectionPanel = order.locator('[data-test="assembly-inspection-status"]');
     await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
@@ -1351,6 +1386,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await inspectionPanel.locator('[data-test="assembly-inspection-serial-status"]').innerText()) === "Label not verified in ERPNext inventory.");
     const sent = (await action("dispatch_order", '[data-test="order-dispatch"]')).data;
     await order.locator('[data-status="dispatched"]').waitFor();
+    await order.locator('[data-test="order-documents"]').click();
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
     await delivery.getByRole("heading", { name: "Lieferschein", exact: true }).waitFor();
     const deliveryCells = await delivery.locator("tbody tr").filter({ hasText: device }).locator("td").allTextContents();
@@ -1367,6 +1403,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       !!billed.invoice && billed.order_id === sent.order_id && billed.delivery_note === sent.delivery_note && billed.currency === "EUR" &&
       Number(billed.total) === 40 && billed.lines.length === 1 && billed.lines[0].quantity === 1 &&
       Number(billed.lines[0].rate) === 40 && (await number.innerText()).trim() === billed.invoice);
+    await order.locator('[data-test="order-documents"]').click();
     const [bill] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="invoice-print"]').click()]);
     await bill.getByRole("heading", { name: "Rechnung", exact: true }).waitFor();
     const billText = await bill.locator("body").innerText();
@@ -1377,6 +1414,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await bill.close();
 
     await admin.reload();
+    await order.locator('[data-test="order-documents"]').click();
     await order.locator('[data-test="invoice-show"]').click();
     await number.waitFor();
     check("real: reopening the assembled order shows the same invoice and no new issue action",
@@ -1564,6 +1602,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         && beforeConversion.quoteAudits === 0 && afterConversion.quoteAudits === 1
         && afterConversion.movements === beforeConversion.movements);
     await admin.click('[data-test="nav-orders"]');
+    await admin.click('[data-test="tab-sellerFiles"]');
     const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
     const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
     await admin.fill('[data-test="import-seller"]', "Smoke Pagination");
@@ -1573,11 +1612,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(data.orders_new, 101);
     assert.equal(data.orders_review, 0);
 
-    const rows = admin.locator('[data-test="order-ref"]');
+    await admin.click('[data-test="tab-ordersTitle"]');
+    const rows = admin.locator('[data-test="order-external"]');
     const next = admin.locator('[data-test="orders-next"]');
     const prev = admin.locator('[data-test="orders-prev"]');
     const waitForRows = n => admin.waitForFunction(({ n, prefix }) =>
-      [...document.querySelectorAll('[data-test="order-ref"]')].filter(el => el.textContent.startsWith(prefix)).length === n,
+      [...document.querySelectorAll('[data-test="order-external"]')].filter(el => el.textContent.startsWith(prefix)).length === n,
       { n, prefix: `SMOKE-PAGE-${randomPrefix}-` });
     await waitForRows(100);
     check("real: orders page one displays the first 100 synthetic drafts", await rows.count() === 100 && await prev.isDisabled());
@@ -1595,7 +1635,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const pageTwo = await rows.allTextContents();
     assert.equal(listing.page, 2);
     assert.equal(listing.page_size, 100);
-    assert.deepEqual(pageTwo, listing.orders.map(order => order.external_order_id));
+    assert.deepEqual(pageTwo, listing.orders.map(order => order.external_order_id).filter(ref => !/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(ref)));
     const number = value => new Intl.NumberFormat("en").format(value);
     const range = admin.locator('[data-test="orders-range"]');
     const expectedRange = pageTwo.length === 1 ? `Showing order 101 of ${number(listing.total)}` :
@@ -1613,9 +1653,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await next.click();
     await waitForRows(1);
     const newRef = `SMOKE-NEW-${randomPrefix}`;
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-file"]', [header, `${newRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
     const extra = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
     assert.equal(extra.data.orders_new, 1);
+    await admin.click('[data-test="tab-ordersTitle"]');
     await admin.getByText(newRef, { exact: true }).waitFor();
     check("real: adding a new order while on page two shows the new draft on page one",
       await rows.count() === 100 && await prev.isDisabled());
@@ -1647,6 +1689,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const reviewRefs = Array.from({ length: 102 }, (_, i) => `SMOKE-REVIEW-${randomPrefix}-${i}`);
     const reviewPrefix = `SMOKE-REVIEW-${randomPrefix}-`;
     const reviewRows = reviewRefs.map(ref => `${ref}\ti1\t2026-12-01\tSMOKE-MISSING-SKU\t1`);
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-file"]', [header, ...reviewRows].join("\n"));
     const reviewImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
     assert.equal(reviewImport.data.orders_review, 102);
@@ -1681,27 +1724,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     admin.off("request", observeOrders);
 
     check("real: the converted quote order is no longer on the initial order page",
-      await rows.count() === 100 && !(await rows.allTextContents()).includes(savedQuote.quote_id));
+      await admin.locator('[data-test="order-ref"]').count() === 100 && !(await admin.locator('[data-test="order-ref"]').allTextContents()).includes(converted.display_code));
     await admin.click('[data-test="nav-quotes"]');
     const matchQuoteListing = response => {
       const url = new URL(response.url());
-      return url.pathname.endsWith(".list_orders") && url.searchParams.get("order_reference") === savedQuote.quote_id && response.ok();
+      return url.pathname.endsWith(".list_orders") && url.searchParams.get("search") === converted.display_code && response.ok();
     };
     const [linkedListing] = await Promise.all([
       admin.waitForResponse(matchQuoteListing),
       quote.locator('[data-test="quote-converted"]').click(),
     ]);
     const { message: orderListing } = await linkedListing.json();
-    await rows.filter({ hasText: savedQuote.quote_id }).waitFor();
+    const linkedRows = admin.locator('[data-test="order-ref"]');
+    await linkedRows.filter({ hasText: converted.display_code }).waitFor();
     check("real: the converted quote link retrieves the original order beyond the first page",
       orderListing.total === 1 && orderListing.orders[0]?.order_id === converted.order_id
-        && JSON.stringify(await rows.allTextContents()) === JSON.stringify([savedQuote.quote_id]));
+        && JSON.stringify(await linkedRows.allTextContents()) === JSON.stringify([converted.display_code]));
     const [afterReload] = await Promise.all([admin.waitForResponse(matchQuoteListing), admin.reload()]);
     const { message: reloadedOrderListing } = await afterReload.json();
-    await admin.getByText(savedQuote.quote_id, { exact: true }).waitFor();
+    await admin.getByText(converted.display_code, { exact: true }).waitFor();
     check("real: reloading the quote's order link keeps the same exact order",
       reloadedOrderListing.total === 1 && reloadedOrderListing.orders[0]?.order_id === converted.order_id
-        && (await admin.locator('[data-test="orders-search"]').inputValue()) === savedQuote.quote_id);
+        && (await admin.locator('[data-test="orders-search"]').inputValue()) === converted.display_code);
   } catch (error) {
     console.log("real order pagination or quote link failed:", String(error).slice(0, 350));
     check("real: order pagination across 101 synthetic drafts", false);
@@ -1749,6 +1793,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // A real posted Manufacture entry is required before the component-check form may accept the host.
     await admin.click('[data-test="nav-orders"]');
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-seller"]', "Component check fixture");
     await admin.fill('[data-test="import-marketplace"]', "DE");
     const assemblyRef = `CHECK-BUILD-${token}`;
@@ -1757,8 +1802,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       `${assemblyRef}\ti1\t2026-12-01\t${hostSku}\t1`,
     ].join("\n"));
     await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    await admin.click('[data-test="tab-ordersTitle"]');
     const hostOrder = admin.locator('[data-test="order"]').filter({ has: admin.getByText(assemblyRef, { exact: true }) });
     const onHost = (method, button) => fixturePostReply(admin, method, () => hostOrder.locator(`[data-test="${button}"]`).click());
+    await hostOrder.locator('[data-test="order-more"]').click();
     await onHost("assemble_order", "order-assemble");
     await onHost("pick_build", "build-pick");
     await hostOrder.locator('[data-test="build-complete"]').click();
@@ -2249,6 +2296,7 @@ function setCompanyBFixtureMembership(enabled) {
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
     await admin.click('[data-test="nav-orders"]');
+    await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-seller"]', "Tracked Assembly Fixture");
     await admin.fill('[data-test="import-marketplace"]', "DE");
     const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
@@ -2256,8 +2304,10 @@ function setCompanyBFixtureMembership(enabled) {
     const imported = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
     assert.equal(imported.body.company_id, company);
     assert.equal(imported.data.orders_new, 1);
+    await admin.click('[data-test="tab-ordersTitle"]');
     const order = admin.locator('[data-test="order"]').filter({ has: admin.getByText(ref, { exact: true }) });
     const act = (method, name, options) => fixturePostReply(admin, method, () => order.locator(`[data-test="${name}"]`).click(), options);
+    await order.locator('[data-test="order-more"]').click();
     const started = (await act("assemble_order", "order-assemble")).data;
     assert.equal(started.status, "assembling");
     assert.ok(started.work_order);

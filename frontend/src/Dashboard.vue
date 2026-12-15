@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { orderLabel } from "./displayCode";
 import { computed, onMounted, ref, watch } from "vue";
 import { ArrowUpRight, Boxes, Layers, PackageCheck, ShoppingBag, Truck, LockKeyhole, Wallet, Receipt, Clock } from "@lucide/vue";
 import { api, type OperationsSummary, type ShelfTotals, type ReorderRule, type Movement } from "./api";
-import { t, numberFormat, dateFormat } from "./i18n";
+import { displayDate, t, numberFormat, dateFormat } from "./i18n";
 import { icons, label } from "./navigation";
 import { formatRoute, type View } from "./route";
 
@@ -177,8 +178,8 @@ async function persist(shared=false) {
         <p v-else-if="!waiting">{{ t("loading") }}</p>
         <p v-else-if="!waiting.total">{{ t("ordersEmpty") }}</p>
         <a v-for="row in waiting?.orders.slice(0,5)" :key="row.order_id" class="dash-row"
-          :href="formatRoute({companyId,view:'orders'}) + '?q=' + encodeURIComponent(row.external_order_id)">
-          <b class="code">{{ row.external_order_id }}</b>{{ row.marketplace }}
+          :href="formatRoute({companyId,view:'orders'}) + '?q=' + encodeURIComponent(orderLabel(row))">
+          <b class="code">{{ orderLabel(row) }}</b>{{ row.marketplace }}
         </a>
       </template>
       <template v-else-if="destination(detail) === 'warehouse' && stock">
@@ -195,10 +196,11 @@ async function persist(shared=false) {
       </section>
       <section v-if="financial && summary" class="panel">
         <h3><Receipt :size="19"/>{{ t("navReports") }}</h3>
-        <p class="subtle" dir="ltr">{{ start }} – {{ today }}</p>
+        <p class="subtle" dir="ltr">{{ displayDate(start) }} – {{ displayDate(today) }}</p>
         <dl v-for="(rows, name) in postings" :key="name" class="dash-row">
           <dt>{{ t(name) }}</dt><dd v-if="!rows.length" class="subtle">{{ t("reportNoPostings") }}</dd>
           <dd v-for="r in rows" :key="r.currency" class="num">{{ num(r.total) }} {{ r.currency }}</dd>
+            <dd v-if="rows[0]?.base_currency">{{ t("quickTotal") }} · {{ num(rows[0].base_total!) }} {{ rows[0].base_currency }}</dd>
         </dl>
       </section>
       <section v-if="inventory" class="panel">

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { api, ApiError, type AssemblyInspection, type AssemblyInspectionRequest } from "./api";
 import { t } from "./i18n";
 
+const emit = defineEmits<{changed: []}>();
 const props = defineProps<{ companyId: string; orderId: string }>();
 const inspection = ref<AssemblyInspection | null>(null);
 const failed = ref(false);
@@ -35,6 +36,7 @@ async function submit() {
     const result = await api.recordAssemblyInspection(pending.value);
     if (!result?.inspection_id) throw new ApiError("server", 502, "Missing inspection confirmation.");
     confirmed.value = result.inspection_id;
+    emit("changed");
     pending.value = null;
     recording.value = false;
     await load();

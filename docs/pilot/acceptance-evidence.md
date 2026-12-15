@@ -2,6 +2,8 @@
 
 **Status: inputs pending.** No operator pilot, live accounting check, or production cutover is recorded here. Use the [pilot runbook](runbook.md) for the sequence and pause rules. Fill a copy of this record for each candidate build.
 
+Use the [Finance worksheet](finance-acceptance.md), [language checklist](localization.md) and [measurement guide](assessment.md) with this record.
+
 ## Latest verified development build
 
 [`06bae85` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49176160516) passed 239 server tests, 145 of 145 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.

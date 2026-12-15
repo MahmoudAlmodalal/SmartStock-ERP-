@@ -2,7 +2,7 @@
   "autoname": "field:transfer_key",
   "doctype": "DocType",
   "engine": "InnoDB",
-  "field_order": ["company", "invoice", "destination", "transfer_key", "status", "external_reference", "payload"],
+  "field_order": ["company", "invoice", "destination", "transfer_key", "status", "external_reference", "last_failure_code", "payload"],
   "fields": [
     {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "in_list_view": 1},
     {"fieldname": "invoice", "fieldtype": "Data", "label": "Sales Invoice", "length": 140, "reqd": 1, "in_list_view": 1},
@@ -10,6 +10,7 @@
     {"fieldname": "transfer_key", "fieldtype": "Data", "label": "Transfer key", "length": 240, "reqd": 1, "unique": 1},
     {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "pending\nin_flight\nconfirmed\nneeds_reconciliation", "default": "pending", "reqd": 1, "in_list_view": 1},
     {"fieldname": "external_reference", "fieldtype": "Data", "label": "External reference", "length": 140},
+    {"fieldname": "last_failure_code", "fieldtype": "Data", "label": "Last rejection code", "read_only": 1},
     {"fieldname": "payload", "fieldtype": "Long Text", "label": "Approved invoice data"}
   ],
   "module": "SmartStock",

@@ -261,7 +261,7 @@ class TestOrders(IntegrationTestCase):
             scope = {"company": COMPANY_A, "action": "orders_imported"}
             before = frappe.db.count(AUDIT, scope)
             for mode in ("0", "1"):
-                self.assertEqual(code(self, lambda: run(dry_run=mode)), "import_empty_rows")
+                self.assertEqual(code(self, lambda mode=mode: run(dry_run=mode)), "import_empty_rows")
             self.assertEqual(frappe.db.count(AUDIT, scope), before)
             self.assertEqual(list_orders(COMPANY_A)["orders"], [])
             self.assertEqual(list_import_reviews(COMPANY_A)["reviews"], [])
@@ -414,7 +414,7 @@ class TestOrders(IntegrationTestCase):
                 self.assertEqual(list_orders(company, order_reference=ref[:-1])["total"], 0)
                 self.assertEqual(list_orders(company, order_reference=ref, status="imported")["orders"], [expected])
                 self.assertEqual(list_orders(company, order_reference=ref, status="confirmed")["total"], 0)
-                self.assertEqual(code(self, lambda: list_orders(company, status="unknown")), "validation_error")
-                self.assertEqual(code(self, lambda: list_orders(company, order_reference="A" * 61)), "validation_error")
+                self.assertEqual(code(self, lambda company=company: list_orders(company, status="unknown")), "validation_error")
+                self.assertEqual(code(self, lambda company=company: list_orders(company, order_reference="A" * 61)), "validation_error")
             # An order of company A cannot be confirmed through company B.
             self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")

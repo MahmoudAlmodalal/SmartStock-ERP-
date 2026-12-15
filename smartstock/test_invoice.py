@@ -13,7 +13,7 @@ from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, en
 from smartstock.catalog import create_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
-from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
+from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items, transfer_state
 from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
@@ -395,6 +395,7 @@ class TestAccounting(IntegrationTestCase):
         key = self.issued("ACC-3")
         frappe.conf.synthetic_mode = "lose_ack"
         self.assertEqual(deliver(key), "pending")
+        self.assertNotIn("last_failure_code", transfer_state(key))
         frappe.conf.pop("synthetic_mode")
         self.assertEqual(deliver(key), "confirmed")
         self.assertEqual([k for k, _ in SENT].count(key), 1)
@@ -424,14 +425,23 @@ class TestAccounting(IntegrationTestCase):
         finally:
             frappe.db.set_default(FIXTURE_MODE_KEY, "accept")
 
-    def test_a_rejected_delivery_stays_pending_and_other_roles_cannot_retry(self):
+    def test_a_rejected_delivery_reports_failure_until_authorized_retry_succeeds(self):
         key = self.issued("ACC-5")
         frappe.conf.synthetic_mode = "reject"
         self.assertEqual(deliver(key), "pending")
+        self.assertEqual(transfer_state(key)["last_failure_code"], "destination_rejected")
         invoice = frappe.db.get_value("SmartStock Accounting Transfer", key, "invoice")
         with acting_as(OWNER):
             with self.assertRaises(Exception):
                 retry_transfer({"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "r"})
+
+        request = {"company_id": COMPANY_A, "invoice": invoice, "operation_reference": "retry-rejected"}
+        self.assertEqual(retry_transfer(request)["last_failure_code"], "destination_rejected")
+        frappe.conf.pop("synthetic_mode")
+        result = retry_transfer({**request, "operation_reference": "retry-corrected"})
+        self.assertEqual(result["status"], "confirmed")
+        self.assertNotIn("last_failure_code", result)
+        self.assertNotIn("last_failure_code", transfer_state(key))
 
     def test_an_abandoned_claim_is_settled_by_the_scan(self):
         key = self.issued("ACC-6")

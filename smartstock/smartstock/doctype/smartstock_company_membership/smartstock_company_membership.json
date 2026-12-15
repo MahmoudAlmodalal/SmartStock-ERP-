@@ -3,6 +3,8 @@
   "doctype": "DocType",
   "engine": "InnoDB",
   "field_order": [
+    "assemble_pc",
+    "configure_pc",
     "company",
     "user",
     "role",
@@ -11,6 +13,8 @@
     "dashboard_view"
   ],
   "fields": [
+    {"fieldname": "assemble_pc", "fieldtype": "Check", "label": "Assemble Pc", "default": "0"},
+    {"fieldname": "configure_pc", "fieldtype": "Check", "label": "Configure Pc", "default": "0"},
     {
       "fieldname": "company",
       "fieldtype": "Link",

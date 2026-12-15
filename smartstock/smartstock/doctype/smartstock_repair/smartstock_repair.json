@@ -3,6 +3,7 @@
   "doctype": "DocType",
   "engine": "InnoDB",
   "field_order": [
+    "portal_reference",
     "company",
     "customer",
     "device",
@@ -16,6 +17,14 @@
     "invoice_rate"
   ],
   "fields": [
+    {
+      "fieldname": "portal_reference",
+      "label": "Portal Reference",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "no_copy": 1,
+      "search_index": 1
+    },
     {
       "fieldname": "company",
       "label": "Company",

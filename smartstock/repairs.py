@@ -22,7 +22,7 @@ ACTIVITY = "SmartStock Repair Activity"
 APPROVAL = "SmartStock Repair Approval"
 INSTALLATION = "SmartStock Repair Installation"
 STEPS = {"received": "in_repair", "in_repair": "ready", "ready": "returned"}
-REPAIR_FIELDS = ["name", "customer", "device", "serial_number", "intake_condition", "diagnosis", "status", "sales_invoice", "billing_snapshot"]
+REPAIR_FIELDS = ["name", "portal_reference", "customer", "device", "serial_number", "intake_condition", "diagnosis", "status", "sales_invoice", "billing_snapshot"]
 
 
 def _fields(payload, required, extra=()):
@@ -91,7 +91,7 @@ def intake(payload):
 
 
 def _view(row):
-    return {"repair_id": row.name, "customer_id": row.customer, "device": row.device, "serial_number": row.serial_number,
+    return {"repair_id": row.name, "display_code": row.portal_reference, "customer_id": row.customer, "device": row.device, "serial_number": row.serial_number,
             "intake_condition": row.intake_condition, "diagnosis": row.diagnosis or None,
             "status": row.status, "invoice": row.sales_invoice or None}
 
@@ -384,7 +384,7 @@ def list_repairs(company_id, page=None, serial_number=None, search=None):
     if serial_number is not None and serial_number != "":
         filters["serial_number"] = stock_identity(serial_number, "serial_number")
     pattern = "%" + str(search or "").strip()[:140] + "%"
-    matches = {field: ["like", pattern] for field in ("name", "device", "serial_number", "status", "sales_invoice")}
+    matches = {field: ["like", pattern] for field in ("portal_reference", "device", "serial_number", "status", "sales_invoice")}
     if search:
         customers = frappe.get_all(CUSTOMER, {"company": access.company_id, "display_name": ["like", pattern]}, pluck="name")
         if customers:
@@ -404,14 +404,14 @@ def device_trace_summary(access, serial):
     # equality for narrowing the query, but require the same complete label byte-for-byte.
     rows = frappe.db.sql(
         """
-        select name, creation, status from `tabSmartStock Repair`
+        select name, portal_reference, creation, status from `tabSmartStock Repair`
         where company = %s and serial_number = %s and binary serial_number = binary %s
         order by creation desc, name desc limit %s
         """,
         (access.company_id, serial, serial, limit + 1), as_dict=True,
     )
     return {"visits": [
-        {"repair_id": row.name, "received_date": row.creation.date().isoformat(), "status": row.status}
+        {"repair_id": row.name, "display_code": row.portal_reference, "received_date": row.creation.date().isoformat(), "status": row.status}
         for row in rows[:limit]
     ], "has_more": len(rows) > limit}
 
@@ -423,7 +423,7 @@ def device_installation_summary(access, serial):
     limit = 5
     rows = frappe.db.sql(
         """
-        select i.name, i.repair, i.issue_activity, i.stock_entry, i.part_serial, i.creation
+        select i.name, r.portal_reference, i.repair, i.issue_activity, i.stock_entry, i.part_serial, i.creation
         from `tabSmartStock Repair Installation` i
         join `tabSmartStock Repair` r on r.name = i.repair and r.company = i.company
         where i.company = %s and i.device_serial = %s and binary i.device_serial = binary %s
@@ -453,7 +453,7 @@ def device_installation_summary(access, serial):
     }, ["name", "item"])} if product_ids else {}
     states = _part_issue_states(access, parts, products)
     return {"checks": [{
-        "installation_id": row.name, "repair_id": row.repair, "part_serial": row.part_serial,
+        "installation_id": row.name, "repair_id": row.repair, "display_code": row.portal_reference, "part_serial": row.part_serial,
         "stock_entry": row.stock_entry, "recorded_date": row.creation.date().isoformat(),
         "stock_issue_state": states.get(row.issue_activity, "unverified"),
     } for row in visible], "has_more": len(rows) > limit}
@@ -463,10 +463,10 @@ def repair_intake_result(company_id, operation_reference):
     """Resolve one intake from the caller's original submission reference."""
     access = _staff(company_id)
     reference = public_uuid(operation_reference, "operation_reference")
-    repair_id = frappe.db.get_value(REPAIR, {
+    intake_row = frappe.db.get_value(REPAIR, {
         "company": access.company_id, "owner": access.actor, "operation_reference": reference,
-    }, "name")
-    return {"repair_id": repair_id or None}
+    }, ["name", "portal_reference"], as_dict=True)
+    return {"repair_id": intake_row.name, "display_code": intake_row.portal_reference} if intake_row else {"repair_id": None}
 
 
 def _part_issue_states(access, parts, products):
@@ -601,7 +601,18 @@ def repair_detail(company_id, repair_id):
     replacements = replacement_history(access, row, {
         record["installation_id"]: record["stock_issue_state"] for record in installations
     })
-    return {**_view(row), **costs, "requires_approval": requires_approval,
+    invoice_summary = None
+    if row.sales_invoice and frappe.db.exists("Sales Invoice", {
+        "name": row.sales_invoice, "company": access.erpnext_company, "docstatus": 1,
+    }):
+        invoice = frappe.get_doc("Sales Invoice", row.sales_invoice)
+        if invoice.grand_total is not None and invoice.currency:
+            invoice_summary = {
+                "total": f"{invoice.grand_total:.2f}", "currency": invoice.currency,
+                "items": [{"name": line.item_name or line.item_code, "quantity": line.qty} for line in invoice.items],
+            }
+    phone = frappe.db.get_value(CUSTOMER, {"company": access.company_id, "name": row.customer}, "phone")
+    return {**_view(row), "customer_phone": phone, "invoice_summary": invoice_summary, **costs, "requires_approval": requires_approval,
             "current_approval": summary, "installations": installations, "replacements": replacements}
 
 
@@ -613,7 +624,7 @@ def _financial_view(access, repair, invoice):
     from smartstock.invoice import _sync
 
     return {
-        "order_id": repair.name, "invoice": invoice.name, "delivery_note": repair.name, "currency": invoice.currency,
+        "order_id": repair.name, "invoice": invoice.name, "delivery_note": repair.portal_reference, "currency": invoice.currency,
         "total": str(invoice.grand_total), "net_total": str(invoice.net_total), "tax_total": str(invoice.total_taxes_and_charges),
         "synchronization": _sync(access.company_id, invoice.name),
         "billing": frappe.parse_json(repair.billing_snapshot) if repair.billing_snapshot else None,

@@ -1,19 +1,21 @@
 <script setup lang="ts">
+import LabelButton from "./LabelButton.vue";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
 import RecordTable from "./RecordTable.vue";
 import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
-import SectionLinks from "./SectionLinks.vue";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import CatalogPanel from "./CatalogPanel.vue";
+import { computed, reactive, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
-import { t } from "./i18n";
+import { displayDate, t } from "./i18n";
+import SerialInput from "./SerialInput.vue";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 
-const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
+const props = defineProps<{ userLogin:string; reorder?: string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
 const productSearch = ref("");
 const productQuery = computed(() => productSearch.value.trim());
@@ -65,7 +67,35 @@ const activeShelves = computed(() => loadingShelves.value || shelfError.value
   ? [] : shelves.value.filter((shelf) => shelf.active && shelf.warehouse_id === warehouseId.value));
 const hasShelf = (id: string | undefined) => activeShelves.value.some((shelf) => shelf.location_id === id);
 const warehouseName = ref("");
-const error = ref<ApiError | null>(null);
+const tabs = [
+  ["products", "catalogTitle"], ["add", "productAdd"], ["shelves", "shelvesTitle"],
+  ["suppliers", "suppliersTitle"], ["orders", "supplierOrdersTitle"],
+  ["count", "countTitle"], ["trace", "serialTraceTab"],
+] as const;
+type CatalogTab = typeof tabs[number][0];
+const activeTab = ref<CatalogTab>(props.record || props.reorder ? "orders" : "products");
+const loadError = ref<ApiError | null>(null);
+const supplierLoadError = ref<ApiError | null>(null);
+const errors = reactive<Partial<Record<CatalogTab, ApiError>>>({});
+const error = computed(() => errors[activeTab.value] ??
+  (activeTab.value === "suppliers" || activeTab.value === "orders" ? supplierLoadError.value : null));
+
+function navigateTabs(event: KeyboardEvent, index: number) {
+  const button = event.currentTarget as HTMLButtonElement;
+  const forward = getComputedStyle(button).direction === "rtl" ? -1 : 1;
+  let next: number;
+  switch (event.key) {
+    case "Home": next = 0; break;
+    case "End": next = tabs.length - 1; break;
+    case "ArrowRight": next = index + forward; break;
+    case "ArrowLeft": next = index - forward; break;
+    default: return;
+  }
+  event.preventDefault();
+  activeTab.value = tabs[(next + tabs.length) % tabs.length][0];
+  document.getElementById("catalog-tab-" + activeTab.value)?.focus();
+}
+
 const busy = ref(false);
 const loaded = ref(false);
 const sku = ref("");
@@ -74,7 +104,6 @@ const barcode = ref("");
 const tracking = ref<TrackingMode>("none");
 const shelfCode = ref("");
 const shelfLabel = ref("");
-const fieldError = ref("");
 const countProduct = shallowRef<SkuSelection | null>(null);
 const countShelf = ref("");
 const countQty = ref("");
@@ -110,12 +139,22 @@ async function toggleSupplierHistory(orderId: string) {
 }
 
 const orderSupplier = ref("");
+const purchaseCurrencies=ref<string[]>([]), purchaseCurrency=ref(""), unitCost=ref("");
+onMounted(async()=>{
+  try{
+    const config=await api.currencies(props.companyId);
+    purchaseCurrencies.value=config.currencies;
+    if(config.currencies.length>1&&!purchaseCurrency.value&&!pendingLines.value.length)purchaseCurrency.value=config.purchase_currency;
+  }catch{ /* Existing approved-rate purchase drafts remain available. */ }
+});
 const orderProduct = shallowRef<SkuSelection | null>(null);
 const orderQty = ref("");
 const orderInvalid = ref(false);
-type DraftLine = { product_id: string; quantity: number; sku: string };
+type DraftLine = { unit_cost?:string; product_id: string; quantity: number; sku: string };
 const pendingLines = ref<DraftLine[]>([]);
 const receiveShelf = ref<Record<string, string>>({});
+const unitScans = ref<Record<string,string>>({});
+const lots = ref<Record<string,string>>({});
 const partQty = ref<Record<string, string>>({});
 const partInputError = ref<Record<string, ReceiptInputError>>({});
 const partKey = (orderId: string, productId: string) => orderId + ":" + productId;
@@ -174,7 +213,7 @@ const paymentAmount = ref<Record<string, string>>({});
 const paymentRef = ref<Record<string, string>>({});
 const countInvalid = ref(false);
 async function saveSupplier() {
-  await run(async () => {
+  await run("suppliers", async () => {
     await api.addSupplier({ company_id: props.companyId, name: supplierName.value.trim(), email: supplierEmail.value.trim() });
     supplierName.value = "";
     supplierEmail.value = "";
@@ -187,13 +226,15 @@ function currentLine(): DraftLine | null {
   const product = orderProduct.value;
   if (!product || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
   if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
-  return { product_id: product.product_id, quantity: Number(q), sku: product.sku };
+  if(purchaseCurrency.value && !(Number(unitCost.value)>0))return null;
+  return { product_id: product.product_id, quantity: Number(q), sku: product.sku, ...(purchaseCurrency.value?{unit_cost:unitCost.value}:{}) };
 }
 function addLine() {
   const line = currentLine();
   orderInvalid.value = !line;
   if (!line) return;
   pendingLines.value.push(line);
+  unitCost.value="";
   orderProduct.value = null;
   orderQty.value = "";
 }
@@ -256,6 +297,7 @@ function clearSupplierOrderFilters() {
   supplierOrderStatus.value = "";
 }
 type DraftRequest = {
+  currency?:string;
   company_id: string;
   supplier_id: string;
   operation_reference: string;
@@ -290,8 +332,7 @@ function clearSupplierDraft(attempt: DraftAttempt) {
 async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
   if (busy.value || !loaded.value || supplierOrdersRefreshing.value) return;
   busy.value = true;
-  error.value = null;
-  fieldError.value = "";
+  delete errors.orders;
   savedSupplierDraft.value = false;
   draftConflict.value = false;
   try {
@@ -307,13 +348,14 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
     }
     orderQty.value = "";
     pendingLines.value = [];
+    unitCost.value = "";
   } catch (failure) {
     const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
     // A fresh rejection need not be retried. A retry can be refused for lost
     // permission even if the first attempt saved, so keep that reference.
     draftConflict.value = apiError.code === "idempotency_conflict";
     if ((!retry && !apiError.uncertain) || draftConflict.value) clearSupplierDraft(attempt);
-    if (!draftConflict.value) error.value = apiError;
+    if (!draftConflict.value) errors.orders = apiError;
     return;
   } finally {
     busy.value = false;
@@ -330,10 +372,10 @@ async function saveSupplierOrder() {
   orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
   const staged = [...pendingLines.value, ...(last ? [last] : [])];
-  const lines = staged.map(({ product_id, quantity }) => ({ product_id, quantity }));
+  const lines = staged.map(({ product_id, quantity, unit_cost }) => ({ product_id, quantity, ...(unit_cost?{unit_cost}:{}) }));
   draftStorageError.value = false;
   const attempt: DraftAttempt = {
-    request: { company_id: props.companyId, supplier_id: orderSupplier.value, lines, operation_reference: crypto.randomUUID() },
+    request: { company_id: props.companyId, supplier_id: orderSupplier.value, ...(purchaseCurrency.value?{currency:purchaseCurrency.value}:{}), lines, operation_reference: crypto.randomUUID() },
     summary: [suppliers.value.find(s => s.supplier_id === orderSupplier.value)?.name,
       ...staged.map(line => `${line.sku} × ${line.quantity}`)].filter(Boolean).join(" · "),
   };
@@ -358,7 +400,7 @@ function receiveOrder(o: SupplierOrder) {
 async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boolean) {
   if (busy.value || supplierOrdersRefreshing.value) return;
   busy.value = true;
-  error.value = null;
+  delete errors.orders;
   savedSupplierReceipt.value = null;
   try {
     const updated = await api.receiveSupplierOrder(attempt.request);
@@ -369,14 +411,17 @@ async function postSupplierReceipt(attempt: SupplierReceiptAttempt, retry: boole
     ++replenishmentRevision.value;
     closeSupplierHistory(attempt.request.order_id);
     rememberSupplierOrder(updated);
-    for (const line of attempt.request.lines) delete partQty.value[attempt.request.order_id + ":" + line.product_id];
+    for (const line of attempt.request.lines) {
+      const key = partKey(attempt.request.order_id, line.product_id);
+      delete partQty.value[key]; delete lots.value[key]; delete unitScans.value[key];
+    }
   } catch (failure) {
     const apiError = failure as ApiError;
     // An excess-quantity response is definitive even on a retry: the server
     // checks the saved reference before testing the remaining quantity.
     const quantityChanged = apiError.code === "receipt_exceeds_order";
     if (quantityChanged || (!retry && !apiError.uncertain)) clearSupplierReceipt(attempt);
-    error.value = apiError;
+    errors.orders = apiError;
     if (!quantityChanged) return;
   } finally {
     busy.value = false;
@@ -392,7 +437,7 @@ function receivePart(o: SupplierOrder) {
   receiptStorageError.value = false;
   const shelf = activeShelves.value.find((row) => row.location_id === receiveShelf.value[o.order_id]);
   if (!shelf) return;
-  error.value = null;
+  delete errors.orders;
   delete partInputError.value[o.order_id];
   const parsed = parseReceiptLines(o.lines.map((line) => ({
     productId: line.product_id,
@@ -408,6 +453,25 @@ function receivePart(o: SupplierOrder) {
 function stageSupplierReceipt(o: SupplierOrder, shelf: ShelfRow, lines: SupplierReceiptAttempt["request"]["lines"], tag: "FULL" | "PART") {
   receiptStorageError.value = false;
   const warehouse = warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name;
+  for (const line of lines) {
+    const product = o.lines.find(p => p.product_id === line.product_id);
+    const key = partKey(o.order_id, line.product_id);
+    if (product?.has_serial_no) {
+      const scans = (unitScans.value[key] ?? "").split(/[\r\n,]+/).map(s => s.trim()).filter(Boolean);
+      if (scans.length !== line.quantity || new Set(scans.map(s => s.toLowerCase())).size !== line.quantity) {
+        partInputError.value[o.order_id] = { code: "invalid", productId: line.product_id };
+        return;
+      }
+      line.serial_numbers = scans;
+    }
+    if (product?.has_batch_no) {
+      line.batch_number = lots.value[key]?.trim();
+      if (!line.batch_number) {
+        partInputError.value[o.order_id] = { code: "invalid", productId: line.product_id };
+        return;
+      }
+    }
+  }
   const attempt: SupplierReceiptAttempt = {
     request: { company_id: props.companyId, order_id: o.order_id, location_id: shelf.location_id,
       reference: `${tag}-${crypto.randomUUID()}`, lines },
@@ -464,7 +528,7 @@ async function reverseOrder(o: SupplierOrder) {
   if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)) return;
   if (o.status !== "draft" && o.status !== "partial" && o.status !== "received") return;
   const expected = o.status;
-  await run(async () => {
+  await run("orders", async () => {
     try {
       const updated = await api.reverseSupplierOrder({
         company_id: props.companyId, order_id: o.order_id, action: expected === "draft" ? "cancel" : "return",
@@ -484,12 +548,12 @@ async function reverseOrder(o: SupplierOrder) {
 }
 async function saveInvoice(o: SupplierOrder) {
   if (!(invoiceAmount.value[o.order_id] || "").trim() || !(invoiceRef.value[o.order_id] || "").trim()) return;
-  await run(async () => {
+  await run("orders", async () => {
     await api.recordSupplierInvoice({ company_id: props.companyId, order_id: o.order_id, amount: invoiceAmount.value[o.order_id].trim(), reference: invoiceRef.value[o.order_id].trim() });
     supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
   });
 }
-const recordPayment = (order: SupplierOrder) => run(async () => {
+const recordPayment = (order: SupplierOrder) => run("orders", async () => {
   await api.recordSupplierPayment({
     company_id: props.companyId, order_id: order.order_id,
     amount: paymentAmount.value[order.order_id].trim(), reference: paymentRef.value[order.order_id].trim(),
@@ -599,9 +663,10 @@ const input = "field";
 const button = "action";
 const card = "panel";
 
-async function load() {
+async function load(origin?: CatalogTab) {
   try {
     const [p, w] = await Promise.all([api.catalog(props.companyId), api.warehouses(props.companyId)]);
+    loadError.value = null;
     products.value = p.products;
     if (productQuery.value) scheduleProductSearch(productQuery.value, false);
     total.value = p.total;
@@ -612,33 +677,43 @@ async function load() {
     if (selectedWarehouse !== warehouseId.value) warehouseId.value = selectedWarehouse;
     else await loadShelves(selectedWarehouse);
     await refreshCountHistory();
-    suppliers.value = (await api.suppliers(props.companyId)).suppliers;
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    try {
+      suppliers.value = (await api.suppliers(props.companyId)).suppliers;
+      supplierLoadError.value = null;
+    } catch (failure) {
+      supplierLoadError.value = failure as ApiError;
+    }
+    await refreshSupplierOrders();
   } catch (e) {
-    error.value = e as ApiError;
+    if (origin) errors[origin] ??= e as ApiError;
+    else loadError.value = e as ApiError;
   } finally {
     loaded.value = true;
-    if(props.record) requestAnimationFrame(()=>document.querySelector<HTMLElement>("main .highlighted")?.scrollIntoView({block:"center"}));
+    if (!origin && props.record && activeTab.value === "orders") {
+      const index = matchingSupplierOrders.value.findIndex(order => order.order_id === props.record);
+      if (index >= 0) {
+        goToSupplierOrderPage(Math.floor(index / SUPPLIER_ORDER_PAGE_SIZE) + 1);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>("#catalog-panel-orders .highlighted")?.scrollIntoView({ block: "center" }));
+      }
+    }
   }
 }
 
-async function run(action: () => Promise<unknown>) {
+async function run(tab: CatalogTab, action: () => Promise<unknown>) {
   busy.value = true;
-  error.value = null;
-  fieldError.value = "";
+  delete errors[tab];
   try {
     await action();
   } catch (e) {
-    error.value = e as ApiError;
-    fieldError.value = Object.keys((e as ApiError & { fields?: object }).fields ?? {})[0] ?? "";
+    errors[tab] = e as ApiError;
   } finally {
     busy.value = false;
-    await load();
+    await load(tab);
   }
 }
 
 const addProduct = () =>
-  run(async () => {
+  run("add", async () => {
     await api.createProduct({ company_id: props.companyId, sku: sku.value, name: name.value, unit_code: "pcs", barcode: barcode.value.trim() || undefined, tracking: tracking.value });
     sku.value = name.value = barcode.value = "";
     tracking.value = "none";
@@ -648,13 +723,13 @@ async function edit(p: Product) {
   const request = ++editRevision;
   editing.value = null;
   loadingProduct.value = true;
-  error.value = null;
+  delete errors.products;
   try {
     const full = await api.product(props.companyId, p.product_id);
     if (request !== editRevision) return;
     editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "" };
   } catch (e) {
-    if (request === editRevision) error.value = e as ApiError;
+    if (request === editRevision) errors.products = e as ApiError;
   } finally {
     if (request === editRevision) loadingProduct.value = false;
   }
@@ -662,23 +737,23 @@ async function edit(p: Product) {
 function saveEdit() {
   const e = editing.value;
   if (!e || busy.value) return;
-  return run(async () => {
+  return run("products", async () => {
     await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), approved_rate: e.rate.trim(), sales_rate: e.salesRate.trim() });
     editing.value = null;
   });
 }
-const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
-const addWarehouse = () => run(async () => {
+const toggleProduct = (p: Product) => run("products", () => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
+const addWarehouse = () => run("shelves", async () => {
   const warehouse = await api.createWarehouse({ company_id: props.companyId, name: warehouseName.value.trim() });
   warehouseId.value = warehouse.warehouse_id;
   warehouseName.value = "";
 });
 const addShelf = () =>
-  run(async () => {
+  run("shelves", async () => {
     await api.createShelf({ company_id: props.companyId, warehouse_id: warehouseId.value, location_code: shelfCode.value, label: shelfLabel.value.trim() || undefined });
     shelfCode.value = shelfLabel.value = "";
   });
-const toggleShelf = (s: ShelfRow) => run(() => api.updateShelf({ company_id: props.companyId, location_id: s.location_id, active: s.active ? 0 : 1 }));
+const toggleShelf = (s: ShelfRow) => run("shelves", () => api.updateShelf({ company_id: props.companyId, location_id: s.location_id, active: s.active ? 0 : 1 }));
 async function loadShelves(id: string) {
   const request = ++shelfRevision;
   shelfError.value = null;
@@ -703,7 +778,7 @@ watch(warehouseId, (id) => {
   void loadShelves(id);
 }, { flush: "sync" });
 onBeforeUnmount(() => { ++shelfRevision; });
-onMounted(load);
+onMounted(() => load());
 const results = ref<Product[]>([]);
 const { searchText, stage, page, total, failed, fetching, changePage, run: search } =
   useListing(props.initial ?? "", props.status ?? "", async (text, status, index) => {
@@ -714,7 +789,7 @@ const { searchText, stage, page, total, failed, fetching, changePage, run: searc
   });
 const matching = computed(() => searchText.value.trim() || stage.value || page.value > 1 ? results.value : products.value);
 const productDraft = useDraft(props.companyId,"product",{sku,name,barcode,tracking});
-const purchaseDraft = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines});
+const purchaseDraft = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines,purchaseCurrency,unitCost});
 const catalogColumns=computed(()=>[
   {id:"sku",title:"SKU",value:(p:Product)=>p.sku},
   {id:"name",title:t("productName"),value:(p:Product)=>p.name},
@@ -724,276 +799,319 @@ const catalogColumns=computed(()=>[
 
 <template>
   <section class="space-y-6" data-test="catalog">
-    <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">
-      ✕ {{ t("errors." + error.code) }}
-      <p v-if="error.code === 'stock_in_use' && error.fields?.shelf" data-test="supplier-return-shortage">
-        {{ t("supplierReturnShortage", error.fields) }}
-      </p>
-    </div>
-
-    <template v-if="loaded && error?.code !== 'permission_denied'">
-      <SectionLinks :sections="['catalogTitle', 'productAdd', 'shelvesTitle', 'suppliersTitle', 'supplierOrdersTitle', 'countTitle']" />
-      <div :class="card">
-        <h2 id="catalogTitle" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
-        <div class="record-filter">
-          <input v-model="searchText" type="search" data-test="catalog-search" class="field" :placeholder="t('recordSearch')" :aria-label="t('recordSearch')" />
-        </div>
-        <CatalogBatch :company="companyId" :rows="matching" :query="searchText" @refresh="load"/>
-        <Pager :total="total" :page="page" @change="changePage"/>
-        <button v-if="failed" class="action" @click="search">{{ t("loadFailed") }} · {{ t("retry") }}</button>
-        <p v-else-if="fetching" role="status">{{ t("loading") }}</p>
-        <p v-else-if="products.length && !matching.length" data-test="catalog-search-empty" role="status" class="subtle">{{ t("noRecords") }}</p>
-        <RecordTable :company="companyId" category="catalog-table" :rows="matching" :identify="p=>p.product_id" test="product" :columns="catalogColumns">
-          <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
-        </RecordTable>
+    <p v-if="loadError" role="alert" class="text-red-800 dark:text-red-300" data-test="catalog-load-error">
+      {{ t("errors." + loadError.code) }}
+    </p>
+    <template v-if="loaded && loadError?.code !== 'permission_denied'">
+      <div class="section-links" role="tablist" :aria-label="t('catalogTitle')">
+        <button v-for="([id, label], index) in tabs" :key="id" type="button" role="tab"
+          :id="'catalog-tab-' + id" :data-test="'catalog-tab-' + id" :aria-controls="'catalog-panel-' + id"
+          :aria-selected="activeTab === id" :tabindex="activeTab === id ? 0 : -1"
+          @click="activeTab = id" @keydown="navigateTabs($event, index)">
+          {{ t(label) }}
+        </button>
       </div>
-
-      <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
-      <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
-        <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
-        <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
-        <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
-        <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-rate" /></label>
-        <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-sales-rate" /></label>
-        <div class="flex gap-2">
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="edit-save">{{ t("save") }}</button>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
+      <div role="tabpanel" :id="'catalog-panel-' + activeTab" :aria-labelledby="'catalog-tab-' + activeTab"
+        tabindex="0" class="space-y-6">
+        <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="catalog-error">
+          ✕ {{ t("errors." + error.code) }}
+          <p v-if="activeTab === 'orders' && error.code === 'stock_in_use' && error.fields?.shelf" data-test="supplier-return-shortage">
+            {{ t("supplierReturnShortage", error.fields) }}
+          </p>
         </div>
-      </form>
-
-      <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
-        <h2 id="productAdd" tabindex="-1" class="text-lg font-semibold">{{ t("productAdd") }}</h2>
-        <small v-if="productDraft" role="status">{{ t(productDraft) }}</small>
-        <label class="block"><span class="font-medium">SKU</span><input v-model="sku" autocomplete="off" :class="input" :aria-invalid="fieldError === 'sku'" data-test="product-sku" /></label>
-        <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="name" autocomplete="off" :class="input" data-test="product-name" /></label>
-        <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="barcode" autocomplete="off" :class="input" data-test="product-barcode" /></label>
-        <label class="block">{{ t("trackingMode") }}
-          <select v-model="tracking" :class="input" data-test="product-tracking">
-            <option value="none">{{ t("trackingNone") }}</option>
-            <option value="serial">{{ t("trackingSerialNumber") }}</option>
-            <option value="batch">{{ t("trackingBatchNumber") }}</option>
-            <option value="serial_batch">{{ t("trackingBoth") }}</option>
-          </select>
-        </label>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="product-add">{{ t("productAdd") }}</button>
-      </form>
-
-      <InventoryTrace :class="card" :company-id="companyId" :products="products" :input="input" :button="button" />
-      <form :class="card" @submit.prevent="addWarehouse">
-        <label class="block">{{ t("warehouseName") }}<input v-model="warehouseName" maxlength="60" :class="input" required data-test="warehouse-name"></label>
-        <button type="submit" :class="[button, 'mt-3 bg-blue-700 text-white']" :disabled="busy || !warehouseName.trim()" data-test="warehouse-add">{{ t("warehouseAdd") }}</button>
-      </form>
-
-      <div :class="card">
-        <h2 id="shelvesTitle" tabindex="-1" class="mb-3 text-lg font-semibold">{{ t("shelvesTitle") }}</h2>
-        <label class="block"><span class="font-medium">{{ t("warehouse") }}</span>
-          <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
-        </label>
-        <p v-if="loadingShelves" role="status" class="mt-3" data-test="shelves-loading">{{ t("loading") }}</p>
-        <p v-else-if="shelfError" role="alert" class="mt-3 text-red-800 dark:text-red-300">{{ t("errors." + shelfError.code) }}</p>
-        <ul class="mt-3 space-y-2" :aria-busy="loadingShelves">
-          <li v-for="s in shelves" :key="s.location_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="shelf">
-            <span class="code">{{ s.location_code }}</span>
-            <span :class="s.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ s.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span>
-            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || loadingShelves" data-test="toggle-shelf" @click="toggleShelf(s)">{{ s.active ? t("archive") : t("restore") }}</button>
-          </li>
-        </ul>
-        <form novalidate class="mt-4 space-y-3" @submit.prevent="addShelf">
-          <label class="block"><span class="font-medium">{{ t("shelfCode") }}</span><input v-model="shelfCode" autocomplete="off" :class="input" data-test="shelf-code" /></label>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !warehouseId" data-test="shelf-add">{{ t("shelfAdd") }}</button>
-        </form>
-      </div>
-      <form novalidate :class="[card, 'space-y-3']" data-test="supplier-form" @submit.prevent="saveSupplier">
-        <h2 id="suppliersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("suppliersTitle") }}</h2>
-        <ul v-if="suppliers.length" class="space-y-1 text-sm">
-          <li v-for="s in suppliers" :key="s.supplier_id" data-test="supplier"><span class="font-medium">{{ s.name }}</span><span v-if="s.email" class="ms-2 code">{{ s.email }}</span></li>
-        </ul>
-        <p v-else class="text-sm" data-test="suppliers-empty">{{ t("suppliersEmpty") }}</p>
-        <label class="block"><span class="font-medium">{{ t("supplierName") }}</span><input v-model="supplierName" autocomplete="off" :class="input" data-test="supplier-name" /></label>
-        <label class="block"><span class="font-medium">{{ t("supplierEmail") }}</span><input v-model="supplierEmail" type="email" autocomplete="off" :class="input" data-test="supplier-email" /></label>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
-      </form>
-
-      <Replenishment :class="card" :company-id="companyId" :user-login="userLogin" :coverage-revision="replenishmentRevision" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="refreshSupplierOrders" />
-
-      <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
-        <h2 id="supplierOrdersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
-        <small v-if="purchaseDraft" role="status">{{ t(purchaseDraft) }}</small>
-        <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
-        <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
-        <p v-if="draftStorageError" role="alert" data-test="supplier-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>
-        <div v-if="pendingSupplierDraft && !busy" class="space-y-2" data-test="supplier-draft-pending">
-          <p role="status">{{ t("supplierDraftPending") }} <bdi>{{ pendingSupplierDraft.summary }}</bdi></p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="!loaded || supplierOrdersRefreshing" data-test="supplier-draft-retry" @click="retrySupplierDraft">{{ t("pendingRetry") }}</button>
-        </div>
-        <p v-if="savedSupplierDraft" role="status" data-test="supplier-draft-saved">{{ t("supplierDraftSaved") }}</p>
-        <p v-if="receiptStorageError" role="alert">{{ t("receiptStorageError") }}</p>
-        <div v-if="pendingReceipt && !busy" class="space-y-2" data-test="supplier-receipt-pending">
-          <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingReceipt.supplier }} · {{ pendingReceipt.summary }}</bdi></p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retrySupplierReceipt">{{ t("pendingRetry") }}</button>
-        </div>
-        <p v-if="savedSupplierReceipt" role="status" data-test="supplier-receipt-saved">
-          {{ t("supplierReceiptSaved") }} <bdi>{{ savedSupplierReceipt.reference }} · {{ savedSupplierReceipt.stockEntry }}</bdi>
-        </p>
-        <div v-if="supplierOrderRefreshError" data-test="supplier-order-refresh-error">
-          <p role="alert">{{ t("supplierOrderRefreshError") }}</p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing" data-test="supplier-order-refresh" @click="refreshSupplierOrders">{{ t("retry") }}</button>
-        </div>
-        <div v-if="supplierOrders.length" class="flex flex-wrap items-end gap-3">
-          <label class="grow"><span>{{ t("supplierOrderSearch") }}</span>
-            <input v-model="supplierOrderSearch" maxlength="140" type="search" autocomplete="off" :class="input" data-test="supplier-order-search" @keydown.enter.prevent />
+        <div v-if="activeTab === 'shelves' || activeTab === 'orders' || activeTab === 'count'" :class="card">
+          <label class="block"><span class="font-medium">{{ t("warehouse") }}</span>
+            <select v-model="warehouseId" :class="input" data-test="warehouse"><option v-for="w in warehouses" :key="w.warehouse_id" :value="w.warehouse_id">{{ w.name }} ({{ w.locations }})</option></select>
           </label>
-          <label><span>{{ t("supplierOrderStatusFilter") }}</span>
-            <select v-model="supplierOrderStatus" :class="input" data-test="supplier-order-status">
-              <option value="">{{ t("supplierOrderAllStatuses") }}</option>
-              <option v-for="(label, status) in supplierStatusLabels" :key="status" :value="status">{{ t(label) }}</option>
-            </select>
-          </label>
-          <button v-if="supplierOrderFiltersActive" type="button" :class="[button, 'border border-slate-500']" data-test="supplier-order-clear-filters" @click="clearSupplierOrderFilters">{{ t("supplierOrderClearFilters") }}</button>
+          <p v-if="loadingShelves" role="status" class="mt-3" data-test="shelves-loading">{{ t("loading") }}</p>
+          <p v-else-if="shelfError" role="alert" class="mt-3 text-red-800 dark:text-red-300">{{ t("errors." + shelfError.code) }}</p>
         </div>
-        <p v-if="supplierOrderFiltersActive" class="text-sm" role="status" data-test="supplier-order-filter-count">
-          {{ t("supplierOrderFilterCount", { shown: matchingSupplierOrders.length, total: supplierOrders.length }) }}
-        </p>
-        <div v-if="supplierOrderPages > 1" class="flex flex-wrap items-center gap-2" data-test="supplier-order-pagination">
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === 1"
-            data-test="supplier-order-prev" @click="goToSupplierOrderPage(supplierOrderPage - 1)">{{ t("reportPrevious") }}</button>
-          <p role="status" class="text-sm">{{ t("ordersPage", { page: supplierOrderPage, pages: supplierOrderPages }) }}</p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === supplierOrderPages"
-            data-test="supplier-order-next" @click="goToSupplierOrderPage(supplierOrderPage + 1)">{{ t("reportNext") }}</button>
-        </div>
-        <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
-          <li v-for="o in visibleSupplierOrders" :class="{highlighted:record===o.order_id}" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-            <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
-            <template v-if="o.status === 'draft' || o.status === 'partial'">
-              <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
-                <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
-              <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
-              <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(o, partInputError[o.order_id]) }}</p>
-              <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
-              <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
-              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
-            </template>
-            <span v-else-if="o.purchase_credit" data-test="supplier-credit-posted">
-              {{ t("supplierCreditPosted") }} <bdi class="code">{{ o.purchase_credit }}</bdi>
-            </span>
-            <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
-            <template v-else-if="o.status === 'cancelled' || o.status === 'returned'" />
-            <template v-else-if="o.invoice_amount">
-              <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
-              <span v-if="o.purchase_invoice" class="code">{{ o.purchase_invoice }}</span>
-              <span v-if="o.outstanding_amount != null" data-test="supplier-outstanding">{{ t("supplierPaymentOutstanding", { amount: o.outstanding_amount }) }}</span>
-              <ul v-if="o.payments?.length" class="basis-full">
-                <li v-for="payment in o.payments" :key="payment.payment_entry" data-test="supplier-payment">
-                  {{ t("supplierPaymentEntry") }} <span class="code">{{ payment.payment_entry }}</span> · {{ payment.amount }} · {{ payment.reference || payment.posting_date }}
-                </li>
-              </ul>
-              <template v-if="o.purchase_invoice && Number(o.outstanding_amount) > 0">
-                <label class="block">{{ t("supplierPaymentAmount") }}<input v-model="paymentAmount[o.order_id]" inputmode="decimal" :class="input"></label>
-                <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
-                <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
-              </template>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
-            </template>
-            <template v-else>
-              <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
-              <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
-            </template>
-            <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
-              <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
-              <p>{{ t("supplierReturnReviewStock") }}</p>
-              <p v-if="returnReview.failure" role="alert">{{ t("errors." + returnReview.failure.code) }}</p>
-              <p v-else-if="!returnReview.rows" role="status">{{ t("loading") }}</p>
-              <ul v-else class="list-inside list-disc">
-                <li v-for="line in returnReview.rows" :key="line.key" data-test="supplier-return-shelf-line">
-                  <bdi>{{ line.shelf }}</bdi> · <bdi>{{ line.sku }} × {{ line.quantity }}</bdi>
-                </li>
-              </ul>
-              <p v-if="returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
-                {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewVoid") }}
-                <bdi>{{ returnReview.order.invoice_reference }}</bdi>
-              </p>
-              <div class="flex flex-wrap gap-2">
-                <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
-                <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
+        <KeepAlive>
+          <CatalogPanel :key="activeTab" :tab="activeTab">
+            <template #products>
+              <div :class="card">
+                <h2 id="catalogTitle" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("catalogTitle") }}</h2>
+                <div class="record-filter">
+                  <input v-model="searchText" type="search" data-test="catalog-search" class="field" :placeholder="t('recordSearch')" :aria-label="t('recordSearch')" />
+                </div>
+                <CatalogBatch :company="companyId" :rows="matching" :query="searchText" @refresh="load('products')"/>
+                <Pager :total="total" :page="page" @change="changePage"/>
+                <button v-if="failed" class="action" @click="search">{{ t("loadFailed") }} · {{ t("retry") }}</button>
+                <p v-else-if="fetching" role="status">{{ t("loading") }}</p>
+                <p v-else-if="products.length && !matching.length" data-test="catalog-search-empty" role="status" class="subtle">{{ t("noRecords") }}</p>
+                <RecordTable :company="companyId" category="catalog-table" :rows="matching" :identify="p=>p.product_id" test="product" :columns="catalogColumns">
+                  <template #actions="{row:p}"><button type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="busy" data-test="edit-product" @click="edit(p)">{{ t("edit") }}</button><button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="toggle-product" @click="toggleProduct(p)">{{ p.active ? t("archive") : t("restore") }}</button></template>
+                </RecordTable>
               </div>
-            </div>
-            <span v-if="o.status === 'returned' && o.return_stock_entry" data-test="supplier-return-stock-entry">
-              {{ t("supplierReturnStockEntry") }} <bdi class="code">{{ o.return_stock_entry }}</bdi>
-            </span>
-            <button v-if="o.stock_entry" type="button" :class="[button, 'border border-slate-500']"
-              :aria-expanded="supplierHistory?.orderId === o.order_id" data-test="supplier-receipt-history" @click="toggleSupplierHistory(o.order_id)">{{ t("supplierReceiptHistory") }}</button>
-            <div v-if="supplierHistory?.orderId === o.order_id" class="basis-full rounded border border-slate-300 p-2" data-test="supplier-receipt-list">
-              <p v-if="supplierHistory.error" role="alert">{{ t("errors." + supplierHistory.error.code) }}</p>
-              <p v-else-if="!supplierHistory.rows" role="status">{{ t("loading") }}</p>
-              <p v-else-if="!supplierHistory.rows.length" role="status">{{ t("supplierReceiptHistoryEmpty") }}</p>
-              <ol v-else class="space-y-1">
-                <li v-for="receipt in supplierHistory.rows" :key="receipt.stock_entry" data-test="supplier-receipt-row">
-                  <bdi>{{ receipt.stock_entry }}</bdi><template v-if="receipt.reference"> · <bdi>{{ receipt.reference }}</bdi></template>
-                  <template v-if="receipt.location_code"> · {{ receipt.warehouse_name }} / <bdi>{{ receipt.location_code }}</bdi></template>
-                  · {{ receipt.lines.map((line) => (line.sku || skuOf(line.product_id) || "–") + " × " + line.quantity).join(", ") }}
-                </li>
-              </ol>
-            </div>
-          </li>
-        </ul>
-        <p v-else-if="supplierOrderFiltersActive" class="text-sm" data-test="supplier-orders-no-match">{{ t("supplierOrderNoMatches") }}</p>
-        <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
-        <fieldset class="space-y-3" :disabled="supplierDraftLocked">
-          <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
-            <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
-          </label>
-          <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }}</li></ul>
-          <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
-            :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
-          <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
-            <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
-          </label>
-          <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
-            <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
-          </div>
-        </fieldset>
-      </form>
 
-      <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
-        <h2 id="countTitle" tabindex="-1" class="text-lg font-semibold">{{ t("countTitle") }}</h2>
-        <p class="text-sm">{{ t("countHelp") }}</p>
-        <ActiveSkuPicker v-model="countProduct" :company-id="companyId" :products="products"
-          :input-class="input" :button-class="button" search-test="count" select-test="count-product" />
-        <label class="block"><span class="font-medium">{{ t("colShelf") }} ({{ warehouses.find((w) => w.warehouse_id === warehouseId)?.name }})</span>
-          <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-        </label>
-        <label class="block"><span class="font-medium">{{ t("countCounted") }}</span>
-          <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
-        </label>
-        <p v-if="countInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="count-invalid">✕ {{ t("countInvalid") }}</p>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!pendingCount || historyLoading" data-test="count-save">{{ t("countSave") }}</button>
-        <p v-if="countStorageError" role="alert">{{ t("countStorageError") }}</p>
-        <div v-if="pendingCount && !busy" class="space-y-2" data-test="count-pending">
-          <p role="status">{{ t("countPending") }} <span class="code">{{ pendingCount.sku }} · {{ pendingCount.shelf }} · {{ pendingCount.request.counted_quantity }}</span></p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="historyLoading" data-test="count-retry" @click="retryCount">{{ t("pendingRetry") }}</button>
-        </div>
-        <p v-if="countError" role="alert">{{ t("errors." + countError.code) }}</p>
-        <p v-if="countSaved" role="status" data-test="count-saved">{{ t("countSaved") }}</p>
-        <div v-if="historyError" data-test="count-history-error">
-          <p role="alert">{{ t("countHistoryError") }}</p>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || historyLoading" data-test="count-history-refresh" @click="refreshCountHistory">{{ t("retry") }}</button>
-        </div>
-        <ul class="text-sm" data-test="count-list">
-          <li v-for="c in counts" :key="c.count_id" data-test="count-row">
-            <bdi>{{ c.sku ?? (skuOf(c.product_id) || "–") }}</bdi> ·
-            <template v-if="c.warehouse_name">{{ c.warehouse_name }} / </template>
-            <bdi>{{ c.location_code ?? shelves.find((s) => s.location_id === c.location_id)?.location_code ?? "–" }}</bdi>:
-            {{ c.system_quantity }} → {{ c.counted_quantity }} ({{ c.difference > 0 ? "+" : "" }}{{ c.difference }})
-          </li>
-        </ul>
-      </form>
+              <p v-if="loadingProduct" role="status" data-test="edit-loading">{{ t("loading") }}</p>
+              <form v-if="editing" novalidate :class="[card, 'space-y-3']" data-test="edit-form" @submit.prevent="saveEdit">
+                <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
+                <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
+                <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
+                <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-rate" /></label>
+                <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-sales-rate" /></label>
+                <div class="flex gap-2">
+                  <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="edit-save">{{ t("save") }}</button>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
+                </div>
+              </form>
+            </template>
+            <template #add>
+              <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
+                <h2 id="productAdd" tabindex="-1" class="text-lg font-semibold">{{ t("productAdd") }}</h2>
+                <small v-if="productDraft" role="status">{{ t(productDraft) }}</small>
+                <label class="block"><span class="font-medium">SKU</span><input v-model="sku" autocomplete="off" :class="input" :aria-invalid="!!errors.add?.fields && 'sku' in errors.add.fields" data-test="product-sku" /></label>
+                <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="name" autocomplete="off" :class="input" data-test="product-name" /></label>
+                <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="barcode" autocomplete="off" :class="input" data-test="product-barcode" /></label>
+                <label class="block">{{ t("trackingMode") }}
+                  <select v-model="tracking" :class="input" data-test="product-tracking">
+                    <option value="none">{{ t("trackingNone") }}</option>
+                    <option value="serial">{{ t("trackingSerialNumber") }}</option>
+                    <option value="batch">{{ t("trackingBatchNumber") }}</option>
+                    <option value="serial_batch">{{ t("trackingBoth") }}</option>
+                  </select>
+                </label>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="product-add">{{ t("productAdd") }}</button>
+              </form>
+            </template>
+            <template #shelves>
+              <form :class="card" @submit.prevent="addWarehouse">
+                <label class="block">{{ t("warehouseName") }}<input v-model="warehouseName" maxlength="60" :class="input" required data-test="warehouse-name"></label>
+                <button type="submit" :class="[button, 'mt-3 bg-blue-700 text-white']" :disabled="busy || !warehouseName.trim()" data-test="warehouse-add">{{ t("warehouseAdd") }}</button>
+              </form>
+
+              <div :class="card">
+                <h2 id="shelvesTitle" tabindex="-1" class="mb-3 text-lg font-semibold">{{ t("shelvesTitle") }}</h2>
+                <ul class="mt-3 space-y-2" :aria-busy="loadingShelves">
+                  <li v-for="s in shelves" :key="s.location_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="shelf">
+                    <span class="code">{{ s.location_code }}</span>
+                    <LabelButton :title="warehouses.find(w => w.warehouse_id === s.warehouse_id)?.name || s.warehouse_id" :value="s.location_code" />
+                    <span :class="s.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ s.active ? "✓ " + t("memberActive") : "– " + t("archived") }}</span>
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || loadingShelves" data-test="toggle-shelf" @click="toggleShelf(s)">{{ s.active ? t("archive") : t("restore") }}</button>
+                  </li>
+                </ul>
+                <form novalidate class="mt-4 space-y-3" @submit.prevent="addShelf">
+                  <label class="block"><span class="font-medium">{{ t("shelfCode") }}</span><input v-model="shelfCode" autocomplete="off" :class="input" data-test="shelf-code" /></label>
+                  <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !warehouseId" data-test="shelf-add">{{ t("shelfAdd") }}</button>
+                </form>
+              </div>
+            </template>
+            <template #suppliers>
+              <form novalidate :class="[card, 'space-y-3']" data-test="supplier-form" @submit.prevent="saveSupplier">
+                <h2 id="suppliersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("suppliersTitle") }}</h2>
+                <ul v-if="suppliers.length" class="space-y-1 text-sm">
+                  <li v-for="s in suppliers" :key="s.supplier_id" data-test="supplier"><span class="font-medium">{{ s.name }}</span><span v-if="s.email" class="ms-2 code">{{ s.email }}</span></li>
+                </ul>
+                <p v-else class="text-sm" data-test="suppliers-empty">{{ t("suppliersEmpty") }}</p>
+                <label class="block"><span class="font-medium">{{ t("supplierName") }}</span><input v-model="supplierName" autocomplete="off" :class="input" data-test="supplier-name" /></label>
+                <label class="block"><span class="font-medium">{{ t("supplierEmail") }}</span><input v-model="supplierEmail" type="email" autocomplete="off" :class="input" data-test="supplier-email" /></label>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !supplierName.trim()" data-test="supplier-add">{{ t("supplierAdd") }}</button>
+              </form>
+            </template>
+            <template #orders>
+              <Replenishment :highlight="reorder" :class="card" :company-id="companyId" :user-login="userLogin" :coverage-revision="replenishmentRevision" :products="products" :suppliers="suppliers" :input="input" :button="button" @draft="refreshSupplierOrders" />
+
+              <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
+                <h2 id="supplierOrdersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
+                <small v-if="purchaseDraft" role="status">{{ t(purchaseDraft) }}</small>
+                <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
+                <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
+                <p v-if="draftStorageError" role="alert" data-test="supplier-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>
+                <div v-if="pendingSupplierDraft && !busy" class="space-y-2" data-test="supplier-draft-pending">
+                  <p role="status">{{ t("supplierDraftPending") }} <bdi>{{ pendingSupplierDraft.summary }}</bdi></p>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="!loaded || supplierOrdersRefreshing" data-test="supplier-draft-retry" @click="retrySupplierDraft">{{ t("pendingRetry") }}</button>
+                </div>
+                <p v-if="savedSupplierDraft" role="status" data-test="supplier-draft-saved">{{ t("supplierDraftSaved") }}</p>
+                <p v-if="receiptStorageError" role="alert">{{ t("receiptStorageError") }}</p>
+                <div v-if="pendingReceipt && !busy" class="space-y-2" data-test="supplier-receipt-pending">
+                  <p role="status">{{ t("supplierReceiptPending") }} <bdi>{{ pendingReceipt.supplier }} · {{ pendingReceipt.summary }}</bdi></p>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrdersRefreshing" data-test="supplier-receipt-retry" @click="retrySupplierReceipt">{{ t("pendingRetry") }}</button>
+                </div>
+                <p v-if="savedSupplierReceipt" role="status" data-test="supplier-receipt-saved">
+                  {{ t("supplierReceiptSaved") }} <bdi>{{ savedSupplierReceipt.reference }} · {{ savedSupplierReceipt.stockEntry }}</bdi>
+                </p>
+                <div v-if="supplierOrderRefreshError" data-test="supplier-order-refresh-error">
+                  <p role="alert">{{ t("supplierOrderRefreshError") }}</p>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing" data-test="supplier-order-refresh" @click="refreshSupplierOrders">{{ t("retry") }}</button>
+                </div>
+                <div v-if="supplierOrders.length" class="flex flex-wrap items-end gap-3">
+                  <label class="grow"><span>{{ t("supplierOrderSearch") }}</span>
+                    <input v-model="supplierOrderSearch" maxlength="140" type="search" autocomplete="off" :class="input" data-test="supplier-order-search" @keydown.enter.prevent />
+                  </label>
+                  <label><span>{{ t("supplierOrderStatusFilter") }}</span>
+                    <select v-model="supplierOrderStatus" :class="input" data-test="supplier-order-status">
+                      <option value="">{{ t("supplierOrderAllStatuses") }}</option>
+                      <option v-for="(label, status) in supplierStatusLabels" :key="status" :value="status">{{ t(label) }}</option>
+                    </select>
+                  </label>
+                  <button v-if="supplierOrderFiltersActive" type="button" :class="[button, 'border border-slate-500']" data-test="supplier-order-clear-filters" @click="clearSupplierOrderFilters">{{ t("supplierOrderClearFilters") }}</button>
+                </div>
+                <p v-if="supplierOrderFiltersActive" class="text-sm" role="status" data-test="supplier-order-filter-count">
+                  {{ t("supplierOrderFilterCount", { shown: matchingSupplierOrders.length, total: supplierOrders.length }) }}
+                </p>
+                <div v-if="supplierOrderPages > 1" class="flex flex-wrap items-center gap-2" data-test="supplier-order-pagination">
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === 1"
+                    data-test="supplier-order-prev" @click="goToSupplierOrderPage(supplierOrderPage - 1)">{{ t("reportPrevious") }}</button>
+                  <p role="status" class="text-sm">{{ t("ordersPage", { page: supplierOrderPage, pages: supplierOrderPages }) }}</p>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === supplierOrderPages"
+                    data-test="supplier-order-next" @click="goToSupplierOrderPage(supplierOrderPage + 1)">{{ t("reportNext") }}</button>
+                </div>
+                <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
+                  <li v-for="o in visibleSupplierOrders" :class="{highlighted:record===o.order_id}" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
+                    <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
+                    <bdi v-if="o.currency">{{ o.currency }} × {{ o.exchange_rate }} · {{ o.base_total }} {{ o.base_currency }}</bdi>
+                    <template v-if="o.status === 'draft' || o.status === 'partial'">
+                      <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
+                        <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
+                      <fieldset v-for="l in o.lines.filter(p => remainingFor(p) && (p.has_serial_no || p.has_batch_no))" :key="'scan'+l.product_id">
+                        <legend>{{ supplierSku(l) }}</legend>
+                        <SerialInput v-if="l.has_serial_no" v-model="unitScans[partKey(o.order_id,l.product_id)]"
+                          :quantity="Number(partQty[partKey(o.order_id,l.product_id)] || remainingFor(l))" />
+                        <label v-if="l.has_batch_no">{{ t("trackingBatchNumber") }}<input v-model="lots[partKey(o.order_id,l.product_id)]" :class="input"></label>
+                      </fieldset>
+                      <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+                      <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+                      <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+                      <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(o, partInputError[o.order_id]) }}</p>
+                      <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
+                      <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
+                      <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+                    </template>
+                    <span v-else-if="o.purchase_credit" data-test="supplier-credit-posted">
+                      {{ t("supplierCreditPosted") }} <bdi class="code">{{ o.purchase_credit }}</bdi>
+                    </span>
+                    <span v-else-if="o.invoice_voided" data-test="order-invoice-voided">{{ t("supplierOrderInvoiceVoided", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
+                    <template v-else-if="o.status === 'cancelled' || o.status === 'returned'" />
+                    <template v-else-if="o.invoice_amount">
+                      <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
+                      <span v-if="o.purchase_invoice" class="code">{{ o.purchase_invoice }}</span>
+                      <span v-if="o.outstanding_amount != null" data-test="supplier-outstanding">{{ t("supplierPaymentOutstanding", { amount: o.outstanding_amount }) }}</span>
+                      <ul v-if="o.payments?.length" class="basis-full">
+                        <li v-for="payment in o.payments" :key="payment.payment_entry" data-test="supplier-payment">
+                          {{ t("supplierPaymentEntry") }} <span class="code">{{ payment.payment_entry }}</span> · {{ payment.amount }} · {{ payment.reference || displayDate(payment.posting_date) }}
+                        </li>
+                      </ul>
+                      <template v-if="o.purchase_invoice && Number(o.outstanding_amount) > 0">
+                        <label class="block">{{ t("supplierPaymentAmount") }}<input v-model="paymentAmount[o.order_id]" inputmode="decimal" :class="input"></label>
+                        <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
+                        <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
+                      </template>
+                      <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+                    </template>
+                    <template v-else>
+                      <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
+                      <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
+                      <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
+                      <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+                    </template>
+                    <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
+                      <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
+                      <p>{{ t("supplierReturnReviewStock") }}</p>
+                      <p v-if="returnReview.failure" role="alert">{{ t("errors." + returnReview.failure.code) }}</p>
+                      <p v-else-if="!returnReview.rows" role="status">{{ t("loading") }}</p>
+                      <ul v-else class="list-inside list-disc">
+                        <li v-for="line in returnReview.rows" :key="line.key" data-test="supplier-return-shelf-line">
+                          <bdi>{{ line.shelf }}</bdi> · <bdi>{{ line.sku }} × {{ line.quantity }}</bdi>
+                        </li>
+                      </ul>
+                      <p v-if="returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
+                        {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewVoid") }}
+                        <bdi>{{ returnReview.order.invoice_reference }}</bdi>
+                      </p>
+                      <div class="flex flex-wrap gap-2">
+                        <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
+                        <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
+                      </div>
+                    </div>
+                    <span v-if="o.status === 'returned' && o.return_stock_entry" data-test="supplier-return-stock-entry">
+                      {{ t("supplierReturnStockEntry") }} <bdi class="code">{{ o.return_stock_entry }}</bdi>
+                    </span>
+                    <button v-if="o.stock_entry" type="button" :class="[button, 'border border-slate-500']"
+                      :aria-expanded="supplierHistory?.orderId === o.order_id" data-test="supplier-receipt-history" @click="toggleSupplierHistory(o.order_id)">{{ t("supplierReceiptHistory") }}</button>
+                    <div v-if="supplierHistory?.orderId === o.order_id" class="basis-full rounded border border-slate-300 p-2" data-test="supplier-receipt-list">
+                      <p v-if="supplierHistory.error" role="alert">{{ t("errors." + supplierHistory.error.code) }}</p>
+                      <p v-else-if="!supplierHistory.rows" role="status">{{ t("loading") }}</p>
+                      <p v-else-if="!supplierHistory.rows.length" role="status">{{ t("supplierReceiptHistoryEmpty") }}</p>
+                      <ol v-else class="space-y-1">
+                        <li v-for="receipt in supplierHistory.rows" :key="receipt.stock_entry" data-test="supplier-receipt-row">
+                          <bdi>{{ receipt.stock_entry }}</bdi><template v-if="receipt.reference"> · <bdi>{{ receipt.reference }}</bdi></template>
+                          <template v-if="receipt.location_code"> · {{ receipt.warehouse_name }} / <bdi>{{ receipt.location_code }}</bdi></template>
+                          <template v-for="line in receipt.lines" :key="line.product_id">
+                            <LabelButton v-for="serial in line.serial_numbers" :key="serial" :title="line.sku || skuOf(line.product_id)" :value="serial" show-value />
+                          </template>
+                          · {{ receipt.lines.map((line) => (line.sku || skuOf(line.product_id) || "–") + " × " + line.quantity).join(", ") }}
+                        </li>
+                      </ol>
+                    </div>
+                  </li>
+                </ul>
+                <p v-else-if="supplierOrderFiltersActive" class="text-sm" data-test="supplier-orders-no-match">{{ t("supplierOrderNoMatches") }}</p>
+                <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
+                <fieldset class="space-y-3" :disabled="supplierDraftLocked">
+                  <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
+                    <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
+                  </label>
+                  <label v-if="purchaseCurrencies.length">{{ t("exportBuy") }}
+                    <select class="field" v-model="purchaseCurrency" :disabled="!!pendingLines.length"><option value="">–</option><option v-for="c in purchaseCurrencies" :key="c">{{ c }}</option></select>
+                  </label>
+                  <label v-if="purchaseCurrency">{{ t("exportCost") }} ({{ purchaseCurrency }})<input class="field" data-test="order-unit-cost" v-model="unitCost" inputmode="decimal"></label>
+                  <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }} {{ l.unit_cost }} {{ purchaseCurrency }}</li></ul>
+                  <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
+                    :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
+                  <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
+                    <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
+                  </label>
+                  <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
+                    <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+                  </div>
+                </fieldset>
+              </form>
+            </template>
+            <template #count>
+              <form novalidate :class="[card, 'space-y-3']" data-test="count-form" @submit.prevent="saveCount">
+                <h2 id="countTitle" tabindex="-1" class="text-lg font-semibold">{{ t("countTitle") }}</h2>
+                <p class="text-sm">{{ t("countHelp") }}</p>
+                <ActiveSkuPicker v-model="countProduct" :company-id="companyId" :products="products"
+                  :input-class="input" :button-class="button" search-test="count" select-test="count-product" />
+                <label class="block"><span class="font-medium">{{ t("colShelf") }} ({{ warehouses.find((w) => w.warehouse_id === warehouseId)?.name }})</span>
+                  <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
+                </label>
+                <label class="block"><span class="font-medium">{{ t("countCounted") }}</span>
+                  <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
+                </label>
+                <p v-if="countInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="count-invalid">✕ {{ t("countInvalid") }}</p>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!pendingCount || historyLoading" data-test="count-save">{{ t("countSave") }}</button>
+                <p v-if="countStorageError" role="alert">{{ t("countStorageError") }}</p>
+                <div v-if="pendingCount && !busy" class="space-y-2" data-test="count-pending">
+                  <p role="status">{{ t("countPending") }} <span class="code">{{ pendingCount.sku }} · {{ pendingCount.shelf }} · {{ pendingCount.request.counted_quantity }}</span></p>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="historyLoading" data-test="count-retry" @click="retryCount">{{ t("pendingRetry") }}</button>
+                </div>
+                <p v-if="countError" role="alert">{{ t("errors." + countError.code) }}</p>
+                <p v-if="countSaved" role="status" data-test="count-saved">{{ t("countSaved") }}</p>
+                <div v-if="historyError" data-test="count-history-error">
+                  <p role="alert">{{ t("countHistoryError") }}</p>
+                  <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || historyLoading" data-test="count-history-refresh" @click="refreshCountHistory">{{ t("retry") }}</button>
+                </div>
+                <ul class="text-sm" data-test="count-list">
+                  <li v-for="c in counts" :key="c.count_id" data-test="count-row">
+                    <bdi>{{ c.sku ?? (skuOf(c.product_id) || "–") }}</bdi> ·
+                    <template v-if="c.warehouse_name">{{ c.warehouse_name }} / </template>
+                    <bdi>{{ c.location_code ?? shelves.find((s) => s.location_id === c.location_id)?.location_code ?? "–" }}</bdi>:
+                    {{ c.system_quantity }} → {{ c.counted_quantity }} ({{ c.difference > 0 ? "+" : "" }}{{ c.difference }})
+                  </li>
+                </ul>
+              </form>
+            </template>
+            <template #trace>
+              <InventoryTrace :class="card" :company-id="companyId" :products="products" :input="input" :button="button" />
+            </template>
+          </CatalogPanel>
+        </KeepAlive>
+      </div>
     </template>
-    <p v-else-if="loaded && error?.code === 'permission_denied'" data-test="catalog-denied">{{ t("noCatalogAccess") }}</p>
+    <p v-else-if="loaded && loadError?.code === 'permission_denied'" data-test="catalog-denied">{{ t("noCatalogAccess") }}</p>
   </section>
 </template>

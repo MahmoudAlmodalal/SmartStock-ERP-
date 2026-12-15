@@ -28,6 +28,8 @@ async function open(user, locale = "en", reset = true) {
 async function checkPrintLocales(page, button, titles) {
   for (const locale of ["ar", "de", "en"]) {
     await page.selectOption('[data-test="locale"]', locale);
+    const card = button.locator('xpath=ancestor::li[@data-test="order"]');
+    if (await card.count()) await card.locator('[data-test="order-documents"]').click();
     const [printout] = await Promise.all([page.context().waitForEvent("page"), button.click()]);
     const title = await printout.locator("h1").innerText();
     check(`${locale} print opens ${titles[locale]} in the correct direction`,
@@ -572,15 +574,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 
   await admin.click('[data-test="nav-catalog"]');
   await admin.waitForSelector('[data-test="product"]');
+  await admin.click('[data-test="catalog-tab-add"]');
   await admin.fill('[data-test="product-sku"]', "ram-002");
   await admin.fill('[data-test="product-name"]', "Second module");
   await admin.click('[data-test="product-add"]');
+  await admin.click('[data-test="catalog-tab-products"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="product"]').length === 2);
+  await admin.click('[data-test="catalog-tab-add"]');
   await admin.fill('[data-test="product-sku"]', "RAM-002");
   await admin.fill('[data-test="product-name"]', "Again");
   await admin.click('[data-test="product-add"]');
   await admin.waitForSelector('[data-test="catalog-error"]');
   check("a duplicate SKU is refused in plain words", (await admin.locator('[data-test="catalog-error"]').innerText()).includes("already used in this company"));
+  await admin.click('[data-test="catalog-tab-products"]');
   await admin.locator('[data-test="product"]').nth(1).locator('[data-test="edit-product"]').click();
   await admin.waitForSelector('[data-test="edit-form"]');
   await admin.fill('[data-test="edit-name"]', "Second module v2");
@@ -610,13 +616,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("catalog search finds a SKU regardless of case or surrounding spaces", await productRows.count() === 1);
   await catalogSearch.fill("NO-SUCH-SKU");
   await admin.locator('[data-test="catalog-search-empty"]').waitFor();
-  check("catalog search shows a clear empty result without removing other forms", await productRows.count() === 0 && await admin.locator('[data-test="product-add"]').isVisible());
+  check("catalog search shows a clear empty result with other forms unmounted", await productRows.count() === 0 && !await admin.locator('[data-test="product-add"]').isVisible());
   await catalogSearch.fill("");
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="product"]').length === 2);
   check("clearing catalog search restores the original product list", await productRows.count() === 2);
   await admin.locator('[data-test="product"]').first().locator('[data-test="toggle-product"]').click();
   await admin.waitForTimeout(300);
   await shot(admin, "erp-catalog-products");
+  await admin.click('[data-test="catalog-tab-shelves"]');
   await admin.fill('[data-test="shelf-code"]', "40-10-2");
   await admin.click('[data-test="shelf-add"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="shelf"]').length === 3);
@@ -631,6 +638,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a repeated shelf code is refused", (await admin.locator('[data-test="catalog-error"]').innerText()).includes("already used in this warehouse"));
   await shot(admin, "erp-catalog-shelves");
   await admin.selectOption('[data-test="warehouse"]', { index: 0 });
+  await admin.click('[data-test="catalog-tab-count"]');
   await admin.click('[data-test="count-save"]');
   check("a count without a product, shelf and number is refused in the form", (await admin.locator('[data-test="count-invalid"]').count()) === 1);
   await admin.selectOption('[data-test="count-product"]', { index: 1 });
@@ -642,6 +650,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const firstCount = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
   await admin.locator('[data-test="count-pending"]').waitFor();
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-count"]');
   await admin.locator('[data-test="count-pending"]').waitFor();
   check("an unconfirmed count survives reload and blocks a second count", await admin.locator('[data-test="count-save"]').isDisabled());
   const replay = await countReply(admin, '[data-test="count-retry"]');
@@ -687,16 +696,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     (await admin.locator('[data-test="warehouse-total-on-hand"]').innerText()) === "5");
   await shot(admin, "erp-warehouse-after-correction");
   await admin.click('[data-test="nav-catalog"]');
-  await admin.waitForSelector('[data-test="count-form"]');
+  await admin.click('[data-test="catalog-tab-suppliers"]');
   await admin.fill('[data-test="supplier-name"]', "Acme Parts");
   await admin.fill('[data-test="supplier-email"]', "sales@acme.example");
   await admin.click('[data-test="supplier-add"]');
   await admin.waitForSelector('[data-test="supplier"]');
   check("a supplier is added and listed", (await admin.locator('[data-test="supplier"]').count()) === 1 && (await admin.locator('[data-test="supplier"]').innerText()).includes("Acme Parts"));
   await shot(admin, "erp-catalog-suppliers");
+  await admin.click('[data-test="catalog-tab-orders"]');
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
-  await admin.fill('[data-test="order-qty"]', "40");
+  async function fillPurchaseLine(quantity) {
+    await admin.fill('[data-test="order-qty"]', quantity);
+    await admin.fill('[data-test="order-unit-cost"]', "10");
+  }
+  await fillPurchaseLine("40");
   let draftPosts = 0;
   const countDraftPosts = request => { if (isFixturePost(request, "create_supplier_order")) draftPosts++; };
   admin.on("request", countDraftPosts);
@@ -704,6 +718,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     () => admin.click('[data-test="order-add"]'), { loseReply: true });
   await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-orders"]');
   await admin.locator('[data-test="supplier-draft-pending"]').waitFor();
   check("a pending supplier draft survives reload and blocks a fresh creation",
     await admin.locator('[data-test="order-add"]').isDisabled() && draftPosts === 1);
@@ -722,8 +737,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shot(admin, "erp-catalog-supplier-orders");
   await admin.click('[data-test="nav-stock"]');
   await admin.click('[data-test="nav-catalog"]');
+  await admin.click('[data-test="catalog-tab-orders"]');
   await admin.waitForSelector('[data-test="supplier-order"]');
-  check("leaving and reopening the Catalog keeps the suppliers and orders", (await admin.locator('[data-test="supplier"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
+  check("leaving and reopening the Catalog keeps the suppliers and orders", (await admin.locator('[data-test="order-supplier"] option:not([value=""])').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
   await admin.selectOption('[data-test="order-shelf"]', { label: "A-01" });
   const acknowledged = await fixturePostReply(admin, "receive_supplier_order",
     () => admin.click('[data-test="order-receive"]'), { failNextRead: "list_supplier_orders" });
@@ -790,30 +806,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shot(admin, "erp-catalog-supplier-invoice-voided");
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { label: "RAM-002 · Second module v2" });
-  await admin.fill('[data-test="order-qty"]', "3");
+  await fillPurchaseLine("3");
   await admin.click('[data-test="order-add"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2);
   await admin.locator('[data-test="supplier-order"]').last().locator('[data-test="order-cancel"]').click();
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]')[1]?.textContent?.includes("cancelled"));
   check("a draft supplier order is cancelled and loses its buttons", (await admin.locator('[data-test="supplier-order"]').last().locator("button").count()) === 0);
   // A two-line order: add the first line, then the second, then create.
+  await admin.click('[data-test="catalog-tab-products"]');
   await admin.getByRole("button", { name: "Restore" }).first().click();
+  await admin.click('[data-test="catalog-tab-orders"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="order-product"]').options.length >= 3);
   await admin.selectOption('[data-test="order-product"]', { index: 1 });
-  await admin.fill('[data-test="order-qty"]', "5");
+  await fillPurchaseLine("5");
   await admin.click('[data-test="order-add-line"]');
   await admin.selectOption('[data-test="order-product"]', { index: 1 });
-  await admin.fill('[data-test="order-qty"]', "1");
+  await fillPurchaseLine("1");
   await admin.click('[data-test="order-add-line"]');
   check("the same product cannot be added twice", (await admin.locator('[data-test="order-invalid"]').count()) === 1 && (await admin.locator('[data-test="order-line"]').count()) === 1);
   check("an added line is listed before the order is created", (await admin.locator('[data-test="order-line"]').count()) === 1);
   await admin.selectOption('[data-test="order-product"]', { index: 2 });
-  await admin.fill('[data-test="order-qty"]', "7");
+  await fillPurchaseLine("7");
   await admin.click('[data-test="order-add"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 3);
   check("a two-line order shows both lines", ((await admin.locator('[data-test="supplier-order"]').last().innerText()).match(/×/g) ?? []).length === 2);
   await shot(admin, "erp-catalog-supplier-multiline");
-  await admin.fill('[data-test="order-qty"]', "2");
+  await fillPurchaseLine("2");
   await admin.click('[data-test="order-add"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 4);
   const third = admin.locator('[data-test="supplier-order"]').last();
@@ -846,6 +864,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), { loseReply: true });
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-orders"]');
   await admin.locator('[data-test="supplier-receipt-pending"]').waitFor();
   await two.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
   check("an unresolved partial receipt survives reload and blocks a fresh receipt for its order", await two.locator('[data-test="order-receive"]').isDisabled());
@@ -898,7 +917,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   // A single-SKU draft can be received in installments without losing the full action.
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { index: 1 });
-  await admin.fill('[data-test="order-qty"]', "5");
+  await fillPurchaseLine("5");
   const singleDraft = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
   const single = admin.locator('[data-test="supplier-order"]').last();
   await single.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
@@ -908,6 +927,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await single.locator('[data-test="part-qty"]').fill("2");
   const singlePart = await fixturePostReply(admin, "receive_supplier_order", () => single.locator('[data-test="order-receive-part"]').click());
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-orders"]');
   await single.locator('[data-test="part-qty"]').waitFor();
   check("a one-product order keeps the two received and three open after reload",
     singlePart.body.order_id === singleDraft.data.order_id && singlePart.body.lines.length === 1 &&
@@ -936,20 +956,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const readSuggestion = async () => Number((await reorderDraft.innerText()).match(/\d+$/)?.[0]);
   const coveredProduct = await replenishment.getByRole("combobox").nth(0).inputValue();
   const priorSuggestion = await readSuggestion();
+  await admin.click('[data-test="catalog-tab-count"]');
   await admin.selectOption('[data-test="count-product"]', coveredProduct);
   await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
   await admin.fill('[data-test="count-qty"]', "9");
   const coverageCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
   await admin.locator('[data-test="count-history-error"]').waitFor();
   const startSuggestion = priorSuggestion - coverageCount.count.difference;
-  await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion}`, exact: true }).waitFor();
   check("a saved count updates the open replenishment suggestion even if count history fails",
     coverageCount.count.difference !== 0 && await admin.locator('[data-test="count-saved"]').isVisible());
   await admin.click('[data-test="count-history-refresh"]');
   await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
+  await admin.click('[data-test="catalog-tab-orders"]');
+  await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion}`, exact: true }).waitFor();
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', coveredProduct);
-  await admin.fill('[data-test="order-qty"]', "2");
+  await fillPurchaseLine("2");
   await admin.click('[data-test="order-add"]');
   await replenishment.getByRole("button", { name: `Draft order for ${startSuggestion - 2}`, exact: true }).waitFor();
   await admin.locator('[data-test="supplier-order"]').last().locator('[data-test="order-cancel"]').click();
@@ -962,6 +984,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const quotaDraft = await fixturePostReply(admin, "create_reorder_draft", () => reorderDraft.click(), { loseReply: true });
   await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-orders"]');
   await replenishment.locator('[data-test="reorder-draft-pending"]').waitFor();
   check("a pending reorder draft remains recoverable even when its suggestion is gone",
     (await reorderDraft.count()) === 0 && reorderPosts === 1);
@@ -1006,6 +1029,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await route.fulfill({ response, json: { ...payload, message: { orders: [...orders, ...archived] } } });
   });
   await admin.reload();
+  await admin.click('[data-test="catalog-tab-orders"]');
   const supplierPage = admin.locator('[data-test="supplier-order-pagination"]');
   await supplierPage.waitFor();
   check("supplier order pagination renders only the first 25 rows",
@@ -1043,6 +1067,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 {
   const admin = await open("admin");
   await admin.click('[data-test="nav-orders"]');
+  await admin.click('[data-test="tab-sellerFiles"]');
   await admin.waitForSelector('[data-test="import-file"]');
   const H = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
   await admin.fill('[data-test="import-seller"]', "Seller A");
@@ -1138,7 +1163,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.waitForSelector('[data-test="import-result"]');
   }
   await admin.click('[data-test="import-run"]');
-  await admin.waitForSelector('[data-test="order"]');
+  await admin.waitForSelector('[data-test="order"]', {state:"attached"});
   check("import adds two orders and sends the unknown SKU to review", (await admin.locator('[data-test="order"]').count()) === 2 && (await admin.locator('[data-test="import-review"]').innerText()).includes("1") && (await admin.locator('[data-test="import-problem"]').count()) === 1);
   check("successful import clears the file but keeps the saved result",
     (await importFields[2].inputValue()) === "" && (await admin.locator('[data-test="import-result"]').count()) === 1);
@@ -1152,10 +1177,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="import-run"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="import-dup"]')?.textContent?.includes("1"));
   check("importing the same order again adds nothing", (await admin.locator('[data-test="order"]').count()) === 2);
+  await admin.click('[data-test="tab-ordersTitle"]');
   await admin.fill('[data-test="orders-search"]', "100-2");
   await admin.click('[data-test="orders-search-submit"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 1);
-  check("order search shows only the exact reference", await admin.locator('[data-test="order-ref"]').innerText() === "100-2");
+  check("order search shows only the exact reference", await admin.locator('[data-test="order-external"]').innerText() === "100-2");
   await admin.selectOption('[data-test="orders-status"]', "confirmed");
   await admin.locator('[data-test="orders-empty"]').waitFor();
   check("status and exact order reference both apply", await admin.locator('[data-test="order-ref"]').count() === 0);
@@ -1172,6 +1198,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="order-shortage"]');
   check("a short order shows the missing quantity and stays unreserved", (await admin.locator('[data-test="order-shortage"]').innerText()).includes("× 1") && (await second.locator('[data-test="order-status"]').innerText()).includes("Not enough stock"));
   await shot(admin, "erp-orders-shortage");
+  await first.locator('[data-test="order-more"]').click();
   await first.locator('[data-test="order-cancel"]').click();
   await admin.waitForSelector('[data-status="cancelled"]');
   await second.locator('[data-test="order-confirm"]').click();
@@ -1181,11 +1208,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   // Pick, dispatch and the return path.
   await admin.reload();
   await admin.click('[data-test="nav-orders"]').catch(() => {});
-  await admin.waitForSelector('[data-test="order"]');
+  await admin.click('[data-test="tab-sellerFiles"]');
+  await admin.waitForSelector('[data-test="order"]', {state:"attached"});
   // Reloading clears the import draft fields; enter the fixture seller and market again.
   await admin.fill('[data-test="import-seller"]', "Seller A");
   await admin.fill('[data-test="import-marketplace"]', "DE");
+  await admin.click('[data-test="tab-ordersTitle"]');
   const open2 = admin.locator('[data-test="order"]').filter({ hasText: "100-2" });
+  await open2.locator('[data-test="order-documents"]').click();
   await open2.locator('[data-test="order-picklist"]').click();
   await admin.waitForSelector('[data-test="picklist"]');
   check("the pick list shows the shelf, SKU and quantity", (await admin.locator('[data-test="picklist"]').innerText()).includes("A-01") && (await admin.locator('[data-test="picklist"]').innerText()).includes("× 5"));
@@ -1194,6 +1224,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await open2.locator('[data-test="pick-collected"]').click();
   await admin.waitForSelector('[data-status="picking"]');
   check("a short pick leaves the order partly picked with the rest still to collect", (await open2.locator('[data-test="order-dispatch"]').count()) === 0 && (await open2.locator('[data-test="order-pick"]').count()) === 1);
+  await open2.locator('[data-test="order-documents"]').click();
   await open2.locator('[data-test="order-picklist"]').click();
   await admin.waitForSelector('[data-test="picked-line"]');
   check("the partly picked order shows what is in staging and what is left", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
@@ -1210,6 +1241,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shot(admin, "erp-warehouse-staging");
   await admin.click('[data-test="nav-orders"]');
   await admin.waitForSelector('[data-test="order"]');
+  await open2.locator('[data-test="order-more"]').click();
   await open2.locator('[data-test="order-cancel"]').click();
   await admin.waitForSelector('[data-status="return_pending"]');
   check("cancelling after pick waits for the confirmed return", (await open2.locator('[data-test="order-return"]').count()) === 1 && (await open2.locator('[data-test="order-cancel"]').count()) === 0);
@@ -1221,6 +1253,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="warehouse-shelf"]');
   check("the confirmed return empties staging", (await admin.locator('[data-test="warehouse-staging"]').count()) === 0);
   await admin.click('[data-test="nav-orders"]');
+  await admin.click('[data-test="tab-sellerFiles"]');
   await admin.waitForSelector('[data-test="import-file"]');
   await admin.fill('[data-test="import-seller"]', "Seller A");
   await admin.fill('[data-test="import-marketplace"]', "DE");
@@ -1231,12 +1264,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const markedBody = await markedResponse.json();
   assert.equal(markedResponse.status(), 200, JSON.stringify(markedBody.error));
   assert.equal(markedBody.message.orders_new, 2, JSON.stringify(markedBody.message));
+  await admin.click('[data-test="tab-ordersTitle"]');
   const short = admin.locator('[data-test="order"]').filter({ hasText: "300-1" });
-  await short.locator('[data-test="order-assemble"]').waitFor();
+  await short.locator('[data-test="order-more"]').click();
   await short.locator('[data-test="order-assemble"]').click();
   await admin.waitForSelector('[data-test="build-short"]');
   check("a build with missing parts says so and leaves the order imported", (await short.locator('[data-test="order-status"]').getAttribute("data-status")) === "imported");
   const build = admin.locator('[data-test="order"]').filter({ hasText: "300-2" });
+  await build.locator('[data-test="order-more"]').click();
   await build.locator('[data-test="order-assemble"]').click();
   await admin.waitForSelector('[data-status="assembling"]');
   check("an unpicked build offers picking only", (await build.locator('[data-test="build-pick"]').count()) === 1 && (await build.locator('[data-test="order-confirm"], [data-test="build-complete"]').count()) === 0);
@@ -1315,8 +1350,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       key => key.startsWith("smartstock:pending-tracked-completion:")));
     check("after confirming the serial, a plain order refresh sends no further completion",
       buildPostBodies.length === 2 && recoveryCleared);
+    await admin.click('[data-test="tab-sellerFiles"]');
     await sellerInput.fill(savedSeller);
     await marketInput.fill(savedMarket);
+  await admin.click('[data-test="tab-ordersTitle"]');
   } finally { admin.off("request", watchBuildPost); }
   await build.locator('[data-status="picked"]').waitFor();
   check("a completed build leaves a picked order that can be dispatched", (await build.locator('[data-test="order-status"]').getAttribute("data-status")) === "picked");
@@ -1390,8 +1427,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await inspectionPanel.getByText("Latest checks passed. This is not shipment clearance.", { exact: true }).waitFor();
   check("a complete retest preserves the device label and creates a separate inspection", passedInspection.data.passed
     && passedInspection.data.inspection_id !== failedInspection.data.inspection_id && passedInspection.body.device_serial === "DEVICE-FIXTURE-9");
+  await build.locator('[data-test="order-more"]').click();
   await inspectionButton.click();
   await inspectionPanel.waitFor({ state: "detached" });
+  await build.locator('[data-test="order-more"]').click();
   await build.locator('[data-test="shipment-select"]').click();
   const buildShipment = build.locator('[data-test="shipment-quantities"]');
   await buildShipment.locator("input").fill("1");
@@ -1404,9 +1443,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       && (await admin.locator('[data-test="shipment-pending"]').count()) === 0
       && (await build.locator('[data-test="order-shipment"]').count()) === 0);
   check("the replacement serial follows the completed build", (await build.innerText()).includes("GPU-S2"));
+  await admin.click('[data-test="tab-sellerFiles"]');
   await admin.fill('[data-test="import-file"]', [H, "300-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
+  await admin.click('[data-test="tab-ordersTitle"]');
   const stopped = admin.locator('[data-test="order"]').filter({ hasText: "300-3" });
+  await stopped.locator('[data-test="order-more"]').click();
   await stopped.locator('[data-test="order-assemble"]').click();
   await pauseBuild(stopped);
   await stopped.locator('[data-test="build-cancel"]').click();
@@ -1423,8 +1465,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await stopped.locator('[data-test="build-inspect"]').check();
   await returnParts.click();
   await stopped.locator('[data-status="cancelled"]').waitFor();
+  await admin.click('[data-test="tab-sellerFiles"]');
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));
   await admin.click('[data-test="import-run"]');
+  await admin.click('[data-test="tab-ordersTitle"]');
   for (const ref of ["400-1", "400-2", "400-3"]) {
     const row = admin.locator('[data-test="order"]').filter({ hasText: ref });
     await row.locator('[data-test="order-confirm"]').click();
@@ -1458,7 +1502,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await externalReference.fill("   ");
   check("confirming an earlier posting requires a nonblank reference", await reconcile.isDisabled());
   await externalReference.fill("DRAFT-REFERENCE");
+  await sold.locator('[data-test="order-documents"]').click();
   await sold.locator('[data-test="invoice-show"]').click();
+  await unclear.locator('[data-test="order-documents"]').click();
   await unclear.locator('[data-test="invoice-show"]').click();
   check("reopening an invoice clears its unsent reconciliation decision", await earlierAttempt.inputValue() === "" && await reconcile.isDisabled());
   await earlierAttempt.selectOption("posted");
@@ -1467,6 +1513,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await reconcile.click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-external"]')].some((e) => e.textContent.includes("EXT-OLD")));
   check("a posted earlier attempt is confirmed with its own reference", true);
+  await sold.locator('[data-test="order-more"]').click();
   await sold.locator('[data-test="return-select-lines"]').click();
   await sold.getByRole("checkbox", { name: "RETURN-MOCK-2" }).check();
   await sold.getByRole("button", { name: "Receive return into quarantine", exact: true }).last().click();
@@ -1475,11 +1522,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await sold.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
   await sold.locator('[data-test="return-restock"]').click();
   await sold.locator('[data-status="partially_returned"]').waitFor();
+  await sold.locator('[data-test="order-more"]').click();
   await sold.getByRole("button", { name: "Return history" }).click();
   const history = sold.locator('[data-test="return-history"]');
   await history.getByText("ACC-SINV-MOCK-CR-1", { exact: true }).waitFor();
   await history.getByText("RETURN-MOCK-2", { exact: true }).waitFor();
   check("a partial return records the serial selected by the operator", true);
+  await sold.locator('[data-test="order-more"]').click();
   await sold.locator('[data-test="shipment-return"]').click();
   await sold.locator('[data-test="return-scrap"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-1") && e.querySelector('[data-status="returned"]')));
@@ -1488,12 +1537,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("return history preserves both installment credit notes", (await history.locator("li").count()) === 2);
   await shot(admin, "erp-orders-returned");
   const plain = admin.locator('[data-test="order"]').filter({ hasText: "400-2" });
+  await plain.locator('[data-test="order-more"]').click();
   await plain.locator('[data-test="shipment-return"]').click();
   await plain.locator('[data-test="return-scrap"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-2") && e.querySelector('[data-status="returned"]')));
   check("an uninvoiced shipment returns without a credit note", (await plain.locator('[data-test="credit-note"]').count()) === 0);
+  await admin.click('[data-test="tab-sellerFiles"]');
   await admin.fill('[data-test="import-file"]', [H, "400-4\ti1\t2026-12-01\tRAM-001\t3"].join("\n"));
   await admin.click('[data-test="import-run"]');
+  await admin.click('[data-test="tab-ordersTitle"]');
   const split = admin.locator('[data-test="order"]').filter({ hasText: "400-4" });
   await split.locator('[data-test="order-confirm"]').click();
   await split.locator('[data-test="order-pick"]').click();
@@ -1502,19 +1554,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await split.locator('[data-test="pick-collected"]').click();
   const submittedSerials = (await scanRequest).postDataJSON().picked[0].serial_numbers;
   check("scanning the pick list submits the selected serials", submittedSerials.join(",") === "SCAN-001,SCAN-002,SCAN-003");
+  await split.locator('[data-test="order-more"]').click();
   await split.locator('[data-test="shipment-select"]').click();
   const shipmentForm = split.locator('[data-test="shipment-quantities"]');
   await shipmentForm.getByRole("spinbutton").fill("1");
   await shipmentForm.locator('button:not([type])').click();
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
   const firstShipment = split.locator('[data-test="order-shipment"]').first();
-  await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click();
+  await split.locator('[data-test="order-more"]').click();
+  await split.locator('[data-test="shipment-actions"]:visible').first().getByRole("button", { name: "Issue invoice", exact: true }).click();
   const invoicePanel = split.locator('[data-test="invoice-panel"]');
   await invoicePanel.getByText(/10\.00 EUR/).waitFor();
   const firstInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   await split.locator('[data-test="shipment-dispatch-remaining"]').click();
   await split.locator('[data-test="order-status"][data-status="dispatched"]').waitFor();
-  await split.locator('[data-test="order-shipment"]').last().getByRole("button", { name: "Issue invoice", exact: true }).click();
+  await split.locator('[data-test="shipment-invoice"]').click();
   await invoicePanel.getByText(/20\.00 EUR/).waitFor();
   const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   check("two shipments list separate invoices for their shipped quantities", secondInvoice !== firstInvoice);
@@ -1536,7 +1590,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     (await invoicePanel.locator('[data-test="invoice-number"]').innerText()) === secondInvoice &&
     (await invoicePanel.locator('[data-test="invoice-sync"]').innerText()) === "Sent to accounting" &&
     (await invoicePanel.locator('[data-test="transfer-retry"]').count()) === 0);
-  await firstShipment.getByRole("button", { name: "Shipping label", exact: true }).click();
+  await split.locator('[data-test="order-documents"]').click();
+  await split.locator('[data-test="shipment-actions"]:visible').first().getByRole("button", { name: "Shipping label", exact: true }).click();
   const carrier = firstShipment.locator('[data-test="carrier-label"]');
   await carrier.getByLabel("Shipping carrier").selectOption("DPD");
   for (const [label, value] of Object.entries({
@@ -1550,14 +1605,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await carrier.getByText("TEST-TRACK-1", { exact: true }).waitFor();
   check("a split delivery can quote and buy its own carrier label with tracking", (await carrier.getByText("Shippo test mode").count()) === 1);
   await admin.click('[data-test="nav-finance"]');
+  await admin.selectOption('[data-test="provider"]', "datev");
+  await admin.locator('[data-test="finance"] form').first().locator('button[type="submit"]').click();
   await admin.fill('[data-test="datev-start"]', "2026-12-01");
   await admin.fill('[data-test="datev-end"]', "2026-12-31");
+  await admin.click('[data-test="datev-create"]');
+  await admin.locator('[data-test="reconciliation"]').waitFor();
   await admin.click('[data-test="datev-create"]');
   await admin.locator('[data-test="datev-batch"]').waitFor();
   const datevDownload = admin.waitForEvent("download");
   await admin.click('[data-test="datev-download"]');
   check("Finance can download a DATEV batch", (await datevDownload).suggestedFilename() === "EXTF_SmartStock_mock.csv");
-  const isDatev = url => url.pathname.endsWith(".download_datev_batch");
+  const isDatev = url => url.pathname.endsWith(".download_accounting_batch");
   await admin.evaluate(() => {
     window.lateDatevDownloads = 0;
     const click = HTMLAnchorElement.prototype.click;
@@ -1577,6 +1636,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="datev-download"]');
   await datevStarted;
   await admin.click('[data-test="nav-catalog"]');
+  await admin.click('[data-test="catalog-tab-shelves"]');
   await admin.waitForSelector('[data-test="warehouse-name"]');
   const lateDatev = admin.waitForResponse(response => isDatev(new URL(response.url())));
   releaseDatev();
@@ -1590,6 +1650,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.locator('[data-test="datev-batch"]').getByText("DATEV-IMPORT-01").waitFor();
   check("the DATEV batch only shows as accepted after recording an import reference", (await admin.locator('[data-test="datev-batch"]').innerText()).includes("Import accepted"));
   await admin.click('[data-test="nav-catalog"]');
+  await admin.click('[data-test="catalog-tab-shelves"]');
   await admin.fill('[data-test="warehouse-name"]', "Service Warehouse");
   await admin.click('[data-test="warehouse-add"]');
   await admin.locator('[data-test="warehouse"] option').filter({ hasText: "Service Warehouse" }).waitFor({ state: "attached" });
@@ -1655,6 +1716,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       (await priceRows.innerText()).includes("RAM-001 · 15.50") && await lacksQuotedProduct(pricePicker));
     await admin.selectOption('[data-test="quote-select-customer"]', { label: "Quote buyer · DE" });
     await admin.selectOption('[data-test="quote-select-price-list"]', { label: "Trade prices" });
+    await admin.getByRole("combobox", { name: "Currency", exact: true }).selectOption("EUR");
     await findQuoteSku("quote-sku-search");
     await quotePicker.selectOption(quotedProduct);
     await admin.fill('[data-test="quote-quantity"]', "2");
@@ -1735,6 +1797,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally {
     await admin.unroute(quoteCatalog);
   }
+  let convertedCode;
   const quoteReference = await quotation.locator('[data-test="quote-reference"]').innerText();
   const recentSales = url => url.pathname.endsWith(".list_sales");
   await admin.route(recentSales, async route => {
@@ -1760,14 +1823,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       (await quotation.locator('[data-test="quote-reference"]').innerText()) === quoteReference
         && (await quotation.innerText()).includes("31.00 EUR"));
     await quotation.locator('[data-test="quote-convert"]').click();
+    convertedCode = await quotation.locator('[data-test="quote-converted"] bdi').innerText();
+    assert.match(convertedCode, /^SO-\d{4}-\d{4,}$/);
     await quotation.locator('[data-test="quote-converted"]').click();
   } finally {
     await admin.unroute(recentSales);
   }
-  const quoteOrder = admin.locator('[data-test="order"]').filter({ hasText: quoteReference });
+  const quoteOrder = admin.locator('[data-test="order"]').filter({ hasText: convertedCode });
   await quoteOrder.waitFor();
-  const onlyQuoteOrder = async () => (await admin.locator('[data-test="order-ref"]').allTextContents()).join() === quoteReference
-    && (await admin.locator('[data-test="orders-search"]').inputValue()) === quoteReference;
+  const onlyQuoteOrder = async () => (await admin.locator('[data-test="order-ref"]').allTextContents()).join() === convertedCode
+    && (await admin.locator('[data-test="orders-search"]').inputValue()) === convertedCode;
   check("the converted quote link opens warehouse orders filtered by its exact reference", await onlyQuoteOrder());
   await admin.reload();
   await quoteOrder.waitFor();
@@ -1825,6 +1890,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await portalPage.goto(BASE + "#/customer-portal");
   const portalOrder = portalPage.locator('[data-test="portal-order"]');
   await portalOrder.getByText(/RAM-001 × 2/).waitFor();
+  await portalOrder.getByText(/^SO-\d{4}-\d{4}$/).waitFor();
   check("a granted customer sees their direct order in the portal", (await portalOrder.count()) === 1);
   await portalPage.setViewportSize({ width: 320, height: 740 });
   check("customer portal fits a small phone", await portalPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -1946,7 +2012,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       JSON.stringify(replay.body) === JSON.stringify(laborReply.body) && replay.data.activity_id === laborReply.data.activity_id
         && (await confirmation.innerText()).includes(laborReply.data.activity_id));
     await repairsPanel.locator('[data-test="repair-history-retry"]').click();
-    await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
+    await repair.getByText(/Labor cost 30\.00 ILS/).waitFor();
     check("refreshing labor history does not record or charge labor twice",
       laborWrites === 2 && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
   } finally { admin.off("request", observeLabor); }
@@ -2338,10 +2404,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 {
   const admin = await open("admin");
   await admin.click('[data-test="nav-catalog"]');
+  await admin.click('[data-test="catalog-tab-add"]');
   await admin.fill('[data-test="product-sku"]', "TRACE-001");
   await admin.fill('[data-test="product-name"]', "Tracked device");
   await admin.locator('[data-test="product-tracking"]').selectOption("serial_batch");
   await admin.click('[data-test="product-add"]');
+  await admin.click('[data-test="catalog-tab-trace"]');
   await admin.locator('[data-test="trace-product"] option').filter({ hasText: "TRACE-001" }).waitFor({ state: "attached" });
 
   const receiver = await open("both", "en", false);
@@ -2452,6 +2520,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   });
   try {
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-trace"]');
     const picker = trace.locator('[data-test="trace-product"]');
     await picker.waitFor();
     check("the tracked SKU is absent from the initial picker",
@@ -2511,6 +2580,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 {
   const admin = await open("admin");
   await admin.click('[data-test="nav-orders"]');
+  await admin.click('[data-test="tab-sellerFiles"]');
   await admin.fill('[data-test="import-seller"]', "Review fixture");
   await admin.fill('[data-test="import-marketplace"]', "DE");
   const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";

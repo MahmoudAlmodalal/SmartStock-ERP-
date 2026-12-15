@@ -1,242 +1,290 @@
 {
- "autoname": "UUID",
- "doctype": "DocType",
- "engine": "InnoDB",
- "field_order": [
-  "company",
-  "channel",
-  "seller_account",
-  "marketplace",
-  "external_order_id",
-  "marketplace_updated_at",
-  "marketplace_hold",
-  "dedupe_key",
-  "seller_fingerprint",
-  "purchased_at",
-  "status",
-  "source_ref",
-  "imported_by",
-  "sales_customer",
-  "agreed_currency",
-  "recipient_name",
-  "shipping_address",
-  "sales_order",
-  "shortage",
-  "pick_record",
-  "delivery_note",
-  "work_order",
-  "sales_invoice",
-  "billing_snapshot",
-  "credit_note",
-  "delivery_return",
-  "partial_return_id",
-  "return_disposition",
-  "return_location",
-  "return_stock_entry",
-  "lines"
- ],
- "fields": [
-  {
-   "fieldname": "company",
-   "fieldtype": "Link",
-   "label": "Company",
-   "options": "SmartStock Company",
-   "reqd": 1,
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "channel",
-   "fieldtype": "Data",
-   "label": "Channel",
-   "length": 40,
-   "reqd": 1
-  },
-  {
-   "fieldname": "seller_account",
-   "fieldtype": "Data",
-   "label": "Seller account",
-   "length": 60,
-   "reqd": 1
-  },
-  {
-   "fieldname": "marketplace",
-   "fieldtype": "Data",
-   "label": "Marketplace",
-   "length": 20,
-   "reqd": 1
-  },
-  {
-   "fieldname": "external_order_id",
-   "fieldtype": "Data",
-   "label": "External order ID",
-   "length": 60,
-   "reqd": 1,
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "marketplace_updated_at",
-   "fieldtype": "Data",
-   "label": "Marketplace last update UTC",
-   "length": 40
-  },
-  {
-   "fieldname": "marketplace_hold",
-   "fieldtype": "Data",
-   "label": "Marketplace fulfillment hold",
-   "length": 140
-  },
-  {
-   "fieldname": "dedupe_key",
-   "fieldtype": "Data",
-   "label": "Dedupe key",
-   "length": 64,
-   "reqd": 1
-  },
-  {
-   "fieldname": "seller_fingerprint",
-   "fieldtype": "Data",
-   "label": "Original seller order fingerprint",
-   "length": 64,
-   "read_only": 1
-  },
-  {
-   "fieldname": "purchased_at",
-   "fieldtype": "Data",
-   "label": "Purchased at",
-   "length": 40
-  },
-  {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Status",
-   "options": "imported\nconfirmed\nshortage\nassembling\npicking\npicked\nreturn_pending\npartially_dispatched\ndispatched\nreturn_inspection\npartially_returned\nreturned\ncancelled",
-   "default": "imported",
-   "reqd": 1,
-   "in_list_view": 1
-  },
-  {
-   "fieldname": "source_ref",
-   "fieldtype": "Data",
-   "label": "Import batch",
-   "length": 40,
-   "reqd": 1
-  },
-  {
-   "fieldname": "imported_by",
-   "fieldtype": "Data",
-   "label": "Imported by",
-   "length": 140,
-   "reqd": 1
-  },
-  {
-   "fieldname": "sales_customer",
-   "fieldtype": "Link",
-   "label": "Sales customer",
-   "options": "SmartStock Sales Customer"
-  },
-  {
-   "fieldname": "agreed_currency",
-   "fieldtype": "Link",
-   "label": "Quoted currency",
-   "options": "Currency"
-  },
-  {
-   "fieldname": "recipient_name",
-   "fieldtype": "Data",
-   "label": "Recipient name",
-   "length": 140
-  },
-  {
-   "fieldname": "shipping_address",
-   "fieldtype": "Small Text",
-   "label": "Shipping address"
-  },
-  {
-   "fieldname": "sales_order",
-   "fieldtype": "Data",
-   "label": "Sales Order",
-   "length": 140
-  },
-  {
-   "fieldname": "shortage",
-   "fieldtype": "Long Text",
-   "label": "Shortage"
-  },
-  {
-   "fieldname": "pick_record",
-   "fieldtype": "Long Text",
-   "label": "Pick record"
-  },
-  {
-   "fieldname": "delivery_note",
-   "fieldtype": "Data",
-   "label": "Delivery Note"
-  },
-  {
-   "fieldname": "work_order",
-   "fieldtype": "Data",
-   "label": "Work Order"
-  },
-  {
-   "fieldname": "sales_invoice",
-   "fieldtype": "Data",
-   "label": "Sales Invoice"
-  },
-  {
-   "fieldname": "billing_snapshot",
-   "fieldtype": "Long Text",
-   "label": "Billing facts at invoice posting"
-  },
-  {
-   "fieldname": "credit_note",
-   "fieldtype": "Data",
-   "label": "Credit note"
-  },
-  {
-   "fieldname": "delivery_return",
-   "fieldtype": "Data",
-   "label": "Delivery return"
-  },
-  {
-   "fieldname": "partial_return_id",
-   "fieldtype": "Link",
-   "label": "Latest installment return",
-   "options": "SmartStock Shipment Return"
-  },
-  {
-   "fieldname": "return_disposition",
-   "fieldtype": "Select",
-   "label": "Return disposition",
-   "options": "\nrestock\nscrap"
-  },
-  {
-   "fieldname": "return_location",
-   "fieldtype": "Link",
-   "label": "Return restock shelf",
-   "options": "SmartStock Location"
-  },
-  {
-   "fieldname": "return_stock_entry",
-   "fieldtype": "Link",
-   "label": "Return stock entry",
-   "options": "Stock Entry"
-  },
-  {
-   "fieldname": "lines",
-   "fieldtype": "Table",
-   "label": "Lines",
-   "options": "SmartStock Order Line",
-   "reqd": 1
-  }
- ],
- "module": "SmartStock",
- "name": "SmartStock Order",
- "permissions": [
-  {
-   "role": "System Manager",
-   "read": 1
-  }
- ],
- "sort_field": "creation",
- "sort_order": "DESC"
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "portal_reference",
+    "pc_configuration",
+    "company",
+    "channel",
+    "seller_account",
+    "marketplace",
+    "external_order_id",
+    "marketplace_updated_at",
+    "marketplace_hold",
+    "dedupe_key",
+    "seller_fingerprint",
+    "purchased_at",
+    "status",
+    "source_ref",
+    "imported_by",
+    "sales_customer",
+    "agreed_currency",
+    "recipient_name",
+    "shipping_address",
+    "sales_order",
+    "shortage",
+    "pick_record",
+    "delivery_note",
+    "work_order",
+    "sales_invoice",
+    "billing_snapshot",
+    "credit_note",
+    "delivery_return",
+    "partial_return_id",
+    "return_disposition",
+    "return_location",
+    "return_stock_entry",
+    "lines",
+    "locked_rate",
+    "base_currency",
+    "order_source",
+    "order_notes",
+    "customer_phone",
+    "request_hash"
+  ],
+  "fields": [
+    {
+      "fieldname": "portal_reference",
+      "label": "Portal Reference",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "no_copy": 1,
+      "search_index": 1
+    },
+    {"fieldname": "pc_configuration", "fieldtype": "Long Text", "label": "Pc Configuration"},
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "label": "Company",
+      "options": "SmartStock Company",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "channel",
+      "fieldtype": "Data",
+      "label": "Channel",
+      "length": 40,
+      "reqd": 1
+    },
+    {
+      "fieldname": "seller_account",
+      "fieldtype": "Data",
+      "label": "Seller account",
+      "length": 60,
+      "reqd": 1
+    },
+    {
+      "fieldname": "marketplace",
+      "fieldtype": "Data",
+      "label": "Marketplace",
+      "length": 20,
+      "reqd": 1
+    },
+    {
+      "fieldname": "external_order_id",
+      "fieldtype": "Data",
+      "label": "External order ID",
+      "length": 60,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "marketplace_updated_at",
+      "fieldtype": "Data",
+      "label": "Marketplace last update UTC",
+      "length": 40
+    },
+    {
+      "fieldname": "marketplace_hold",
+      "fieldtype": "Data",
+      "label": "Marketplace fulfillment hold",
+      "length": 140
+    },
+    {
+      "fieldname": "dedupe_key",
+      "fieldtype": "Data",
+      "label": "Dedupe key",
+      "length": 64,
+      "reqd": 1
+    },
+    {
+      "fieldname": "seller_fingerprint",
+      "fieldtype": "Data",
+      "label": "Original seller order fingerprint",
+      "length": 64,
+      "read_only": 1
+    },
+    {
+      "fieldname": "purchased_at",
+      "fieldtype": "Data",
+      "label": "Purchased at",
+      "length": 40
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Status",
+      "options": "imported\nconfirmed\nshortage\nassembling\npicking\npicked\nreturn_pending\npartially_dispatched\ndispatched\nreturn_inspection\npartially_returned\nreturned\ncancelled",
+      "default": "imported",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "source_ref",
+      "fieldtype": "Data",
+      "label": "Import batch",
+      "length": 40,
+      "reqd": 1
+    },
+    {
+      "fieldname": "imported_by",
+      "fieldtype": "Data",
+      "label": "Imported by",
+      "length": 140,
+      "reqd": 1
+    },
+    {
+      "fieldname": "sales_customer",
+      "fieldtype": "Link",
+      "label": "Sales customer",
+      "options": "SmartStock Sales Customer"
+    },
+    {
+      "fieldname": "agreed_currency",
+      "fieldtype": "Link",
+      "label": "Quoted currency",
+      "options": "Currency"
+    },
+    {
+      "fieldname": "recipient_name",
+      "fieldtype": "Data",
+      "label": "Recipient name",
+      "length": 140
+    },
+    {
+      "fieldname": "shipping_address",
+      "fieldtype": "Small Text",
+      "label": "Shipping address"
+    },
+    {
+      "fieldname": "sales_order",
+      "fieldtype": "Data",
+      "label": "Sales Order",
+      "length": 140
+    },
+    {
+      "fieldname": "shortage",
+      "fieldtype": "Long Text",
+      "label": "Shortage"
+    },
+    {
+      "fieldname": "pick_record",
+      "fieldtype": "Long Text",
+      "label": "Pick record"
+    },
+    {
+      "fieldname": "delivery_note",
+      "fieldtype": "Data",
+      "label": "Delivery Note"
+    },
+    {
+      "fieldname": "work_order",
+      "fieldtype": "Data",
+      "label": "Work Order"
+    },
+    {
+      "fieldname": "sales_invoice",
+      "fieldtype": "Data",
+      "label": "Sales Invoice"
+    },
+    {
+      "fieldname": "billing_snapshot",
+      "fieldtype": "Long Text",
+      "label": "Billing facts at invoice posting"
+    },
+    {
+      "fieldname": "credit_note",
+      "fieldtype": "Data",
+      "label": "Credit note"
+    },
+    {
+      "fieldname": "delivery_return",
+      "fieldtype": "Data",
+      "label": "Delivery return"
+    },
+    {
+      "fieldname": "partial_return_id",
+      "fieldtype": "Link",
+      "label": "Latest installment return",
+      "options": "SmartStock Shipment Return"
+    },
+    {
+      "fieldname": "return_disposition",
+      "fieldtype": "Select",
+      "label": "Return disposition",
+      "options": "\nrestock\nscrap"
+    },
+    {
+      "fieldname": "return_location",
+      "fieldtype": "Link",
+      "label": "Return restock shelf",
+      "options": "SmartStock Location"
+    },
+    {
+      "fieldname": "return_stock_entry",
+      "fieldtype": "Link",
+      "label": "Return stock entry",
+      "options": "Stock Entry"
+    },
+    {
+      "fieldname": "lines",
+      "fieldtype": "Table",
+      "label": "Lines",
+      "options": "SmartStock Order Line",
+      "reqd": 1
+    },
+    {
+      "fieldname": "locked_rate",
+      "label": "Locked Rate",
+      "fieldtype": "Float",
+      "precision": "9"
+    },
+    {
+      "fieldname": "base_currency",
+      "label": "Base Currency",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "order_source",
+      "label": "Order Source",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "order_notes",
+      "label": "Order Notes",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "customer_phone",
+      "label": "Customer Phone",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "request_hash",
+      "label": "Request Hash",
+      "fieldtype": "Data"
+    }
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Order",
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1
+    }
+  ],
+  "sort_field": "creation",
+  "sort_order": "DESC"
 }

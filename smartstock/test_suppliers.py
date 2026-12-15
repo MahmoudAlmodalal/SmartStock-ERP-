@@ -77,6 +77,24 @@ class TestSupplierOrders(IntegrationTestCase):
 
 
 class TestSupplierReceipt(IntegrationTestCase):
+    def test_serialized_supplier_receipt_checks_tracking_on_replay(self):
+        from smartstock.catalog import create_product
+
+        frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+        product = create_product({"company_id": COMPANY_A, "sku": "SUP-GPU", "name": "GPU",
+                                  "unit_code": "pcs", "approved_rate": "50", "tracking": "serial_batch"})
+        line = {"product_id": product["product_id"], "quantity": 2}
+        order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "lines": [line]})
+        self.assertTrue(order["lines"][0]["has_serial_no"])
+        request = {"company_id": COMPANY_A, "order_id": order["order_id"], "location_id": LOCATION_A1_A01,
+                   "reference": "supplier-serial", "lines": [line]}
+        self.assertEqual(code(self, lambda: receive_supplier_order(request)), "validation_error")
+        line.update(serial_numbers=["SUP-1", "SUP-2"], batch_number="SUP-LOT")
+        result = receive_supplier_order(request)
+        self.assertEqual(result["receipt_stock_entry"], receive_supplier_order(request)["receipt_stock_entry"])
+        line["serial_numbers"] = ["SUP-1", "SUP-3"]
+        self.assertEqual(code(self, lambda: receive_supplier_order(request)), "idempotency_conflict")
+
     def setUp(self):
         session = signed_in_as(ADMINISTRATOR)
         session.__enter__()
@@ -100,11 +118,12 @@ class TestSupplierReceipt(IntegrationTestCase):
     def test_a_wrong_order_or_shelf_is_rejected_and_other_roles_cannot_receive(self):
         import uuid
 
+        before = self.shelf_stock()
         self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": str(uuid.uuid4()), "location_id": LOCATION_A1_A01})), "order_not_found")
         self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": str(uuid.uuid4())})), "location_not_found")
         with acting_as(VIEWER):
             self.assertEqual(code(self, lambda: receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})), "permission_denied")
-        self.assertEqual(self.shelf_stock(), 0)
+        self.assertEqual(self.shelf_stock(), before)
 
     def test_a_product_without_an_approved_rate_cannot_be_received(self):
         from smartstock.catalog import create_product
@@ -157,8 +176,14 @@ class TestSupplierInvoice(IntegrationTestCase):
         }
         order = {"company_id": COMPANY_A, "order_id": self.order}
         with patch.dict(frappe.conf, {"smartstock_supplier_payables": {COMPANY_A: settings}}):
-            receive_supplier_order({**order, "location_id": LOCATION_A1_A01})
+            receipt = receive_supplier_order({**order, "location_id": LOCATION_A1_A01})
             payable = record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})
+            def clearing_amount(voucher, side):
+                return frappe.db.get_value("GL Entry", {"voucher_no": voucher, "company": company,
+                    "account": accounts.stock_received_but_not_billed, "is_cancelled": 0}, side)
+
+            self.assertEqual(clearing_amount(receipt["stock_entry"], "credit"), 40)
+            self.assertEqual(clearing_amount(payable["purchase_invoice"], "debit"), 40)
             self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "update_stock"), 0)
             payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
             paid = record_supplier_payment(payment)
@@ -176,6 +201,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                 self.assertEqual((visible["outstanding_amount"], visible["payments"]), (None, []))
             reviewed = reversal(order["order_id"], "return", "received")
             returned = reverse_supplier_order(reviewed)
+            self.assertEqual(clearing_amount(returned["return_stock_entry"], "debit"), 40)
             credit = frappe.db.get_value("Purchase Invoice", returned["purchase_credit"],
                                          ["return_against", "docstatus", "is_return", "update_stock"], as_dict=True)
             self.assertEqual((credit.return_against, credit.docstatus, credit.is_return, credit.update_stock),

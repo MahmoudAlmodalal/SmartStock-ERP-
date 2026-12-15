@@ -25,6 +25,12 @@ const flush = async () => {
 };
 let app: App;
 let root: HTMLDivElement;
+async function tab(name: string) {
+  root.querySelector<HTMLButtonElement>(`[data-test="catalog-tab-${name}"]`)!.click();
+  await flush();
+  expect(root.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
+  expect(root.querySelector('[role="tabpanel"]')?.id).toBe("catalog-panel-" + name);
+}
 async function openEdit(productIndex: number) {
   root.querySelectorAll<HTMLButtonElement>('[data-test="edit-product"]')[productIndex].click();
   await flush();
@@ -47,6 +53,39 @@ describe("catalog product editor", () => {
   afterEach(() => {
     app.unmount();
     vi.restoreAllMocks();
+  });
+
+  it("shows only the selected workflow and keeps count validation inside its panel", async () => {
+    expect(root.querySelectorAll('[role="tab"]')).toHaveLength(7);
+    expect(root.querySelector('[aria-selected="true"]')?.id).toBe("catalog-tab-products");
+    expect(root.querySelector('[data-test="count-form"]')).toBeNull();
+    await tab("count");
+    expect(root.querySelector('[data-test="catalog-search"]')).toBeNull();
+    root.querySelector('[data-test="count-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(root.querySelector('[data-test="count-invalid"]')).not.toBeNull();
+    for (const name of ["orders", "suppliers", "shelves", "add", "trace", "products"]) {
+      await tab(name);
+      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(root.querySelector('[data-test="count-form"]')).toBeNull();
+    }
+    await tab("count");
+    expect(root.querySelector('[data-test="count-invalid"]')).not.toBeNull();
+    expect(api.catalog).toHaveBeenCalledTimes(1);
+    expect(api.supplierOrders).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a late product failure in Products even when permission is denied", async () => {
+    const request = pending();
+    vi.spyOn(api, "product").mockReturnValueOnce(request.promise);
+    await openEdit(0);
+    await tab("add");
+    request.reject(new ApiError("permission_denied", 403, "Denied"));
+    await flush();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector('[data-test="product-sku"]')).not.toBeNull();
+    await tab("products");
+    expect(root.querySelector('[role="tabpanel"] [data-test="catalog-error"]')).not.toBeNull();
   });
 
   it("does not reopen an earlier product when its reply finishes last", async () => {
@@ -116,6 +155,25 @@ describe("catalog warehouse switching", () => {
   const countShelfValue = () => root.querySelector<HTMLSelectElement>('[data-test="count-shelf"]')!.value;
   const listedShelves = () => Array.from(root.querySelectorAll('[data-test="shelf"] .code'), (el) => el.textContent);
 
+  it("opens the page containing a supplier order from a notification", async () => {
+    const orders: SupplierOrder[] = Array.from({ length: 26 }, (_, index) => ({
+      order_id: "order-" + index, supplier_id: "supplier", supplier: "Supplier", product_id: "A",
+      quantity: 1, lines: [{ product_id: "A", quantity: 1 }], status: "draft",
+      location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null,
+    }));
+    vi.spyOn(api, "supplierOrders").mockResolvedValue({ orders });
+    vi.spyOn(api, "shelves").mockResolvedValue(locations("A"));
+    root = document.createElement("div");
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin", record: "order-25" });
+    app.mount(root);
+    await flush();
+    expect(root.querySelector('[role="tabpanel"]')?.id).toBe("catalog-panel-orders");
+    expect(root.querySelectorAll('[data-test="supplier-order"]')).toHaveLength(1);
+    expect(root.querySelector('[data-test="supplier-order"].highlighted')).not.toBeNull();
+    await tab("products");
+    expect(root.querySelector(".highlighted")).toBeNull();
+  });
+
   it("paginates supplier orders but searches every page and resets when filters change", async () => {
     const rows: SupplierOrder[] = Array.from({ length: 52 }, (_, index) => ({
       order_id: "order-" + index, supplier_id: "fixture-supplier", supplier: "Supplier " + (index + 1),
@@ -128,6 +186,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     const rendered = () => root.querySelectorAll('[data-test="supplier-order"]');
     const click = async (selector: string) => {
       root.querySelector<HTMLButtonElement>(selector)!.click();
@@ -171,6 +230,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     const input = root.querySelector<HTMLInputElement>('[data-test="supplier-draft-sku-search"]')!;
     const search = async (query: string) => {
       input.value = query;
@@ -214,6 +274,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("count");
     const searchInput = root.querySelector<HTMLInputElement>('[data-test="count-sku-search"]')!;
     const search = async (query: string) => {
       searchInput.value = query;
@@ -226,7 +287,12 @@ describe("catalog warehouse switching", () => {
     await search("101");
     expect(catalog).toHaveBeenCalledWith("company", "101", 1);
     expect(Array.from(picker.options, option => option.value)).toEqual(["", offPage.product_id]);
+    expect(root.querySelector('[data-test="supplier-draft-sku-search"]')).toBeNull();
+    await tab("orders");
     expect(root.querySelector<HTMLInputElement>('[data-test="supplier-draft-sku-search"]')?.value).toBe("");
+    await tab("count");
+    expect(root.querySelector('[data-test="count-sku-search"]')).toBe(searchInput);
+    expect(searchInput.value).toBe("101");
     await select("count-product", offPage.product_id);
     await select("count-shelf", "A-01");
     const qty = root.querySelector<HTMLInputElement>('[data-test="count-qty"]')!;
@@ -260,6 +326,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("SKU-101 × 4");
     const search = root.querySelector<HTMLInputElement>('[data-test="supplier-order-search"]')!;
     for (const term of ["  sku-101  ", "industrial relay"]) {
@@ -287,6 +354,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     const retry = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-draft-retry"]')!.click();
     try {
       retry();
@@ -315,6 +383,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     const [posted, referenceOnly] = [...root.querySelectorAll('[data-test="supplier-order"]')];
     expect(posted.querySelector('[data-test="supplier-credit-posted"]')?.textContent).toContain("CREDIT-10");
     expect(posted.querySelector('[data-test="order-invoice-voided"]')).toBeNull();
@@ -341,6 +410,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     await select("order-shelf", "A-01");
     root.querySelector<HTMLButtonElement>('[data-test="order-receive"]')!.click();
     await flush();
@@ -376,6 +446,7 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("orders");
     await select("order-shelf", "A-01");
     const qtySelector = '[data-test="part-qty"]';
     const qty = root.querySelector<HTMLInputElement>(qtySelector)!;
@@ -391,6 +462,9 @@ describe("catalog warehouse switching", () => {
     }
     const sent = retry ? 2 : 1;
     expect(receive).toHaveBeenCalledTimes(sent);
+    await tab("products");
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    await tab("orders");
     expect(root.querySelector('[data-test="catalog-error"]')).not.toBeNull();
     expect(root.querySelector('[data-test="supplier-receipt-pending"]')).toBeNull();
     expect(root.querySelector<HTMLButtonElement>('[data-test="order-receive-part"]')!.disabled).toBe(true);
@@ -419,6 +493,7 @@ describe("catalog warehouse switching", () => {
       app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
       app.mount(root);
       await flush();
+      await tab("orders");
     };
     await mount();
     await select("order-shelf", "A-01");
@@ -461,18 +536,24 @@ describe("catalog warehouse switching", () => {
     app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
     app.mount(root);
     await flush();
+    await tab("shelves");
     expect(listedShelves()).toEqual(["A-01"]);
+    await tab("count");
     await select("count-shelf", "A-01");
     expect(countShelfValue()).toBe("A-01");
     await select("warehouse", "B");
-    expect(listedShelves()).toEqual([]);
     expect(countShelfValue()).toBe("");
+    await tab("shelves");
+    expect(listedShelves()).toEqual([]);
     expect(root.querySelector('[data-test="shelves-loading"]')).not.toBeNull();
+    await tab("orders");
     await select("warehouse", "C");
+    await tab("shelves");
     expect(listedShelves()).toEqual(["C-01"]);
     finishB(locations("B"));
     await flush();
     expect(listedShelves()).toEqual(["C-01"]);
+    await tab("count");
     expect(countShelfValue()).toBe("");
   });
 });

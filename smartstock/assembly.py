@@ -5,7 +5,7 @@ from typing import Any
 
 import frappe
 
-from smartstock import assembly_parts, assembly_posting, pick_serials
+from smartstock import assembly_parts, assembly_posting, pick_serials, pc_builds
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.catalog import PRODUCT
@@ -188,12 +188,15 @@ def _order_lock(payload: dict[str, Any], extra: set[str]):
     unknown = sorted(set(payload) - {"company_id", "work_order"} - extra)
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
-    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    access = pc_builds.authorized(payload.get("company_id"), "assemble_pc")
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     name = payload.get("work_order")
     row = frappe.db.get_value("Work Order", {"name": name if isinstance(name, str) else "", "company": access.erpnext_company}, ["name", "docstatus"], for_update=True, as_dict=True)
     if not row:
         raise AccessError("work_order_not_found", 404, "The Work Order was not found in this company.")
+    if "manage_orders" not in access.capabilities and not frappe.db.exists(
+        ORDER, {"company": access.company_id, "work_order": row.name, "pc_configuration": ["is", "set"]}):
+        raise AccessError("permission_denied", 403, "Only configured PC orders can be assembled.")
     return access, frappe.get_doc("Work Order", row.name)
 
 
@@ -303,7 +306,10 @@ def pick_build(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def completion_options(company_id, work_order):
-    access = _manager(public_uuid(company_id, "company_id"))
+    access = pc_builds.authorized(company_id, "assemble_pc")
+    if "manage_orders" not in access.capabilities and not frappe.db.exists(
+        ORDER, {"company": access.company_id, "work_order": work_order, "pc_configuration": ["is", "set"]}):
+        raise AccessError("permission_denied", 403, "Only configured PC orders can be assembled.")
     wo = frappe.db.get_value("Work Order", {"name": work_order, "company": access.erpnext_company},
                             ["name", "qty", "production_item"], as_dict=True)
     if not wo:
@@ -371,6 +377,13 @@ def complete_build(payload: dict[str, Any]) -> dict[str, Any]:
             wo.reload()
         if serial and _manufactured_serials(access.erpnext_company, wo.name, entry.name, for_update=True) != [serial]:
             raise AccessError("work_order_state", 409, "ERPNext did not post the scanned finished serial.")
+        if serial:
+            from smartstock.inventory_trace import _original_assembly
+
+            actual = _original_assembly(access, wo.production_item, serial)
+            if not actual or sorted(s for c in actual["components"] for s in c["serial_numbers"]) != sorted(
+                    s for c in lines for s in c["serials"]):
+                raise assembly_parts.conflict("Installed serials differ from the manufacturing ledger.")
         result = {"stock_entry": entry.name, **({"device_serial": serial} if serial else {})}
         _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_completed", {}, {**result, "reference": ref})
         _allocate_finished(access, wo, serial=serial)
@@ -390,6 +403,7 @@ def cancel_build(payload: dict[str, Any]) -> dict[str, Any]:
     if state == "completed":
         raise AccessError("work_order_state", 409, "A completed build is not cancelled. Release the finished unit instead.")
     if state == "picked":
+        # Keep the spare reserved until the inspected return clears count protection.
         frappe.db.set_value("Work Order", wo.name, "description", RETURN_MARK)
         wo.reload()
         _record_audit(access.company_id, wo.name, wo.name, access.actor, "build_return_requested", {}, {})
@@ -430,11 +444,20 @@ def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("inspected", "Confirm that all returning components have passed inspection.")
     lines, _ = assembly_parts.parts(wo, assembly_parts.history(access, wo))
     reservations = _reservations(wo)
-    assembly_parts.verify_reserved(wo, lines, reservations)
-    _check_component_shelves(access, ((line["source"], line["item_code"]) for line in lines))
+    assembly_parts.verify_reserved(wo, lines, [r for r in reservations if r.warehouse == wo.wip_warehouse])
+    scopes = [(line["source"], line["item_code"]) for line in lines]
+    scopes.extend((r.warehouse, r.item_code) for r in reservations if r.warehouse != wo.wip_warehouse)
+    _check_component_shelves(access, scopes)
+    # The exception identity is limited to WIP. Release untouched shelf stock
+    # through the same posting context that reserved the spare.
+    with _as_erpnext():
+        for entry in reservations:
+            if entry.warehouse != wo.wip_warehouse:
+                frappe.get_doc("Stock Reservation Entry", entry.name).cancel()
     with assembly_posting.posting(wo):
         for e in reservations:
-            frappe.get_doc("Stock Reservation Entry", e.name).cancel()
+            if e.warehouse == wo.wip_warehouse:
+                frappe.get_doc("Stock Reservation Entry", e.name).cancel()
         back = assembly_parts.return_parts(access, wo, lines)
     # A Work Order with submitted transfers cannot be cancelled in ERPNext, so it is closed.
     frappe.db.set_value("Work Order", wo.name, {"status": "Closed", "description": RETURNED_MARK})
@@ -446,10 +469,13 @@ def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
 
 def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
     """Start the build for an imported order of one assembled device. A shortage leaves the order as it was."""
-    unknown = sorted(set(payload) - {"company_id", "order_id", "bom"})
+    unknown = sorted(set(payload) - {"company_id", "order_id", "bom", "components", "save_only"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
-    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
+    custom = "components" in payload
+    if ("save_only" in payload and (not custom or type(payload["save_only"]) is not bool)) or (custom and "bom" in payload):
+        raise _invalid("components", "Choose a custom configuration or an existing BOM.")
+    access = pc_builds.authorized(payload.get("company_id"), "configure_pc" if custom else "manage_orders")
     frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
     order, status = _locked_order(access, payload.get("order_id"))
     if status == "assembling":
@@ -461,16 +487,21 @@ def assemble_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise _invalid("order_id", "An assembled order must have exactly one line.")
     line = order.lines[0]
     item = frappe.db.get_value("SmartStock Company Product", line.product, "item")
-    bom_name = payload.get("bom")
-    if bom_name is None:
-        # The approved BOM of the ordered product: the default active, submitted one.
-        rows = frappe.get_all("BOM", {"item": item, "company": access.erpnext_company, "docstatus": 1, "is_active": 1, "is_default": 1}, pluck="name")
-        if len(rows) != 1:
-            raise AccessError("bom_not_found", 409, "The ordered product has no single approved default bill of materials.")
-        bom_name = rows[0]
-    if _approved_bom(access.erpnext_company, bom_name).item != item:
-        raise AccessError("bom_mismatch", 409, "The bill of materials builds a different product than the order line.")
-    built = _release(access, bom_name, int(line.quantity))
+    if custom:
+        built = pc_builds.configure(access, order, item, payload["components"], payload.get("save_only"))
+        if built["status"] == "saved":
+            return {"order_id": order.name, **built}
+    else:
+        bom_name = payload.get("bom")
+        if bom_name is None:
+            # The approved BOM of the ordered product: the default active, submitted one.
+            rows = frappe.get_all("BOM", {"item": item, "company": access.erpnext_company, "docstatus": 1, "is_active": 1, "is_default": 1}, pluck="name")
+            if len(rows) != 1:
+                raise AccessError("bom_not_found", 409, "The ordered product has no single approved default bill of materials.")
+            bom_name = rows[0]
+        if _approved_bom(access.erpnext_company, bom_name).item != item:
+            raise AccessError("bom_mismatch", 409, "The bill of materials builds a different product than the order line.")
+        built = _release(access, bom_name, int(line.quantity))
     if built["status"] != "released":
         return {"order_id": order.name, "status": status, "work_order": None, "shortages": built["shortages"],
                 "skus": assembly_parts.skus(access, [line["item_code"] for line in built["shortages"]])}
@@ -509,6 +540,9 @@ def _allocate_finished(access, wo, *, serial=None) -> None:
         }
     )
     with _as_erpnext():
+        from smartstock.commerce import apply_rate
+
+        apply_rate(so, order)
         so.flags.ignore_permissions = True
         so.insert()
         so.submit()

@@ -13,7 +13,6 @@ from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_USER
 from smartstock.receipt_rules import (
     batch_name,
     canonical_request,
-    parse_rate,
     request_hash,
 )
 from smartstock.receiving import authorize_receiving
@@ -49,7 +48,7 @@ def post_receipt(payload: dict[str, Any], *, receiving_line=None) -> tuple[int, 
     product = frappe.db.get_value(
         PRODUCT,
         access.product.product_id,
-        ["unit_code", "approved_rate"],
+        ["unit_code", "approved_rate", "sku"],
         as_dict=True,
         for_update=True,
     )
@@ -75,15 +74,9 @@ def post_receipt(payload: dict[str, Any], *, receiving_line=None) -> tuple[int, 
             "The product unit changed. Review it and confirm a new operation.",
             {"expected_unit_code": "stale"},
         )
-    rate = parse_rate(product.approved_rate)
-    if rate is None:
-        raise AccessError(
-            "receipt_rate_missing",
-            400,
-            "The product has no approved receipt rate.",
-            {"product_id": "no_rate"},
-        )
+    from smartstock import receipt_cost
 
+    rate, snapshot = receipt_cost.resolve(access, request, product.approved_rate)
     tracking = _tracking_fields(access.product.erpnext_item, request)
     receipt = frappe.get_doc(
         {
@@ -97,6 +90,8 @@ def post_receipt(payload: dict[str, Any], *, receiving_line=None) -> tuple[int, 
             "quantity": request["quantity"],
             "unit_code": product.unit_code,
             "rate": format(rate, "f"),
+            "cost_snapshot": json.dumps(snapshot),
+            "purchase_order": request.get("purchase_order"),
             "actor": access.actor,
         }
     )
@@ -109,18 +104,32 @@ def post_receipt(payload: dict[str, Any], *, receiving_line=None) -> tuple[int, 
             "idempotency_conflict", 409, "This operation is already in progress."
         ) from None
 
-    entry = _submit_material_receipt(access, location, request, rate, tracking)
-    movement = frappe.db.get_value(
+    if "purchase_order" in request:
+        entry = receipt_cost.purchase_receipt(request, location, tracking, rate)
+        rate = Decimal(str(entry.items[0].valuation_rate))
+        if rate < 0 or (not rate and not snapshot["zero_confirmed"]):
+            raise AccessError("receipt_rate_missing", 409, "Check the purchase valuation.")
+    else:
+        entry = _submit_material_receipt(access, location, request, rate, tracking)
+    ledger = frappe.db.get_value(
         "Stock Ledger Entry",
-        {"voucher_type": "Stock Entry", "voucher_no": entry.name, "is_cancelled": 0},
-        "name",
+        {"voucher_type": entry.doctype, "voucher_no": entry.name, "is_cancelled": 0,
+         "item_code": access.product.erpnext_item, "warehouse": location.erpnext_warehouse},
+        ["name", "actual_qty", "stock_value_difference", "incoming_rate"], as_dict=True,
     )
-    if movement is None:
-        raise RuntimeError("ERPNext did not record a stock movement for the receipt.")
+    qty = Decimal(request["quantity"])
+    precision = frappe.get_precision("Stock Ledger Entry", "stock_value_difference") or 2
+    tolerance = Decimal(1).scaleb(-precision)
+    if (not ledger or Decimal(str(ledger.actual_qty)) != qty
+            or abs(Decimal(str(ledger.stock_value_difference)) - rate * qty) > tolerance
+            or (rate > 0 and ledger.stock_value_difference <= 0)):
+        raise AccessError("valuation_mismatch", 409, "ERPNext did not post the expected receipt value.")
+    movement = ledger.name
 
     posted_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     body = {
         "movement_id": movement,
+        **({"sku": product.sku} if request.get("serial_numbers") else {}),
         "operation_ref": request["operation_ref"],
         "product_id": access.product.product_id,
         "warehouse_id": access.warehouse_id,
@@ -132,7 +141,8 @@ def post_receipt(payload: dict[str, Any], *, receiving_line=None) -> tuple[int, 
     }
     receipt.db_set(
         {
-            "stock_entry": entry.name,
+            "stock_entry" if entry.doctype == "Stock Entry" else "purchase_receipt": entry.name,
+            "rate": str(ledger.incoming_rate),
             "posted_at": posted_at.replace("T", " ").rstrip("Z"),
             "response": json.dumps(body, sort_keys=True),
         },
@@ -227,6 +237,7 @@ def _submit_material_receipt(access, location, request, rate, tracking):
                         "transfer_qty": float(request["quantity"]),
                         "t_warehouse": location.erpnext_warehouse,
                         "basic_rate": float(rate),
+                        "allow_zero_valuation_rate": int(not rate),
                         # Without this flag ERPNext replaces the rate with its own valuation.
                         "set_basic_rate_manually": 1,
                         **tracking,

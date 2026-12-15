@@ -30,7 +30,7 @@ def _invalid(field: str, reason: str) -> AccessError:
 def check_receipt_fields(payload: dict) -> None:
     """Reject a caller-supplied rate and any field the contract does not define."""
     for key in payload:
-        if key not in (*RECEIPT_FIELDS, *IDENTITY_FIELDS):
+        if key not in (*RECEIPT_FIELDS, *IDENTITY_FIELDS, "unit_cost", "purchase_currency", "purchase_order", "purchase_order_item", "confirm_zero_cost"):
             raise _invalid(str(key), "Not accepted. The server sets the rate.")
     for key in RECEIPT_FIELDS:
         if payload.get(key) in (None, ""):
@@ -109,6 +109,23 @@ def canonical_request(payload: dict) -> dict:
         request["serial_numbers"] = serial_numbers(payload["serial_numbers"])
     if "batch_number" in payload:
         request["batch_number"] = stock_identity(payload["batch_number"], "batch_number")
+    if "purchase_order" in payload or "purchase_order_item" in payload:
+        for key in ("purchase_order", "purchase_order_item"):
+            value = payload.get(key)
+            if not isinstance(value, str) or not 1 <= len(value.strip()) <= 140:
+                raise _invalid(key, "Select an open purchase order row.")
+            request[key] = value.strip()
+    if "unit_cost" in payload or "purchase_currency" in payload:
+        cost, currency = payload.get("unit_cost"), payload.get("purchase_currency")
+        if "purchase_order" in request or not isinstance(cost, str) or not fullmatch(r"[0-9]{1,12}(\.[0-9]{1,9})?", cost):
+            raise _invalid("unit_cost", "Enter a non-negative decimal cost for ad-hoc receipts only.")
+        if not isinstance(currency, str) or not fullmatch("[A-Z]{3}", currency):
+            raise _invalid("purchase_currency", "Select a currency.")
+        request.update(unit_cost=format_quantity(Decimal(cost)), purchase_currency=currency)
+    if "confirm_zero_cost" in payload:
+        if payload["confirm_zero_cost"] is not True:
+            raise _invalid("confirm_zero_cost", "Explicit confirmation required.")
+        request["confirm_zero_cost"] = True
     return request
 
 

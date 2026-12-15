@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LocalDate from "./LocalDate.vue";
 import { onMounted, ref, watch } from "vue";
 import { api, ApiError, type ManufacturingOverview } from "./api";
-import { numberFormat, t } from "./i18n";
+import { displayDate, numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; userLogin?: string; businessDate?: string; input: string; button: string }>();
 const start = ref("");
@@ -160,15 +161,15 @@ function retryBuild() {
   <section class="space-y-3" data-test="manufacturing-plan">
     <h3 class="font-semibold">{{ t("manufacturingTitle") }}</h3>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="load">
-      <label>{{ t("datevStart") }}<input v-model="start" :class="input" type="date" required data-test="planning-period-start"></label>
-      <label>{{ t("datevEnd") }}<input v-model="end" :class="input" type="date" :min="start" required data-test="planning-period-end"></label>
+      <label>{{ t("datevStart") }}<LocalDate v-model="start" :class="input" type="date" required data-test="planning-period-start" /></label>
+      <label>{{ t("datevEnd") }}<LocalDate v-model="end" :class="input" type="date" :min="start" required data-test="planning-period-end" /></label>
       <button :class="button" :disabled="busy || !start || !end">{{ t("reportApplyPeriod") }}</button>
       <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy || !!pending" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
     </form>
     <p v-if="storageIssue" role="alert" data-test="planning-storage-error">{{ t(storageIssue === "cleanup" ? "manufacturingCleanupError" : "manufacturingStorageError") }}</p>
     <div v-if="pending" class="space-y-2" data-test="planning-pending">
       <p v-if="!settled" role="status">{{ t("manufacturingPending") }}</p>
-      <p>{{ pending.label }} × {{ pending.request.quantity }} · <bdi>{{ pending.request.planned_start }}</bdi></p>
+      <p>{{ pending.label }} × {{ pending.request.quantity }} · <bdi>{{ displayDate(pending.request.planned_start) }}</bdi></p>
       <button type="button" :class="button" :disabled="busy" data-test="planning-retry" @click="retryBuild">
         {{ t(settled ? "quoteRetryCleanup" : "manufacturingRetry") }}
       </button>
@@ -186,7 +187,7 @@ function retryBuild() {
           </select>
         </label>
         <label>{{ t("quantity") }}<input v-model.number="quantity" :class="input" type="number" min="1" max="9999" step="1" required></label>
-        <label>{{ t("manufacturingStart") }}<input v-model="planned" :class="input" type="datetime-local" required data-test="planning-time"></label>
+        <label>{{ t("manufacturingStart") }}<LocalDate v-model="planned" :class="input" type="datetime-local" required data-test="planning-time" /></label>
         <button :class="button" :disabled="busy">{{ t("manufacturingRelease") }}</button>
       </form>
     </template>
@@ -200,7 +201,7 @@ function retryBuild() {
       <h4 class="font-medium">{{ t("manufacturingCapacity") }}</h4>
       <ul class="space-y-1 text-sm">
         <li v-for="slot in report.capacity" :key="slot.workstation + slot.date">
-          {{ slot.workstation }} · {{ slot.date }} · {{ t("manufacturingLoad", { planned: value(slot.scheduled_minutes), capacity: value(slot.capacity_minutes) }) }}
+          {{ slot.workstation }} · {{ displayDate(slot.date) }} · {{ t("manufacturingLoad", { planned: value(slot.scheduled_minutes), capacity: value(slot.capacity_minutes) }) }}
         </li>
       </ul>
     </template>
@@ -210,7 +211,7 @@ function retryBuild() {
           <span class="code">{{ work.work_order }}</span> · {{ work.sku }} · {{ t("manufacturingProduced", { actual: value(work.produced_quantity), planned: value(work.quantity) }) }}
         </button>
         <div v-if="selected === work.work_order" class="mt-2 space-y-2 text-sm">
-          <p v-if="work.planned_start">{{ t("manufacturingScheduled") }} {{ work.planned_start }}<template v-if="work.planned_end"> · {{ work.planned_end }}</template></p>
+          <p v-if="work.planned_start">{{ t("manufacturingScheduled") }} {{ displayDate(work.planned_start) }}<template v-if="work.planned_end"> · {{ displayDate(work.planned_end) }}</template></p>
           <table class="w-full text-start">
             <thead>
               <tr><th class="text-start">{{ t("manufacturingCost") }}</th><th class="text-end">{{ t("manufacturingPlanned") }} {{ report.currency }}</th><th class="text-end">{{ t("manufacturingActual") }} {{ report.currency }}</th></tr>

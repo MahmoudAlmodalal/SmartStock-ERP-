@@ -20,14 +20,35 @@ def _account(account, company, **filters):
     return account
 
 
+def receipt_account(access):
+    settings = profile(access.company_id)
+    if not settings:
+        return None
+    company = access.erpnext_company
+    configured = _account(settings.get("receipt_clearing_account"), company)
+    # ERPNext posts non-stock-updating bills for stock items to this liability
+    # under perpetual inventory, even when a different expense account was supplied.
+    perpetual, liability = frappe.db.get_value(
+        "Company", company, ["enable_perpetual_inventory", "stock_received_but_not_billed"]
+    )
+    return _account(liability, company) if perpetual else configured
+
+
 def post_bill(access, order, receipts, amount, reference):
     settings = profile(access.company_id)
     company = access.erpnext_company
     supplier = (settings.get("suppliers") or {}).get(order.supplier)
     if not supplier or not frappe.db.exists("Supplier", {"name": supplier, "disabled": 0}):
         raise AccessError("payables_configuration", 409, "Map this supplier to an active ERPNext supplier.")
-    clearing = _account(settings.get("receipt_clearing_account"), company)
-    payable = _account(settings.get("payable_account"), company, account_type="Payable")
+    clearing = receipt_account(access)
+    payable = _account((settings.get("payable_accounts") or {}).get(order.transaction_currency, settings.get("payable_account")), company, account_type="Payable")
+    costs = {}
+    if order.transaction_currency:
+        from smartstock.suppliers import _costs
+        costs = {frappe.db.get_value("SmartStock Company Product", p, "item"): float(cost)
+                 for p, cost in _costs(order.name).items()}
+        if frappe.db.get_value("Account", payable, "account_currency") != order.transaction_currency:
+            raise AccessError("payables_configuration", 409, "Select a payable account matching the invoice currency.")
     template_name = settings.get("purchase_tax_template")
     if template_name and not frappe.db.exists("Purchase Taxes and Charges Template", {"name": template_name, "company": company, "disabled": 0}):
         raise AccessError("payables_configuration", 409, "Configure an active purchase tax template of this company.")
@@ -37,7 +58,7 @@ def post_bill(access, order, receipts, amount, reference):
             entry = frappe.get_doc("Stock Entry", receipt["stock_entry"])
             if entry.company != company or entry.docstatus != 1 or entry.stock_entry_type != "Material Receipt":
                 raise AccessError("payables_configuration", 409, "A posted supplier receipt no longer matches the company.")
-            items.extend({"item_code": row.item_code, "qty": row.qty, "rate": row.basic_rate, "expense_account": clearing} for row in entry.items)
+            items.extend({"item_code": row.item_code, "qty": row.qty, "rate": costs[row.item_code] if order.transaction_currency else row.basic_rate, "expense_account": clearing} for row in entry.items)
         if not items:
             raise AccessError("order_state", 409, "The supplier order has no posted receipts.")
         bill = frappe.get_doc({
@@ -45,6 +66,10 @@ def post_bill(access, order, receipts, amount, reference):
             "bill_date": frappe.utils.nowdate(), "update_stock": 0, "credit_to": payable,
             "remarks": f"SmartStock supplier order {order.name}", "items": items,
         })
+        if order.transaction_currency:
+            bill.currency = order.transaction_currency
+            bill.conversion_rate = order.locked_rate
+            bill.ignore_pricing_rule = 1
         if template_name:
             from erpnext.controllers.accounts_controller import get_taxes_and_charges
 
@@ -78,7 +103,7 @@ def invoice_payments(invoice, company):
 
 def post_payment(access, order, reference, amount):
     settings = profile(access.company_id) or {}
-    account = _account(settings.get("payment_account"), access.erpnext_company, account_type=["in", ["Bank", "Cash"]])
+    account = _account((settings.get("payment_accounts") or {}).get(order.transaction_currency, settings.get("payment_account")), access.erpnext_company, account_type=["in", ["Bank", "Cash"]])
     from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 
     with _as_erpnext():

@@ -12,11 +12,11 @@ const flush = async () => {
   for (let i = 0; i < 10; ++i) await Promise.resolve();
   await nextTick();
 };
-function setup(products: Product[] = [], suppliers: Supplier[] = []) {
+function setup(products: Product[] = [], suppliers: Supplier[] = [], highlight?: string) {
   const revision = ref(0);
   const root = document.createElement("div");
   const app = createApp({ setup: () => () => h(Replenishment, {
-    companyId: "company", userLogin: "admin", coverageRevision: revision.value, products, suppliers, input: "", button: "",
+    companyId: "company", userLogin: "admin", coverageRevision: revision.value, products, suppliers, highlight, input: "", button: "",
   }) });
   app.mount(root);
   const toggle = () => root.querySelector<HTMLButtonElement>("button")!.click();
@@ -28,6 +28,17 @@ function setup(products: Product[] = [], suppliers: Supplier[] = []) {
 describe("replenishment coverage", () => {
   beforeEach(() => { locale.value = "en"; });
   afterEach(() => { locale.value = "de"; vi.restoreAllMocks(); });
+
+  it("opens the rule targeted by a low-stock notification", async () => {
+    vi.spyOn(api, "reorderRules").mockResolvedValue({ rules: [rule(0)] });
+    const { app, root } = setup([], [], "A");
+    try {
+      await flush();
+      expect(root.querySelector(".highlighted button")?.textContent).toBe("A");
+    } finally {
+      app.unmount();
+    }
+  });
 
   it("saves thresholds for a searched SKU outside the page and reopens its rule", async () => {
     const offPage: Product = { product_id: "B", sku: "SKU-101", name: "Relay", active: true, unit_code: "pcs" };

@@ -131,22 +131,29 @@ def for_orders(access, names):
     for row in frappe.get_all("Work Order Item", {"parent": ["in", names], "parenttype": "Work Order",
                               "parentfield": "required_items"}, ["parent", "item_code"]):
         required[row.parent].append(row.item_code)
-    codes = skus(access, {item for items in required.values() for item in items})
+    codes = skus(access, {item for items in required.values() for item in items} | {wo.production_item for wo in orders})
     events = histories(access, names)
     moves = movements(names, [TRANSFER, "Manufacture"])
     from smartstock.assembly import _state
 
     released = [wo.name for wo in orders if _state(wo) == "released"]
     reserved = defaultdict(list)
+    required_parts = defaultdict(dict)
     if released:
         entries = frappe.get_all("Stock Reservation Entry", {"voucher_type": "Work Order",
                                  "voucher_no": ["in", released], "docstatus": 1},
-                                 ["name", "voucher_no"], order_by="creation asc, name asc")
+                                 ["name", "voucher_no", "item_code", "reserved_qty"], order_by="creation asc, name asc")
         serials = reservation_units(entries)
         for entry in entries:
-            reserved[entry.voucher_no].extend(serial for serial, _ in serials[entry.name])
+            scans = [serial for serial, _ in serials[entry.name]]
+            reserved[entry.voucher_no].extend(scans)
+            part = required_parts[entry.voucher_no].setdefault(entry.item_code, {
+                "sku": codes.get(entry.item_code, entry.item_code), "quantity": 0, "serials": []})
+            part["quantity"] += int(entry.reserved_qty)
+            part["serials"].extend(scans)
     return {wo.name: summary_view(access, wo, events[wo.name], moves,
-                                  {i: codes[i] for i in required[wo.name] if i in codes}, reserved[wo.name])
+                                  {i: codes[i] for i in [*required[wo.name], wo.production_item] if i in codes}, reserved[wo.name])
+                      | ({"required_parts": list(required_parts[wo.name].values())} if wo.name in required_parts else {})
             for wo in orders}
 
 
@@ -165,7 +172,7 @@ def reservation_units(entries):
 def view(access, wo, events=None):
     events = history(access, wo) if events is None else events
     moves = movements([wo.name], [TRANSFER, "Manufacture"])
-    return summary_view(access, wo, events, moves, skus(access, [r.item_code for r in wo.required_items]), [])
+    return summary_view(access, wo, events, moves, skus(access, [wo.production_item, *(r.item_code for r in wo.required_items)]), [])
 
 
 def summary_view(access, wo, events, moves, codes, reserved):
@@ -183,9 +190,12 @@ def summary_view(access, wo, events, moves, codes, reserved):
     if result["status"] == "picked" and events and events[-1][0] == FAILED:
         result["status"] = "paused"
         shortages.append({"item_code": failures[-1]["item_code"], "missing": 1})
+    if result["status"] == "paused":
+        result["replacement"] = events[-1][1].get("replacement")
     finished = finished_units(wo, moves) if result["status"] == "completed" else []
     return {**result, "can_cancel": "manage_stock_counts" in access.capabilities,
             "skus": codes, "reserved_serials": reserved,
+            "finished_sku": codes.get(wo.production_item, wo.production_item),
             "finished_serials": [serial for serial, _batch in finished],
             "components": list(summary.values()), "failures": failures, "shortages": shortages}
 
@@ -293,6 +303,30 @@ def verify_reserved(wo, lines, reservations):
         raise conflict("The assembly reservations no longer match the picked parts.")
 
 
+def hold_replacement(access, wo, item):
+    from smartstock.assembly import _reserve_shelf, _reservations, ASSEMBLY_COUNT_GUARD_PROFILE, _count_scope_product
+    from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
+    from smartstock.orders import _as_erpnext
+
+    shelves = _shelves(access.company_id)
+    if rehearsal_movement_guard_enabled(access.company_id, ASSEMBLY_COUNT_GUARD_PROFILE):
+        from smartstock.blind_count_allocation import available_reservation_shelves
+
+        shelves = available_reservation_shelves(access.company_id, _count_scope_product(access.company_id, item), shelves)
+    picks, missing = _allocate(item, 1, shelves, {})
+    if missing:
+        return None
+    warehouse = picks[0][0]
+    if frappe.get_cached_value("Item", item, "has_serial_no") and not available_serials(item, warehouse):
+        return None
+    required = next(r for r in wo.required_items if r.item_code == item)
+    with _as_erpnext():
+        _reserve_shelf(access, wo, required, warehouse, 1)
+    held, = [r for r in _reservations(wo) if r.item_code == item and r.warehouse == warehouse]
+    units = reservation_units([held])[held.name]
+    return {"shelf": shelves[warehouse]["code"], "serial": units[0][0] if units else "", "reservation": held.name}
+
+
 def change_component(payload, action):
     """Move exactly one physical unit and replace only its SKU's WIP reservations under the company lock."""
     from smartstock.assembly import _order_lock, _reference, _reservations, _state
@@ -334,6 +368,8 @@ def change_component(payload, action):
     lines, failures = parts(wo, events)
     lines = [line for line in lines if line["item_code"] == item]
     reservations = [entry for entry in _reservations(wo) if entry.item_code == item]
+    held = [r for r in reservations if r.warehouse != wo.wip_warehouse]
+    reservations = [r for r in reservations if r.warehouse == wo.wip_warehouse]
     verify_reserved(wo, lines, reservations)
     if action == FAILED:
         batch = remove_unit(lines, item, serial)
@@ -341,7 +377,27 @@ def change_component(payload, action):
     else:
         if item != failures[-1]["item_code"]:
             raise _invalid("item_code", "The replacement must match the failed component.")
-        source, batch = _replacement(access, item, serial)
+        expected = events[-1][1].get("replacement")
+        if expected:
+            from smartstock.orders import _as_erpnext
+            from smartstock.assembly import _check_component_shelves
+
+            units = reservation_units(held)[held[0].name] if held else []
+            if (len(held) != 1 or held[0].name != expected["reservation"] or expected["serial"] != serial
+                    or [s for s, _ in units] != ([serial] if serial else [])):
+                raise conflict("Scan the reserved replacement.")
+            try:
+                _check_component_shelves(access, [(held[0].warehouse, item)])
+            except AccessError as error:
+                if error.code == "count_discrepancy_pending":
+                    raise conflict("The reserved replacement is unavailable pending a shelf count review.") from error
+                raise
+            with _as_erpnext():
+                frappe.get_doc("Stock Reservation Entry", held[0].name).cancel()
+            source = held[0].warehouse
+            batch = units[0][1] if units else None
+        else:
+            source, batch = _replacement(access, item, serial)
         target = wo.wip_warehouse
         lines.append(replacement_line(request, source, batch))
     with posting(wo):
@@ -353,6 +409,8 @@ def change_component(payload, action):
         }], action)
         reserve_parts(access, wo, lines)
     event = {"request": request, "reference": ref, "stock_entry": stock_entry, "source": source, "batch": batch}
+    if action == FAILED and not inspecting:
+        event["replacement"] = hold_replacement(access, wo, item)
     _record_audit(access.company_id, wo.name, wo.name, access.actor, action, {}, event)
     return view(access, wo, [*events, (action, event)])
 

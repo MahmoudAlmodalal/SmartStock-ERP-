@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { publicReference } from "./displayCode";
 import { onMounted, ref } from "vue";
 import { api, type ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
 import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
@@ -67,7 +68,7 @@ async function loadRepairs(page: number) {
 }
 const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") => run(async () => {
   const result = await api.portalDocument(scope(order, shipment), kind);
-  savePdf(result.pdf_base64, (kind === "invoice" ? shipment.invoice : shipment.delivery_note) ?? order.reference);
+  savePdf(result.pdf_base64, (kind === "invoice" ? shipment.invoice : shipment.delivery_note) ?? order.display_code ?? (publicReference(order.reference) || "order"));
 });
 const downloadRepair = (repairId: string, invoice: string) => run(async () => {
   const result = await api.portalRepairInvoice(accountId.value, repairId);
@@ -142,7 +143,8 @@ function selectLanguage(event: Event) {
         <p v-if="!view.orders.length">{{ t("ordersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="order in view.orders" :key="order.order_id" :class="card" data-test="portal-order">
-            <p class="font-medium"><span class="code">{{ order.reference }}</span> · {{ t("portalOrderState." + order.status) }}</p>
+            <p class="font-medium"><bdi class="code" dir="ltr">{{ order.display_code || publicReference(order.reference) }}</bdi>
+              <bdi v-if="order.display_code && publicReference(order.reference) && order.reference !== order.display_code" class="code">{{ order.reference }}</bdi> · {{ t("portalOrderState." + order.status) }}</p>
             <p class="mt-2">{{ order.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
             <ul class="mt-2 space-y-2">
               <li v-for="shipment in order.shipments" :key="shipment.delivery_note" class="border-t border-slate-300 py-2 dark:border-slate-600">
@@ -178,7 +180,7 @@ function selectLanguage(event: Event) {
         <h2 id="navRepairs" tabindex="-1" class="text-lg font-semibold">{{ t("navRepairs") }}</h2>
         <ul class="space-y-2">
           <li v-for="repair in repairs.repairs" :key="repair.repair_id" :class="card">
-            <p>{{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ t("repairStatus." + repair.status) }}</p>
+            <p><bdi class="code" dir="ltr">{{ repair.display_code || publicReference(repair.reference) }}</bdi> · {{ repair.device }} · <bdi class="code">{{ repair.serial_number }}</bdi> · {{ t("repairStatus." + repair.status) }}</p>
             <button v-if="repair.invoice" type="button" :class="[button, 'mt-2']" :disabled="busy" @click="downloadRepair(repair.repair_id, repair.invoice)">{{ t("portalDownloadInvoice") }}</button>
           </li>
         </ul>

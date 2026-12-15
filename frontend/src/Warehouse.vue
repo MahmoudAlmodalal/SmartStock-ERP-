@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import LabelButton from "./LabelButton.vue";
+import SupplierRmas from "./SupplierRmas.vue";
 import Pager from "./Pager.vue";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
-import { numberFormat, t } from "./i18n";
+import { numberFormat, unitLabel, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; warehouse?:string; initial?: string }>();
 const data = ref<ShelfContents | null>(null);
@@ -83,6 +85,8 @@ const input = "field";
           </div>
         </dl>
 
+        <SupplierRmas v-if="data.supplier_rmas?.length" :company-id="companyId" :rows="data.supplier_rmas" @refresh="load(data.page)" />
+
         <section v-if="data.staging && data.staging.items.length" class="mt-4 rounded border border-amber-400 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40" data-test="warehouse-staging">
           <header class="flex flex-wrap items-center gap-2">
             <h3 class="font-semibold">{{ t("stagingTitle") }}</h3>
@@ -91,9 +95,9 @@ const input = "field";
           </header>
           <ul class="mt-2 space-y-1 text-sm">
             <li v-for="i in data.staging.items" :key="i.product_id ?? i.sku" class="flex flex-wrap items-center gap-2" data-test="warehouse-staging-item">
-              <span class="code">{{ i.sku }}</span>
+              <span class="code whitespace-nowrap">{{ i.sku }}</span>
               <span>{{ i.name }}</span>
-              <span class="num ms-auto font-semibold">{{ num(i.quantity) }} {{ i.unit_code }}</span>
+              <span class="num ms-auto font-semibold">{{ num(i.quantity) }} {{ unitLabel(i.unit_code) }}</span>
             </li>
           </ul>
         </section>
@@ -105,15 +109,30 @@ const input = "field";
             <header class="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
               <span class="code rounded bg-slate-100 px-2 py-0.5 font-mono text-sm dark:bg-slate-700" data-test="warehouse-shelf-code">{{ s.location_code }}</span>
               <span class="text-sm">{{ s.warehouse_name }}<template v-if="s.label"> · {{ s.label }}</template></span>
+              <LabelButton :title="s.warehouse_name" :value="s.location_code" />
               <span v-if="!s.active" class="rounded bg-amber-100 px-2 text-xs text-amber-900">{{ t("archived") }}</span>
-              <span class="ms-auto text-sm">
-                {{ t("statOnHand") }} <span class="num font-semibold" data-test="warehouse-shelf-on-hand">{{ num(s.totals.on_hand) }}</span> ·
-                {{ t("statReserved") }} <span class="num">{{ num(s.totals.reserved) }}</span> ·
-                {{ t("statAvailable") }} <span class="num">{{ num(s.totals.available) }}</span>
+              <span class="ms-auto flex flex-wrap gap-x-3 gap-y-1 px-1 text-sm" data-test="shelf-summary">
+                <span class="whitespace-nowrap">{{ t("statOnHand") }} <bdi class="num font-semibold" data-test="warehouse-shelf-on-hand">{{ num(s.totals.on_hand) }}</bdi></span>
+                <span class="whitespace-nowrap">{{ t("statReserved") }} <bdi class="num">{{ num(s.totals.reserved) }}</bdi></span>
+                <span class="whitespace-nowrap">{{ t("statAvailable") }} <bdi class="num">{{ num(s.totals.available) }}</bdi></span>
               </span>
             </header>
             <p v-if="!s.items.length" class="px-3 py-2 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseShelfEmpty") }}</p>
-            <div v-else class="overflow-x-auto">
+            <ul v-else class="divide-y divide-slate-200 sm:hidden dark:divide-slate-700">
+              <li v-for="i in s.items" :key="i.product_id ?? i.sku" class="space-y-2 p-3 text-sm" data-test="shelf-product">
+                <div class="flex flex-wrap items-baseline gap-x-3">
+                  <bdi dir="ltr" class="code max-w-full overflow-x-auto whitespace-nowrap">{{ i.sku }}</bdi>
+                  <strong>{{ i.name }}</strong>
+                  <span class="subtle">{{ unitLabel(i.unit_code) }}</span>
+                </div>
+                <dl class="shelf-quantities">
+                  <div><dt>{{ t("statAvailable") }}</dt><dd>{{ num(i.available_quantity) }}</dd></div>
+                  <div><dt>{{ t("statReserved") }}</dt><dd>{{ num(i.reserved_quantity) }}</dd></div>
+                  <div><dt>{{ t("statOnHand") }}</dt><dd>{{ num(i.quantity) }}</dd></div>
+                </dl>
+              </li>
+            </ul>
+            <div v-if="s.items.length" class="hidden overflow-x-auto sm:block">
               <table class="w-full text-sm">
                 <thead>
                   <tr>
@@ -127,9 +146,9 @@ const input = "field";
                 </thead>
                 <tbody>
                   <tr v-for="i in s.items" :key="i.product_id ?? i.sku" class="border-t border-slate-200 dark:border-slate-700" data-test="warehouse-item">
-                    <td class="px-3 py-1"><span class="code">{{ i.sku }}</span></td>
+                    <td class="px-3 py-1"><span class="code whitespace-nowrap">{{ i.sku }}</span></td>
                     <td class="px-3 py-1">{{ i.name }}</td>
-                    <td class="px-3 py-1">{{ i.unit_code }}</td>
+                    <td class="px-3 py-1">{{ unitLabel(i.unit_code) }}</td>
                     <td class="num px-3 py-1 text-end">{{ num(i.quantity) }}</td>
                     <td class="num px-3 py-1 text-end">{{ num(i.reserved_quantity) }}</td>
                     <td class="num px-3 py-1 text-end">{{ num(i.available_quantity) }}</td>
@@ -143,3 +162,10 @@ const input = "field";
     </div>
   </section>
 </template>
+
+<style scoped>
+.shelf-quantities { display:flex; gap:.4rem; flex-wrap:wrap; font-size:.8rem; }
+.shelf-quantities div { display:flex; gap:.35rem; padding:.25rem .5rem; background:var(--canvas); border-radius:.5rem; white-space:nowrap; }
+.shelf-quantities div:first-child { background:var(--tint); color:var(--accent); }
+.shelf-quantities dd { font-weight:700; }
+</style>

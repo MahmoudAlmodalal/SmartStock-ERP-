@@ -53,7 +53,7 @@ PUBLIC = ("sku", "name", "location_code", "location_id", "quantity")
 def _view(order, status: str, rows: list[dict], picked: list[dict] | None = None) -> dict[str, Any]:
     out = {
         "order_id": order.name,
-        "external_order_id": order.external_order_id,
+        "external_order_id": order.external_order_id, "display_code": order.portal_reference,
         "status": status,
         "lines": [_public_line(r) for r in rows],
     }
@@ -298,17 +298,20 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.savepoint("smartstock_inspected_dispatch")
     try:
         with _as_erpnext():
+            from smartstock.commerce import apply_rate
             note = make_delivery_note(order.sales_order)
+            apply_rate(note, order)
             if split:
                 shipments.select_note_lines(note, wanted, shipments.pending(reserved, "voucher_detail_no"))
             note.shipping_address = _address_html(order.shipping_address) or note.shipping_address
             for row in note.items:
                 row.warehouse = staging
-            pick_serials.dispatch(note)
+            expected = pick_serials.dispatch(note, _record(order))
             assembly_inspections.check_delivery_serials(access, note, clearance)
             note.flags.ignore_permissions = True
             note.insert()
             note.submit()
+            pick_serials.verify_delivery(note, expected)
         assembly_inspections.check_delivery_serials(access, note, clearance, posted=True)
     except Exception:
         if clearance:
@@ -420,7 +423,7 @@ def print_pick_list(company_id: str, order_id: str, format: str = "html", locale
         [identifier(line["location_code"], locale), identifier(line["sku"], locale), line["name"], line["quantity"]]
         for line in data["lines"]
     ]
-    html = page(t["pick"], f"{t['order']} {identifier(data['external_order_id'], locale)}",
+    html = page(t["pick"], f"{t['order']} {identifier(data['display_code'], locale)}",
                 [t["location"], t["sku"], t["description"], t["quantity"]], rows, locale=locale)
     return _document(data["order_id"], "pick_list", html, format)
 
@@ -430,20 +433,28 @@ def print_delivery_note(company_id: str, order_id: str, format: str = "html", sh
     access = _manager(public_uuid(company_id, "company_id"))
     order, _status = _locked_order(access, order_id)
     shipment = shipments.locate(order, shipment_id)
-    return render_delivery_note(order, shipment, format, locale)
+    from smartstock.receivables import balance
+    return render_delivery_note(order, shipment, format, locale, balance(access.erpnext_company, order))
 
 
-def render_delivery_note(order, shipment, format, locale="de"):
+def render_delivery_note(order, shipment, format, locale="de", payment=None):
+    from smartstock.printouts import payment_html
     t = labels(locale)
     reference = (shipment or order).delivery_note
     if not reference:
         raise AccessError("order_state", 409, "Only a dispatched order has a Lieferschein.")
     note = frappe.get_doc("Delivery Note", reference)
+    from smartstock.inventory_trace import delivery_identities
+
+    identities = delivery_identities(note.company, note.name)
     totals: dict[str, int] = {}
     names: dict[str, str] = {}
     for row in note.items:
         totals[row.item_code] = totals.get(row.item_code, 0) + int(row.qty)
-        names[row.item_code] = row.item_name
+        names.setdefault(row.item_code, row.item_name)
+        units = identities.get(row.name, {}).get("serial_numbers", [])
+        if units:
+            names[row.item_code] += f" · {t['serials']} " + ", ".join(identifier(s, locale) for s in units)
     skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": order.company, "item": i}, "sku") for i in totals}
     rows = [[identifier(skus[i], locale), names[i], totals[i]] for i in totals]
     details = ""
@@ -457,6 +468,7 @@ def render_delivery_note(order, shipment, format, locale="de"):
         label = t["test_tracking" if tracking.credential_id == "test" else "tracking"]
         number = identifier(tracking.tracking_number, locale)
         details += f"<p>{label} {frappe.utils.escape_html(tracking.carrier)} · {frappe.utils.escape_html(number)}</p>"
-    reference = f"{t['order']} {identifier(order.external_order_id, locale)} · {identifier(note.posting_date, locale)}"
+    reference = f"{t['order']} {identifier(order.portal_reference, locale)} · {identifier(note.posting_date, locale)}"
+    details += payment_html(payment or {}, locale, order=True)
     html = page(t["delivery"], reference, [t["sku"], t["description"], t["quantity"]], rows, details, locale=locale)
     return _document(shipment.name if shipment else order.name, "delivery_note", html, format)

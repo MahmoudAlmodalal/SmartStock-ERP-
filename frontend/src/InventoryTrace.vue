@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import LabelButton from "./LabelButton.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { api, type ApiError, type InventoryTrace, type Product } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
-import { t } from "./i18n";
+import { displayDate, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; products: Product[]; input: string; button: string }>();
 const selected = shallowRef<SkuSelection | null>(null);
@@ -74,6 +75,7 @@ async function search(page?: number) {
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
     <template v-if="result">
       <p class="font-medium code" data-test="trace-result">{{ result.sku }} · {{ result.identifier }}</p>
+      <LabelButton v-if="query?.kind === 'serial'" :title="result.sku" :value="result.identifier" />
       <p v-if="result.warranty_expiry">{{ t("trackingWarranty") }} {{ result.warranty_expiry }}</p>
       <section v-if="query?.kind === 'serial' && result.original_assembly" class="space-y-2 rounded border border-slate-300 p-3 dark:border-slate-600"
         data-test="trace-original-assembly" aria-labelledby="trace-original-heading">
@@ -100,8 +102,8 @@ async function search(page?: number) {
         <h3 id="trace-component-check-heading" class="font-semibold">{{ t("trackingLatestComponentCheck") }}</h3>
         <p class="text-sm">{{ t("trackingComponentCheckLimit") }}</p>
         <p class="text-sm">
-          {{ t("trackingComponentCheckedAt") }} <bdi>{{ result.latest_component_check.checked_at }}</bdi> ·
-          {{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ result.latest_component_check.repair_id }}</bdi>
+          {{ t("trackingComponentCheckedAt") }} <bdi>{{ displayDate(result.latest_component_check.checked_at) }}</bdi> ·
+          {{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ result.latest_component_check.display_code }}</bdi>
         </p>
         <dl class="grid gap-2 sm:grid-cols-[auto_1fr] text-sm">
           <template v-for="row in result.latest_component_check.observed_slots" :key="row.slot">
@@ -120,8 +122,8 @@ async function search(page?: number) {
         <p class="text-sm">{{ t("trackingRepairHistoryNote") }}</p>
         <ul class="space-y-1 text-sm">
           <li v-for="visit in result.repair_history.visits" :key="visit.repair_id" data-test="trace-device-repair">
-            <time :datetime="visit.received_date">{{ visit.received_date }}</time> ·
-            {{ t("repairStatus." + visit.status) }} · <bdi class="code break-all">{{ visit.repair_id }}</bdi>
+            <time :datetime="visit.received_date">{{ displayDate(visit.received_date) }}</time> ·
+            {{ t("repairStatus." + visit.status) }} · <bdi class="code break-all">{{ visit.display_code }}</bdi>
           </li>
         </ul>
         <p v-if="result.repair_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
@@ -134,8 +136,8 @@ async function search(page?: number) {
         <ul class="space-y-2 text-sm">
           <li v-for="record in result.installation_history.checks" :key="record.installation_id"
             data-test="trace-device-installation" class="border-s border-slate-400 ps-3">
-            <p><time :datetime="record.recorded_date">{{ record.recorded_date }}</time> · <bdi class="code">{{ record.part_serial }}</bdi></p>
-            <p>{{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ record.repair_id }}</bdi></p>
+            <p><time :datetime="record.recorded_date">{{ displayDate(record.recorded_date) }}</time> · <bdi class="code">{{ record.part_serial }}</bdi></p>
+            <p>{{ t("trackingInstallationVisit") }} <bdi class="code break-all">{{ record.display_code }}</bdi></p>
             <p>{{ t("trackingInstallationIssue") }} <bdi class="code break-all">{{ record.stock_entry }}</bdi></p>
             <p v-if="record.stock_issue_state !== 'posted'" class="text-amber-900 dark:text-amber-200">
               {{ t("repairStockIssue." + record.stock_issue_state) }}
@@ -147,7 +149,7 @@ async function search(page?: number) {
       <p v-if="!result.movements.length">{{ t("trackingEmpty") }}</p>
       <ul class="space-y-2">
         <li v-for="move in result.movements" :key="move.movement_id" class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600">
-          <p>{{ move.posting_date }} · {{ move.warehouse }} · {{ move.quantity }}</p>
+          <p>{{ displayDate(move.posting_date) }} · {{ move.warehouse }} · {{ move.quantity }}</p>
           <p>{{ t("trackingMovement." + move.voucher_type) === "trackingMovement." + move.voucher_type ? move.voucher_type : t("trackingMovement." + move.voucher_type) }} <span class="code">{{ move.voucher_no }}</span></p>
           <p v-if="move.invoices.length">{{ t("trackingInvoices") }} <span class="code">{{ move.invoices.join(", ") }}</span></p>
           <p v-if="move.work_order">{{ t("trackingWorkOrder") }} <span class="code">{{ move.work_order }}</span></p>
@@ -155,7 +157,7 @@ async function search(page?: number) {
       </ul>
       <div class="flex flex-wrap gap-2">
         <button v-if="result.page > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="search(result.page - 1)">{{ t("reportPrevious") }}</button>
-        <button v-if="result.has_more" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="search(result.page + 1)">{{ t("reportNext") }}</button>
+        <button data-test="trace-next" v-if="result.has_more" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="search(result.page + 1)">{{ t("reportNext") }}</button>
       </div>
     </template>
   </section>

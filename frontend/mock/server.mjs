@@ -12,6 +12,15 @@ function printPage(query, titles, text) {
 
 const A = "a0000000-0000-4000-8000-000000000001";
 const B = "a0000000-0000-4000-8000-000000000002";
+const pcDevice = { product_id: "desktop", sku: "PC-001", price: 950 };
+function nextReference(company, repair = false) {
+  const prefix = repair ? "MNT-" : `SO-${new Date().getFullYear()}-`;
+  const key = company + prefix;
+  const number = (state.references[key] ?? 0) + 1;
+  state.references[key] = number;
+  return prefix + String(number).padStart(4, "0");
+}
+
 const W1 = "a0000000-0000-4000-8001-000000000001";
 const W2 = "a0000000-0000-4000-8001-000000000002";
 const WB = "a0000000-0000-4000-8001-000000000003";
@@ -39,6 +48,7 @@ const PRODUCTS = {
   [P_B]: { company: B, sku: "RAM-001", name: "Fixture memory module", unit: "pcs" },
 };
 const USERS = {
+  dualAdmin: { login: "dual-admin@smartstock.example.com", name: "Two companies", role: "Administrator", receive: false, warehouses: [] },
   both: { login: "both-receiver@smartstock.example.com", name: "Both Receiver", role: "Warehouse Employee", receive: true, warehouses: [W1, W2] },
   single: { login: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", receive: true, warehouses: [W1] },
   owner: { login: "owner@smartstock.example.com", name: "Owner", role: "Owner", receive: false, warehouses: [W1] },
@@ -50,7 +60,7 @@ const BASE_ROLES = Object.fromEntries(Object.entries(USERS).map(([k, v]) => [k, 
 let state;
 const reset = () => {
   for (const k of Object.keys(USERS)) USERS[k].role = BASE_ROLES[k];
-  state = { prefs:new Map(), lines: [], supervisors: new Set(), dashboards: new Map(), members: [
+  state = { rmas: [], commerce:{}, references:{}, prefs:new Map(), lines: [], supervisors: new Set(), dashboards: new Map(), members: [
     { user: "owner@smartstock.example.com", name: "Owner", role: "Owner", active: true, can_receive: false, enabled: true },
     { user: "administrator@smartstock.example.com", name: "Administrator", role: "Administrator", active: true, can_receive: false, enabled: true },
     { user: "single-receiver@smartstock.example.com", name: "Single Receiver", role: "Warehouse Employee", active: true, can_receive: true, enabled: true },
@@ -120,6 +130,7 @@ createServer(async (req, res) => {
   if (url.pathname === "/api/method/frappe.core.doctype.user.user.reset_password") { state.resets = [...(state.resets ?? []), body.user]; return send(res, 200, { message: "ok" }); }
   if (url.pathname === "/mock/scenario") {
     if (body.reset) reset();
+    if (body.rejectNextTransfer) state.rejectNextTransfer = body.rejectNextTransfer;
     if (body.user) state.user = body.user;
     if (body.largeCatalog){
       state.catalog=Array.from({length:101},(_,i)=>({sku:"DEMO-"+String(i+1).padStart(3,"0"),name:"Demo "+(i+1),product_id:randomUUID(),unit_code:"pcs",active:true,barcode:""}));
@@ -134,10 +145,12 @@ createServer(async (req, res) => {
   if (state.expired) return send(res, 401, {});
   const u = USERS[state.user];
   const companyId = q.get("company_id") ?? body.company_id;
+  const baseCurrency = companyId === B ? "USD" : "ILS";
+  const hasCompanyB = state.user === "both" || state.user === "dualAdmin";
   const memberOf = [A, B];
   const company = (id) => {
     if (!uuid.test(id ?? "")) return fail(res, 400, "validation_error", "Invalid request.", { company_id: "Expected a UUID." });
-    if (!memberOf.includes(id) || (id === B && state.user !== "both")) return fail(res, 403, "permission_denied", "Company access denied.");
+    if (!memberOf.includes(id) || (id === B && !hasCompanyB)) return fail(res, 403, "permission_denied", "Company access denied.");
     return true;
   };
   let confirmation;
@@ -147,14 +160,14 @@ createServer(async (req, res) => {
         user: { login: u.login, name: u.name },
         companies: [
           { company_id: A, name: "Fixture Company A", role: u.role },
-          ...(state.user === "both" ? [{ company_id: B, name: "Fixture Company B", role: "Viewer" }] : []),
+          ...(hasCompanyB ? [{ company_id: B, name: "Fixture Company B", role: state.user === "both" ? "Viewer" : u.role }] : []),
         ],
       };
       if (companyId) {
         if (company(companyId) !== true) return;
         out.company_id = companyId;
         out.dashboard_view = state.dashboards.get(u.login + companyId);
-        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices", "manage_stock_counts"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
+        out.capabilities = ["view_catalog", "view_stock", ...(u.role === "Owner" ? ["manage_memberships", "manage_company_profile"] : []), ...(u.role === "Administrator" ? ["manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices", "manage_stock_counts", "configure_pc", "assemble_pc"] : []), ...(u.receive && companyId === A ? ["receive_stock"] : [])];
       }
       return send(res, 200, { message: out });
     }
@@ -259,9 +272,12 @@ createServer(async (req, res) => {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Sales access is required.");
       const sales = state.sales;
+      const pricing = Object.fromEntries([...Object.keys(PRODUCTS).filter(id => PRODUCTS[id].company === companyId),
+        ...state.catalog.filter(p => p.company_id === companyId).map(p => p.product_id)].map(id =>
+        [id, {cost: Number(state.pOver[id]?.approved_rate ?? 6), price: Number(state.pOver[id]?.sales_rate ?? 10)}]));
         const term=(q.get("search")??"").toLowerCase();
       if (m[1] === "list_sales") return send(res, 200, { message: {
-        ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId && [row.quote_id,row.order_id,sales.customers.find(c=>c.customer_id===row.customer_id)?.display_name].some(v=>String(v??"").toLowerCase().includes(term))).slice(0, 100),
+        ...sales, pricing, quotes: sales.quotes.filter(row => row.company_id === companyId && [row.quote_id,row.order_id,sales.customers.find(c=>c.customer_id===row.customer_id)?.display_name].some(v=>String(v??"").toLowerCase().includes(term))).slice(0, 100),
         price_lists: sales.price_lists.map(row => ({
           ...row, archived_product_ids: Object.keys(row.prices).filter(id =>
             (state.pOver[id]?.active ?? state.catalog.find(product => product.product_id === id)?.active) === false),
@@ -298,9 +314,11 @@ createServer(async (req, res) => {
           if (earlier.fingerprint !== fingerprint) return fail(res, 409, "idempotency_conflict", "Quote reference already used.");
           return send(res, 200, { message: earlier.quote });
         }
+        const currency = body.currency || baseCurrency;
+        const rate = currency === baseCurrency ? 1 : ({USD:3.6,EUR:4,ILS:1})[currency];
         const prices = sales.price_lists.find(row => row.price_list_id === body.price_list_id)?.prices ?? {};
-        const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: prices[line.product_id] ?? "10.00" }));
-        const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency: "EUR", order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
+        const lines = body.lines.map(line => ({ ...line, sku: PRODUCTS[line.product_id]?.sku ?? state.catalog.find(p => p.product_id === line.product_id)?.sku, unit_price: ((prices[line.product_id] ?? pricing[line.product_id]?.price ?? 10) / rate).toFixed(2) }));
+        const quote = { quote_id: randomUUID(), company_id: companyId, customer_id: body.customer_id, price_list_id: body.price_list_id, valid_until: body.valid_until, currency, base_currency: baseCurrency, locked_rate: String(rate), order_id: null, lines, total: lines.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0).toFixed(2) };
         sales.quotes.unshift(quote);
         if (operation) state.quoteAttempts.set(operation, { fingerprint, quote });
         return send(res, 200, { message: quote });
@@ -309,9 +327,46 @@ createServer(async (req, res) => {
       if (!quote) return fail(res, 404, "quote_not_found", "Quote not found.");
       if (!quote.order_id) {
         quote.order_id = randomUUID();
-        state.orders.push({ order_id: quote.order_id, external_order_id: quote.quote_id, customer_id: quote.customer_id, channel: "direct", seller_account: "SmartStock", marketplace: "DIRECT", status: "imported", sales_order: null, shortages: [], lines: quote.lines.map(row => ({ seller_sku: row.sku, quantity: row.quantity })) });
+        quote.display_code = nextReference(companyId);
+        state.orders.push({ display_code: quote.display_code, company_id: companyId, order_id: quote.order_id, external_order_id: quote.quote_id, customer_id: quote.customer_id, channel: "direct", seller_account: "SmartStock", marketplace: "DIRECT", status: "imported", sales_order: null, shortages: [], currency: quote.currency, lines: quote.lines.map(row => ({ unit_price: row.unit_price, seller_sku: row.sku, quantity: row.quantity })) });
       }
       return send(res, 200, { message: quote });
+    }
+    case "get_currency_rate":
+    case "get_accounting_settings":
+    case "save_accounting_settings":
+    case "search_sales_customers":
+    case "search_order_products":
+    case "preview_accounting_batch":
+    case "create_direct_order": {
+      if(company(companyId)!==true)return;
+      if(u.role!=="Administrator")return fail(res,403,"permission_denied","Administrator access required.");
+      const reply=message=>send(res,200,{message});
+      const config=state.commerce[companyId]??={
+        base_currency:baseCurrency,sales_currency:baseCurrency,purchase_currency:"USD",currencies:["ILS","USD","EUR"],
+        provider:"generic",country:"PS",tax_template:"Inclusive",templates:["Inclusive"],delimiter:",",
+        columns:["invoice","date","customer","tax","net","total","currency","cost_center","account","base_currency","rate","base_total","type"].map((key,i)=>({key,title:key,enabled:i<9}))
+      };
+      const currency = q.get("currency") || body.currency || baseCurrency;
+      const ilsRates = {USD:3.6, EUR:4, ILS:1};
+      const fx = String(ilsRates[currency] / ilsRates[baseCurrency]);
+      if(m[1]==="get_currency_rate")return reply({...config,rate:fx});
+      if(m[1]==="get_accounting_settings")return reply(config);
+      if(m[1]==="save_accounting_settings"){const {company_id,...values}=body;return reply(Object.assign(config,values))}
+      if(m[1]==="preview_accounting_batch")return reply({invoice_count:1,credit_count:0,base_currency:baseCurrency,base_total:"100",totals:[{currency:baseCurrency,total:"100",net:"100",tax:"0"}],issues:[],skipped:[]});
+      const term=(q.get("search")||"").toLowerCase();
+      if(m[1]==="search_sales_customers")return reply({customers:state.sales.customers.filter(c=>(!c.company_id||c.company_id===companyId)&&[c.display_name,c.phone].some(v=>v?.toLowerCase().includes(term)))});
+      const available=id=>Math.max(0,5-state.orders.filter(o=>o.status==="confirmed").flatMap(o=>o.lines).filter(l=>l.product_id===id).reduce((s,l)=>s+l.quantity,0));
+      const products=Object.entries(PRODUCTS).filter(([,p])=>p.company===companyId).map(([product_id,p])=>({...p,product_id}));
+      if(m[1]==="search_order_products")return reply({rate:fx,products:products.filter(p=>(p.name+p.sku).toLowerCase().includes(term)).map(p=>({...p,unit_price:(100/Number(fx)).toFixed(2),shelves:[{warehouse:"North",code:"A-01",available:available(p.product_id)}]}))});
+      const prior=state.orders.find(o=>o.source_ref===body.operation_reference);
+      if(prior)return reply(prior);
+      const customer=body.customer?{...body.customer,company_id:companyId,customer_id:randomUUID()}:state.sales.customers.find(c=>c.customer_id===body.customer_id);
+      if(body.customer)state.sales.customers.push(customer);
+      const lines=body.lines.map(l=>({...l,seller_sku:products.find(p=>p.product_id===l.product_id).sku}));
+      const shortages=lines.filter(l=>l.quantity>available(l.product_id)).map(l=>({seller_sku:l.seller_sku,missing:l.quantity-available(l.product_id)}));
+      const order={display_code:nextReference(companyId),company_id:companyId,order_id:randomUUID(),external_order_id:"SO-"+body.operation_reference,source_ref:body.operation_reference,channel:"direct",seller_account:"SmartStock",marketplace:"DIRECT",order_source:body.source,customer_id:customer.customer_id,recipient_name:customer.display_name,customer_phone:customer.phone,notes:body.notes,currency:body.currency,rate:fx,lines,shortages,status:shortages.length?"shortage":"confirmed",sales_order:shortages.length?null:"SAL-ORD-"+randomUUID()};
+      state.orders.unshift(order);return reply(order);
     }
     case "list_orders": {
       if (company(companyId) !== true) return;
@@ -329,10 +384,15 @@ createServer(async (req, res) => {
       const term = (q.get("search") || "").toLowerCase();
       const stage = q.get("stage");
       const waiting = ["imported","shortage","confirmed","assembling","picking","picked","partially_dispatched","return_pending","return_inspection"];
-      const orders = state.orders.filter(o => (!ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
+      const orders = state.orders.filter(o => (!o.company_id || o.company_id === companyId) && (!ref || o.display_code?.toLowerCase() === ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
         (!stage || (stage === "waiting" ? waiting.includes(o.status) : o.status === stage)) &&
-        [o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
-      return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });
+        [o.display_code,o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
+      return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size).map(o => ({
+        ...o, customer_phone: o.customer_phone || state.sales.customers.find(c => c.customer_id === o.customer_id)?.phone,
+        ready_for_pickup: o.status === "picked" && o.build?.status === "completed" && !o.marketplace_hold,
+        sale: {currency: o.currency || baseCurrency, total: (o.lines.reduce((sum, l) =>
+          sum + Math.round(Number(l.unit_price ?? 10) * (100 - (l.discount_percent ?? 0))) * l.quantity, 0) / 100).toFixed(2)},
+      })), total: orders.length, page, page_size } });
     }
     case "portal_staff_access":
     case "set_portal_access": {
@@ -343,7 +403,7 @@ createServer(async (req, res) => {
       if (m[1] === "portal_staff_access") return send(res, 200, { message: { contacts: contacts.filter((row) => row.customer_id === customerId) } });
       let row = contacts.find((entry) => entry.customer_id === customerId && entry.user === body.user);
       if (!row) {
-        row = { grant_id: randomUUID(), customer_id: customerId, user: body.user, active: false };
+        row = { company_id: companyId, grant_id: randomUUID(), customer_id: customerId, user: body.user, active: false };
         contacts.push(row);
       }
       row.active = body.active;
@@ -355,16 +415,20 @@ createServer(async (req, res) => {
       const contacts = (state.portalContacts ?? []).filter((entry) => entry.active && entry.user === u.login);
       const customerOf = (id) => state.sales.customers.find((row) => row.customer_id === id);
       if (m[1] === "portal_accounts") return send(res, 200, { message: { accounts: contacts.map((contact) => ({
-        account_id: contact.grant_id, company: "Fixture Company A", customer: customerOf(contact.customer_id)?.display_name,
+        account_id: contact.grant_id, company: contact.company_id === B ? "Fixture Company B" : "Fixture Company A", customer: customerOf(contact.customer_id)?.display_name,
       })) } });
       const grant = contacts.find((entry) => entry.grant_id === q.get("account_id"));
       if (!grant) return fail(res, 404, "portal_not_found", "Portal account not found.");
       const matchesPortal = (...values)=>values.some(v=>String(v??"").toLowerCase().includes((q.get("search")??"").toLowerCase()));
       if (m[1] === "portal_repairs") {
-        return send(res, 200, { message: { repairs: (state.repairs ?? []).filter((repair) => repair.customer_id === grant.customer_id && matchesPortal(repair.device,repair.serial_number,repair.invoice,repair.status,repair.repair_id)), page: 1, has_more: false } });
+        const repairs = (state.repairs ?? []).filter(repair => repair.company_id === grant.company_id && repair.customer_id === grant.customer_id &&
+          matchesPortal(repair.display_code, repair.device, repair.serial_number, repair.invoice, repair.status, repair.repair_id))
+          .map(({repair_id, display_code, device, serial_number, invoice, status}) => ({repair_id, display_code, reference: display_code, device, serial_number, invoice, status}));
+        return send(res, 200, { message: { repairs, page: 1, has_more: false } });
       }
-      const orders = state.orders.filter((order) => order.customer_id === grant.customer_id && matchesPortal(order.external_order_id,order.order_id,order.status,order.sales_invoice,order.delivery_note)).map((order) => ({
-        order_id: order.order_id, reference: order.external_order_id, status: order.status,
+      const orders = state.orders.filter(order => order.company_id === grant.company_id && order.customer_id === grant.customer_id &&
+        matchesPortal(order.display_code,order.external_order_id,order.order_id,order.status,order.sales_invoice,order.delivery_note)).map((order) => ({
+        order_id: order.order_id, display_code: order.display_code, reference: order.display_code ?? order.external_order_id, status: order.status,
         lines: order.lines.map(({ seller_sku, quantity }) => ({ sku: seller_sku, quantity })), shipments: [], return_requests: [],
       }));
       return send(res, 200, { message: { orders, page: 1, has_more: false } });
@@ -386,7 +450,9 @@ createServer(async (req, res) => {
       const repairs = state.repairs ??= [];
       if (m[1] === "list_repairs") {
         const serial = q.get("serial_number")?.trim().toLowerCase();
+        const search = (q.get("search") || "").toLowerCase();
         const matching = repairs.filter(row => row.company_id === companyId
+          && [row.display_code,row.device,row.serial_number,row.status].some(value => value?.toLowerCase().includes(search))
           && (!serial || row.serial_number.toLowerCase() === serial));
         const found = page(matching, q);
         return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length, diagnosis_only: false } });
@@ -394,12 +460,12 @@ createServer(async (req, res) => {
       if (m[1] === "repair_intake_result") {
         const record = repairs.find(item => item.company_id === companyId && item.owner === u.login
           && item.operation_reference === q.get("operation_reference"));
-        return send(res, 200, { message: { repair_id: record?.repair_id ?? null } });
+        return send(res, 200, { message: { display_code: record?.display_code, repair_id: record?.repair_id ?? null } });
       }
       if (m[1] === "receive_repair") {
         let record = repairs.find(item => item.company_id === companyId && item.operation_reference === body.operation_reference);
         if (!record) {
-          record = { ...body, owner: u.login, repair_id: randomUUID(), status: "received", currency: "EUR", invoice: null,
+          record = { ...body, owner: u.login, repair_id: randomUUID(), status: "received", currency: baseCurrency, display_code: nextReference(companyId, true), invoice: null,
                      parts_cost: "0.00", labor_cost: "0.00", activities: [] };
           repairs.unshift(record);
         }
@@ -474,12 +540,13 @@ createServer(async (req, res) => {
       }
       if (m[1] === "issue_repair_invoice") {
         repair.invoice ??= "REPAIR-INV-MOCK-1";
-        return send(res, 200, { message: { invoice: repair.invoice, total: body.fee, currency: "EUR" } });
+        repair.invoice_summary ??= {total: body.fee, currency: repair.currency, items: [{name: "Service", quantity: 1}]};
+        return send(res, 200, { message: { invoice: repair.invoice, total: body.fee, currency: repair.currency } });
       }
       if (m[1] === "print_repair_invoice") return send(res, 200, { message: { html: "<h1>Rechnung</h1>" } });
       if (m[1] === "repair_detail") {
         const { approvals, current_approval, component_checks, ...view } = repair;
-        return send(res, 200, { message: { ...view, requires_approval: false, current_approval: current_approval ?? null } });
+        return send(res, 200, { message: { ...view, customer_phone: state.sales.customers.find(c => c.customer_id === repair.customer_id)?.phone, requires_approval: false, current_approval: current_approval ?? null } });
       }
       return send(res, 200, { message: repair });
     }
@@ -511,7 +578,7 @@ createServer(async (req, res) => {
         if (!lines) { review++; continue; }
         if (state.orders.some((o) => o.external_order_id === ref && o.seller_account === body.seller_account && o.marketplace === body.marketplace)) { dup++; continue; }
         fresh++;
-        if (!dry) state.orders.push({ order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
+        if (!dry) state.orders.push({ company_id:companyId, display_code:nextReference(companyId), order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
       }
       return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems: problems.slice(0, 100), problems_total: problems.length } });
     }
@@ -760,6 +827,33 @@ createServer(async (req, res) => {
       records.push(row);
       return send(res, 200, { message: { inspection_id: row.inspection_id, passed: row.passed } });
     }
+    case "receipt_terms":
+      return send(res,200,{message:{base:"EUR",exchange_rate:"1",can_confirm:false,orders:[]}});
+    case "pc_workspace":
+      return send(res,200,{message:{base:baseCurrency,customers:[{name:"buyer",display_name:"PC Buyer"}],
+        devices:[pcDevice],
+        products:[{product_id:"gpu",sku:"GPU-001",name:"Graphics",available:2,...(["Owner","Administrator"].includes(u.role) ? {cost:300} : {})},
+                  {product_id:P_A,sku:"RAM-001",name:"Memory",available:2,...(["Owner","Administrator"].includes(u.role) ? {cost:10} : {})}],
+        orders:state.orders.filter(o=>o.custom && o.company_id === companyId && ["assembling","imported"].includes(o.status)).map(o=>({
+          order_id:o.order_id,display_code:o.display_code,reference:o.external_order_id,sku:o.lines[0].seller_sku,customer:"PC Buyer",
+          price:o.lines[0].unit_price,currency:o.currency,components:o.components??[],build:o.build}))}});
+    case "create_pc_order": {
+      const order_id=randomUUID();
+      if (body.product_id !== pcDevice.product_id) return fail(res, 400, "validation_error", "Unknown device.");
+      const display_code = nextReference(companyId);
+      state.orders.push({order_id,company_id:companyId,display_code,external_order_id:display_code,custom:true,currency:baseCurrency,rate:"1",
+        customer_id:body.customer_id,seller_account:"Fixture",marketplace:"DIRECT",
+        status:"imported",shortages:[],lines:[{seller_sku:pcDevice.sku,unit_price:pcDevice.price,quantity:1}]});
+      return send(res,200,{message:{order_id}});
+    }
+    case "lookup_serial": {
+      const o=state.orders.find(o=>o.custom && o.sales_invoice && o.build?.components.some(p=>p.serials.includes(q.get("serial"))));
+      if (!o) return fail(res,404,"serial_not_found","Missing serial");
+      return send(res,200,{message:{sku:"GPU-001",serial:q.get("serial"),device:o.build_completion.device_serial,
+        sales:[{name:o.sales_invoice,delivery:o.delivery_note,customer_name:"PC Buyer",posting_date:"2026-12-15",
+          expiry:"2027-12-15",days:365,coverage:"active"}],returns:[],build:{work_order:o.work_order,order_id:o.order_id,
+          components:o.build.components.map(p=>({sku:p.item_code,quantity:p.quantity,serial_numbers:p.serials})),changes:[]}}});
+    }
     case "build_completion_options": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
@@ -779,6 +873,10 @@ createServer(async (req, res) => {
       if (!o) return fail(res, 404, m[1] === "assemble_order" ? "order_not_found" : "work_order_not_found", "Not found.");
       if (m[1] === "assemble_order") {
         if (!["imported", "shortage"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
+        if (body.components) {
+          o.components=body.components;
+          if (body.save_only) return send(res,200,{message:{status:"saved",shortages:[]}});
+        }
         const need = o.lines.reduce((n, l) => n + l.quantity, 0) * 2;
         if (need > 5) return send(res, 200, { message: { order_id: o.order_id, status: o.status, work_order: null, shortages: [{ item_code: "RAM-001", missing: need - 5 }] } });
         o.status = "assembling"; o.work_order = "MFG-WO-MOCK-" + (state.orders.indexOf(o) + 1);
@@ -809,9 +907,12 @@ createServer(async (req, res) => {
         part.serials = part.serials.filter((s) => s !== body.serial);
         part.quantity--;
         build.failures.push({ item_code: body.item_code, serial: body.serial, reason: body.reason, replacement_serial: null });
+        state.rmas.push({company_id:companyId, unit_key:randomUUID(), status:"isolated", sku:part.item_code, serial_no:body.serial, quantity:1,
+          options:[{receipt:"PR-MOCK-001", supplier_name:"Demo Components"}]});
         if (build.status === "return_pending") return result();
         build.shortages = [{ item_code: body.item_code, missing: 1 }];
         build.status = "paused";
+        if(o.custom) build.replacement={serial:"GPU-S2",shelf:"A-01"};
         return result();
       }
       if (m[1] === "replace_build_component") {
@@ -834,6 +935,8 @@ createServer(async (req, res) => {
       }
       if (build.status !== "picked") return badState();
       build.status = "completed";
+      build.finished_sku = o.lines[0].seller_sku;
+      build.finished_serials = body.device_serial ? [body.device_serial] : [];
       o.status = "picked"; o.collected = o.lines.reduce((n, l) => n + l.quantity, 0);
       o.build_completion = { work_order: o.work_order, status: "completed", device_serial: body.device_serial };
       return send(res, 200, { message: o.build_completion });
@@ -894,6 +997,12 @@ createServer(async (req, res) => {
       if (!o) return fail(res, 404, "transfer_not_found", "No transfer.");
       if (o.sync === "confirmed") return fail(res, 409, "transfer_not_retryable", "Not retryable.");
       if (o.sync === "needs_reconciliation" && !["posted", "not_posted"].includes(body.earlier_posting)) return fail(res, 422, "validation_error", "State what happened to the earlier attempt.");
+      if (o.sync === "pending" && state.rejectNextTransfer) {
+        o.failure = state.rejectNextTransfer;
+        delete state.rejectNextTransfer;
+        return send(res, 200, { message: { invoice: o.sales_invoice, status: o.sync, destination: "default", last_failure_code: o.failure, external_reference: null } });
+      }
+      delete o.failure;
       o.sync = "confirmed"; o.sync_ref = body.earlier_posting === "posted" ? body.external_reference : "MOCK-EXT-1";
       return send(res, 200, { message: { invoice: o.sales_invoice, status: o.sync, destination: "default", external_reference: o.sync_ref } });
     }
@@ -911,7 +1020,7 @@ createServer(async (req, res) => {
       const business_date = new Date().toISOString().slice(0, 10);
       const period_start = q.get("period_start") ?? business_date.slice(0, 8) + "01";
       const period_end = q.get("period_end") ?? business_date;
-      return send(res, 200, { message: { business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: "EUR" } } });
+      return send(res, 200, { message: { business_date, period_start, period_end, sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0, stock: { on_hand: "0", reserved: "0", unavailable: "0", value: "0", currency: baseCurrency } } });
     }
     case "manufacturing_boms":
     case "manufacturing_overview":
@@ -937,8 +1046,12 @@ createServer(async (req, res) => {
       const work_orders = schedule.filter((build) => start <= build.planned_start.slice(0, 10) && build.planned_start.slice(0, 10) <= end);
       const capacity = work_orders.length ? [{ workstation: "Fixture station", date: work_orders[0].planned_start.slice(0, 10),
                                                scheduled_minutes: "30", capacity_minutes: "480" }] : [];
-      return send(res, 200, { message: { currency: "EUR", work_orders, capacity } });
+      return send(res, 200, { message: { currency: baseCurrency, work_orders, capacity } });
     }
+    case "list_accounting_batches":
+    case "create_accounting_batch":
+    case "download_accounting_batch":
+    case "decide_accounting_batch":
     case "list_datev_batches":
     case "create_datev_batch":
     case "download_datev_batch":
@@ -946,17 +1059,18 @@ createServer(async (req, res) => {
       const id = companyId ?? body.company_id;
       if (company(id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Finance access is required.");
-      if (m[1] === "list_datev_batches") {
+      if (m[1] === "list_datev_batches" || m[1]==="list_accounting_batches") {
         return send(res, 200, { message: { batches: state.datevBatches.filter((batch) => batch.company_id === id) } });
       }
-      if (m[1] === "create_datev_batch") {
-        const batch = { batch_id: randomUUID(), company_id: id, period_start: body.period_start, period_end: body.period_end, status: "prepared", row_count: 1 };
+      if (m[1] === "create_datev_batch" || m[1]==="create_accounting_batch") {
+        const batch = { provider:body.provider, file_format:body.file_format, batch_id: randomUUID(), company_id: id, period_start: body.period_start, period_end: body.period_end, status: "prepared", row_count: 1 };
         state.datevBatches.unshift(batch);
         return send(res, 200, { message: batch });
       }
       const batch = state.datevBatches.find((row) => row.company_id === id && row.batch_id === (q.get("batch_id") ?? body.batch_id));
       if (!batch) return fail(res, 404, "datev_batch_not_found", "Batch not found.");
-      if (m[1] === "download_datev_batch") {
+      if (m[1] === "download_datev_batch" || m[1]==="download_accounting_batch") {
+        if(batch.provider==="generic")return send(res,200,{message:{filename:"SmartStock.csv",file_base64:Buffer.from("\ufeffInvoice,Total,Currency\r\nMOCK,100,ILS\r\n").toString("base64")}});
         return send(res, 200, { message: { filename: "EXTF_SmartStock_mock.csv", file_base64: Buffer.from('"EXTF";700;21;"Buchungsstapel"\r\n').toString("base64") } });
       }
       batch.status = body.status;
@@ -985,7 +1099,6 @@ createServer(async (req, res) => {
       const shipmentId = q.get("shipment_id") ?? body.shipment_id;
       const o = shipmentId ? order.shipments?.find((s) => s.shipment_id === shipmentId) : order;
       if (!o) return fail(res, 404, "shipment_not_found", "Not found.");
-      const qty = o.lines.reduce((n, l) => n + l.quantity, 0);
       const returns = o.return_history ?? [];
       const received = new Map();
       const receivedSerials = new Set(returns.flatMap((entry) => entry.lines.flatMap((line) => line.serial_numbers ?? [])));
@@ -998,7 +1111,14 @@ createServer(async (req, res) => {
           tracking: "serial", serial_numbers: ["RETURN-MOCK-1", "RETURN-MOCK-2"].filter((serial) => !receivedSerials.has(serial)),
         } : {}),
       })).filter((line) => line.quantity > 0);
-      const inv = () => ({ order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
+      const invoiceLines = o.lines.map(line => {
+        const priced = shipmentId ? order.lines.find(row => row.seller_sku === line.seller_sku) : line;
+        const cents = Math.round((priced.unit_price ?? 10) * (100 - (priced.discount_percent ?? 0)));
+        return { item_code: line.seller_sku, quantity: line.quantity, rate: (cents / 100).toFixed(2),
+          amount: (line.quantity * cents / 100).toFixed(2) };
+      });
+      const amount = invoiceLines.reduce((total, line) => total + Number(line.amount), 0);
+      const inv = () => ({ order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: order.currency||"EUR", total: amount.toFixed(2),base_currency:order.rate?baseCurrency:"EUR",base_total:(amount*Number(order.rate||1)).toFixed(2),exchange_rate:order.rate, synchronization: { status: o.sync ?? "pending", last_failure_code: o.failure, destination: "default", external_reference: o.sync_ref ?? null }, lines: invoiceLines });
       if (m[1] === "issue_invoice") {
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
         const suffix = shipmentId ? "-" + (order.shipments.indexOf(o) + 1) : "";
@@ -1040,7 +1160,7 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
-      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, o.sales_invoice) } });
+      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, order.custom ? `${o.sales_invoice} ${invoiceLines[0].item_code} ${inv().total} ${order.currency}` : o.sales_invoice) } });
       return send(res, 200, { message: inv() });
     }
     case "get_pick_list": {
@@ -1248,6 +1368,16 @@ createServer(async (req, res) => {
       const r = page(items, q);
       return send(res, 200, { message: { locations: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
     }
+    case "advance_supplier_rma": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res,403,"permission_denied","Forbidden.");
+      const row = state.rmas.find(r => r.company_id === companyId && r.unit_key === body.unit_key);
+      if (!row) return fail(res,404,"rma_not_found","Unknown item.");
+      if (row.status === "isolated" && body.status === "sent" && body.receipt === row.options[0].receipt) Object.assign(row,row.options[0]);
+      else if (row.status !== "sent" || !["replaced","credited"].includes(body.status)) return fail(res,409,"rma_state","Invalid change.");
+      row.status = body.status;
+      return send(res,200,{message:{status:row.status}});
+    }
     case "list_shelf_contents": {
       if (company(companyId) !== true) return;
       const whFilter = q.get("warehouse_id");
@@ -1298,7 +1428,8 @@ createServer(async (req, res) => {
         available: String(Number(acc.available) + Number(r.totals.available)),
       }), { shelves: 0, lines: 0, on_hand: "0", reserved: "0", available: "0" });
       const r = page(rows, q);
-      return send(res, 200, { message: { shelves: r.slice, staging, totals, page: r.page, page_size: r.page_size, total: r.total } });
+      const supplier_rmas = whFilter || u.role !== "Administrator" ? [] : state.rmas.filter(row => row.company_id === companyId && (row.sku+" "+row.serial_no).toUpperCase().includes(needle));
+      return send(res, 200, { message: { shelves: r.slice, supplier_rmas, staging, totals, page: r.page, page_size: r.page_size, total: r.total } });
     }
     case "list_balances": {
       if (company(companyId) !== true) return;
@@ -1346,18 +1477,32 @@ createServer(async (req, res) => {
       if(company(companyId)!==true) return;
       const events=companyId===A ? state.lines.filter(l=>!l.result && u.receive && u.warehouses.includes(l.warehouse) &&
           (l.assignee===u.login || state.supervisors.has(u.login+l.warehouse))).map(l=>({
-        id:l.id+":"+l.revision,view:"receiving",label:l.delivery,shelf:l.request.location_id,time:l.history.at(-1).time
+        id:l.id+":"+l.revision,view:"receiving",kind:"receipt",delivery:l.delivery,sku:PRODUCTS[l.request.product_id]?.sku,label:l.delivery,shelf:l.request.location_id,time:l.history.at(-1).time
       })) : [];
       if(u.role==="Administrator" && companyId===A) {
         const time=new Date().toISOString();
         for(const o of state.orders.filter(o=>["shortage","confirmed","picking","picked","imported"].includes(o.status)))
-          events.push({id:o.order_id+o.status,view:"orders",label:o.external_order_id,time});
+          events.push({id:o.order_id+o.status,view:"orders",kind:"order",query:o.display_code,customer:o.recipient_name,status:o.status,label:o.display_code,time});
         for(const r of (state.repairs??[]).filter(r=>r.status==="ready"))
-          events.push({id:r.repair_id,view:"repairs",label:r.device,query:r.repair_id,time});
+          events.push({id:r.repair_id,view:"repairs",kind:"repair",label:r.display_code+" · "+r.device,query:r.display_code,time});
         for(const p of state.supplierOrders.filter(o=>["partial","draft"].includes(o.status)))
-          events.push({id:p.order_id+p.status,view:"catalog",record:p.order_id,label:p.order_id,time});
+          events.push({id:p.order_id+p.status,view:"catalog",kind:"purchase",status:p.status,record:p.order_id,label:p.supplier,time});
         for(const b of state.datevBatches.filter(b=>["prepared","rejected"].includes(b.status)))
-          events.push({id:b.batch_id+b.status,view:"finance",record:b.batch_id,label:"DATEV · "+b.period_start,time});
+          events.push({id:b.batch_id+b.status,view:"finance",kind:b.status==="rejected"?"sync":"export",
+            record:b.batch_id,label:"DATEV",start:b.period_start,end:b.period_end,time});
+        for (const rule of state.reorderRules.values()) {
+          if (rule.company_id !== companyId) continue;
+          const {sku, available, minimum} = reorderRule(rule);
+          if (Number(available) < minimum) events.push({id:"lowStock:"+rule.product_id,view:"catalog",
+            kind:"lowStock",product:rule.product_id,label:sku,available,minimum,time});
+        }
+        for (const order of state.orders) {
+          for (const row of [order,...(order.shipments??[])]) {
+            if (!row.sales_invoice || !(row.sync==="needs_reconciliation" || (row.sync==="pending" && row.failure))) continue;
+            events.push({id:"sync:"+row.sales_invoice,kind:"sync",view:"orders",query:order.display_code,
+              status:row.sync,reason:row.failure,invoice:row.sales_invoice,label:row.sales_invoice,time});
+          }
+        }
       }
       return send(res,200,{message:{events}});
     }
@@ -1435,7 +1580,7 @@ createServer(async (req, res) => {
   }
   {
       if (req.method !== "POST") return send(res, 405, {});
-      const allowed = ["company_id", "product_id", "warehouse_id", "location_id", "operation_ref", "quantity", "expected_unit_code", "serial_numbers", "batch_number"];
+      const allowed = ["company_id", "product_id", "warehouse_id", "location_id", "operation_ref", "quantity", "expected_unit_code", "serial_numbers", "batch_number", "unit_cost", "purchase_currency"];
       for (const k of Object.keys(body)) if (!allowed.includes(k)) return fail(res, 400, "validation_error", "Invalid request.", { [k]: "Not accepted. The server sets the rate." });
       if (company(body.company_id) !== true) return;
       if (!u.receive || body.company_id !== A) return fail(res, 403, "permission_denied", "Receiving is forbidden for this company.");
@@ -1446,7 +1591,7 @@ createServer(async (req, res) => {
       if (!product || (product.company ?? A) !== body.company_id) return fail(res, 404, "product_not_found", "The product was not found in the selected company.");
       const unit = product.unit ?? product.unit_code;
       const serials = Array.isArray(body.serial_numbers) ? [...body.serial_numbers].sort() : undefined;
-      const key = JSON.stringify([body.product_id, body.warehouse_id, body.location_id, body.quantity, body.expected_unit_code, serials, body.batch_number]);
+      const key = JSON.stringify([body.product_id, body.warehouse_id, body.location_id, body.quantity, body.expected_unit_code, serials, body.batch_number, body.unit_cost, body.purchase_currency]);
       const saved = state.receipts.get(body.operation_ref);
       if (saved) {
         if (saved.key !== key) return fail(res, 409, "idempotency_conflict", "This operation reference was used with different input.");

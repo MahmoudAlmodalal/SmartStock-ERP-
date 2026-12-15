@@ -1,0 +1,23 @@
+{
+  "doctype": "DocType",
+  "name": "SmartStock Supplier RMA",
+  "module": "SmartStock",
+  "autoname": "UUID",
+  "engine": "InnoDB",
+  "field_order": ["company", "unit_key", "item", "serial_no", "batch_no", "quantity", "quarantine_entry", "receipt_type", "receipt", "supplier_type", "supplier", "status"],
+  "fields": [
+    {"fieldname":"company","fieldtype":"Link","options":"SmartStock Company","label":"Company","reqd":1,"search_index":1},
+    {"fieldname":"unit_key","fieldtype":"Data","label":"Quarantine identity","reqd":1,"unique":1},
+    {"fieldname":"item","fieldtype":"Link","options":"Item","label":"Item","reqd":1},
+    {"fieldname":"serial_no","fieldtype":"Link","options":"Serial No","label":"Serial number"},
+    {"fieldname":"batch_no","fieldtype":"Link","options":"Batch","label":"Batch"},
+    {"fieldname":"quantity","fieldtype":"Float","label":"Quantity","reqd":1},
+    {"fieldname":"quarantine_entry","fieldtype":"Link","options":"Stock Ledger Entry","label":"Quarantine entry","reqd":1},
+    {"fieldname":"receipt_type","fieldtype":"Link","options":"DocType","label":"Receipt type","reqd":1},
+    {"fieldname":"receipt","fieldtype":"Dynamic Link","options":"receipt_type","label":"Receipt","reqd":1},
+    {"fieldname":"supplier_type","fieldtype":"Link","options":"DocType","label":"Supplier type","reqd":1},
+    {"fieldname":"supplier","fieldtype":"Dynamic Link","options":"supplier_type","label":"Supplier","reqd":1},
+    {"fieldname":"status","fieldtype":"Select","options":"sent\nreplaced\ncredited","label":"Status","reqd":1}
+  ],
+  "permissions": [{"role":"System Manager","read":1}]
+}

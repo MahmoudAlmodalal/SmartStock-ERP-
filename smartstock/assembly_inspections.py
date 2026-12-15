@@ -130,15 +130,29 @@ def latest(company_id, order_id):
             "serial_status": serial_status, "recorded_at": str(row.creation), "checks": [asdict(check) for check in checks.checks]}}
 
 
+def ready_for_pickup(access, order, lines, build):
+    if order.status != "picked" or not build or build["status"] != "completed" or order.marketplace_hold:
+        return False
+    try:
+        _clearance(access, order, lines, for_update=False)
+    except AccessError:
+        return False
+    return True
+
+
 def clearance_for_dispatch(access, order):
     """Under the existing company and order locks, require a real match before a new delivery."""
+    return _clearance(access, order, order.lines, for_update=True)
+
+
+def _clearance(access, order, lines, *, for_update):
     policies = frappe.conf.get("smartstock_require_assembly_inspection")
     if not order.work_order or not isinstance(policies, dict) or policies.get(access.company_id) is not True:
         return None
     row = frappe.db.get_value(
         INSPECTION, {"company": access.company_id, "order": order.name, "work_order": order.work_order},
         ["name", "manufacturing_entry", "device_serial", "checks_json"],
-        order_by="creation desc, name desc", as_dict=True, for_update=True,
+        order_by="creation desc, name desc", as_dict=True, for_update=for_update,
     )
     if row:
         try:
@@ -148,8 +162,8 @@ def clearance_for_dispatch(access, order):
             raise AccessError("assembly_dispatch_inspection", 409, "The latest device inspection must pass before shipping.") from None
     else:
         raise AccessError("assembly_dispatch_inspection", 409, "Record a complete device inspection before shipping.")
-    native = _manufactured_serials(access.erpnext_company, order.work_order, row.manufacturing_entry, for_update=True)
-    if len(order.lines) != 1 or order.lines[0].quantity != 1 or native != [row.device_serial]:
+    native = _manufactured_serials(access.erpnext_company, order.work_order, row.manufacturing_entry, for_update=for_update)
+    if len(lines) != 1 or lines[0].get("quantity") != 1 or native != [row.device_serial]:
         raise AccessError("assembly_dispatch_serial", 409, "The inspected serial was not verified against the single manufactured unit.")
     return {"inspection_id": row.name, "serial": row.device_serial}
 

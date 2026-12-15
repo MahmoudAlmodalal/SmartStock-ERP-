@@ -7,7 +7,8 @@
     "display_name",
     "erp_customer",
     "shipping_address",
-    "destination_country"
+    "destination_country",
+    "phone"
   ],
   "fields": [
     {
@@ -35,8 +36,7 @@
     {
       "fieldname": "shipping_address",
       "fieldtype": "Small Text",
-      "label": "Shipping address",
-      "reqd": 1
+      "label": "Shipping address"
     },
     {
       "fieldname": "destination_country",
@@ -44,6 +44,11 @@
       "label": "Destination country",
       "length": 2,
       "reqd": 1
+    },
+    {
+      "fieldname": "phone",
+      "label": "Phone",
+      "fieldtype": "Data"
     }
   ],
   "module": "SmartStock",

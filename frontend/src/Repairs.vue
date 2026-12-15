@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import WhatsAppShare from "./WhatsAppShare.vue";
+import { repairSummary } from "./whatsapp";
 import { useDraft } from "./useDraft";
 import { computed, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
+import SerialLookup from "./SerialLookup.vue";
 import RepairReplacementPreview from "./RepairReplacementPreview.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type RepairReplacementRequest, type SalesCustomer } from "./api";
-import { t } from "./i18n";
+import { displayDate, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean }>();
 const input = "field";
@@ -23,7 +26,7 @@ const products = ref<Product[]>([]);
 const shelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"]>([]);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
-const confirmedIntake = ref<{ repairId: string; serial: string } | null>(null);
+const confirmedIntake = ref<{ repairId: string; serial: string; code?: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
 const part = ref({ location_id: "", quantity: 1 });
 const selectedPart = ref<SkuSelection | null>(null);
@@ -356,6 +359,7 @@ async function refresh(repairId?: string) {
     else selectRepair(loaded);
     if (confirmedIntake.value?.repairId === loaded.repair_id && !confirmedIntake.value.serial) {
       confirmedIntake.value.serial = loaded.serial_number;
+      confirmedIntake.value.code = loaded.display_code;
     }
   }
 }
@@ -374,10 +378,14 @@ onMounted(() => run(async () => {
   products.value = catalog.products;
   shelves.value = locations.locations;
   await refresh();
+  if (props.initial) {
+    const match = rows.value?.repairs.find(row => row.display_code === props.initial);
+    if (match) selectRepair(await api.repairDetail(props.companyId, match.repair_id));
+  }
 }));
 
-async function confirmIntake(repairId: string, serial = "") {
-  confirmedIntake.value = { repairId, serial };
+async function confirmIntake(repairId: string, serial = "", code?: string) {
+  confirmedIntake.value = { repairId, serial, code };
   intake.value = { customer_id: "", device: "", serial_number: "", intake_condition: "" };
   detail.value = null;
   clearIntakeReference();
@@ -390,7 +398,7 @@ function checkIntake() {
   return run(async () => {
     intakeNotFound.value = false;
     const result = await api.repairIntakeResult(props.companyId, pendingIntake.value);
-    if (result?.repair_id) await confirmIntake(result.repair_id);
+    if (result?.repair_id) await confirmIntake(result.repair_id, "", result.display_code);
     else if (result?.repair_id === null) intakeNotFound.value = true;
     else throw new ApiError("server", 502, "Missing repair intake lookup result.");
   });
@@ -431,7 +439,7 @@ function receive() {
       }
       throw failure;
     }
-    await confirmIntake(result.repair_id, result.serial_number);
+    await confirmIntake(result.repair_id, result.serial_number, result.display_code);
   });
 }
 
@@ -667,7 +675,7 @@ function searchRepairs(clear = false) {
       </button>
     </div>
     <p v-if="confirmedIntake" role="status" data-test="repair-intake-confirmed">
-      {{ t("repairIntakeConfirmed") }} <template v-if="confirmedIntake.serial"><bdi>{{ confirmedIntake.serial }}</bdi> · </template><bdi>{{ confirmedIntake.repairId }}</bdi>
+      {{ t("repairIntakeConfirmed") }} <template v-if="confirmedIntake.serial"><bdi>{{ confirmedIntake.serial }}</bdi> · </template><bdi dir="ltr">{{ confirmedIntake.code }}</bdi>
     </p>
     <p v-if="replacementStorageError" role="alert">{{ t(replacementSettled ? "repairActivityCleanupError" : "repairReplacementStorage") }}</p>
     <div v-if="pendingReplacement" :class="[card, 'space-y-2']" data-test="repair-replacement-pending">
@@ -697,7 +705,7 @@ function searchRepairs(clear = false) {
       {{ t("repairLaborConfirmed") }} {{ t("repairMinutes") }} {{ confirmedLabor.minutes }} · <bdi>{{ confirmedLabor.activityId }}</bdi>
     </p>
     <div v-if="pendingApproval && !busy" :class="[card, 'space-y-2']" data-test="repair-approval-pending">
-      <p role="status">{{ t("repairApprovalPending") }} <bdi>{{ pendingApproval.repair_id }}</bdi></p>
+      <p role="status">{{ t("repairApprovalPending") }} <bdi dir="ltr">{{ approvalUnconfirmed ? detail?.display_code : rows?.repairs.find(r => r.repair_id === pendingApproval?.repair_id)?.display_code }}</bdi></p>
       <button type="button" :class="button" @click="retryApproval" data-test="repair-approval-retry">{{ t("repairApprovalRetry") }}</button>
     </div>
     <p v-if="savedApproval" role="status" data-test="repair-approval-saved">{{ t("repairApprovalSaved") }} <bdi>{{ savedApproval }}</bdi></p>
@@ -733,16 +741,17 @@ function searchRepairs(clear = false) {
       <button v-if="serialSearch || appliedSerial" type="button" :class="button" :disabled="busy"
         data-test="repair-search-clear" @click="searchRepairs(true)">{{ t("ordersSearchClear") }}</button>
     </form>
+    <SerialLookup v-if="appliedSerial" :company="companyId" :scanned="appliedSerial" />
     <p v-if="appliedSerial && !rows?.repairs.length" role="status" data-test="repair-search-empty">{{ t("repairSerialEmpty") }}</p>
-    <form class="flex gap-2" @submit.prevent="page(1)">
-      <input class="field" type="search" :aria-label="t('recordSearch')" v-model="term" :placeholder="t('recordSearch')"/>
+    <form class="flex flex-wrap gap-2" @submit.prevent="page(1)">
+      <input class="field flex-1 basis-40" type="search" :aria-label="t('recordSearch')" v-model="term" :placeholder="t('recordSearch')"/>
       <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
     </form>
     <p v-if="rows && !rows.repairs.length" class="panel subtle">{{ t("noRecords") }}</p>
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
       <li v-for="repair in rows.repairs" :key="repair.repair_id" data-test="repair-row">
         <button type="button" :class="button" :disabled="busy" :aria-pressed="detail?.repair_id === repair.repair_id" @click="openRepair(repair)">
-          {{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ nameOf(repair.customer_id) }} · <span class="stage">{{ t("repairStatus." + repair.status) }}</span>
+          <bdi dir="ltr" class="code">{{ repair.display_code }}</bdi> {{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ nameOf(repair.customer_id) }} · <span class="stage">{{ t("repairStatus." + repair.status) }}</span>
         </button>
       </li>
       <li class="flex gap-2">
@@ -751,7 +760,7 @@ function searchRepairs(clear = false) {
       </li>
     </ul>
     <article v-if="detail" :class="[card, 'space-y-3']" data-test="repair-detail">
-      <h3 class="font-semibold">{{ detail.device }} · <span class="code">{{ detail.serial_number }}</span></h3>
+      <h3 class="font-semibold"><bdi dir="ltr" class="code">{{ detail.display_code }}</bdi> {{ detail.device }} · <span class="code">{{ detail.serial_number }}</span></h3>
       <p>{{ t("repairStatus." + detail.status) }} · {{ detail.intake_condition }}</p>
       <p v-if="detail.diagnosis">{{ t("repairDiagnosis") }} · {{ detail.diagnosis }}</p>
       <section v-if="detail.requires_approval" class="space-y-1 rounded border p-3" data-test="repair-approval-summary">
@@ -847,7 +856,7 @@ function searchRepairs(clear = false) {
         <ul class="space-y-2">
           <li v-for="record in detail.installations" :key="record.installation_id">
             <p><bdi>{{ record.part_serial }}</bdi> · <bdi>{{ record.stock_entry }}</bdi> · <bdi>{{ record.evidence_reference }}</bdi></p>
-            <p><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ record.recorded_at }}</bdi></p>
+            <p><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ displayDate(record.recorded_at) }}</bdi></p>
             <p v-if="record.stock_issue_state !== 'posted'">{{ t("repairStockIssue." + record.stock_issue_state) }}</p>
             <RepairReplacementPreview v-else-if="canPostRepair && detail.status === 'in_repair'
               && !detail.replacements?.some(item => item.installation_id === record.installation_id)"
@@ -872,7 +881,7 @@ function searchRepairs(clear = false) {
               <dt>{{ t("repairReplacementAfter") }}</dt><dd><bdi class="code break-all">{{ record.after_check_id }}</bdi></dd>
               <dt>{{ t("repairApprovalEvidence") }}</dt><dd><bdi class="code break-all">{{ record.evidence_reference }}</bdi></dd>
             </dl>
-            <p class="mt-1"><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ record.recorded_at }}</bdi></p>
+            <p class="mt-1"><bdi>{{ record.recorded_by }}</bdi> · <bdi>{{ displayDate(record.recorded_at) }}</bdi></p>
             <p v-if="record.stock_issue_state !== 'posted'" class="mt-1 text-amber-900 dark:text-amber-200">
               {{ t("repairStockIssue." + record.stock_issue_state) }}
             </p>
@@ -916,6 +925,8 @@ function searchRepairs(clear = false) {
       <button v-if="detail.status === 'ready'" type="button" :class="button"
         :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id"
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
+      <WhatsAppShare :phone="detail.customer_phone" :summary="repairSummary(detail)"
+        :disabled="busy || historyNeedsRefresh === detail.repair_id" />
       <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
       <form v-else-if="canIssueInvoice && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
         <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>

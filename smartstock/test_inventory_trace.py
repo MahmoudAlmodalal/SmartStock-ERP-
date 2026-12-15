@@ -33,6 +33,8 @@ class TestInventoryTrace(IntegrationTestCase):
                 status, received = post_receipt(request)
                 self.assertEqual((status, received["serial_numbers"]), (201, ["TEST-SERIAL-A", "TEST-SERIAL-B"]))
                 self.assertEqual(post_receipt({**request, "serial_numbers": request["serial_numbers"][::-1]}), (200, received))
+                for bad in (["ONE"], ["ONE", "one"]):
+                    self.assertEqual(code(self, lambda: post_receipt({**request, "operation_ref": str(uuid4()), "serial_numbers": bad})), "validation_error")
                 self.assertEqual(code(self, lambda: post_receipt({**request, "operation_ref": str(uuid4())})), "validation_error")
                 self.assertEqual(code(self, lambda: trace(COMPANY_A, product["product_id"], "serial", "TEST-SERIAL-A")), "permission_denied")
             serial = trace(COMPANY_A, product["product_id"], "serial", "TEST-SERIAL-A")
@@ -53,6 +55,7 @@ class TestInventoryTrace(IntegrationTestCase):
             self.assertEqual(code(self, lambda: confirm_pick({**shipment, "picked": [
                 {**collected, "serial_numbers": ["MISSING-SERIAL"]},
             ]})), "validation_error")
+            self.assertEqual(code(self, lambda: confirm_pick(shipment)), "validation_error")
             ready = confirm_pick({**shipment, "picked": [{**collected, "serial_numbers": ["TEST-SERIAL-B"]}]})
             self.assertEqual(ready["lines"][0]["serial_numbers"], ["TEST-SERIAL-B"])
             delivery = dispatch_order(shipment)["delivery_note"]
@@ -62,6 +65,10 @@ class TestInventoryTrace(IntegrationTestCase):
             self.assertEqual((staged.reservation_based_on, staged.delivered_qty, staged.sb_entries[0].delivered_qty),
                              ("Serial and Batch", 1, 1), staged.as_dict())
             issued = issue_invoice({**shipment, "operation_reference": "tracked-sale"})
+            from smartstock.warranty import lookup
+            from smartstock.picking import print_delivery_note
+            self.assertIn("TEST-SERIAL-B", print_delivery_note(**shipment)["html"])
+            self.assertEqual(lookup(COMPANY_A, "TEST-SERIAL-B")["sales"][0].name, issued["invoice"])
             invoice = issued["invoice"]
             self.assertEqual(issued["lines"][0]["batch_numbers"], ["TEST-LOT-1"])
             serial_number, = issued["lines"][0]["serial_numbers"]
@@ -76,6 +83,7 @@ class TestInventoryTrace(IntegrationTestCase):
             returned = inspect_return({**shipment, "operation_reference": "tracked-inspection", "disposition": "restock",
                                        "location_id": LOCATION_A1_A01})
             self.assertEqual(returned["credit_total"], "-10.0")
+            self.assertTrue(lookup(COMPANY_A, serial_number)["returns"])
             movements = trace(COMPANY_A, product["product_id"], "serial", serial_number)["movements"]
             self.assertEqual(sum(int(m["quantity"]) for m in movements), 1)
             self.assertEqual(movements[0]["voucher_no"], returned["stock_entry"])

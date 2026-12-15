@@ -198,6 +198,40 @@ class TestAssemblyToOrder(IntegrationTestCase):
         order = list_orders(COMPANY_A)["orders"][0]["order_id"]
         return order, bom, device
 
+    def test_supervised_return_releases_uncollected_spare(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(3)
+            order, bom, _ = self.device_order()
+            wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom})["work_order"]
+            build = {"company_id": COMPANY_A, "work_order": wo}
+            pick_build({**build, "operation_reference": "pick"})
+            item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
+            paused = change_component({**build, "item_code": item, "serial": "", "reason": "fault",
+                                       "operation_reference": "failure"}, FAILED)
+            spare = paused["replacement"]["reservation"]
+            cancel_build(build)
+            self.assertEqual(frappe.db.get_value("Stock Reservation Entry", spare, "docstatus"), 1)
+            confirm_build_return({**build, "inspected": True})
+            self.assertEqual(frappe.db.get_value("Stock Reservation Entry", spare, "docstatus"), 2)
+
+    def test_competing_custom_orders_cannot_reserve_the_last_part_twice(self):
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            put_stock(1)
+            device = create_product({"company_id": COMPANY_A, "sku": "CUSTOM-ONE", "name": "Custom PC",
+                                     "tracking": "serial", "unit_code": "pcs"})
+            pc = frappe.db.get_value("SmartStock Company Product", device["product_id"], "item")
+            for reference in ("FIRST", "SECOND"):
+                run(f"{reference}\ti1\t2026-12-01\tCUSTOM-ONE\t1")
+            first, second = list_orders(COMPANY_A)["orders"]
+            spec = {"company_id": COMPANY_A, "components": [{"product_id": PRODUCT_A, "quantity": 1}]}
+            self.assertTrue(assemble_order({**spec, "order_id": first["order_id"]})["work_order"])
+            self.assertFalse(frappe.db.get_value("Item", pc, "default_bom"))
+            short = assemble_order({**spec, "order_id": second["order_id"]})
+            self.assertIsNone(short["work_order"])
+            self.assertEqual(short["shortages"][0]["available"], 0)
+            self.assertEqual(frappe.db.count("BOM", {"item": pc}), 1)
+
     def test_quarantined_part_stays_unavailable_through_supervised_cancellation(self):
         with signed_in_as(ADMINISTRATOR):
             put_stock(2)
@@ -252,7 +286,13 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertEqual(balance(), ("1", "0", "1"))
             self.assertEqual(shelf_and_wip(wo), (0, 0))
 
+    def test_dynamic_build_reserves_spare_and_traces_replacement(self):
+        self._gpu_swap(custom=True)
+
     def test_failed_gpu_replaced_by_serial_and_consumed_once(self):
+        self._gpu_swap(custom=False)
+
+    def _gpu_swap(self, custom):
         from uuid import uuid4
 
         from smartstock.fixture_data import BOTH_RECEIVER, COMPANY_B, WAREHOUSE_A1
@@ -287,10 +327,58 @@ class TestAssemblyToOrder(IntegrationTestCase):
                                   "operation_ref": str(uuid4()), "quantity": "1", "expected_unit_code": "pcs",
                                   "serial_numbers": [serial]})
 
-            receive("GPU-OLD")
-            run("BUILD-01\ti1\t2026-12-01\tBUILD-PC\t1")
-            order = list_orders(COMPANY_A)["orders"][0]["order_id"]
-            wo = assemble_order({"company_id": COMPANY_A, "order_id": order, "bom": bom.name})["work_order"]
+            if custom:
+                receive("GPU-OLD")
+            else:
+                from smartstock import suppliers
+
+                supplier = suppliers.add_supplier({"company_id": COMPANY_A, "name": "GPU Vendor"})
+                purchase = suppliers.create_supplier_order({
+                    "company_id": COMPANY_A, "supplier_id": supplier["supplier_id"],
+                    "product_id": product["product_id"], "quantity": 1,
+                })
+                receipt = suppliers.receive_supplier_order({
+                    "company_id": COMPANY_A, "order_id": purchase["order_id"],
+                    "reference": "GPU receipt", "location_id": LOCATION_A1_A01,
+                    "lines": [{"product_id": product["product_id"], "quantity": 1, "serial_numbers": ["GPU-OLD"]}],
+                })
+            if custom:
+                from smartstock.pc_builds import create_order
+                from smartstock.members import update_member
+                customer = create_customer({"company_id": COMPANY_A, "display_name": "Test PC buyer",
+                                            "shipping_address": "10 Test Street", "destination_country": "DE"})
+                frappe.db.set_value("SmartStock Company Product", device["product_id"], "sales_rate", 950)
+                frappe.db.set_value("Item", pc, "warranty_period", 365)
+                frappe.db.set_value("Item", item, "warranty_period", 730)
+                create = {"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                          "product_id": device["product_id"], "operation_ref": str(uuid4())}
+                update_member({"company_id": COMPANY_A, "user": BOTH_RECEIVER, "configure_pc": 1})
+                with acting_as(BOTH_RECEIVER):
+                    order = create_order(create)["order_id"]
+                    self.assertEqual(create_order(create)["order_id"], order)
+            else:
+                run("BUILD-01\ti1\t2026-12-01\tBUILD-PC\t1")
+                order = list_orders(COMPANY_A)["orders"][0]["order_id"]
+            spec = {"company_id": COMPANY_A, "order_id": order, "bom": bom.name}
+            if custom:
+                from smartstock.pc_builds import workspace
+                self.assertEqual(workspace(COMPANY_A)["orders"][0]["sku"], "BUILD-PC")
+                del spec["bom"]
+                spec["components"] = [{"product_id": product["product_id"], "quantity": 1},
+                                      {"product_id": PRODUCT_A, "quantity": 3}]
+                self.assertEqual(assemble_order(spec)["shortages"][0]["missing"], 1)
+                self.assertEqual(frappe.db.count("BOM", {"item": pc}), 1)
+                spec["components"][1]["quantity"] = 2
+            if custom:
+                with acting_as(BOTH_RECEIVER):
+                    self.assertEqual(assemble_order({**spec, "save_only": True})["status"], "saved")
+                    wo = assemble_order(spec)["work_order"]
+                    self.assertEqual(code(self, lambda: pick_build({"company_id": COMPANY_A,
+                        "work_order": wo, "operation_reference": "denied"})), "permission_denied")
+                self.assertEqual(frappe.db.get_value("Item", pc, "default_bom"), bom.name)
+                update_member({"company_id": COMPANY_A, "user": BOTH_RECEIVER, "configure_pc": 0, "assemble_pc": 1})
+            else:
+                wo = assemble_order(spec)["work_order"]
             build = {"company_id": COMPANY_A, "work_order": wo}
             self.assertEqual(code(self, lambda: release_build({"company_id": COMPANY_A, "bom": bom.name,
                                                                "quantity": 2})), "validation_error")
@@ -299,18 +387,47 @@ class TestAssemblyToOrder(IntegrationTestCase):
             pick = {**build, "operation_reference": "pick"}
             for scans in ([], ["GPU-WRONG"], ["GPU-OLD", "GPU-OLD"]):
                 self.assertEqual(code(self, lambda: pick_build({**pick, "serial_numbers": scans})), "validation_error")
-            pick_build({**pick, "serial_numbers": ["GPU-OLD"]})
+            with acting_as(BOTH_RECEIVER if custom else ADMINISTRATOR):
+                pick_build({**pick, "serial_numbers": ["GPU-OLD"]})
             fail = {**build, "item_code": item, "serial": "GPU-OLD", "reason": "bad port", "operation_reference": "fail"}
             foreign = {**fail, "company_id": COMPANY_B}
             self.assertEqual(code(self, lambda: change_component(foreign, FAILED)), "permission_denied")
             self.assertEqual(code(self, lambda: cancel_build({**build, "company_id": COMPANY_B})), "permission_denied")
             self.assertEqual(code(self, lambda: change_component({**fail, "serial": "GPU-OTHER"}, FAILED)), "validation_error")
-            self.assertEqual(change_component(fail, FAILED)["status"], "paused")
+            if custom:
+                receive("GPU-NEW")
+            paused = change_component(fail, FAILED)
+            self.assertEqual(paused["status"], "paused")
+            if custom:
+                self.assertEqual(paused["replacement"]["serial"], "GPU-NEW")
+                self.assertEqual(frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, "reserved_stock"), 1)
             self.assertEqual(shelf_and_wip(wo), (2, 2))
             quarantine = frappe.db.get_value("Warehouse", {"company": company, "warehouse_name": QUARANTINE})
             self.assertTrue(quarantine)
             self.assertEqual(frappe.db.get_value("Serial No", "GPU-OLD", "warehouse"), quarantine)
-            receive("GPU-NEW")
+            from smartstock.stock_reads import list_shelf_contents
+            from smartstock.supplier_rma import advance
+
+            def isolated():
+                return list_shelf_contents(COMPANY_A, search="GPU-OLD")["supplier_rmas"][0]
+
+            case = isolated()
+            self.assertEqual(case["status"], "isolated")
+            key = case["unit_key"]
+            self.assertEqual(code(self, lambda: advance(COMPANY_A, key, "sent", "wrong")), "validation_error")
+            if custom:
+                self.assertFalse(case["options"])
+            else:
+                self.assertEqual(code(self, lambda: advance(COMPANY_A, key, "credited")), "rma_state")
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: advance(COMPANY_A, key, "sent")), "permission_denied")
+                advance(COMPANY_A, key, "sent", receipt["receipt_stock_entry"])
+                self.assertEqual(isolated()["supplier_name"], "GPU Vendor")
+                self.assertEqual(isolated()["status"], "sent")
+                advance(COMPANY_A, key, "replaced")
+                self.assertEqual(isolated()["status"], "replaced")
+                self.assertEqual(code(self, lambda: advance(COMPANY_A, key, "credited")), "rma_state")
+                receive("GPU-NEW")
             replacement = {**build, "item_code": item, "serial": "GPU-NEW", "operation_reference": "replace"}
             self.assertEqual(code(self, lambda: change_component({**replacement, "serial": "GPU-OLD"}, REPLACED)), "work_order_state")
             for _ in range(2):
@@ -330,6 +447,18 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertFalse(frappe.db.get_value("Serial No", "GPU-NEW", "warehouse"))
             dispatch_order({"company_id": COMPANY_A, "order_id": order})
             self.assertFalse(frappe.db.get_value("Serial No", result["finished_serials"][0], "warehouse"))
+            if custom:
+                from smartstock.warranty import lookup
+                from smartstock.invoice import issue_invoice
+                billed = issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "pc-sale"})
+                frappe.db.set_value("Item", item, "warranty_period", 10)
+                trace = lookup(COMPANY_A, "GPU-NEW")
+                self.assertEqual(trace["device"], "BUILD-PC-001")
+                self.assertEqual(trace["sales"][0].name, billed["invoice"])
+                self.assertEqual(trace["sales"][0].days, 730)
+                self.assertEqual(lookup(COMPANY_A, "BUILD-PC-001")["sales"][0].days, 365)
+                self.assertEqual(lookup(COMPANY_A, "GPU-OLD")["sales"], [])
+                self.assertEqual(code(self, lambda: lookup(COMPANY_B, "GPU-NEW")), "permission_denied")
 
     def test_an_assembled_device_goes_from_component_pick_through_dispatch(self):
         with signed_in_as(ADMINISTRATOR):
@@ -353,6 +482,21 @@ class TestAssemblyToOrder(IntegrationTestCase):
             note = frappe.get_doc("Delivery Note", shipped["delivery_note"])
             self.assertEqual((note.items[0].item_code, int(note.items[0].qty), note.items[0].against_sales_order), (device, 1, sales_order))
             self.assertEqual(int(frappe.db.get_value("Work Order", wo, "produced_qty")), 1)
+
+    def test_component_estimates_follow_membership_and_configuration_access(self):
+        from smartstock.fixture_data import BOTH_RECEIVER
+        from smartstock.pc_builds import workspace
+
+        with acting_as(ADMINISTRATOR):
+            for user in (BOTH_RECEIVER, OWNER):
+                frappe.db.set_value("SmartStock Company Membership", {"company": COMPANY_A, "user": user},
+                                    "configure_pc", 1)
+            for user in (ADMINISTRATOR, OWNER, BOTH_RECEIVER):
+                with acting_as(user):
+                    products = workspace(COMPANY_A)["products"]
+                    self.assertTrue(products)
+                    for product in products:
+                        self.assertEqual("cost" in product, user != BOTH_RECEIVER)
 
     def test_finished_device_inspection_preserves_failed_result_and_separate_retest(self):
         with signed_in_as(ADMINISTRATOR):
@@ -400,7 +544,10 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertEqual(frappe.db.count(assembly_inspections.INSPECTION, {"order": order}), 2)
             self.assertEqual({table: frappe.db.count(table) for table in before}, before)
             self.assertEqual(device_qty(device), 1)
+            with patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: False}}):
+                self.assertTrue(list_orders(COMPANY_A)["orders"][0]["ready_for_pickup"])
             with patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):
+                self.assertFalse(list_orders(COMPANY_A)["orders"][0]["ready_for_pickup"])
                 self.assertEqual(code(self, lambda: dispatch_order({"company_id": COMPANY_A, "order_id": order})),
                                  "assembly_dispatch_serial")
             self.assertEqual({table: frappe.db.count(table) for table in before}, before)

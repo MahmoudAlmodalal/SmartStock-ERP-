@@ -88,7 +88,7 @@ def latest(access, host_product, serial):
     # New checks are snapshots of the observed slots, not patches to older checks.
     checks = frappe.db.sql(
         """
-        select c.name, c.repair, c.creation, c.components_json from `tabSmartStock Repair Component Check` c
+        select c.name, r.portal_reference, c.repair, c.creation, c.components_json from `tabSmartStock Repair Component Check` c
         join `tabSmartStock Repair` r on r.name = c.repair and r.company = c.company
         where c.company = %s and c.host_product = %s and c.device_serial = %s
           and binary c.device_serial = binary %s and binary r.serial_number = binary %s
@@ -107,5 +107,5 @@ def latest(access, host_product, serial):
     skus = {part.name: part.sku for part in frappe.get_all(PRODUCT, {
         "company": access.company_id, "name": ["in", ids],
     }, ["name", "sku"])}
-    return {"component_check_id": row.name, "repair_id": row.repair, "checked_at": str(row.creation),
+    return {"component_check_id": row.name, "repair_id": row.repair, "display_code": row.portal_reference, "checked_at": str(row.creation),
             "observed_slots": [{**part, "sku": skus.get(part["product_id"])} for part in components]}

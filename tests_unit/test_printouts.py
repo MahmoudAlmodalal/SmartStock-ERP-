@@ -40,7 +40,7 @@ class PrintoutTests(unittest.TestCase):
             patch.object(
                 picking,
                 "get_pick_list",
-                return_value={"order_id": "1", "external_order_id": "SO-1", "lines": [line]},
+                return_value={"order_id": "1", "external_order_id": "SO-1", "display_code": "SO-2026-0001", "lines": [line]},
             )
         )
         self.use(patch.object(frappe, "utils", Record(escape_html=escape), create=True))
@@ -67,12 +67,13 @@ class PrintoutTests(unittest.TestCase):
             name="1",
             company="company",
             delivery_note="DN-1",
-            external_order_id="SO-1",
+            external_order_id="SO-1", portal_reference="SO-2026-0001",
             shipping_address="عميل <name>\nVia 5",
         )
         note = Record(
-            name="DN-1", posting_date="2026-12-13", items=[Record(item_code="gpu", qty=2, item_name=name)]
+            name="DN-1", company="Co", posting_date="2026-12-13", items=[Record(name="line", item_code="gpu", qty=2, item_name=name)]
         )
+        self.use(patch("smartstock.inventory_trace.delivery_identities", return_value={"line": {"serial_numbers": ["09-GPU-1", "09-GPU-2"]}}))
         self.use(patch.object(frappe, "get_doc", return_value=note, create=True))
         self.use(
             patch.object(
@@ -123,6 +124,8 @@ class PrintoutTests(unittest.TestCase):
                 self.assertIn(serials, parts)
                 self.assertIn("09-GPU-2", parts)
                 delivery = picking.render_delivery_note(order, None, "html", locale)["html"]
+                self.assertIn("09-GPU-2", delivery)
+                self.assertIn(serials, delivery)
                 bill = invoice.render_invoice(data, None, "html", locale=locale)["html"]
                 for kind, doc, title in zip(
                     ("pick", "parts", "delivery", "invoice"), (pick, parts, delivery, bill), titles

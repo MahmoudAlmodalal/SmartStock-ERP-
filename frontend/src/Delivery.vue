@@ -4,6 +4,7 @@ import { api, ApiError, type DeliveryLine, type DeliveryScope, type Product, typ
 import { io, type Socket } from "socket.io-client";
 import {draftQueue,type Mutation} from "./draftQueue";
 import Scanner from "./Scanner.vue";
+import SerialInput from "./SerialInput.vue";
 import { t } from "./i18n";
 
 const props = defineProps<{ company: string; delivery:string; initialShelf:string; login: string; products: Product[]; locations: Location[]; blocked: boolean }>();
@@ -22,6 +23,9 @@ let vault:Vault|undefined;
 const pending=ref<Entry[]>([]);
 const storageError=ref(false);
 const chosen = computed(() => items.value.find(p => p.product_id === product.value));
+const scans = computed(() => serials.value.split(/[\r\n,]+/).map(s => s.trim()).filter(Boolean));
+const invalidSerials = computed(() => !!chosen.value?.tracking?.includes("serial") &&
+  (scans.value.length !== quantity.value || new Set(scans.value.map(s => s.toLowerCase())).size !== quantity.value));
 const extra = ref<Product[]>([]);
 const items = computed(() => [...props.products,...extra.value.filter(x=>!props.products.some(y=>y.product_id===x.product_id))]);
 const location = computed(() => props.locations.find(l => l.location_id === shelf.value));
@@ -156,10 +160,10 @@ function fill(l: DeliveryLine) {
   quantity.value = Number(l.request.quantity);
 }
 async function save() {
-  if (!chosen.value || !scope.value || !Number.isInteger(quantity.value) || quantity.value<1) return;
+  if (!chosen.value || !scope.value || invalidSerials.value || !Number.isInteger(quantity.value) || quantity.value<1) return;
   const request = { product_id:product.value, location_id:shelf.value, expected_unit_code:chosen.value.unit_code,
-    quantity:String(quantity.value), ...(batch.value.trim() ? {batch_number:batch.value.trim()} : {}),
-    ...(serials.value.trim() ? {serial_numbers:serials.value.trim().split(/[\n,]+/).map(s=>s.trim())} : {}) };
+    quantity:String(quantity.value), ...(chosen.value.tracking?.includes("batch") ? {batch_number:batch.value.trim()} : {}),
+    ...(chosen.value.tracking?.includes("serial") ? {serial_numbers:scans.value} : {}) };
   const body:Mutation={action:edit.value?"edit":"add",id:edit.value?.id,revision:edit.value?.revision,request,reference};
   let saved=false;
   if(navigator.onLine) saved=!!(await change(body));
@@ -262,14 +266,14 @@ function scan(code: string) {
         <button v-if="product" class="action" @click="product=batch=serials='';quantity=1;edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
       </div>
       <form @submit.prevent="save" class="space-y-3">
-        <label>{{ t("product") }}<select v-model="product" class="field" required>
+        <label>{{ t("product") }}<select v-model="product" class="field" required @change="batch=serials=''">
           <option value="">–</option><option v-for="p in items" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
         </select></label>
         <label>{{ t("quantity") }}<input v-model.number="quantity" type="number" min="1" max="999999" required class="field"/></label>
-        <label v-if="chosen?.tracking?.includes('batch')">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field"/></label>
-        <label v-if="chosen?.tracking?.includes('serial')">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field"/></label>
+        <label v-if="chosen?.tracking?.includes('batch')">{{ t("trackingBatchNumber") }}<input v-model.trim="batch" class="field" required/></label>
+        <SerialInput v-if="chosen?.tracking?.includes('serial')" v-model="serials" :quantity="quantity" :invalid="!!serials && invalidSerials" />
         <button class="action" type="button" :disabled="quantity<=1" @click="quantity--">{{ t("undoScan") }}</button>
-        <button class="action primary" :disabled="!chosen || !location || busy">{{ t(edit?'save':'addDelivery') }}</button>
+        <button class="action primary" :disabled="!chosen || !location || busy || invalidSerials">{{ t(edit?'save':'addDelivery') }}</button>
       </form>
       <article v-for="l in lines" :key="l.id" class="border-t py-3">
         <b>{{ items.find(p=>p.product_id===l.request.product_id)?.sku ?? l.request.product_id }} × {{ l.request.quantity }}</b>

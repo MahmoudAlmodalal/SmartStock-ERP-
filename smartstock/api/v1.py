@@ -3,7 +3,7 @@ import frappe
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import assembly_inspections, assembly_parts, carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
 from smartstock import stock_reads as reads
-from smartstock import datev, operations_report, quotes
+from smartstock import datev, operations_report, quotes, commerce, direct_sales, exports
 from smartstock.access import AccessError, CompanyContext, get_context, save_dashboard_view
 
 
@@ -128,6 +128,61 @@ def update_member():
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_invitations(company_id: str):
     return _guard(lambda: invitations.list_invitations(company_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def search_sales_customers(company_id, search=""):
+    return _guard(lambda: direct_sales.customers(company_id, search))
+
+
+@frappe.whitelist(methods=["GET"])
+def search_order_products(company_id, currency, search=""):
+    return _guard(lambda: direct_sales.products(company_id, currency, search))
+
+
+@frappe.whitelist(methods=["GET"])
+def get_currency_rate(company_id, currency=None, buying=None):
+    return _guard(lambda: commerce.currency_info(company_id, currency, buying))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_direct_order():
+    return _guard(lambda: direct_sales.create(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def get_accounting_settings(company_id):
+    return _guard(lambda: commerce.get_settings(company_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def save_accounting_settings():
+    return _guard(lambda: commerce.save_settings(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def preview_accounting_batch():
+    return _guard(lambda: exports.prepare(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_accounting_batch():
+    return _guard(lambda: exports.prepare(_body(), save=True))
+
+
+@frappe.whitelist(methods=["GET"])
+def list_accounting_batches(company_id):
+    return _guard(lambda: exports.list_batches(company_id))
+
+
+@frappe.whitelist(methods=["GET"])
+def download_accounting_batch(company_id, batch_id):
+    return _guard(lambda: exports.download(company_id, batch_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def decide_accounting_batch():
+    return _guard(lambda: exports.decide(_body()))
 
 
 def _body():
@@ -516,8 +571,10 @@ def issue_invoice():
 
 
 def _enqueue_invoice_transfer(result):
-    if result["synchronization"]["destination"] != "DATEV":
-        accounting.enqueue_after_commit(frappe.get_all(invoice.TRANSFER, filters={"invoice": result["invoice"]}, pluck="name")[0])
+    if result["synchronization"]["destination"] == invoice.DESTINATION:
+        key = frappe.db.get_value(invoice.TRANSFER, {"invoice": result["invoice"]}, "name")
+        if key:
+            accounting.enqueue_after_commit(key)
     return result
 
 
@@ -739,6 +796,13 @@ def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))
 
 
+@frappe.whitelist(methods=["POST"])
+def record_customer_payment():
+    from smartstock.receivables import record_customer_payment
+
+    return _guard(lambda: record_customer_payment(_body()))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))
@@ -796,3 +860,34 @@ def receiving_draft_key(company_id: str, warehouse: str):
 @frappe.whitelist(methods=["POST"])
 def export_products():
     return _guard(lambda: catalog.export_products(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def lookup_serial(company_id: str, serial: str):
+    from smartstock.warranty import lookup
+    return _guard(lambda: lookup(company_id, serial))
+
+
+@frappe.whitelist(methods=["GET"])
+def receipt_terms(company_id: str, warehouse_id: str, product_id: str, currency=None):
+    from smartstock.receipt_cost import terms
+    return _guard(lambda: terms(company_id, warehouse_id, product_id, currency))
+
+
+@frappe.whitelist(methods=["GET"])
+def pc_workspace(company_id: str):
+    from smartstock.pc_builds import workspace
+    return _guard(lambda: workspace(company_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def create_pc_order():
+    from smartstock.pc_builds import create_order
+    return _guard(lambda: create_order(_body()))
+
+
+@frappe.whitelist(methods=["POST"])
+def advance_supplier_rma(company_id: str, unit_key: str, status: str, receipt: str | None = None):
+    from smartstock.supplier_rma import advance
+
+    return _guard(lambda: advance(company_id, unit_key, status, receipt))

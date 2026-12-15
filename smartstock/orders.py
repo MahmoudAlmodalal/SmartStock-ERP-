@@ -87,7 +87,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         keys = list(order_keys.values())
         for start in range(0, len(keys), PREVIEW_KEY_BATCH):
             matches = frappe.get_all(
-                ORDER, {"company": access.company_id, "dedupe_key": ["in", keys[start:start + PREVIEW_KEY_BATCH]]},
+                ORDER, filters={"company": access.company_id, "dedupe_key": ["in", keys[start:start + PREVIEW_KEY_BATCH]]},
                 fields=["dedupe_key", "seller_fingerprint"],
             )
             existing_preview.update((match.dedupe_key, match) for match in matches)
@@ -183,7 +183,7 @@ WAITING = ("imported", "shortage", "confirmed", "assembling", "picking", "picked
 
 
 def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None) -> dict[str, Any]:
-    from smartstock import assembly_parts, shipments
+    from smartstock import assembly_inspections, assembly_parts, shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
     filters = {"company": access.company_id}
@@ -197,11 +197,12 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
         if not isinstance(status, str) or status not in ORDER_STATUSES:
             raise _invalid("status", "Choose a valid order status.")
         filters["status"] = status
-    if search or stage:
+    if search or stage or filters.get("external_order_id", "").upper().startswith("SO-"):
         order = frappe.qb.DocType(ORDER)
         query = frappe.qb.from_(order).where(order.company == access.company_id)
         if "external_order_id" in filters:
-            query = query.where(order.external_order_id == filters["external_order_id"])
+            reference = filters.pop("external_order_id")
+            query = query.where((order.external_order_id == reference) | (order.portal_reference == reference))
         if "status" in filters:
             query = query.where(order.status == filters["status"])
         if stage:
@@ -212,8 +213,8 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
             matches = frappe.qb.from_(line).select(line.parent).where(line.seller_sku.like(term))
             customer = frappe.qb.DocType("SmartStock Sales Customer")
             buyers = (frappe.qb.from_(customer).select(customer.name)
-                      .where((customer.company == access.company_id) & customer.display_name.like(term)))
-            query = query.where(order.name.like(term) | order.status.like(term) | order.sales_customer.isin(buyers)
+                      .where((customer.company == access.company_id) & (customer.display_name.like(term) | customer.phone.like(term))))
+            query = query.where(order.portal_reference.like(term) | order.status.like(term) | order.sales_customer.isin(buyers)
                                 | order.sales_invoice.like(term) | order.delivery_note.like(term)
                                 | order.external_order_id.like(term) | order.marketplace.like(term)
                                 | order.seller_account.like(term) | order.name.isin(matches))
@@ -229,8 +230,8 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
     rows = frappe.get_all(
         ORDER, filters,
         [
-            "name", "channel", "seller_account", "marketplace", "external_order_id", "marketplace_hold", "status",
-            "source_ref", "recipient_name", "shipping_address", "sales_order", "work_order", "sales_invoice",
+            "name", "portal_reference", "channel", "seller_account", "marketplace", "external_order_id", "marketplace_hold", "status",
+            "order_source", "sales_customer", "customer_phone", "order_notes", "agreed_currency", "source_ref", "recipient_name", "shipping_address", "sales_order", "work_order", "sales_invoice",
             "credit_note", "delivery_return", "partial_return_id", "shortage",
         ],
         order_by="creation desc, name asc", limit_start=offset, limit_page_length=size,
@@ -246,15 +247,27 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
             lines_by_order.setdefault(line.parent, []).append(
                 {"product_id": line.product, "seller_sku": line.seller_sku, "quantity": line.quantity}
             )
+    from smartstock import receivables
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
-        by_order.setdefault(row.order, []).append(shipments.public(row))
+        by_order.setdefault(row.order, []).append(row)
+    payments = receivables.balances(access.erpnext_company, rows, by_order)
+    customers = {row.sales_customer for row in rows if row.sales_customer and not row.customer_phone}
+    phones = dict(frappe.get_all("SmartStock Sales Customer",
+                  {"company": access.company_id, "name": ["in", list(customers)]},
+                  ["name", "phone"], as_list=True)) if customers else {}
+    references = [row.sales_order for row in rows if row.sales_order and row.status in ("confirmed", "picked")]
+    totals = {so.name: {"total": f"{so.grand_total:.2f}", "currency": so.currency}
+              for so in frappe.get_all("Sales Order", {"company": access.erpnext_company, "docstatus": 1,
+                                                       "name": ["in", references]},
+                                       ["name", "grand_total", "currency"])
+              if so.grand_total is not None and so.currency} if references else {}
     builds = assembly_parts.for_orders(access, [row.work_order for row in rows if row.work_order])
     out = []
     for doc in rows:
         out.append(
             {
-                "order_id": doc.name,
+                "order_id": doc.name, "display_code": doc.portal_reference,
                 "channel": doc.channel,
                 "seller_account": doc.seller_account,
                 "marketplace": doc.marketplace,
@@ -262,16 +275,22 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
                 "marketplace_hold": doc.marketplace_hold or None,
                 "status": doc.status,
                 "source_ref": doc.source_ref,
+                "order_source": getattr(doc, "order_source", None), "customer_phone": doc.customer_phone or phones.get(doc.sales_customer), "notes": getattr(doc, "order_notes", None),
+                "currency": getattr(doc, "agreed_currency", None),
                 "recipient_name": doc.recipient_name or "",
                 "shipping_address": doc.shipping_address or "",
                 "sales_order": doc.sales_order or None,
                 "work_order": doc.work_order or None,
                 "build": builds.get(doc.work_order),
+                "sale": totals.get(doc.sales_order),
+                "ready_for_pickup": assembly_inspections.ready_for_pickup(
+                    access, doc, lines_by_order.get(doc.name, []), builds.get(doc.work_order)),
                 "sales_invoice": doc.sales_invoice or None,
                 "credit_note": doc.credit_note or None,
                 "delivery_return": doc.delivery_return or None,
                 "partial_return_id": doc.partial_return_id or None,
-                "shipments": by_order.get(doc.name, []),
+                "shipments": [shipments.public(row) for row in by_order.get(doc.name, [])],
+                **payments.get(doc.name, receivables.EMPTY),
                 "shortages": frappe.parse_json(doc.shortage) if doc.shortage else [],
                 "lines": lines_by_order.get(doc.name, []),
             }
@@ -354,7 +373,7 @@ def _customer(company, seller: str, marketplace: str) -> str:
 def _order_customer(access, order):
     if not order.sales_customer:
         return _customer(access.erpnext_company, order.seller_account, order.marketplace)
-    if order.agreed_currency != frappe.db.get_value("Company", access.erpnext_company, "default_currency"):
+    if (order.base_currency or order.agreed_currency) != frappe.db.get_value("Company", access.erpnext_company, "default_currency"):
         raise AccessError("order_state", 409, "The company currency changed since this order was quoted.")
     customer = frappe.db.get_value("SmartStock Sales Customer", {"name": order.sales_customer, "company": access.company_id}, "erp_customer")
     if not customer:
@@ -371,7 +390,7 @@ def _shelves(company_id: str) -> dict[str, dict]:
     return out
 
 
-def _allocate(item: str, needed: int, shelves: dict[str, dict], taken: dict) -> tuple[list[tuple[str, int]], int]:
+def _allocate(item: str, needed: int, shelves: dict[str, dict], taken: dict, *, lock=True) -> tuple[list[tuple[str, int]], int]:
     """Take stock from the shelves with the most available first. Returns picks and the missing quantity."""
     # A locking read sees what the lock holder before us committed, not an older snapshot.
     bin_ = frappe.qb.DocType("Bin")
@@ -379,9 +398,8 @@ def _allocate(item: str, needed: int, shelves: dict[str, dict], taken: dict) -> 
         frappe.qb.from_(bin_)
         .select(bin_.warehouse, bin_.actual_qty, bin_.reserved_stock)
         .where((bin_.item_code == item) & (bin_.warehouse.isin(list(shelves) or [""])))
-        .for_update()
-        .run(as_dict=True)
     )
+    bins = (bins.for_update() if lock else bins).run(as_dict=True)
     bins = [frappe._dict(b) for b in bins]
     free = sorted(
         ((int(b.actual_qty - (b.reserved_stock or 0)) - taken.get((item, b.warehouse), 0), b.warehouse) for b in bins),
@@ -485,6 +503,8 @@ def confirm_order(payload: dict[str, Any]) -> dict[str, Any]:
         }
     )
     with _as_erpnext():
+        from smartstock.commerce import apply_rate
+        apply_rate(so, order)
         so.flags.ignore_permissions = True
         so.insert()
         so.submit()
@@ -535,6 +555,8 @@ def cancel_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("order_state", 409, "Cancel the build first, or complete it.")
     if status in ("return_inspection", "partially_returned", "returned"):
         raise AccessError("order_state", 409, "This order was returned after dispatch.")
+    if order.sales_order and frappe.db.get_value("Sales Order", order.sales_order, "advance_paid"):
+        raise AccessError("advance_active", 409, "Reverse the advance before cancellation.")
     if status in ("picked", "picking"):
         # The pieces are still in staging and stay unavailable until their return is confirmed.
         frappe.db.set_value(ORDER, order.name, {"status": "return_pending"})

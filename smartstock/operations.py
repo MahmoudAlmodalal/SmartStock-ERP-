@@ -43,14 +43,16 @@ def scan():
     backups_current = any(path.is_file() and path.stat().st_mtime >= backup_cutoff for path in backups)
     accounting_cutoff = add_to_date(now_datetime(), minutes=-15)
     waiting = frappe.db.exists(TRANSFER, {"company": company, "status": ["in", ["pending", "in_flight"]], "modified": ["<", accounting_cutoff]})
-    if company in (frappe.conf.get("smartstock_datev") or {}):
-        waiting = frappe.db.exists(BATCH, {"company": company, "status": "prepared", "modified": ["<", add_to_date(now_datetime(), hours=-48)]})
-    review = frappe.db.exists(TRANSFER, {"company": company, "status": "needs_reconciliation"}) or frappe.db.exists(BATCH, {"company": company, "status": "rejected"})
+    from smartstock.exports import BATCH as GENERIC_BATCH
+    review = frappe.db.exists(TRANSFER, {"company": company, "status": "needs_reconciliation"})
+    for table in (BATCH, GENERIC_BATCH):
+        waiting = waiting or frappe.db.exists(table, {"company": company, "status": "prepared", "modified": ["<", add_to_date(now_datetime(), hours=-48)]})
+        review = review or frappe.db.exists(table, {"company": company, "status": "rejected"})
     notification_review = frappe.db.exists(NOTIFICATION, {"company": company, "status": "needs_check"})
     alerts = {
         "backup_stale": (not backups_current, "The latest local database backup is missing or old."),
         "queue_delayed": (_late_queue(now, settings.get("queue_max_minutes", 10)), "A background job on this site is past its queue age limit."),
-        "accounting_review": (waiting or review, "Accounting has transfers or DATEV batches awaiting review."),
+        "accounting_review": (waiting or review, "Accounting has transfers or export batches awaiting review."),
         "notification_review": (notification_review, "A notification needs review before retrying delivery."),
     }
     total = 0

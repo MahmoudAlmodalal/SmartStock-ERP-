@@ -21,7 +21,10 @@
     "payment_reference",
     "payment_amount",
     "reorder_reference",
-    "draft_reference"
+    "draft_reference",
+    "locked_rate",
+    "base_currency",
+    "transaction_currency"
   ],
   "fields": [
     {
@@ -145,6 +148,22 @@
       "fieldtype": "Table",
       "label": "Lines",
       "options": "SmartStock Supplier Order Line"
+    },
+    {
+      "fieldname": "locked_rate",
+      "label": "Locked Rate",
+      "fieldtype": "Float",
+      "precision": "9"
+    },
+    {
+      "fieldname": "base_currency",
+      "label": "Base Currency",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "transaction_currency",
+      "label": "Transaction Currency",
+      "fieldtype": "Data"
     }
   ],
   "module": "SmartStock",

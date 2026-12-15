@@ -107,7 +107,7 @@ describe("inventory trace search", () => {
     locale.value = "en";
     vi.spyOn(api, "traceInventory").mockResolvedValueOnce({
       ...trace("FIRST"), original_assembly: original,
-      repair_history: { has_more: true, visits: [{ repair_id: "REPAIR-001", received_date: "2026-12-14", status: "returned" }] },
+      repair_history: { has_more: true, visits: [{ display_code: "MNT-0042", repair_id: "REPAIR-001", received_date: "2026-12-14", status: "returned" }] },
       installation_history: { has_more: false, checks: [{ installation_id: "CHECK-001", repair_id: "REPAIR-001",
         part_serial: "REPLACEMENT-001", stock_entry: "ISSUE-001", recorded_date: "2026-12-14", stock_issue_state: "cancelled" }] },
     }).mockResolvedValueOnce({ ...trace("SECOND"), original_assembly: null, repair_history: null });
@@ -125,7 +125,7 @@ describe("inventory trace search", () => {
     expect(rows[1].textContent).toContain("CASE × 2");
     expect(rows[1].textContent).toContain("No serial or batch recorded.");
     const service = () => root.querySelector('[data-test="trace-device-repairs"]')?.textContent;
-    expect(service()).toContain("REPAIR-001");
+    expect(service()).toContain("MNT-0042");
     expect(service()).toContain("2026-12-14");
     expect(service()).toContain("They do not confirm which parts were installed.");
     expect(service()).toContain("Older visits are available in Repairs.");
@@ -171,7 +171,7 @@ describe("inventory trace search", () => {
     await edit("FIRST");
     await submit();
     expect(result()).toContain("FIRST");
-    root.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-next"]')!.click();
     await flush();
     expect(search).toHaveBeenLastCalledWith("company", "product", "serial", "FIRST", 2);
     await edit("NEXT");
@@ -179,6 +179,6 @@ describe("inventory trace search", () => {
     page.reject(new ApiError("network", 0, "offline"));
     await flush();
     expect(root.querySelector('[role="alert"]')).toBeNull();
-    expect(root.querySelector('button[type="button"]')).toBeNull();
+    expect(root.querySelector('[data-test="trace-next"]')).toBeNull();
   });
 });

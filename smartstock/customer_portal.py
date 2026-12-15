@@ -8,6 +8,7 @@ from smartstock import invoice, picking, shipments
 from smartstock.inventory_trace import delivery_identities
 from smartstock.members import _record_audit
 from smartstock.orders import ORDER, _invalid, _manager
+from smartstock.portal_references import order_reference
 from smartstock.quotes import CUSTOMER
 from smartstock.receipt_rules import page_window
 
@@ -112,7 +113,7 @@ def list_orders(account_id, page=None, page_size=None, search=None):
     page, size, offset = page_window(page, page_size)
     filters = {"company": grant.company, "sales_customer": grant.customer}
     order_ids = frappe.get_all(ORDER, filters, pluck="name", order_by="creation desc, name desc", limit_start=offset, limit_page_length=size+1,
-                               or_filters=_search(search, ("name", "external_order_id", "status", "delivery_note", "sales_invoice")))
+                               or_filters=_search(search, ("name", "portal_reference", "external_order_id", "status", "delivery_note", "sales_invoice")))
     more = len(order_ids) > size
     order_ids = order_ids[:size]
     multi = {}
@@ -127,7 +128,7 @@ def list_orders(account_id, page=None, page_size=None, search=None):
         sent = multi.get(order.name, [])
         delivery = sent or ([order] if order.delivery_note else [])
         result.append({
-            "order_id": order.name, "reference": order.external_order_id, "status": order.status,
+            "order_id": order.name, "reference": order_reference(order), "display_code": order.portal_reference, "status": order.status,
             "lines": [{"sku": row.seller_sku, "quantity": row.quantity} for row in order.lines],
             "shipments": [{
                 "shipment_id": row.name if sent else None, "delivery_note": row.delivery_note,
@@ -144,10 +145,10 @@ def list_repairs(account_id, page=None, search=None):
     _, grant, _company = _identity(account_id)
     page, size, offset = page_window(page, None)
     filters = {"company": grant.company, "customer": grant.customer}
-    rows = frappe.get_all(REPAIR, filters, ["name", "device", "serial_number", "status", "sales_invoice"],
+    rows = frappe.get_all(REPAIR, filters, ["name", "portal_reference", "device", "serial_number", "status", "sales_invoice"],
                            limit_start=offset, limit_page_length=size+1, order_by="creation desc, name desc",
-                           or_filters=_search(search, ("name", "device", "serial_number", "status", "sales_invoice")))
-    return {"repairs": [{"repair_id": row.name, "device": row.device, "serial_number": row.serial_number,
+                           or_filters=_search(search, ("name", "portal_reference", "device", "serial_number", "status", "sales_invoice")))
+    return {"repairs": [{"repair_id": row.name, "reference": row.portal_reference, "display_code": row.portal_reference, "device": row.device, "serial_number": row.serial_number,
                          "status": row.status, "invoice": row.sales_invoice or None} for row in rows[:size]],
             "page": page, "has_more": len(rows) > size}
 

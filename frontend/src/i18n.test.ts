@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import ar from "./locales/ar";
 import de from "./locales/de";
 import en from "./locales/en";
-import { applyLocale, pickLocale, translate } from "./i18n";
+import { applyLocale, displayDate, unitLabel, pickLocale, translate } from "./i18n";
 
 function keys(tree: object, prefix = ""): string[] {
   return Object.entries(tree).flatMap(([k, v]) =>
@@ -27,6 +27,15 @@ describe("locales", () => {
     expect([document.documentElement.lang, document.documentElement.dir]).toEqual(["ar", "rtl"]);
     applyLocale("de");
     expect([document.documentElement.lang, document.documentElement.dir]).toEqual(["de", "ltr"]);
+  });
+  it("formats Arabic dates and unit labels without changing unknown units", () => {
+    applyLocale("ar");
+    expect(displayDate("2026-03-08")).toBe("08/03/2026");
+    expect(unitLabel("pcs")).toBe("قطعة");
+    expect(unitLabel("kg")).toBe("kg");
+    expect(translate("ar", "syncRetry")).toBe("إعادة الإرسال");
+    applyLocale("de");
+    expect(displayDate("2026-03-08")).toBe("2026-03-08");
   });
   it("fills placeholders", () => {
     expect(translate("en", "reviewLine", { quantity: 10, unit: "pcs", sku: "RAM-001", warehouse: "North", shelf: "A-01" }))

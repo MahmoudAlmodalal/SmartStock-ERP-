@@ -62,15 +62,20 @@ def create_customer(payload):
         raise _invalid("buyer_type", "Choose a business or consumer customer.")
     if frappe.db.exists(CUSTOMER, {"company": access.company_id, "display_name": name, "shipping_address": address, "destination_country": country}):
         raise _invalid("display_name", "This company already has a customer with this name and address.")
+    doc = insert_customer(access, name, address, country, buyer_type)
+    return {"customer_id": doc.name, "display_name": name, "destination_country": country}
+
+
+def insert_customer(access, name, address, country, buyer_type, phone=None):
     with _as_erpnext():
         native = frappe.get_doc({
             "doctype": "Customer", "customer_name": name, "customer_type": "Company" if buyer_type == "b2b" else "Individual",
             "customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}),
             "territory": frappe.db.get_value("Territory", {"is_group": 0}),
         }).insert(ignore_permissions=True, set_name=str(uuid.uuid4()))
-    doc = _create(CUSTOMER, access, display_name=name, shipping_address=address, destination_country=country, erp_customer=native.name)
+    doc = _create(CUSTOMER, access, phone=phone, display_name=name, shipping_address=address, destination_country=country, erp_customer=native.name)
     _audit(access, doc, "sales_customer_created", {"customer": doc.name})
-    return {"customer_id": doc.name, "display_name": name, "destination_country": country}
+    return doc
 
 
 def _products(company):
@@ -104,18 +109,21 @@ def save_price_list(payload):
             "product_skus": {ident: products[ident].sku for ident in prices}, "archived_product_ids": []}
 
 
-def _quote_view(quote):
+def _quote_view(quote, codes=None):
+    if codes is None and quote.order:
+        codes = {quote.order: frappe.db.get_value(ORDER, {"company": quote.company, "name": quote.order}, "portal_reference")}
     lines = frappe.parse_json(quote.lines_json)
     return {
+        "locked_rate": format(Decimal(str(quote.locked_rate)).normalize(), "f") if quote.locked_rate else None, "base_currency": quote.base_currency,
         "quote_id": quote.name, "customer_id": quote.sales_customer, "price_list_id": quote.price_list or None,
-        "valid_until": str(quote.valid_until), "currency": quote.currency, "order_id": quote.order or None,
+        "valid_until": str(quote.valid_until), "currency": quote.currency, "order_id": quote.order or None, "display_code": (codes or {}).get(quote.order),
         "lines": lines, "total": f"{sum(Decimal(row['unit_price']) * row['quantity'] for row in lines):.2f}",
     }
 
 
 def list_sales(company_id, search=None):
     access = _manager(public_uuid(company_id, "company_id"))
-    customers = frappe.get_all(CUSTOMER, {"company": access.company_id}, ["name", "display_name", "destination_country"], order_by="display_name asc, name asc")
+    customers = frappe.get_all(CUSTOMER, {"company": access.company_id}, ["name", "display_name", "destination_country", "phone"], order_by="display_name asc, name asc")
     lists = frappe.get_all(PRICE_LIST, {"company": access.company_id}, ["name", "title", "prices_json"], order_by="title asc, name asc")
     price_lists = [{"price_list_id": row.name, "title": row.title, "prices": frappe.parse_json(row.prices_json)} for row in lists]
     product_ids = sorted({ident for row in price_lists for ident in row["prices"]})
@@ -134,12 +142,18 @@ def list_sales(company_id, search=None):
         ids = [row.name for row in customers if term.casefold() in row.display_name.casefold()]
         if ids:
             matches["sales_customer"] = ["in", ids]
-    quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json"], order_by="creation desc, name asc", or_filters=matches or None, limit=100)
+    quotes = frappe.get_all(QUOTE, {"company": access.company_id}, ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "base_currency", "locked_rate"], order_by="creation desc, name asc", or_filters=matches or None, limit=100)
+    linked = [row.order for row in quotes if row.order]
+    codes = dict(frappe.get_all(ORDER, {"company": access.company_id, "name": ["in", linked]},
+                                ["name", "portal_reference"], as_list=True)) if linked else {}
     return {
         "business_date": frappe.utils.getdate().isoformat(),
-        "customers": [{"customer_id": row.name, "display_name": row.display_name, "destination_country": row.destination_country} for row in customers],
+        "customers": [{"customer_id": row.name, "display_name": row.display_name, "destination_country": row.destination_country, "phone": row.phone} for row in customers],
         "price_lists": price_lists,
-        "quotes": [_quote_view(row) for row in quotes],
+        "pricing": {p.name: {"cost": p.approved_rate or None, "price": p.sales_rate or None}
+                    for p in frappe.get_all(PRODUCT, {"company": access.company_id},
+                                            ["name", "approved_rate", "sales_rate"])} if access.can_view_profit else {},
+        "quotes": [_quote_view(row, codes) for row in quotes],
     }
 
 
@@ -149,7 +163,11 @@ def get_quote(company_id, quote_id):
 
 
 def create_quote(payload):
-    access = _access(payload, ("customer_id", "valid_until", "lines"), ("price_list_id", "operation_ref"))
+    access = _access(payload, ("customer_id", "valid_until", "lines"), ("price_list_id", "operation_ref", "currency"))
+    return _create_quote(access, payload)
+
+
+def _create_quote(access, payload):
     customer_id = public_uuid(payload.get("customer_id"), "customer_id")
     price_list_id = public_uuid(payload["price_list_id"], "price_list_id") if payload.get("price_list_id") else None
     ref = public_uuid(payload["operation_ref"], "operation_ref") if "operation_ref" in payload else None
@@ -174,14 +192,17 @@ def create_quote(payload):
         seen.add(product_id)
         requested.append((product_id, quantity))
 
+    from smartstock import commerce
+    config = commerce.settings(access)
+    currency = payload.get("currency", config["sales_currency"])
     digest = None
     if ref:
-        canonical = json.dumps([customer_id, price_list_id, raw, requested], separators=(",", ":"))
+        canonical = json.dumps([customer_id, price_list_id, raw, requested, *([currency] if "currency" in payload else [])], separators=(",", ":"))
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         # The company lock in _access serializes these writes. Read the committed row
         # with a locking read so a previous snapshot cannot miss a concurrent save.
         previous = frappe.db.get_value(QUOTE, {"company": access.company_id, "operation_ref": ref},
-            ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "request_hash"],
+            ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "base_currency", "locked_rate", "company", "request_hash"],
             as_dict=True, for_update=True)
         if previous:
             if previous.request_hash != digest:
@@ -191,6 +212,9 @@ def create_quote(payload):
     if expires < frappe.utils.getdate():
         raise _invalid("valid_until", "Use today or a future date in YYYY-MM-DD format.")
     customer = _scoped(CUSTOMER, access.company_id, customer_id, "customer_id")
+    if not customer.shipping_address:
+        raise _invalid("customer_id", "A quote requires a shipping address.")
+    fx = commerce.rate(config, currency)
     price_list = _scoped(PRICE_LIST, access.company_id, price_list_id, "price_list_id") if price_list_id else None
     prices = frappe.parse_json(price_list.prices_json) if price_list else {}
     products = _products(access.company_id)
@@ -202,9 +226,9 @@ def create_quote(payload):
         rate = prices.get(product_id, product.sales_rate)
         if not rate:
             raise AccessError("invoice_rate_missing", 409, "Set a net selling price for every quoted product.", {"sku": product.sku})
-        lines.append({"product_id": product_id, "sku": product.sku, "quantity": quantity, "unit_price": f"{_rate(rate, 'unit_price'):.2f}"})
+        lines.append({"product_id": product_id, "sku": product.sku, "quantity": quantity, "unit_price": f"{commerce.money(Decimal(str(_rate(rate, 'unit_price'))) / fx):.2f}"})
     quote = _create(QUOTE, access, sales_customer=customer.name, price_list=price_list_id,
-                    valid_until=expires, currency=frappe.db.get_value("Company", access.erpnext_company, "default_currency"),
+                    valid_until=expires, currency=currency, locked_rate=fx, base_currency=config["base_currency"],
                     lines_json=frappe.as_json(lines), operation_ref=ref, request_hash=digest,
                     shipping_address=f"{customer.display_name}\n{customer.shipping_address}\n{customer.destination_country}")
     _audit(access, quote, "sales_quote_created", {"quote": quote.name})
@@ -212,10 +236,14 @@ def create_quote(payload):
 
 def convert_quote(payload):
     access = _access(payload, ("quote_id",))
+    return _convert_quote(access, payload)
+
+
+def _convert_quote(access, payload):
     quote_id = public_uuid(payload.get("quote_id"), "quote_id")
     # Decide whether to create or reuse an order from the current row under the company lock.
     quote = frappe.db.get_value(QUOTE, {"company": access.company_id, "name": quote_id},
-        ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "shipping_address"],
+        ["name", "sales_customer", "price_list", "valid_until", "currency", "order", "lines_json", "shipping_address", "company", "base_currency", "locked_rate"],
         as_dict=True, for_update=True)
     if not quote:
         raise AccessError("quote_not_found", 404, "This sales record was not found in this company.")
@@ -224,7 +252,7 @@ def convert_quote(payload):
     if frappe.utils.getdate(quote.valid_until) < frappe.utils.getdate():
         raise AccessError("quote_expired", 409, "Make a new quote because this quote has expired.")
     currency = frappe.db.get_value("Company", access.erpnext_company, "default_currency")
-    if quote.currency != currency:
+    if (quote.base_currency or quote.currency) != currency:
         raise AccessError("order_state", 409, "The company currency changed. Create a new quote.")
     customer = _scoped(CUSTOMER, access.company_id, quote.sales_customer, "customer_id")
     products = _products(access.company_id)
@@ -233,7 +261,7 @@ def convert_quote(payload):
         raise AccessError("product_not_found", 409, "One or more quoted products are no longer active.")
     order = _create(ORDER, access, channel="direct", seller_account="SmartStock", marketplace="DIRECT",
                     external_order_id=quote.name, dedupe_key=f"quote:{quote.name}", purchased_at=frappe.utils.nowdate(),
-                    status="imported", source_ref=quote.name, imported_by=access.actor, sales_customer=customer.name, agreed_currency=quote.currency,
+                    status="imported", source_ref=quote.name, imported_by=access.actor, sales_customer=customer.name, agreed_currency=quote.currency, locked_rate=quote.locked_rate, base_currency=quote.base_currency,
                     recipient_name=customer.display_name, shipping_address=quote.shipping_address,
                     lines=[{"product": line["product_id"], "seller_sku": line["sku"], "quantity": line["quantity"],
                             "agreed_rate": line["unit_price"]} for line in lines])

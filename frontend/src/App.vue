@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import LabelButton from "./LabelButton.vue";
+import { canViewProfit, profitAccess } from "./profit";
+import { computed, provide, nextTick, onMounted, ref, watch } from "vue";
 import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
-import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import { applyLocale, unitLabel, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import ReceiptPricing from "./ReceiptPricing.vue";
+import SerialInput from "./SerialInput.vue";
+import SerialLookup from "./SerialLookup.vue";
+import PCBuilder from "./PCBuilder.vue";
+import type { ReceiptCost } from "./api";
 import Delivery from "./Delivery.vue";
 import Inbox from "./Inbox.vue";
 import Palette from "./Palette.vue";
@@ -52,6 +59,7 @@ const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
 const shelfSearch = ref("");
 const quantity = ref("");
+const receiptCost = ref<ReceiptCost | null>({});
 const serialText = ref("");
 const batchNumber = ref("");
 const step = ref<"form" | "review" | "done">("form");
@@ -67,6 +75,7 @@ const receiptDiscardError = ref(false);
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const views = computed(() => permitted(caps.value));
 const current = computed(() => ctx.value?.companies.find(c => c.company_id === companyId.value));
+provide(profitAccess, computed(() => canViewProfit(current.value?.role)));
 const tablet = matchMedia("(min-width:761px) and (max-width:1100px)");
 const compact = ref(tablet.matches);
 tablet.addEventListener("change", event => { compact.value = event.matches; });
@@ -428,7 +437,7 @@ function toReview() {
   if (expired.value || busy.value || pending.value || !companyReady.value) return;
   error.value = null;
   receiptStorageError.value = false;
-  if (validate()) step.value = "review";
+  if (validate() && receiptCost.value) step.value = "review";
 }
 
 function clearSettledReceipt(receiptKey: string, operationRef: string) {
@@ -488,8 +497,9 @@ async function send(request: ReceiptRequest) {
 function confirm() {
   const unit = product.value?.unit_code;
   if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value) return;
-  if (offline.value) return;
+  if (offline.value || !receiptCost.value) return;
   const request: ReceiptRequest = {
+    ...receiptCost.value,
     company_id: companyId.value,
     product_id: productId.value,
     warehouse_id: selectedShelf.value.warehouse_id,
@@ -595,7 +605,7 @@ const movementColumns=computed(()=>[
         <button v-if="views.length > 3" ref="moreButton" class="more" data-test="nav-more" :aria-expanded="more" @click="toggleMore"><Ellipsis :size="20"/>{{ views.indexOf(view) >= 3 ? label(view) : t("navMore") }}</button>
       </nav>
       <Palette v-if="ctx && ctx.company_id && !switching && !expired && !inviteToken" :key="companyId" :company="companyId" :login="ctx.user.login" :views="views" @navigate="navigate" @receive="startReceipt"/>
-      <Inbox v-if="ctx?.company_id && !switching && !expired && !inviteToken && (canReceive || views.includes('orders'))" :company="companyId" :key="companyId" :views="views"/>
+      <Inbox v-if="ctx?.company_id && !switching && !expired && !inviteToken && (canReceive || canManageOrders || views.includes('finance') || views.includes('catalog'))" :company="companyId" :key="companyId" :views="views"/>
       <button v-if="installer" type="button" class="action" @click="install">{{ t("installApp") }}</button>
       <div class="preferences">
         <label class="flex items-center gap-2">
@@ -646,12 +656,15 @@ const movementColumns=computed(()=>[
           :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
         <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }} <button class="underline" @click="refresh">{{ t("retry") }}</button></div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
-        <Orders :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" v-if="view === 'orders'" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
+        <SerialLookup v-if="canManageOrders && view === 'repairs'" :company="companyId" :key="companyId+view" />
+        <PCBuilder v-if="((view === 'orders' && !canManageOrders) || view === 'quotes') && (caps.includes('configure_pc') || caps.includes('assemble_pc'))"
+          :key="companyId+view+'pc'" :company="companyId" :caps="caps" :expanded="view==='orders'" />
+        <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId" />
         <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
-        <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Catalog :reorder="query.get('reorder') ?? ''" :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Warehouse :warehouse="query.get('warehouse') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
@@ -659,7 +672,7 @@ const movementColumns=computed(()=>[
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
           <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
-          <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
+          <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ unitLabel(pending.expected_unit_code) }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-3 flex gap-3">
             <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
             <button :class="[button, 'border border-slate-500']" :disabled="busy" @click="discardPending">{{ t("pendingDiscard") }}</button>
@@ -677,8 +690,11 @@ const movementColumns=computed(()=>[
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt>{{ t("receiptRef") }}</dt><dd class="code">{{ result.movement_id }}</dd>
               <dt>{{ t("colShelf") }}</dt><dd>{{ shelfName(result.location_id).warehouse }} <span class="code">{{ shelfName(result.location_id).code }}</span></dd>
-              <dt>{{ t("colQty") }}</dt><dd class="num">{{ fmt(result.quantity) }} {{ result.unit }}</dd>
+              <dt>{{ t("colQty") }}</dt><dd class="num">{{ fmt(result.quantity) }} {{ unitLabel(result.unit) }}</dd>
             </dl>
+            <div v-if="result.serial_numbers?.length && (result.sku || product?.product_id === result.product_id)" class="flex flex-wrap gap-2">
+              <LabelButton v-for="serial in result.serial_numbers" :key="serial" :title="result.sku || product!.sku" :value="serial" show-value />
+            </div>
             <button :class="[button, 'bg-blue-700 text-white']" data-test="again" @click="again">{{ t("newReceipt") }}</button>
           </div>
 
@@ -687,6 +703,9 @@ const movementColumns=computed(()=>[
               ✕ {{ t("errors." + error.code) }}
             </div>
 
+            <ReceiptPricing v-if="productId && selectedShelf" :key="companyId+productId+locationId"
+              v-model="receiptCost" :company="companyId" :warehouse="selectedShelf.warehouse_id" :product="productId"
+              :quantity="Number(quantity)" :review="step === 'review'" />
             <template v-if="step === 'form'">
               <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products"
                 search-test="receiving" select-test="product" :input-class="input" :button-class="button"
@@ -694,7 +713,7 @@ const movementColumns=computed(()=>[
                 :placeholder="t('productPlaceholder')" />
               <span v-if="fieldErrors.product" id="e-product" class="text-sm text-red-700">✕ {{ t("fieldErrors.product") }}</span>
 
-              <p v-if="product" class="text-sm">{{ t("unit") }}: <span class="code" data-test="unit">{{ product.unit_code }}</span></p>
+              <p v-if="product" class="text-sm">{{ t("unit") }}: <span class="code" data-test="unit">{{ unitLabel(product.unit_code) }}</span></p>
 
               <fieldset>
                 <legend class="font-medium">{{ t("shelf") }}</legend>
@@ -715,35 +734,32 @@ const movementColumns=computed(()=>[
                 <input v-model="quantity" inputmode="numeric" autocomplete="off" :class="[input, 'num']" :aria-invalid="!!fieldErrors.quantity" aria-describedby="e-qty" data-test="quantity" />
                 <span v-if="fieldErrors.quantity" id="e-qty" class="text-sm text-red-700">✕ {{ t("fieldErrors.quantity") }}</span>
               </label>
-              <label v-if="needsSerial" class="block">
-                <span class="font-medium">{{ t("receiptSerials") }}</span>
-                <textarea v-model="serialText" :class="input" rows="3" :aria-invalid="!!fieldErrors.serials" data-test="receipt-serials"></textarea>
-                <span v-if="fieldErrors.serials" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptSerialError") }}</span>
-              </label>
+              <SerialInput v-if="needsSerial" v-model="serialText" :quantity="Number(quantity)" :invalid="fieldErrors.serials" />
               <label v-if="needsBatch" class="block">
                 <span class="font-medium">{{ t("trackingBatchNumber") }}</span>
                 <input v-model="batchNumber" :class="input" maxlength="80" :aria-invalid="!!fieldErrors.batch" data-test="receipt-batch">
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || !receiptCost" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
               <p class="rounded bg-slate-100 p-3 dark:bg-slate-700" data-test="review-line">
-                {{ t("reviewLine", { quantity: fmt(quantity), unit: product?.unit_code ?? "", sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
+                {{ t("reviewLine", { quantity: fmt(quantity), unit: unitLabel(product?.unit_code ?? ""), sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
               </p>
               <p v-if="needsBatch" class="text-sm">{{ t("trackingBatchNumber") }} · <span class="code">{{ batchNumber }}</span></p>
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
               <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending || !receiptCost" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
           </form>
         </section>
 
+        <a v-if="view === 'receiving' && caps.includes('manage_catalog')" class="action" :href="formatRoute({ companyId, view: 'catalog' })">{{ t("pcSupplier") }}</a>
         <Delivery v-if="view === 'receiving' && canReceive" :key="companyId+query.toString()" :delivery="query.get('delivery') ?? ''" :initial-shelf="query.get('shelf') ?? ''" :company="companyId" :login="ctx.user.login"
           :products="products" :locations="locations" :blocked="!!pending || expired || busy" @posted="refresh" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
@@ -756,7 +772,7 @@ const movementColumns=computed(()=>[
           <p v-if="!stockFailed && !(view === 'stock' ? filtered : balances).length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
           <div v-for="b in (view === 'stock' ? filtered : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
-              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span></p>
+              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ unitLabel(b.unit_code) }}</span></p>
             <table class="mt-1 w-full text-sm">
               <thead><tr class="text-start text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th></tr></thead>
               <tbody>

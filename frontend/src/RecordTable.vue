@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends object">
 import { computed,onMounted,ref } from "vue";
+import EmailText from "./EmailText.vue";
 import { api } from "./api";
 import { t,locale } from "./i18n";
 type Column={id:string;title:string;value:(row:T)=>string|number;display?:(row:T)=>string};
@@ -100,7 +101,10 @@ async function save(){
       </tr></thead>
       <tbody>
         <tr v-for="row in visible" :key="identify(row)" class="border-t" :data-test="test">
-          <td v-for="c in shown" :key="c.id" :class="{pinned:pinned===c.id,code:c.id==='sku',num:typeof c.value(row)==='number'}">{{ c.display?c.display(row):c.value(row) }}</td>
+          <td :data-column="c.id" v-for="c in shown" :key="c.id" :class="{pinned:pinned===c.id,code:c.id==='sku',num:typeof c.value(row)==='number'}">
+            <EmailText v-if="c.id==='actor'" :address="String(c.value(row))" />
+            <template v-else>{{ c.display?c.display(row):c.value(row) }}</template>
+          </td>
           <td v-if="$slots.actions" class="text-end whitespace-nowrap"><slot name="actions" :row="row"/></td>
         </tr>
       </tbody>

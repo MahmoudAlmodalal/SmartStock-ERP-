@@ -33,11 +33,15 @@ def _financial_totals(doctype, identifiers, access, start, end):
     rows = frappe.get_all(doctype, {
         "company": access.erpnext_company, "name": ["in", sorted(identifiers)],
         "docstatus": 1, "posting_date": ["between", [start, end]],
-    }, ["currency", "grand_total"])
+    }, ["currency", "grand_total", "base_grand_total"])
     currencies = defaultdict(Decimal)
+    base = frappe.db.get_value("Company", access.erpnext_company, "default_currency")
     for row in rows:
         currencies[row.currency] += Decimal(str(row.grand_total))
-    return [{"currency": currency, "total": str(value)} for currency, value in sorted(currencies.items())]
+    result = [{"currency": currency, "total": str(value)} for currency, value in sorted(currencies.items())]
+    if any(c != base for c in currencies):
+        result[0].update(base_currency=base, base_total=str(sum(Decimal(str(r.base_grand_total)) for r in rows)))
+    return result
 
 
 def summary(company_id, period_start=None, period_end=None):

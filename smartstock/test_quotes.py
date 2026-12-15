@@ -7,6 +7,7 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock.commerce import currency_info
 from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.invoice import issue_invoice
@@ -27,9 +28,14 @@ class TestQuotes(IntegrationTestCase):
             put_stock(8)
             customer = self.customer()
             price_list = save_price_list({"company_id": COMPANY_A, "title": "Spring", "prices": {PRODUCT_A: "15.50"}})
-            quote = create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": frappe.utils.nowdate(),
+            quote = create_quote({"company_id": COMPANY_A, "currency": currency_info(COMPANY_A)["base_currency"], "customer_id": customer["customer_id"], "valid_until": frappe.utils.nowdate(),
                                   "price_list_id": price_list["price_list_id"], "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
             self.assertEqual(quote["total"], "31.00")
+            frappe.db.set_value(CUSTOMER, customer["customer_id"], "phone", "00972501234567")
+            sales = list_sales(COMPANY_A)
+            self.assertIn(PRODUCT_A, sales["pricing"])
+            self.assertNotIn(PRODUCT_B, sales["pricing"])
+            self.assertEqual(next(c["phone"] for c in sales["customers"] if c["customer_id"] == customer["customer_id"]), "00972501234567")
             self.assertIn("31.00", print_quote(COMPANY_A, quote["quote_id"])["html"])
             self.assertTrue(print_quote(COMPANY_A, quote["quote_id"], "pdf")["pdf_base64"].startswith("JVBER"))
             save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "prices": {PRODUCT_A: "28"}})
@@ -49,6 +55,10 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(get_quote(COMPANY_A, original.name)["order_id"], order["order_id"])
             body = {"company_id": COMPANY_A, "order_id": order["order_id"]}
             booked = confirm_order(body)
+            from smartstock.orders import list_orders
+            shared = list_orders(COMPANY_A, order_reference=original.name)["orders"][0]
+            self.assertEqual(shared["customer_phone"], "00972501234567")
+            self.assertEqual(shared["sale"], {"total": "31.00", "currency": quote["currency"]})
             customer_doc = frappe.db.get_value(CUSTOMER, customer["customer_id"], "erp_customer")
             sales_order = frappe.get_doc("Sales Order", booked["sales_order"])
             self.assertEqual((sales_order.customer, sales_order.items[0].rate), (customer_doc, 15.5))
@@ -98,7 +108,7 @@ class TestQuotes(IntegrationTestCase):
             ref = str(uuid4())
             request = {
                 "company_id": COMPANY_A, "customer_id": customer["customer_id"], "valid_until": today.isoformat(),
-                "operation_ref": ref, "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
+                "operation_ref": ref, "currency": currency_info(COMPANY_A)["base_currency"], "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
             }
             original = create_quote(request)
             self.assertEqual(original["total"], "31.00")

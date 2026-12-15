@@ -1,13 +1,43 @@
 <script setup lang="ts">
+import LocalDate from "./LocalDate.vue";
 import { useDraft } from "./useDraft";
 import SectionLinks from "./SectionLinks.vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import WhatsAppShare from "./WhatsAppShare.vue";
+import { quoteSummary } from "./whatsapp";
+import ProfitMargin from "./ProfitMargin.vue";
+import { lockedRate, profitAccess, type Estimate } from "./profit";
+import { computed, inject, watch, onBeforeUnmount, onMounted, ref } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
-import { t } from "./i18n";
+import { displayDate, t } from "./i18n";
 import { formatRoute } from "./route";
 
 const props = defineProps<{ companyId: string; initial?:string; userLogin?: string }>();
+const emit=defineEmits<{converted:[code?: string | null]}>();
+const allowed = inject(profitAccess, undefined);
+const base = ref(""), defaultCurrency = ref(""), draftRate = ref<string>();
+const currency=ref(""), currencies=ref<string[]>([]);
+onMounted(async()=>{
+  try {
+    const config=await api.currencies(props.companyId);
+    base.value = config.base_currency;
+    defaultCurrency.value = config.sales_currency;
+    currencies.value=config.currencies;
+    if(config.currencies.length>1)currency.value=config.sales_currency;
+  } catch { /* Existing base currency quotes remain available. */ }
+});
+const sellingCurrency = computed(() => currency.value || defaultCurrency.value);
+watch(sellingCurrency, async (code, _, onCleanup) => {
+  draftRate.value = undefined;
+  if (!allowed?.value || !code) return;
+  if (code === base.value) { draftRate.value = "1"; return; }
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  try {
+    const info = await api.currencies(props.companyId, code);
+    if (!stale) draftRate.value = info.rate;
+  } catch { /* Leave the estimate unavailable without blocking the quote. */ }
+});
 const term=ref(props.initial??"");
 const card = "panel space-y-3";
 const input = "field";
@@ -47,6 +77,22 @@ const portalContacts = ref<PortalContact[]>([]);
 type DraftLine = { product_id: string; sku: string; quantity: number };
 type PendingQuote = { request: QuoteSubmission & { operation_ref: string }; draft: DraftLine[] };
 const lines = ref<DraftLine[]>([]);
+const draftEstimate = computed<Estimate>(() => {
+  const prices = data.value?.price_lists.find(list => list.price_list_id === quoteList.value)?.prices;
+  return {
+    rate: draftRate.value, currency: sellingCurrency.value,
+    lines: lines.value.map(({product_id, quantity}) => {
+      const product = data.value?.pricing?.[product_id];
+      return {quantity, cost: product?.cost, price: prices?.[product_id] ?? product?.price};
+    }),
+  };
+});
+function savedEstimate(quote: SalesQuote): Estimate {
+  return {
+    rate: lockedRate(quote, base.value), net: quote.total, currency: quote.currency,
+    lines: quote.lines.map(l => ({quantity: l.quantity, cost: data.value?.pricing?.[l.product_id]?.cost})),
+  };
+}
 const pendingQuote = ref<PendingQuote | null>(null);
 const quoteStorageError = ref<"blocked" | "cleanup" | null>(null);
 const resolvedQuote = ref<"saved" | "rejected" | null>(null);
@@ -209,7 +255,7 @@ function saveQuote() {
     draft,
     request: {
       company_id: props.companyId, customer_id: quoteCustomer.value, price_list_id: quoteList.value || undefined,
-      valid_until: validUntil.value, operation_ref: crypto.randomUUID(),
+      valid_until: validUntil.value, ...(currency.value?{currency:currency.value}:{}), operation_ref: crypto.randomUUID(),
       lines: draft.map(({ product_id, quantity }) => ({ product_id, quantity })),
     },
   };
@@ -253,6 +299,7 @@ function lookupQuote() {
 
 const convert = (quote: SalesQuote) => run(async () => {
   const updated = await api.convertSalesQuote({ company_id: props.companyId, quote_id: quote.quote_id });
+  emit("converted", updated.display_code);
   data.value!.quotes = data.value!.quotes.map(row => row.quote_id === updated.quote_id ? updated : row);
   if (searchedQuote.value?.quote_id === updated.quote_id) searchedQuote.value = updated;
 });
@@ -353,7 +400,8 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
           <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
-          <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input" data-test="quote-valid-until"></label>
+          <label v-if="currencies.length>1">{{ t("quickCurrency") }}<select v-model="currency" data-test="quote-currency" class="field"><option v-for="c in currencies" :key="c">{{ c }}</option></select></label>
+          <label>{{ t("quoteValidUntil") }}<LocalDate v-model="validUntil" type="date" :min="today" :class="input" data-test="quote-valid-until" /></label>
         </div>
         <ActiveSkuPicker v-model="quoteProduct" :company-id="companyId" :products="products"
           :excluded-ids="stagedIds" search-test="quote" select-test="quote-product"
@@ -363,6 +411,7 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
         <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <ProfitMargin v-if="allowed" :input="draftEstimate" />
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
         </template>
       </div>
@@ -387,11 +436,14 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
       <ul class="space-y-3">
         <li v-for="quote in visibleQuotes" :key="quote.quote_id" :class="card" data-test="quote-result">
           <p class="font-medium">{{ customerOf(quote.customer_id) }} · {{ quote.total }} {{ quote.currency }}</p>
+          <ProfitMargin v-if="allowed" :input="savedEstimate(quote)" />
           <p>{{ t("quoteReference") }}: <bdi dir="ltr" data-test="quote-reference">{{ quote.quote_id }}</bdi></p>
-          <p>{{ t("quoteValidUntil") }} {{ quote.valid_until }}</p>
+          <p>{{ t("quoteValidUntil") }} {{ displayDate(quote.valid_until) }}</p>
           <ul><li v-for="line in quote.lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} · {{ line.unit_price }} {{ quote.currency }}</li></ul>
+          <WhatsAppShare class="me-2" :disabled="busy" :summary="quoteSummary(quote, today)"
+            :phone="data.customers.find(c => c.customer_id === quote.customer_id)?.phone" />
           <button type="button" :class="[button, 'me-2']" :disabled="busy" data-test="quote-pdf" @click="download(quote)">{{ t("quoteDownload") }}</button>
-          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders', orderReference: quote.quote_id })" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }}</a>
+          <a v-if="quote.order_id" :href="formatRoute({ companyId, view: 'orders' }) + (quote.display_code ? '?q=' + encodeURIComponent(quote.display_code) : '')" class="underline" data-test="quote-converted">{{ t("quoteOpenOrders") }} <bdi dir="ltr">{{ quote.display_code }}</bdi></a>
           <button v-else type="button" :class="button" :disabled="busy || quote.valid_until < today" data-test="quote-convert" @click="convert(quote)">{{ t("quoteConvert") }}</button>
         </li>
       </ul>

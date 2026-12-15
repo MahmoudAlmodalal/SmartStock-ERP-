@@ -58,12 +58,23 @@ def _rules(company_id, product_id=None, *, for_update=False):
     products = frappe.db.get_values(PRODUCT, filters, FIELDS, as_dict=True, order_by="sku asc", for_update=for_update)
     if not products:
         return []
+    available, _ = shelf_availability(company_id, products, for_update=for_update)
+    return _suggestions(company_id, products, available, for_update)
+
+
+def shelf_availability(company_id, products, *, for_update=False):
     warehouses = list(_shelves(company_id))
+    updated = {}
     available = defaultdict(Decimal)
     if warehouses:
         for row in frappe.db.get_values("Bin", {"item_code": ["in", [p.item for p in products]], "warehouse": ["in", warehouses]},
-                                       ["item_code", "actual_qty", "reserved_stock"], as_dict=True, for_update=for_update):
+                                       ["item_code", "actual_qty", "reserved_stock", "modified"], as_dict=True, for_update=for_update):
+            updated[row.item_code] = max(updated.get(row.item_code, row.modified), row.modified)
             available[row.item_code] += Decimal(str(row.actual_qty or 0)) - Decimal(str(row.reserved_stock or 0))
+    return available, updated
+
+
+def _suggestions(company_id, products, available, for_update):
     incoming = defaultdict(int)
     selected = {product.name for product in products}
     open_orders = frappe.db.get_values(SUPPLIER_ORDER, {"company": company_id, "status": ["in", ["draft", "partial"]]},

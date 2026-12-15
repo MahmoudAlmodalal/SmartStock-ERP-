@@ -90,7 +90,11 @@ class TestImportCompanyLock(unittest.TestCase):
         database.get_value.return_value = 5
         database.exists.side_effect = AssertionError("read one order at a time")
 
-        def read(doctype, filters, fields=None, *, pluck=None):
+        def read(doctype, *args, filters=None, fields=None):
+            if doctype == orders.PRODUCT:
+                filters, fields = args
+            else:
+                self.assertFalse(args, "Use named filters with named fields in Frappe")
             self.assertEqual(filters["company"], company)
             if doctype == orders.PRODUCT:
                 return [SimpleNamespace(name="p1", sku="RAM-001", active=True)]
@@ -149,7 +153,7 @@ class TestImportCompanyLock(unittest.TestCase):
     def test_changed_or_unverifiable_replay_holds_fulfillment_without_overwriting_order(self):
         company = "0c1b32d8-e466-454c-ad2b-a31f448d0ced"
         file = HEADER + "\nA\ti1\t2026-12-01\tRAM\t1\tBuyer\nA\ti2\t2026-12-01\tCPU\t2\tBuyer"
-        payload = dict(company_id=company, seller_account="Fixture", marketplace="DE", file_text=file)
+        payload = {"company_id": company, "seller_account": "Fixture", "marketplace": "DE", "file_text": file}
         key = rules.dedupe_key(company, "Fixture", "DE", "A")
         order = SimpleNamespace(company=company, dedupe_key=key, marketplace_hold=None,
                                 seller_fingerprint=rules.order_fingerprint(rules.parse(file).orders["A"]))
@@ -163,7 +167,7 @@ class TestImportCompanyLock(unittest.TestCase):
             patch.object(orders, "_record_audit"),
         ):
             header, first, second = file.splitlines()
-            replay = orders.import_orders(dict(payload, file_text="\n".join([header, second, first])))
+            replay = orders.import_orders(dict(payload, file_text=f"{header}\n{second}\n{first}"))
             self.assertEqual(replay["orders_duplicate"], 1)
             for change in (("RAM", "SSD"), ("i2", "i3"), ("Buyer", "Other"), ("\t2\t", "\t3\t")):
                 preview = orders.import_orders(dict(payload, dry_run=True, file_text=file.replace(*change)))
@@ -239,9 +243,11 @@ class TestParse(unittest.TestCase):
             good = delimiter.join(("A-1", "i1", "2026-12-01", "SKU-A", "1", "Person"))
             for invalid in ('"Unclosed field', '"Closed field"junk'):
                 bad = delimiter.join(("A-2", "i2", "2026-12-01", "SKU-A", "1", invalid))
-                with self.subTest(delimiter=delimiter, invalid=invalid):
-                    with self.assertRaisesRegex(rules.FileError, "The file could not be read as CSV or TSV"):
-                        rules.parse(f"{header}\n{good}\n{bad}\n{good}\n")
+                with (
+                    self.subTest(delimiter=delimiter, invalid=invalid),
+                    self.assertRaisesRegex(rules.FileError, "The file could not be read as CSV or TSV"),
+                ):
+                    rules.parse(f"{header}\n{good}\n{bad}\n{good}\n")
 
     def test_valid_multiline_quoted_fields_keep_their_data_row_number(self):
         first = 'A-1\ti1\t2026-12-01\tSKU-A\t1\t"First ""Nickname""\nLast"'

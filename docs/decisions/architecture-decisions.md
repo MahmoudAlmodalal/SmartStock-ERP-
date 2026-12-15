@@ -14,9 +14,9 @@ One business can operate several legal companies. Independent customer organizat
 
 SmartStock maintains operation references and projects ERPNext balances to its screens. Order confirmation reserves units, confirmed picks move units to staging, and dispatch removes units from the company. Work Orders consume components and produce finished devices. The shipment-linked Sales Invoice issues the bill with `Update Stock` disabled. These event boundaries keep quantity changes and accounting traceable through the documents that caused them. [Fulfillment workflow](../modules/fulfillment.md) · [Sales Invoice](https://docs.frappe.io/erpnext/sales-invoice)
 
-## ADR-0004 — Start with seller-order files and a single accounting destination
+## ADR-0004 — Direct sales and company-selected accounting exports
 
-The first warehouse must be able to operate while Amazon credentials are being arranged. File import is the initial intake, followed by authorized SP-API ingestion. ERPNext issues the invoice and the pilot's existing accounting program receives its approved data via a destination-specific connector. A deployment with an unverified connector can exercise the warehouse workflow in staging. Pilot release requires financial reconciliation in the selected program. [Product requirements](../product/requirements.md) · [Delivery plan](../modules/delivery-plan.md)
+Revised 15 December 2026. Direct orders are the default intake for store and messaging sales. Quotes, seller files and authorized SP-API ingestion remain available. Each intake uses the same stock reservation and fulfillment pipeline. ERPNext issues invoices in the agreed currency. A company can export posted documents through a mapped CSV/XLSX file or an approved DATEV profile. Sites with automatic delivery retain their connector. An invoice can belong to only one active export or confirmed transfer. A deployment with an unverified connector can exercise the warehouse workflow in staging. Pilot release requires financial reconciliation in the selected program. [Product requirements](../product/requirements.md) · [Delivery plan](../modules/delivery-plan.md)
 
 ## ADR-0005 — Support hosted and customer-installed delivery
 

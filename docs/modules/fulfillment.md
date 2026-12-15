@@ -7,8 +7,8 @@ SmartStock tracks inventory from location-level receiving through order, pick, a
 1. Authorize the user for the company and warehouse. Require a positive exact decimal quantity, valid IDs and the expected unit. The fixture uses whole `pcs`. Quantities and precision for other units require pilot approval.
 2. In one transaction claim the unique company and operation reference. A repeat with the same canonical input returns the original receipt after current access is checked. A repeat with different input returns an idempotency conflict. Use current locking reads for a conflicting claim or master change.
 3. Verify product, warehouse and location access and membership again as needed within the transaction. Verify the location belongs to the chosen warehouse. Check activity and compare the stored unit with the submitted unit. A unit mismatch requires a review and a newly confirmed operation for a new receipt.
-4. For a new ERP-002 receipt, read the approved basic rate from the locked company product and set it explicitly on the Material Receipt row. The synthetic `RAM-001` rate is EUR 10 per `pcs`. A missing or nonpositive rate aborts the transaction. Finance approves the pilot rates before live receiving.
-5. Submit an ERPNext Material Receipt Stock Entry and record the receipt snapshot and actor. The receipt, operation record and audit commit together. The product's stock unit is fixed after its first movement. A concurrent unit change follows the same product-lock discipline as receiving. [Product and location mapping](../migration/doctype-mapping.md) · [Stock Entry](https://docs.frappe.io/erpnext/stock-entry)
+4. Choose the approved product rate, enter a unit cost and currency, or select a line from an open ERPNext Purchase Order. Enter quantities in stock units. For a partial purchase, the next receipt shows the remaining units. For foreign ad-hoc costs, check the ERPNext buying rate and converted amount. An Administrator or Owner with receiving access must explicitly confirm a zero cost.
+5. Submit a Purchase Receipt for a native PO or a Material Receipt Stock Entry for an ad-hoc delivery. Record the receipt snapshot and actor. The receipt, operation record and audit commit together. The product's stock unit is fixed after its first movement. A concurrent unit change follows the same product-lock discipline as receiving. [Product and location mapping](../migration/doctype-mapping.md) · [Stock Entry](https://docs.frappe.io/erpnext/stock-entry)
 
 ## Import through dispatch
 
@@ -39,6 +39,18 @@ Scan or enter one serial per line on the order's pick list. SmartStock validates
 
 For a partial return, use **Select items to return** on the shipment and choose the returned serials or enter the quantities received from each original lot. The form shows identities still eligible for return. A complete return receives all remaining identities. Returned goods go to quarantine. After inspection, SmartStock posts the same identities to the selected shelf or to scrap, and links the credit to the original invoice when one was issued. Return history shows the received serials and lots. The supplier receiving screen supports one lot per receipt. [Serial and Batch Bundle](https://docs.frappe.io/erpnext/serial-and-batch-bundle/)
 
+## Custom PC assembly
+
+After deploying the updated app, run `bench --site SITE migrate` and serve the rebuilt frontend. Assign **Configure PCs** to sales staff and **Assemble PCs** to technicians in Members. Administrators have both permissions. Set the finished SKU to serial tracking without batch tracking, set its selling price, and enter warranty periods in days on the ERPNext Items.
+
+1. In Orders or Quotes, open **Custom PC assembly**. Create a single-device order for an existing customer or select an unfulfilled PC order. Search for components, set quantities and save the configuration.
+2. Start the build. If a component is short, replenish stock and retry. The saved configuration remains available and the build holds no stock until every part can be reserved.
+3. Scan the reserved components. On failure, select the faulty unit and record the reason. Leave it in Quarantine. Collect the reserved replacement from the displayed shelf and scan its serial. If no replacement is available, the build stays paused until stock arrives.
+4. Scan the finished device serial and complete the build. Follow the existing inspection and dispatch process. The Delivery Note and Sales Invoice show the shipped serials.
+5. In Orders or Repairs, scan a finished device or installed component in **Find sale and warranty**. Check the invoice and customer before taking a return. Coverage starts on the invoice date. The component period takes priority, with the PC period as fallback. Older sales without reliable evidence show unknown coverage.
+
+For a valuation check, receive four units at 100 in company currency on an empty shelf. The Dashboard inventory value should increase by 400 and today's Stock Ageing export should show 400 in the first age band. Compare both to the submitted stock ledger entry.
+
 ## Manufacturing schedule and costs
 
 In Reports, choose **Schedule a build**, select the approved bill of materials and enter a quantity and local start time. SmartStock reserves the component stock before releasing the work order. With **Enable Operations & Job Cards** active in ERPNext Manufacturing Settings, ERPNext creates job cards for the BOM operations and schedules them according to the workstation configuration. Configure BOM operations, working hours, holidays and capacity in ERPNext, and record actual job card time there.
@@ -63,3 +75,11 @@ For service billing, set the company's `service_item` under `smartstock_repairs`
 - A ready-made device ships as stock for one finished item. A bundle ships its component items. An assembled device consumes components when the work order is completed and ships as a finished item. A canceled order may release a finished device for sale. It does not convert finished stock back into parts.
 - For cancellation before dispatch, release unused reservations and confirm the physical return of staged pieces or unconsumed work-in-progress through a transfer. Pending return pieces remain unavailable for sale. Correct posted deliveries and invoices through authorized ERPNext return and credit documents linked to the originals.
 - Inventory uses on-hand minus reserved minus unavailable to show available quantity. A quarantined unit belongs to unavailable only once. Derive all quantities from the validated ERPNext records. Retain source references and actor details for each operation. [Product Bundle](https://docs.frappe.io/erpnext/product-bundle) · [Sales Invoice](https://docs.frappe.io/erpnext/sales-invoice)
+
+### Supplier RMA tracking and thermal labels
+
+After migration, catalog managers can open the company-wide Warehouse view and search quarantine by SKU, batch or serial. Select the original receipt if several match, then use **تحويل لمرتجع مورد (RMA)** when the item is sent. The receipt determines the supplier. Native purchases use the Purchase Receipt and SmartStock supplier orders use their Material Receipt. Receipts without a supplier remain visible without a send action. For unnumbered stock, check the receipt against the physical paperwork before sending.
+
+Record **تم الاستبدال** or **إشعار دائن** to close the case. These actions track the outcome only. Post physical movements and financial credits separately in ERPNext. The quarantine balance continues to follow the stock ledger.
+
+Use **طباعة ملصق** on a shelf or a received or assembled serial. Select 50 × 30 mm media at actual size with printer headers and footers off. The barcode contains the shelf code or serial exactly as shown. Long identifiers use Data Matrix and require a 2D scanner. Short identifiers use Code 128.

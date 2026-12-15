@@ -6,6 +6,13 @@ from smartstock.access import AccessError
 
 # Keep identifiers, amounts and product names exactly as recorded in ERPNext.
 _LABELS = {
+    "paid": ("Bezahlt", "Fully paid", "مدفوع بالكامل"),
+    "partial": ("Teilzahlung / Anzahlung", "Partially paid / deposit", "مدفوع جزئياً / عربون"),
+    "unpaid": ("Unbezahlt", "Unpaid", "غير مدفوع"),
+    "received": ("Gezahlt", "Paid", "المدفوع"),
+    "due": ("Offen", "Outstanding", "المتبقي (ذمة)"),
+    "order_due": ("Offener Gesamtauftrag", "Balance for the entire order", "المتبقي على كامل الطلب"),
+    "unknown_due": ("Betrag noch unbekannt", "Balance unavailable", "الرصيد غير متاح"),
     "pick": ("Kommissionierliste", "Pick list", "قائمة الجمع"),
     "parts": ("Kommissionierliste Montage", "Parts list", "قائمة القطع"),
     "delivery": ("Lieferschein", "Delivery note", "إشعار التسليم"),
@@ -28,6 +35,19 @@ _LABELS = {
     "tax": ("Umsatzsteuer", "VAT", "ضريبة القيمة المضافة"),
     "total": ("Gesamt", "Total", "الإجمالي"),
 }
+
+
+def payment_html(view, locale, *, order=False):
+    t = labels(locale)
+    status = view.get("payment_status")
+    if not status:
+        return f'<p>{t["unknown_due"]}</p>' if order else ""
+    color = {"paid": "#166534", "partial": "#92400e", "unpaid": "#991b1b"}[status]
+    paid = escape(identifier(f'{view["paid_amount"]} {view["currency"]}', locale))
+    due = escape(identifier(f'{view["outstanding_amount"]} {view["currency"]}', locale))
+    label = t["order_due" if order else "due"]
+    return (f'<p><strong style="color:{color};border:1px solid;padding:3px">{t[status]}</strong>'
+            f' · {t["received"]} {paid} · <b>{label} {due}</b></p>')
 
 
 def labels(locale: str) -> dict[str, str]:

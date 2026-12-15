@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { orderLabel } from "./displayCode";
 import { Search, Star, X } from "@lucide/vue";
 import { api, type Product, type Order } from "./api";
 import { t } from "./i18n";
@@ -40,7 +41,7 @@ async function enter(){
     if(term.value.trim()!==code || !dialog.value?.open) return;
     if(result.total===1) jump(props.views.includes("catalog")?"catalog":"stock",result.products[0].sku);
     else if(result.total>1) products.value=result.products;
-    else if(orders.value.length===1) jump("orders",orders.value[0].external_order_id);
+    else if(orders.value.length===1) jump("orders",orderLabel(orders.value[0]));
     else if(pages.value.length===1) jump(pages.value[0]);
   }catch{failed.value=true;}
 }
@@ -74,7 +75,7 @@ watch(term, (value, _, cleanup) => {
         products.value = p.products.slice(0,5);
         other.value=[
           ...locations.shelves.slice(0,4).map(s=>({view:"warehouse" as const,name:s.warehouse_name+" · "+s.location_code,query:s.location_code})),
-          ...(repairs?.repairs??[]).slice(0,4).map(r=>({view:"repairs" as const,name:r.device+" · "+r.serial_number,query:r.repair_id})),
+          ...(repairs?.repairs??[]).slice(0,4).map(r=>({view:"repairs" as const,name:[r.display_code,r.device,r.serial_number].filter(Boolean).join(" · "),query:r.display_code || r.serial_number})),
           ...(sales?.quotes??[]).slice(0,4).map(r=>({view:"quotes" as const,name:(sales?.customers.find(c=>c.customer_id===r.customer_id)?.display_name??"")+" · "+r.total+" "+r.currency,query:r.quote_id})),
         ];
         orders.value = o?.orders.slice(0,5) ?? [];
@@ -97,7 +98,7 @@ watch(term, (value, _, cleanup) => {
         <button @click="jump(views.includes('catalog') ? 'catalog' : 'stock',p.sku)"><b class="code">{{ p.sku }}</b>{{ p.name }}</button>
         <button v-if="views.includes('receiving')" @click="dialog?.close(); emit('receive',p)">{{ t('navReceiving') }}</button>
       </div>
-      <button v-for="o in orders" :key="o.order_id" @click="jump('orders',o.external_order_id)">{{ t('navOrders') }} · {{ o.external_order_id }}</button>
+      <button v-for="o in orders" :key="o.order_id" @click="jump('orders',orderLabel(o))">{{ t('navOrders') }} · {{ orderLabel(o) }}</button>
       <button v-for="item in other" :key="item.view+item.name+item.query" @click="jump(item.view,item.query)"><component :is="icons[item.view]" :size="18"/>{{ label(item.view) }} · {{ item.name }}</button>
       <template v-if="term.trim()">
         <button v-for="v in views.filter(x=>['stock','warehouse','orders','catalog','repairs','quotes'].includes(x))" :key="v" @click="jump(v,term.trim())"><component :is="icons[v]" :size="17"/>{{ label(v) }} · {{ term }}</button>

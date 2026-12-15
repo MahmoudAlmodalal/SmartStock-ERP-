@@ -8,14 +8,13 @@ outcome is retried with the same key. Otherwise Finance must settle the earlier 
 """
 
 import json
-from datetime import timedelta
 from typing import Any
 
 import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from smartstock.access import AccessError, public_uuid
-from smartstock.invoice import TRANSFER, _finance, _reference
+from smartstock.invoice import TRANSFER, _finance, _reference, transfer_state
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
 
@@ -62,7 +61,13 @@ def _claim(key: str):
     if not row or row.status != "pending":
         commit()
         return None
-    frappe.db.set_value(TRANSFER, key, "status", "in_flight")
+    if getattr(row, "company", None):
+        from smartstock import datev, exports
+        if any(row.invoice in frappe.parse_json(batch.documents)
+               for table in (exports.BATCH, datev.BATCH) for batch in exports._claims(row.company, table)):
+            commit()
+            return None
+    frappe.db.set_value(TRANSFER, key, {"status": "in_flight", "last_failure_code": None})
     commit()
     return row
 
@@ -86,11 +91,15 @@ def deliver(key: str) -> str:
         reference = _external_reference(destination(key, json.loads(row.payload)))
         if not reference:
             raise DeliveryUnknown()
-    except DeliveryRejected:
-        frappe.db.set_value(TRANSFER, key, "status", "pending")
+    except DeliveryRejected as rejection:
+        # Only known codes are safe to publish. Connector messages can contain secrets.
+        code = rejection.args[0] if rejection.args else None
+        if not isinstance(code, str) or code not in ("missing_account_mapping", "closed_period"):
+            code = "destination_rejected"
+        frappe.db.set_value(TRANSFER, key, {"status": "pending", "last_failure_code": code})
         commit()
         return "pending"
-    except Exception:
+    except Exception:  # noqa: BLE001 - an unexpected connector failure can follow a successful posting
         frappe.log_error(f"Accounting delivery outcome unclear for {key}")
         return _settle_unclear(key, destination)
     frappe.db.set_value(TRANSFER, key, {"status": "confirmed", "external_reference": reference})
@@ -160,5 +169,4 @@ def retry_transfer(payload: dict[str, Any]) -> dict[str, Any]:
     commit()
     if frappe.db.get_value(TRANSFER, key, "status") == "pending":
         deliver(key)
-    row = frappe.db.get_value(TRANSFER, key, ["status", "destination", "external_reference"], as_dict=True)
-    return {"invoice": invoice, "status": row.status, "destination": row.destination, "external_reference": row.external_reference or None}
+    return {"invoice": invoice, **transfer_state(key)}

@@ -51,6 +51,17 @@ describe("stock ageing report download", () => {
     vi.useRealTimers();
   });
 
+  it("compares the initial period before any manual date changes", async () => {
+    await mount();
+    const compare = [...root.querySelectorAll("button")].find(
+      button => button.textContent?.trim().startsWith(t("compare")),
+    )!;
+    compare.click();
+    await flush();
+    expect(api.operationsSummary).toHaveBeenLastCalledWith("company-a", "2026-11-19", "2026-11-30");
+    expect(root.querySelector(".comparison")).not.toBeNull();
+  });
+
   it("does not download a late report after leaving the reports view", async () => {
     let resolve!: (file: typeof report) => void;
     const pending = new Promise<typeof report>(done => { resolve = done; });

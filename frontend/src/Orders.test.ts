@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type Order } from "./api";
 import Orders from "./Orders.vue";
+import { locale } from "./i18n";
 
 const order = (id: string): Order => ({
   order_id: id, external_order_id: id, seller_account: "Fixture Seller", marketplace: "DE",
@@ -33,6 +34,78 @@ function delayed() {
 }
 
 describe("order pick list selection", () => {
+  it("validates check details and refreshes the Arabic balance after settlement", async () => {
+    const old = locale.value;
+    const original = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = vi.fn();
+    try {
+      locale.value = "ar";
+      const partial: Order = { ...order("A"), currency: "ILS", total_amount: "1000.00",
+        paid_amount: "250.00", outstanding_amount: "750.00", payment_status: "partial" };
+      vi.mocked(api.orders).mockResolvedValueOnce({ orders: [partial], total: 1 })
+        .mockResolvedValue({ orders: [{ ...partial, paid_amount: "1000.00", outstanding_amount: "0.00", payment_status: "paid" }], total: 1 });
+      const post = vi.spyOn(api, "recordCustomerPayment").mockResolvedValue({ payment_entry: "PE-1" });
+      await mount();
+      expect(row("A").textContent).toContain("مدفوع جزئياً / عربون");
+      row("A").querySelector<HTMLButtonElement>('[data-test="payment-open"]')!.click();
+      await flush();
+      const form = root.querySelector<HTMLFormElement>('[data-test="payment-form"]')!;
+      const submit = form.querySelector<HTMLButtonElement>('[type="submit"]')!;
+      const set = async (selector: string, value: string) => {
+        const el = form.querySelector<HTMLInputElement>(selector)!;
+        el.value = value;
+        el.dispatchEvent(new Event(selector === "select" ? "change" : "input"));
+        await flush();
+      };
+      await set("input", "751");
+      expect(submit.disabled).toBe(true);
+      form.querySelector<HTMLButtonElement>('[data-test="payment-full"]')!.click();
+      await set("select", "check");
+      expect(submit.disabled).toBe(true);
+      await set("input[maxlength]", "CHK-5");
+      await set("input[type=date]", "2026-12-15");
+      expect(submit.disabled).toBe(false);
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
+      await flush();
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ amount: "750.00", payment_method: "check",
+        reference_number: "CHK-5", reference_date: "2026-12-15" }));
+      expect(row("A").textContent).toContain("مدفوع بالكامل");
+      expect(row("A").querySelector('[data-test="payment-open"]')).toBeNull();
+    } finally {
+      locale.value = old;
+      HTMLDialogElement.prototype.showModal = original;
+    }
+  });
+  it("opens on the list, keeps direct drafts and hides operation UUIDs", async () => {
+    const id = "12ac4155-4412-4318-8d00-000000000001";
+    vi.mocked(api.orders).mockResolvedValue({ orders: [
+      { ...order(id), external_order_id: "SO-" + id, display_code: "SO-2026-0104" },
+      { ...order("MARKET-7"), display_code: "SO-2026-0105" },
+    ], total: 2 });
+    await mount();
+    const get = (key: string) => root.querySelector<HTMLElement>(`[data-test="${key}"]`);
+    expect(get("orders-list")?.style.display).not.toBe("none");
+    expect(get("quick-order")).toBeNull();
+    expect(get("tab-pcTitle")).toBeNull();
+    expect(row("SO-2026-0104").textContent).not.toContain(id);
+    expect(row("SO-2026-0105").textContent).toContain("MARKET-7");
+    get("tab-newDirect")!.click();
+    await flush();
+    expect(get("orders-list")?.style.display).toBe("none");
+    const name = get("quick-name") as HTMLInputElement;
+    name.value = "Draft";
+    name.dispatchEvent(new Event("input"));
+    get("tab-sellerFiles")!.click();
+    await flush();
+    expect(get("quick-order")?.style.display).toBe("none");
+    get("tab-newDirect")!.click();
+    await flush();
+    expect((get("quick-name") as HTMLInputElement).value).toBe("Draft");
+    get("tab-ordersTitle")!.click();
+    await flush();
+    expect(get("orders-list")?.style.display).not.toBe("none");
+  });
+
   beforeEach(() => {
     sessionStorage.clear();
     vi.spyOn(api, "orders").mockResolvedValue({ orders: [order("A"), order("B")], total: 2 });
@@ -42,6 +115,50 @@ describe("order pick list selection", () => {
     app?.unmount();
     app = undefined;
     vi.restoreAllMocks();
+  });
+
+  it("opens the matching shipment invoice from a sync alert without issuing one", async () => {
+    const shipments = ["one", "two"].map(id => ({
+      shipment_id: id, delivery_note: "DN-" + id, sales_invoice: "INV-" + id, status: "dispatched",
+      delivery_return: null, return_id: null, lines: [],
+    }));
+    vi.mocked(api.orders).mockResolvedValue({ orders: [
+      { ...order("A"), display_code: "SO-123", status: "dispatched", shipments },
+    ], total: 1 });
+    const get = vi.spyOn(api, "getInvoice").mockResolvedValue({
+      order_id: "A", invoice: "INV-two", delivery_note: "DN-two", currency: "EUR", total: "10",
+      synchronization: { status: "pending", destination: "default", last_failure_code: "closed_period" }, lines: [],
+    });
+    const issue = vi.spyOn(api, "issueInvoice");
+    root = document.createElement("div");
+    app = createApp(Orders, { companyId: "C", userLogin: "user", initial: "SO-123", initialInvoice: "INV-two" });
+    app.mount(root);
+    await flush();
+    await flush();
+    expect(get).toHaveBeenCalledWith("C", "A", "two");
+    expect(issue).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-test="invoice-number"]')?.textContent).toBe("INV-two");
+  });
+
+  it("requires a delivery-note choice before invoicing multiple shipments", async () => {
+    const shipments = ["one", "two"].map(id => ({
+      shipment_id: id, delivery_note: "DN-" + id, sales_invoice: null, status: "dispatched",
+      delivery_return: null, return_id: null, lines: [],
+    }));
+    vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), status: "dispatched", shipments }], total: 1 });
+    const issue = vi.spyOn(api, "issueInvoice").mockResolvedValue({
+      order_id: "A", invoice: "INV-two", delivery_note: "DN-two", currency: "EUR", total: "10",
+      synchronization: { status: "pending", destination: "default" }, lines: [],
+    });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="shipment-invoice"]')!.click();
+    await flush();
+    expect(issue).not.toHaveBeenCalled();
+    const choices = row("A").querySelectorAll<HTMLButtonElement>('[data-test="invoice-choice"] button');
+    expect([...choices].map(choice => choice.textContent)).toEqual(["DN-one", "DN-two"]);
+    choices[1].click();
+    await flush();
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ order_id: "A", shipment_id: "two" }));
   });
 
   it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {

@@ -101,7 +101,7 @@ main .num { font-variant-numeric:tabular-nums; }
 .portal main > header { padding-block:15px; border-bottom:1px solid var(--line); }
 .portal main > label { display:block; }
 @media (min-width:1050px) {
-  .workspace[data-view=receiving] { display:grid; grid-template-columns:1.15fr 1fr; align-items:start; gap:18px; }
+  .workspace[data-view=receiving] { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); align-items:start; gap:18px; }
   .workspace[data-view=receiving] > * { margin:0; }
   .workspace[data-view=receiving] > :is([role=alert],[role=status]) { grid-column:1/-1; }
   .workspace[data-view=receiving] > section:has([data-test=product],[data-test=done],[data-test=confirm]) { grid-row:span 2; }
@@ -149,6 +149,9 @@ main .num { font-variant-numeric:tabular-nums; }
 .section-links button { min-height:44px; padding:9px 14px; color:var(--accent); font-weight:600;
   border-radius:10px; background:var(--surface); border:1px solid var(--line); }
 .section-links button:hover { background:var(--tint); }
+.section-links [role=tab][aria-selected=true] {
+  color:var(--surface); background:var(--accent); border-color:var(--accent);
+}
 main :is(h2,h3)[id] { scroll-margin-block-start:36px; }
 main :is(h2,h3)[id]:focus { outline:none; color:var(--accent); }
 .record-filter { margin-block:10px 18px; }
@@ -205,4 +208,26 @@ main :is(h2,h3)[id]:focus { outline:none; color:var(--accent); }
   main section:has(>table) { overflow-x:auto; }
   .panel:has(>table) { overflow-x:auto; }
   [data-test=repair-row] button { line-height:1.8; }
+}
+
+/* Keep compact controls intact, allowing longer actions to wrap at spaces. */
+main :is(th, button), .rail :is(a,button) { overflow-wrap:normal; word-break:normal; }
+main th, main th button, main button:is(.action,.rounded):not(.w-full) { white-space:nowrap; }
+main button:is(.action,.rounded) { flex-shrink:0; }
+main td:is([data-column=quantity],[data-column=shelf]) {
+  direction:ltr; unicode-bidi:isolate; white-space:nowrap; min-inline-size:4rem;
+}
+main .member-login, main td[data-column=actor] {
+  direction:ltr; unicode-bidi:isolate; overflow-wrap:anywhere; text-wrap:balance;
+}
+main td[data-column=actor] { min-inline-size:12rem; }
+@media (min-width:761px) {
+  main [data-test=member] td:first-child { min-inline-size:19rem; }
+}
+main td[data-column=time] { direction:ltr; unicode-bidi:isolate; }
+@media (max-width:639px) {
+  main table:has([data-test=movement]) :is(td,th,th button) { font-size:.8rem; padding:8px 4px; }
+  main table:has([data-test=movement]) th button { padding:0; min-height:2.75rem; }
+  main [data-test=movement] td:is([data-column=quantity],[data-column=shelf]) { min-inline-size:3rem; }
+  main [data-test=movement] td[data-column=actor] { min-inline-size:7rem; }
 }

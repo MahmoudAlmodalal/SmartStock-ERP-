@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LabelButton from "./LabelButton.vue";
 import { computed, ref } from "vue";
 import { api, type Build } from "./api";
 import { t } from "./i18n";
@@ -44,17 +45,24 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
     <p>{{ t("trackingWorkOrder") }} · <bdi dir="ltr">{{ build.work_order }}</bdi></p>
     <p v-if="build.finished_serials?.length" class="break-words">
       {{ t("trackingSerialNumber") }} · <bdi dir="ltr">{{ build.finished_serials.join(", ") }}</bdi>
+      <template v-if="build.finished_sku">
+        <LabelButton v-for="unit in build.finished_serials" :key="unit" :title="build.finished_sku" :value="unit" show-value />
+      </template>
     </p>
     <ul v-if="build.components.length" class="flex flex-wrap gap-x-4 gap-y-1">
       <li v-for="part in build.components" :key="part.item_code" class="break-words">
-        <bdi dir="ltr">{{ sku(part.item_code) }} × {{ part.quantity }}</bdi>
-        <bdi v-if="part.serials.length" dir="ltr"> · {{ part.serials.join(", ") }}</bdi>
+        <bdi dir="ltr"><template v-if="part.serials.length">{{ part.serials.join(", ") }} · </template>{{ sku(part.item_code) }} × {{ part.quantity }}</bdi>
+        <LabelButton v-for="unit in part.serials" :key="unit" :title="sku(part.item_code)" :value="unit" show-value />
       </li>
     </ul>
     <p v-for="(failure, index) in build.failures" :key="index" class="break-words">
       {{ t("buildQuarantined") }} · <bdi dir="ltr">{{ sku(failure.item_code) }} {{ failure.serial }}</bdi>
       · <bdi>{{ failure.reason }}</bdi>
+      <LabelButton v-if="failure.serial" :title="sku(failure.item_code)" :value="failure.serial" />
       <template v-if="failure.replacement_serial"> · {{ t("buildReplacement") }} <bdi dir="ltr">{{ failure.replacement_serial }}</bdi></template>
+    </p>
+    <p v-for="p in build.required_parts" :key="p.sku" dir="ltr">
+      {{ p.sku }} × {{ p.quantity }} · {{ p.serials.filter(s => scanned.includes(s)).length }}/{{ p.serials.length }} {{ p.serials.join(", ") }}
     </p>
     <form v-if="build.status === 'released'" class="space-y-2" @submit.prevent="pick">
       <label v-if="build.reserved_serials?.length" class="block">
@@ -86,6 +94,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
     </details>
     <template v-if="build.status === 'paused' && failed">
       <p role="status" class="font-semibold" data-test="build-paused">{{ t("buildPaused") }} · <bdi dir="ltr">{{ sku(failed.item_code) }} × 1</bdi></p>
+      <p v-if="build.replacement">{{ t("buildReplacement") }} · <bdi>{{ build.replacement.shelf }} · {{ build.replacement.serial }}</bdi></p>
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="replace">
         <label v-if="failed.serial">{{ t("buildReplacement") }}
           <input v-model="serial" required :class="input" dir="ltr" data-test="build-replacement" />

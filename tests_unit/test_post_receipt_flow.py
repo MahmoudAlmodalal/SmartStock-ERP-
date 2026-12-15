@@ -62,10 +62,13 @@ def make(product_rate="10.00", unit="pcs", saved=None):
     def get_doc(data):
         doc = mock.Mock()
         doc.name = "STE-1"
+        doc.doctype = data["doctype"]
         docs.append(data)
         return doc
 
     patches = [
+        mock.patch.object(receipts.frappe, "get_cached_value", return_value="EUR", create=True),
+        mock.patch.object(receipts.frappe, "get_precision", return_value=2, create=True),
         mock.patch.object(receipts, "authorize_receiving", return_value=access),
         mock.patch.object(receipts, "_location", return_value=location),
         mock.patch.object(receipts, "_saved_receipt", return_value=saved),
@@ -82,7 +85,7 @@ def make(product_rate="10.00", unit="pcs", saved=None):
             return product
         if doctype == "Item":
             return NS(has_serial_no=0, has_batch_no=0) if kwargs.get("as_dict") else "Nos"
-        return "SLE-1"
+        return NS(name="SLE-1", actual_qty=10, stock_value_difference=100, incoming_rate=10)
 
     receipts.frappe.db.get_value.side_effect = get_value
     return docs

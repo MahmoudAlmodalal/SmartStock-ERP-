@@ -12,7 +12,9 @@
     "shipping_address",
     "order",
     "operation_ref",
-    "request_hash"
+    "request_hash",
+    "locked_rate",
+    "base_currency"
   ],
   "fields": [
     {
@@ -79,6 +81,17 @@
       "label": "Canonical request hash",
       "length": 64,
       "hidden": 1
+    },
+    {
+      "fieldname": "locked_rate",
+      "label": "Locked Rate",
+      "fieldtype": "Float",
+      "precision": "9"
+    },
+    {
+      "fieldname": "base_currency",
+      "label": "Base Currency",
+      "fieldtype": "Data"
     }
   ],
   "module": "SmartStock",

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmailText from "./EmailText.vue";
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
@@ -83,7 +84,7 @@ async function run(action: () => Promise<unknown>, refreshMembers = true) {
   }
 }
 
-const change = (m: Member, body: { role?: string; active?: number; can_receive?: number }) =>
+const change = (m: Member, body: { role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number }) =>
   run(() => api.updateMember({ company_id: props.companyId, user: m.user, ...body }));
 
 async function sendInvite() {
@@ -156,18 +157,24 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
           <thead>
             <tr class="text-start text-slate-700 dark:text-slate-300">
               <th class="text-start">{{ t("memberUser") }}</th><th class="text-start">{{ t("memberRole") }}</th>
-              <th class="text-start">{{ t("memberCanReceive") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th>
+              <th class="text-start">{{ t("memberCanReceive") }}</th><th>{{ t("pcTitle") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="m in members" :key="m.user" class="border-t border-slate-200 dark:border-slate-700" data-test="member" :data-user="m.user">
-              <td class="py-2 pe-2"><span class="code inline-block max-w-full break-all">{{ m.user }}</span><span v-if="m.user === selfLogin" class="ms-1 text-slate-600 dark:text-slate-300">({{ t("signedInAs", { name: m.name }) }})</span></td>
+              <td class="py-2 pe-2"><EmailText class="code member-login inline-block max-w-full" :address="m.user" /><span v-if="m.user === selfLogin" class="ms-1 text-slate-600 dark:text-slate-300">({{ t("signedInAs", { name: m.name }) }})</span></td>
               <td>
                 <select :value="m.role" :disabled="busy || locked(m)" :aria-label="t('memberRole') + ' ' + m.user" class="min-h-11 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="role" @change="change(m, { role: ($event.target as HTMLSelectElement).value })">
                   <option v-for="r in ROLES.includes(m.role) ? ROLES : [m.role, ...ROLES]" :key="r" :value="r">{{ roleLabel(r) }}</option>
                 </select>
               </td>
               <td><label class="inline-flex items-center gap-2"><span class="md:sr-only">{{ t("memberCanReceive") }}</span><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="busy || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></label></td>
+              <td><label v-for="flag in (['configure_pc','assemble_pc'] as const)" :key="flag" class="block">
+                <input type="checkbox" :checked="m.role === 'Administrator' || (m.role !== 'Viewer' && m[flag])"
+                  :disabled="busy || locked(m) || ['Administrator','Viewer'].includes(m.role)"
+                  @change="change(m, { [flag]: Number(($event.target as HTMLInputElement).checked) })">
+                {{ t(flag === 'configure_pc' ? 'pcConfig' : 'pcBuild') }}
+              </label></td>
               <td><span :class="m.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ m.active ? "✓ " + t("memberActive") : "– " + t("memberInactive") }}</span></td>
               <td class="text-end">
                 <button v-if="m.active && m.can_receive && !locked(m) && (canManageOwners || m.user !== selfLogin)" class="action" :disabled="busy" @click="supervise(m.user)">{{ t("supervisor") }}</button>

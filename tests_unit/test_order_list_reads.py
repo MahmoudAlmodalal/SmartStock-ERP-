@@ -25,12 +25,12 @@ class OrderListReads(unittest.TestCase):
     def test_full_page_batches_lines_for_only_the_scoped_parent_rows(self):
         names = [f"order-{i}" for i in range(100)]
         order_fields = dict(
-            channel="Amazon", seller_account="Synthetic", marketplace="DE", external_order_id="matched",
+            sales_customer=None, customer_phone=None, channel="Amazon", seller_account="Synthetic", marketplace="DE", external_order_id="matched",
             marketplace_hold="", status="imported", source_ref="fixture", recipient_name=None,
             shipping_address=None, sales_order=None, work_order=None, sales_invoice=None, credit_note=None,
             delivery_return=None, partial_return_id=None, shortage='[{"missing":2}]',
         )
-        orders = [SimpleNamespace(name=name, **order_fields) for name in names]
+        orders = [SimpleNamespace(name=name, portal_reference=f"SO-2026-{index:04d}", **order_fields) for index, name in enumerate(names, 1)]
         lines = [
             SimpleNamespace(parent=names[0], product="p1", seller_sku="SKU-1", quantity=2),
             SimpleNamespace(parent=names[0], product="p2", seller_sku="SKU-2", quantity=4),
@@ -50,6 +50,7 @@ class OrderListReads(unittest.TestCase):
         result = list_orders(COMPANY_A, page=2, page_size=100, order_reference=" matched ")
         self.assertEqual((result["page"], result["page_size"], result["total"]), (2, 100, 202))
         self.assertEqual([row["order_id"] for row in result["orders"]], names)
+        self.assertEqual(result["orders"][0]["display_code"], "SO-2026-0001")
         self.assertEqual([line["seller_sku"] for line in result["orders"][0]["lines"]], ["SKU-1", "SKU-2"])
         self.assertEqual(result["orders"][1]["lines"], [])
         self.assertEqual(result["orders"][-1]["lines"], [{"product_id": "p3", "seller_sku": "SKU-3", "quantity": 1}])
@@ -80,13 +81,13 @@ class OrderListReads(unittest.TestCase):
 
         for count in (1, 100):
             names = [f"WO-{i}" for i in range(count)]
-            orders = [SimpleNamespace(name=f"O-{wo}", work_order=wo, channel="direct", seller_account="",
-                      marketplace="", external_order_id=wo, marketplace_hold="", status="assembling",
+            orders = [SimpleNamespace(name=f"O-{wo}", work_order=wo, sales_customer=None, customer_phone=None, channel="direct", seller_account="",
+                      marketplace="", portal_reference=wo, external_order_id=wo, marketplace_hold="", status="assembling",
                       source_ref="", recipient_name="", shipping_address="", sales_order=None, sales_invoice=None,
                       credit_note=None, delivery_return=None, partial_return_id=None, shortage=None) for wo in names]
             data = {
                 ORDER: orders, "SmartStock Order Line": [], SHIPMENT: [], AUDIT: [],
-                "Work Order": [SimpleNamespace(name=n, docstatus=1, description="", qty=1, produced_qty=0,
+                "Work Order": [SimpleNamespace(name=n, production_item="PC", docstatus=1, description="", qty=1, produced_qty=0,
                                material_transferred_for_manufacturing=1) for n in names],
                 "Work Order Item": [SimpleNamespace(parent=n, item_code="GPU") for n in names],
                 PRODUCT: [SimpleNamespace(item="GPU", sku="GPU-001")],

@@ -48,6 +48,7 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(repairs.record_labor(labor), labor_entry)
             self.assertEqual(code(self, lambda: repairs.record_labor({**labor, "minutes": 90})), "idempotency_conflict")
             detail = repairs.repair_detail(**base)
+            self.assertIsNone(detail["invoice_summary"])
             self.assertEqual((detail["parts_cost"], detail["labor_cost"]), ("10.00", "45.00"))
             self.assertEqual(len(detail["activities"]), 2)
             part_history = next(row for row in detail["activities"] if row["kind"] == "parts")
@@ -429,6 +430,9 @@ class TestRepairs(IntegrationTestCase):
                                          "max_gross": "96.00", "evidence_reference": "FIXTURE-FEE-RENEWED"})
                 invoice = repairs.issue_invoice(request)
                 self.assertEqual((float(invoice["net_total"]), float(invoice["total"])), (80, 96))
+                shared = repairs.repair_detail(**base)["invoice_summary"]
+                self.assertEqual(shared["total"], "96.00")
+                self.assertEqual(set(shared["items"][0]), {"name", "quantity"})
                 self.assertEqual(repairs.issue_invoice(request), invoice)
                 self.assertEqual(frappe.db.count("Sales Invoice"), counts["Sales Invoice"] + 1)
                 self.assertEqual(frappe.db.count("Stock Entry"), counts["Stock Entry"])
@@ -499,7 +503,8 @@ class TestRepairs(IntegrationTestCase):
             repeat = repairs.intake({**request, "operation_reference": str(uuid4())})
             self.assertNotEqual(previous["repair_id"], repeat["repair_id"])
             ref = request["operation_reference"]
-            self.assertEqual(repairs.repair_intake_result(COMPANY_A, ref), {"repair_id": previous["repair_id"]})
+            self.assertEqual(repairs.repair_intake_result(COMPANY_A, ref),
+                             {"repair_id": previous["repair_id"], "display_code": previous["display_code"]})
             self.assertEqual(repairs.repair_intake_result(COMPANY_A, str(uuid4())), {"repair_id": None})
             self.assertEqual(len(repairs.list_repairs(COMPANY_A, serial_number=request["serial_number"])["repairs"]), 2)
             frappe.get_doc({

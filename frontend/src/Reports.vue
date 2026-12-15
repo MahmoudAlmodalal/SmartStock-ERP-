@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LocalDate from "./LocalDate.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type OperationsSummary } from "./api";
-import { dateFormat, numberFormat, t } from "./i18n";
+import { displayDate, dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
 const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean }>();
@@ -37,7 +38,7 @@ onMounted(async()=>{
   catch { historyError.value = true; }
 });
 const previous = ref<OperationsSummary>();
-const previousRange = ref("");
+const previousRange = ref<string[]>([]);
 const comparison = computed(() => {
   const now = summary.value, prior = previous.value;
   if (!now || !prior) return [];
@@ -55,7 +56,7 @@ const compare = () => run(async () => {
   const iso = (time: number) => new Date(time).toISOString().slice(0,10);
   const from = iso(first - (last - first) - 86400000), to = iso(first - 86400000);
   previous.value = await api.operationsSummary(props.companyId,from,to);
-  previousRange.value = from + " – " + to;
+  previousRange.value = [from, to];
 });
 const loadSummary = () => run(async () => {
   const period = [start.value, end.value] as const;
@@ -87,6 +88,7 @@ onMounted(() => run(async () => {
   audit.value = history;
   start.value = initial.period_start;
   end.value = initial.period_end;
+  applied.value = [initial.period_start, initial.period_end];
 }));
 </script>
 
@@ -103,7 +105,7 @@ onMounted(() => run(async () => {
         <thead><tr><th>{{ t("backlog") }}</th><th>{{ t("reportOpenOrders") }}</th><th>{{ t("reportOpenPurchases") }}</th></tr></thead>
         <tbody><template v-for="(row,i) in history" :key="row.day">
           <tr v-if="i && Date.parse(history[i-1].day)-Date.parse(row.day)>86400000"><td colspan="3">{{ t("noHistory") }}</td></tr>
-          <tr class="text-center"><td :title="row.captured">{{ row.day }}</td><td>{{ num(row.orders) }}</td><td>{{ num(row.purchases) }}</td></tr>
+          <tr class="text-center"><td :title="displayDate(row.captured)">{{ displayDate(row.day) }}</td><td>{{ num(row.orders) }}</td><td>{{ num(row.purchases) }}</td></tr>
         </template></tbody>
       </table>
     </details>
@@ -120,14 +122,14 @@ onMounted(() => run(async () => {
       </div>
       <div :class="card">
         <form class="flex flex-wrap items-end gap-3" @submit.prevent="loadSummary">
-          <label>{{ t("datevStart") }}<input v-model="start" type="date" :class="input" required></label>
-          <label>{{ t("datevEnd") }}<input v-model="end" type="date" :min="start" :class="input" required></label>
-          <button :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
+          <label>{{ t("datevStart") }}<LocalDate data-test="report-start" v-model="start" type="date" :class="input" required /></label>
+          <label>{{ t("datevEnd") }}<LocalDate data-test="report-end" v-model="end" type="date" :min="start" :class="input" required /></label>
+          <button data-test="report-apply" :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
           <button type="button" :class="button" :disabled="busy || !end || end > summary.business_date" @click="downloadAgeing">{{ t("reportDownloadAgeing") }}</button>
         </form>
         <button class="action mt-3" :disabled="busy" @click="compare">{{ t("compare") }} · {{ t("priorPeriod") }}</button>
         <div v-if="previous" class="comparison mt-3">
-          <p dir="ltr">{{ previousRange }}</p>
+          <p dir="ltr">{{ previousRange.map(displayDate).join(" – ") }}</p>
           <p v-if="!comparison.length">{{ t("reportNoPostings") }}</p>
           <section v-for="row in comparison" :key="row.title + row.currency">
             <strong>{{ t(row.title) }} · {{ row.currency }}</strong>
@@ -138,11 +140,12 @@ onMounted(() => run(async () => {
             <p>Δ {{ num(row.b-row.a) }} {{ row.currency }}</p>
           </section>
         </div>
-        <p class="subtle mt-4" dir="ltr">{{ applied[0] }} – {{ applied[1] }}</p>
+        <p class="subtle mt-4" dir="ltr">{{ applied.map(displayDate).join(" – ") }}</p>
         <dl class="mt-3 grid grid-cols-2 gap-3">
           <div v-for="(totals, review) in { reportSales: summary.sales, reportPurchases: summary.purchases }" :key="review">
             <dt class="font-medium">{{ t(review) }}</dt>
             <dd v-for="row in totals" :key="row.currency">{{ num(row.total) }} {{ row.currency }}</dd>
+            <dd v-if="totals[0]?.base_currency">{{ t("quickTotal") }} · {{ num(totals[0].base_total!) }} {{ totals[0].base_currency }}</dd>
             <dd v-if="!totals.length">{{ t("reportNoPostings") }}</dd>
           </div>
         </dl>

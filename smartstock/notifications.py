@@ -52,7 +52,7 @@ def queue_dispatched(company_id: str, order) -> None:
     row = frappe.db.get_value(COMPANY, company_id, ["notify_dispatch", "contact_email"], as_dict=True)
     if not row or not row.notify_dispatch or not row.contact_email:
         return
-    queue_message(company_id, "order_dispatched", f"{company_id}:order_dispatched:{order.name}", row.contact_email, f"Order {order.external_order_id} was dispatched.")
+    queue_message(company_id, "order_dispatched", f"{company_id}:order_dispatched:{order.name}", row.contact_email, f"Order {order.portal_reference} was dispatched.")
 
 
 def queue_message(company_id, event, key, recipient, message):
@@ -145,54 +145,83 @@ def scan() -> dict[str, int]:
 
 def inbox(company_id):
     """Build links only from currently permitted records. No cached message payloads."""
-    from smartstock.access import require_company_access
+    import json
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+
+    from frappe.utils import get_datetime, get_system_timezone
+    from smartstock import inbox_alerts
     from smartstock.delivery import LINE, _scope
     from smartstock.orders import ORDER, WAITING
-    from smartstock.stock_reads import _assigned_warehouses
+    from smartstock.stock_reads import PRODUCT, _assigned_warehouses
 
     access = require_company_access(company_id)
+    company = access.company_id
     events = []
-    if "manage_orders" in access.capabilities:
-        for row in frappe.get_all(ORDER, {"company": access.company_id, "status": ["in", list(WAITING)]},
-                                  ["name", "external_order_id", "status", "modified"],
-                                  order_by="modified desc", limit_page_length=50):
-            events.append({"id": row.name + ":" + row.status, "view": "orders",
-                           "label": row.external_order_id, "time": str(row.modified)})
+
+    def names(table, ids, field):
+        keys = list({key for key in ids if key})
+        if not keys:
+            return {}
+        return {r.name: r[field] for r in frappe.get_all(table, {"company": company, "name": ["in", keys]}, ["name", field])}
+
     if "manage_orders" in access.capabilities:
         from smartstock.repairs import REPAIR
-        for row in frappe.get_all(REPAIR, {"company": access.company_id, "status": "ready"},
-                                  ["name", "device", "serial_number", "modified"], order_by="modified desc", limit=25):
-            events.append({"id": row.name + ":ready", "view": "repairs", "query": row.name,
-                           "label": f"{row.device} · {row.serial_number}", "time": str(row.modified)})
+
+        orders = frappe.get_all(ORDER, {"company": company, "status": ["in", list(WAITING)]},
+                                ["name", "portal_reference", "status", "modified", "sales_customer", "recipient_name"],
+                                order_by="modified desc", limit=50)
+        buyers = names("SmartStock Sales Customer", [o.sales_customer for o in orders], "display_name")
+        for row in orders:
+            events.append({"id": row.name + ":" + row.status, "view": "orders", "kind": "order",
+                           "status": row.status, "customer": buyers.get(row.sales_customer) or row.recipient_name,
+                           "query": row.portal_reference, "label": row.portal_reference, "time": row.modified})
+        for row in frappe.get_all(REPAIR, {"company": company, "status": "ready"},
+                                  ["name", "portal_reference", "device", "modified"], order_by="modified desc", limit=25):
+            events.append({"id": row.name + ":ready", "view": "repairs", "kind": "repair",
+                           "query": row.portal_reference, "label": f"{row.portal_reference} · {row.device}", "time": row.modified})
     if "manage_catalog" in access.capabilities:
-        from smartstock.suppliers import SUPPLIER_ORDER
-        for row in frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id, "status": ["in", ["draft", "partial"]]},
-                                  ["name", "modified"], order_by="modified desc", limit=25):
+        from smartstock.suppliers import SUPPLIER, SUPPLIER_ORDER
+
+        purchases = frappe.get_all(SUPPLIER_ORDER, {"company": company, "status": ["in", ["draft", "partial"]]},
+                                   ["name", "modified", "supplier", "status"], order_by="modified desc", limit=25)
+        suppliers = names(SUPPLIER, [p.supplier for p in purchases], "supplier_name")
+        for row in purchases:
             events.append({"id": f"{row.name}:{row.modified}", "view": "catalog", "record": row.name,
-                           "label": row.name, "time": str(row.modified)})
+                           "kind": "purchase", "status": row.status, "label": suppliers.get(row.supplier) or "",
+                           "time": row.modified})
+        events.extend(inbox_alerts.low_stock(access))
+        events.extend(inbox_alerts.quarantine(access))
     if "manage_invoices" in access.capabilities:
-        from smartstock.datev import BATCH
-        batches = frappe.get_all(BATCH, {"company": access.company_id},
-                                 ["name", "status", "period_start", "period_end", "modified"],
-                                 order_by="creation desc, name asc", limit=100)
-        for row in batches:
-            if row.status in ("prepared", "rejected"):
-                events.append({"id": row.name + ":" + row.status, "view": "finance", "record": row.name,
-                               "label": f"DATEV · {row.period_start} – {row.period_end}", "time": str(row.modified)})
+        events.extend(inbox_alerts.finance(access))
     if "receive_stock" in access.capabilities:
-        from smartstock.access import AccessError
         for warehouse in _assigned_warehouses(access):
             try:
                 supervisor = _scope(access, warehouse).receiving_supervisor
             except AccessError:
                 continue
-            filters = {"company": access.company_id, "warehouse": warehouse, "result": ["is", "not set"]}
+            filters = {"company": company, "warehouse": warehouse, "result": ["is", "not set"]}
             if not supervisor:
                 filters["assignee"] = access.actor
-            for row in frappe.get_all(LINE, filters, ["name", "delivery", "revision", "modified", "payload"],
-                                      order_by="modified desc", limit_page_length=50):
-                import json
-                events.append({"id": row.name + ":" + str(row.revision), "view": "receiving",
-                               "label": row.delivery, "shelf": json.loads(row.payload)["location_id"],
-                               "time": str(row.modified)})
-    return {"events": sorted(events, key=lambda row: row["time"], reverse=True)[:100]}
+            lines = frappe.get_all(LINE, filters, ["name", "delivery", "revision", "modified", "payload"],
+                                   order_by="modified desc", limit=50)
+            requests = [(line, json.loads(line.payload)) for line in lines]
+            skus = names(PRODUCT, [request["product_id"] for _, request in requests], "sku")
+            for row, request in requests:
+                events.append({"id": row.name + ":" + str(row.revision), "view": "receiving", "kind": "receipt",
+                               "label": row.delivery, "delivery": row.delivery, "shelf": request["location_id"],
+                               "sku": skus.get(request["product_id"]), "time": row.modified})
+
+    zone = ZoneInfo(get_system_timezone())
+    for event in events:
+        timestamp = get_datetime(event["time"])
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=zone)
+        event["time"] = timestamp.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+    events.sort(key=lambda event: (event["time"], event["id"]), reverse=True)
+    # Reserve space for each alert category even during a busy receiving shift.
+    reserved = {e["id"] for kind in ("lowStock", "quarantine", "sync")
+                for e in [row for row in events if row["kind"] == kind][:20]}
+    remaining = [e for e in events if e["id"] not in reserved][:100 - len(reserved)]
+    selected = reserved | {e["id"] for e in remaining}
+    return {"events": [e for e in events if e["id"] in selected]}

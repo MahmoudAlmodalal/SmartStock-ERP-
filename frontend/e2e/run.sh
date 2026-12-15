@@ -13,6 +13,9 @@ trap 'kill "$mock_pid" "$vite_pid" 2>/dev/null || true' EXIT
 for _ in $(seq 30); do
   kill -0 "$mock_pid" "$vite_pid" 2>/dev/null || break
   if curl -fsS --max-time 1 "http://127.0.0.1:$vite_port/api/method/smartstock.api.v1.context" >/dev/null 2>&1; then
+    node e2e/company-currency.mjs
+    node e2e/pc-operations.mjs
+    node e2e/rtl.mjs
     node e2e/receiving.mjs
     exit
   fi

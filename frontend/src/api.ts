@@ -1,6 +1,8 @@
 import { locale } from "./i18n";
 
 export type ApiErrorCode =
+  | "receivables_configuration" | "advance_active"
+  | "exchange_rate_missing" | "exchange_rate_changed" | "accounting_conflict" | "accounting_review"
   | "authentication_required"
   | "permission_denied"
   | "company_inactive"
@@ -8,6 +10,9 @@ export type ApiErrorCode =
   | "validation_error"
   | "product_not_found"
   | "location_not_found"
+  | "serial_not_found"
+  | "zero_cost_forbidden"
+  | "valuation_mismatch"
   | "receipt_rate_missing"
   | "receipt_exceeds_order"
   | "supplier_order_changed"
@@ -92,6 +97,8 @@ export class ApiError extends Error {
 }
 
 const KNOWN: ApiErrorCode[] = [
+  "receivables_configuration", "advance_active",
+  "exchange_rate_missing", "exchange_rate_changed", "accounting_conflict", "accounting_review",
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
@@ -147,6 +154,9 @@ const KNOWN: ApiErrorCode[] = [
   "validation_error",
   "product_not_found",
   "location_not_found",
+  "serial_not_found",
+  "zero_cost_forbidden",
+  "valuation_mismatch",
   "receipt_rate_missing",
   "receipt_exceeds_order",
   "supplier_order_changed",
@@ -225,7 +235,7 @@ export interface Context {
   dashboard_view?: string;
   sales_billing_required?: boolean;
 }
-export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
+export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; configure_pc?: boolean; assemble_pc?: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
@@ -247,6 +257,7 @@ export interface RepairComponentCheckRequest {
   components: { slot: string; product_id: string; part_serial: string }[];
 }
 export interface ObservedComponentSlots {
+  display_code?: string;
   component_check_id: string;
   repair_id: string;
   checked_at: string;
@@ -256,17 +267,17 @@ export interface InventoryTrace {
   sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
   original_assembly?: OriginalAssembly | null;
   latest_component_check?: ObservedComponentSlots | null;
-  repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
-  installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; recorded_date: string })[];
+  repair_history?: { visits: { repair_id: string; display_code?: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
+  installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; display_code?: string; recorded_date: string })[];
     has_more: boolean } | null;
   movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
 }
 export interface PortalAccount { account_id: string; company: string; customer: string }
 export interface PortalShipment { shipment_id: string | null; delivery_note: string; invoice: string | null; status: string }
-export interface PortalOrder { order_id: string; reference: string; status: string; lines: { sku: string; quantity: number }[]; shipments: PortalShipment[]; return_requests: { request_id: string; delivery_note: string; status: string }[] }
+export interface PortalOrder { order_id: string; display_code?: string; reference: string; status: string; lines: { sku: string; quantity: number }[]; shipments: PortalShipment[]; return_requests: { request_id: string; delivery_note: string; status: string }[] }
 export interface PortalContact { grant_id: string; user: string; active: boolean }
 export interface PortalReturn { name: string; delivery_note: string; reason: string; status: string }
-export interface Repair { repair_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; diagnosis: string | null; status: "received" | "in_repair" | "ready" | "returned"; invoice: string | null }
+export interface Repair { display_code?: string; repair_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; diagnosis: string | null; status: "received" | "in_repair" | "ready" | "returned"; invoice: string | null }
 export type RepairApprovalRequest = {
   company_id: string;
   repair_id: string;
@@ -307,11 +318,12 @@ export interface RepairReplacement {
   slot: string; removed_serial: string; installed_serial: string; evidence_reference: string;
   recorded_by: string; recorded_at: string; stock_issue_state: RepairInstallation["stock_issue_state"];
 }
-export type RepairDetail = Repair & { replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
+export type RepairDetail = Repair & { customer_phone?: string | null; invoice_summary?: (SaleTotal & {items: {name: string; quantity: number}[]}) | null; replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
-export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
+export interface SalesCustomer { phone?: string | null; customer_id: string; display_name: string; destination_country: string }
 export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
 export type QuoteSubmission = {
+  currency?:string;
   company_id: string;
   customer_id: string;
   valid_until: string;
@@ -319,7 +331,7 @@ export type QuoteSubmission = {
   operation_ref?: string;
   lines: { product_id: string; quantity: number }[];
 };
-export interface SalesQuote { quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
+export interface SalesQuote { locked_rate?: string | null; base_currency?: string; display_code?: string | null; quote_id: string; customer_id: string; price_list_id: string | null; valid_until: string; currency: string; order_id: string | null; total: string; lines: { product_id: string; sku: string; quantity: number; unit_price: string }[] }
 export type AssemblyInspectionCheck = { check: string; result: "pass" | "fail"; evidence_reference: string };
 export type AssemblyInspectionRequest = {
   company_id: string;
@@ -345,8 +357,11 @@ export interface Build {
   status: "released" | "picked" | "paused" | "return_pending" | "completed" | "cancelled";
   can_cancel: boolean;
   skus?: Record<string, string>;
+  finished_sku?: string;
   finished_serials?: string[];
   reserved_serials?: string[];
+  replacement?: { shelf: string; serial: string } | null;
+  required_parts?: { sku: string; quantity: number; serials: string[] }[];
   components: { item_code: string; quantity: number; serials: string[] }[];
   shortages: { item_code: string; missing: number }[];
   failures: { item_code: string; serial: string; reason: string; replacement_serial: string | null }[];
@@ -354,7 +369,8 @@ export interface Build {
 type BuildRequest = { company_id: string; work_order: string };
 type ComponentAction = BuildRequest & { item_code: string; serial: string; operation_reference: string };
 
-export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
+export interface SaleTotal { total: string; currency: string }
+export interface Order extends PaymentBalance { sale?: SaleTotal | null; ready_for_pickup?: boolean; display_code?: string; order_source?:string; recipient_name?:string; customer_phone?:string; notes?:string; currency?:string; order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
 export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
@@ -365,9 +381,38 @@ export interface ReturnOption {
 }
 export interface ShipmentReturn { return_id: string | null; delivery_return: string; posting_date: string; credit_note: string | null; disposition: "restock" | "scrap" | null; stock_entry: string | null; lines: { sku: string; quantity: number; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; name: string; vat_id?: string; verification_reference?: string }
-export interface Invoice { order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: { status: string; destination: string; external_reference?: string | null }; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
-export interface DatevBatch { batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
-export interface OperationsSummary { business_date: string; period_start: string; period_end: string; sales: { currency: string; total: string }[]; purchases: { currency: string; total: string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
+export interface InboxEvent {
+  id: string;
+  view: "receiving" | "orders" | "catalog" | "repairs" | "finance" | "warehouse";
+  kind: "order" | "repair" | "purchase" | "receipt" | "export" | "lowStock" | "quarantine" | "sync";
+  label: string;
+  time: string;
+  status?: string;
+  customer?: string | null;
+  sku?: string;
+  delivery?: string;
+  shelf?: string;
+  record?: string;
+  query?: string;
+  product?: string;
+  available?: string;
+  minimum?: number;
+  quantity?: string;
+  invoice?: string;
+  reason?: string | null;
+  start?: string;
+  end?: string;
+}
+
+export interface InvoiceSync { status: string; destination: string; external_reference?: string | null; last_failure_code?: string | null }
+export interface Invoice extends PaymentBalance { base_currency?:string; base_total?:string; exchange_rate?:string; order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: InvoiceSync; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
+export interface CurrencyInfo {base_currency:string; sales_currency:string; purchase_currency:string; currencies:string[]; rate?:string}
+export interface CommerceSettings extends CurrencyInfo {provider:string; country:string; tax_template:string; templates:string[]; delimiter:string; columns:{key:string; title:string; enabled:boolean}[]}
+export interface BatchSummary {invoice_count:number; credit_count:number; totals:{currency:string;net:string;tax:string;total:string}[]; base_total:string; base_currency:string; skipped:string[]; issues:{invoice:string;field:string;options:string[]}[]}
+export interface QuickProduct {product_id:string;sku:string;name:string;unit_price:string|null;shelves:{warehouse:string;code:string;available:number}[]}
+export interface QuickCustomer {customer_id:string;display_name:string;phone:string}
+export interface DatevBatch { provider?:string; file_format?:string; summary?:BatchSummary; batch_id: string; period_start: string; period_end: string; status: "prepared" | "accepted" | "rejected" | "voided"; decision_reference: string | null; row_count: number; file_sha256: string }
+export interface OperationsSummary { business_date: string; period_start: string; period_end: string; sales: { currency: string; total: string; base_total?:string; base_currency?:string }[]; purchases: { currency: string; total: string; base_total?:string; base_currency?:string }[]; orders_waiting: number; supplier_orders_waiting: number; stock: { on_hand: string; reserved: string; unavailable: string; value: string | null; currency: string } }
 export interface ManufacturingOverview {
   currency: string;
   work_orders: {
@@ -384,8 +429,8 @@ export interface ImportResult { dry_run: boolean; rows: number; orders_new: numb
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
-export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null; lines: { product_id: string; sku: string | null; quantity: number }[] }
-export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null }[]; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
+export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null; lines: { product_id: string; sku: string | null; quantity: number; serial_numbers?: string[] }[] }
+export interface SupplierOrder { currency?:string; base_total?:string; base_currency?:string; exchange_rate?:string; order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; has_serial_no?: boolean; has_batch_no?: boolean; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null }[]; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
@@ -404,7 +449,14 @@ export interface ShelfContentsRow {
   warehouse_id: string; warehouse_name: string; active: boolean;
   items: ShelfItem[]; totals: ShelfTotals;
 }
+export interface SupplierRma {
+  unit_key: string; sku: string; serial_no?: string; batch_no?: string; quantity: number;
+  status: "isolated" | "sent" | "replaced" | "credited";
+  receipt?: string; supplier_name?: string;
+  options?: { receipt: string; supplier_name: string }[];
+}
 export interface ShelfContents {
+  supplier_rmas?: SupplierRma[];
   shelves: ShelfContentsRow[];
   staging: { warehouse: string; items: ShelfItem[]; totals: ShelfTotals } | null;
   totals: ShelfTotals & { shelves: number; unavailable?: string };
@@ -420,11 +472,15 @@ export interface DeliveryLine {
   history: { actor: string; target: string; reason: string; time: string; action: string }[];
 }
 export interface DeliveryScope { company_id: string; warehouse: string; delivery: string }
-export interface ReceiptRequest {
+export interface ReceiptCost {
+  unit_cost?: string; purchase_currency?: string; purchase_order?: string; purchase_order_item?: string; confirm_zero_cost?: true;
+}
+export interface ReceiptRequest extends ReceiptCost {
   company_id: string; product_id: string; warehouse_id: string; location_id: string;
   operation_ref: string; quantity: string; expected_unit_code: string; serial_numbers?: string[]; batch_number?: string;
 }
 export interface ReceiptResult {
+  sku?: string;
   movement_id: string; operation_ref: string; product_id: string; warehouse_id: string;
   location_id: string; quantity: string; unit: string; posted_at: string; serial_numbers?: string[]; batch_number?: string;
 }
@@ -473,9 +529,45 @@ async function requestReset(user: string): Promise<void> {
 }
 
 export interface Preference { revision:number; value:Record<string,unknown> }
+export type PCPart = { product_id: string; quantity: number };
+export interface PCWorkspace {
+  customers: {name:string; display_name:string}[];
+  devices: {product_id:string; sku:string; price:number}[];
+  base: string;
+  products: { product_id: string; sku: string; name: string; available: number; cost?: number | null }[];
+  orders: { order_id: string; display_code?: string; reference: string; sku: string; customer: string; price: number; currency: string; locked_rate?: string; base_currency?: string; components: PCPart[]; build?: Build }[];
+}
+export interface ReceiptTerms {
+  base: string; exchange_rate: string; can_confirm: boolean;
+  orders: { name: string; row_id: string; supplier: string; remaining: number; unit_cost: number; currency: string; conversion_rate: number }[];
+}
+export interface Warranty {
+  sku: string; device: string; serial: string; returns: string[];
+  sales: { name: string; customer_name: string; posting_date: string; expiry?: string; days?: number; coverage: string; delivery: string }[];
+  build?: { work_order: string; order_id: string; display_code?: string; components: { sku: string; serial_numbers: string[]; quantity: string }[]; changes: {serial: string; reason?: string}[] };
+  repairs?: { visits: { repair_id: string; display_code?: string; received_date: string; status: string }[] };
+  installations?: { checks: { part_serial: string }[] };
+}
 export const api = {
+  receiptTerms: (company_id: string, warehouse_id: string, product_id: string, currency?: string) =>
+    call<ReceiptTerms>("GET", "receipt_terms", { company_id, warehouse_id, product_id, ...(currency ? { currency } : {}) }).then(r => r.data),
+  createPCOrder: (body:{company_id:string;customer_id:string;product_id:string;operation_ref:string}) =>
+    call<{order_id:string}>("POST","create_pc_order",body).then(r=>r.data),
+  pcWorkspace: (company_id: string) => call<PCWorkspace>("GET", "pc_workspace", { company_id }).then(r => r.data),
+  lookupSerial: (company_id: string, serial: string) => call<Warranty>("GET", "lookup_serial", { company_id, serial }).then(r => r.data),
+  currencies: (company_id:string,currency?:string) => call<CurrencyInfo>("GET","get_currency_rate",{company_id,currency}).then(r=>r.data),
+  quickCustomers: (company_id:string,search:string) => call<{customers:QuickCustomer[]}>("GET","search_sales_customers",{company_id,search}).then(r=>r.data.customers),
+  quickProducts: (company_id:string,search:string,currency:string) => call<{products:QuickProduct[];rate:string}>("GET","search_order_products",{company_id,search,currency}).then(r=>r.data),
+  directOrder: (body:Record<string,unknown>) => call<Pick<Order,"display_code"|"order_id"|"status"|"sales_order"|"shortages">>("POST","create_direct_order",body).then(r=>r.data),
+  accountingSettings: (company_id:string) => call<CommerceSettings>("GET","get_accounting_settings",{company_id}).then(r=>r.data),
+  saveAccounting: (body:Record<string,unknown>) => call<CommerceSettings>("POST","save_accounting_settings",body).then(r=>r.data),
+  previewAccounting: (body:Record<string,unknown>) => call<BatchSummary>("POST","preview_accounting_batch",body).then(r=>r.data),
+  exportAccounting: (body:Record<string,unknown>) => call<DatevBatch>("POST","create_accounting_batch",body).then(r=>r.data),
+  accountingBatches: (company_id:string) => call<{batches:DatevBatch[]}>("GET","list_accounting_batches",{company_id}).then(r=>r.data),
+  accountingFile: (company_id:string,batch_id:string) => call<{filename:string;file_base64:string}>("GET","download_accounting_batch",{company_id,batch_id}).then(r=>r.data),
+  decideAccounting: (body:Record<string,unknown>) => call<DatevBatch>("POST","decide_accounting_batch",body).then(r=>r.data),
   inbox: (company_id:string) =>
-    call<{events:{id:string;view:"receiving"|"orders"|"catalog"|"repairs"|"finance";label:string;time:string;shelf?:string;record?:string;query?:string}[]}>("GET","inbox",{company_id}).then(r=>r.data.events),
+    call<{events:InboxEvent[]}>("GET","inbox",{company_id}).then(r=>r.data.events),
   preference: (company_id:string,category:string) =>
     call<Preference>("GET","workspace_preference",{company_id,category}).then(r=>r.data),
   savePreference: (company_id:string,category:string,revision:number,value:Record<string,unknown>) =>
@@ -487,7 +579,7 @@ export const api = {
   repairDetail: (company_id: string, repair_id: string) =>
     call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
   repairIntakeResult: (company_id: string, operation_reference: string) =>
-    call<{ repair_id: string | null }>("GET", "repair_intake_result", { company_id, operation_reference }).then((r) => r.data),
+    call<{ repair_id: string | null; display_code?: string }>("GET", "repair_intake_result", { company_id, operation_reference }).then((r) => r.data),
   receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>
     call<Repair>("POST", "receive_repair", body).then((r) => r.data),
   recordRepairApproval: (body: RepairApprovalRequest) =>
@@ -515,7 +607,7 @@ export const api = {
   portalOrders: (account_id: string, page: number, search?:string) =>
     call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page, search }).then((r) => r.data),
   portalRepairs: (account_id: string, page: number, search?:string) =>
-    call<{ repairs: Pick<Repair, "repair_id" | "device" | "serial_number" | "status" | "invoice">[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page, search }).then((r) => r.data),
+    call<{ repairs: (Pick<Repair, "repair_id" | "display_code" | "device" | "serial_number" | "status" | "invoice"> & { reference: string })[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page, search }).then((r) => r.data),
   portalRepairInvoice: (account_id: string, repair_id: string) =>
     call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id }).then((r) => r.data),
   portalDocument: (scope: PortalScope, kind: "invoice" | "delivery_note") =>
@@ -552,13 +644,15 @@ export const api = {
     call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string, search?: string, page = 1) =>
     call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }).then((r) => r.data),
+  advanceRma: (company_id: string, unit_key: string, status: string, receipt?: string) =>
+    call("POST", "advance_supplier_rma", { company_id, unit_key, status, receipt }),
   shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string) =>
     call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, search, page, page_size: 100 }).then((r) => r.data),
   movements: (company_id: string) =>
     call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
   members: (company_id: string) =>
     call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
-  updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number }) =>
+  updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number }) =>
     call<Member>("POST", "update_member", body).then((r) => r.data),
   catalog: (company_id: string, search?: string, active?: 1, page = 1) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
@@ -577,7 +671,7 @@ export const api = {
       company_id, page, page_size: 100, order_reference, status, search, stage,
     }).then((r) => r.data),
   sales: (company_id: string, search?:string) =>
-    call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
+    call<{ business_date: string; pricing?: Record<string, {cost: number | null; price: number | null}>; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
     call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
@@ -614,7 +708,7 @@ export const api = {
     call<SupplierOrder>("POST", "create_reorder_draft", body).then((r) => r.data),
   createSupplierOrder: (body: { company_id: string; supplier_id: string; operation_reference?: string; product_id?: string; quantity?: number; lines?: { product_id: string; quantity: number }[] }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
-  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number }[]; reference?: string }): Promise<SupplierOrder & { receipt_stock_entry?: string }> =>
+  receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number; serial_numbers?: string[]; batch_number?: string }[]; reference?: string }): Promise<SupplierOrder & { receipt_stock_entry?: string }> =>
     call<SupplierOrder & { receipt_stock_entry?: string }>("POST", "receive_supplier_order", body).then((r) => r.data),
   reverseSupplierOrder: (body: { company_id: string; order_id: string; action: "cancel" | "return";
     expected_status: "draft" | "partial" | "received"; stock_entry: string | null;
@@ -626,6 +720,8 @@ export const api = {
     call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order, locale: locale.value }).then((r) => r.data.html),
+  recordCustomerPayment: (body: CustomerPayment) =>
+    call<PaymentBalance & { payment_entry: string }>("POST", "record_customer_payment", { ...body }).then(r => r.data),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
   getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }).then((r) => r.data),
@@ -637,7 +733,7 @@ export const api = {
     call<StockCount>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),
   retryTransfer: (body: { company_id: string; invoice: string; operation_reference: string; earlier_posting?: "posted" | "not_posted"; external_reference?: string }) =>
-    call<{ invoice: string; status: string; destination: string; external_reference: string | null }>("POST", "retry_transfer", body).then((r) => r.data),
+    call<InvoiceSync & { invoice: string }>("POST", "retry_transfer", body).then((r) => r.data),
   returnableItems: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ lines: ReturnOption[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
   returnHistory: (company_id: string, order_id: string, shipment_id?: string) =>
@@ -680,7 +776,7 @@ export const api = {
     call("POST", "cancel_build", body),
   confirmBuildReturn: (body: BuildRequest & { inspected: true }) =>
     call("POST", "confirm_build_return", body),
-  assembleOrder: (body: { company_id: string; order_id: string }) =>
+  assembleOrder: (body: { company_id: string; order_id: string; components?: PCPart[]; save_only?: boolean }) =>
     call<{ order_id: string; status: string; work_order: string | null; skus?: Record<string, string>; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
   pickBuild: (body: BuildRequest & { operation_reference: string; serial_numbers: string[] }) =>
     call<{ work_order: string; status: string }>("POST", "pick_build", body).then((r) => r.data),
@@ -743,3 +839,21 @@ export const api = {
   postReceipt: (request: ReceiptRequest) =>
     call<ReceiptResult>("POST", "post_receipt", request as unknown as Record<string, unknown>),
 };
+
+export interface PaymentBalance {
+  payment_status?: "unpaid" | "partial" | "paid" | null;
+  total_amount?: string | null;
+  paid_amount?: string | null;
+  outstanding_amount?: string | null;
+  currency?: string;
+}
+
+export interface CustomerPayment {
+  company_id: string;
+  order_id: string;
+  operation_reference: string;
+  amount: string;
+  payment_method: "cash" | "bank_transfer" | "check";
+  reference_number?: string;
+  reference_date?: string;
+}

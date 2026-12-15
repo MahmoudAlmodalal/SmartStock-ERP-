@@ -4,7 +4,7 @@ import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { t } from "./i18n";
 
-const props = defineProps<{ companyId: string; userLogin: string; coverageRevision: number; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
+const props = defineProps<{ highlight?: string; companyId: string; userLogin: string; coverageRevision: number; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
 const emit = defineEmits<{ draft: [] }>();
 const rules = ref<ReorderRule[]>([]);
 const busy = ref(false);
@@ -31,7 +31,7 @@ function readAttempt(): ReorderAttempt | null {
   return null;
 }
 const pending = ref(readAttempt());
-const opened = ref(!!pending.value);
+const opened = ref(!!pending.value || !!props.highlight);
 const savedDraft = ref(false);
 const storageError = ref(false);
 const draftConflict = ref(false);
@@ -50,6 +50,8 @@ async function refresh() {
     const { rules: latest } = await api.reorderRules(props.companyId);
     if (revision !== readRevision) return false;
     rules.value = latest;
+    if (props.highlight && revision === 1) requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>('[data-test="replenishment"] .highlighted')?.scrollIntoView?.({ block: "center" }));
     return true;
   } catch {
     if (revision === readRevision) refreshError.value = true;
@@ -193,7 +195,7 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
         <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="replenishment-retry" @click="refresh">{{ t("retry") }}</button>
       </div>
       <ul v-else class="space-y-2">
-        <li v-for="rule in rules" :key="rule.product_id" class="flex flex-wrap items-center gap-2 text-sm">
+        <li v-for="rule in rules" :key="rule.product_id" :class="{ highlighted: rule.product_id === highlight }" class="flex flex-wrap items-center gap-2 text-sm">
           <button type="button" :class="[button, 'border border-slate-500 code']" :disabled="busy" @click="chooseRule(rule)">{{ rule.sku }}</button>
           <span data-test="replenishment-coverage">{{ rule.supplier || t("reorderSupplierInactive") }} · {{ t("reorderCoverage", { available: rule.available, incoming: rule.incoming }) }}</span>
           <button v-if="rule.suggested && !pending" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" @click="draft(rule)">{{ t("reorderCreate", { qty: rule.suggested }) }}</button>

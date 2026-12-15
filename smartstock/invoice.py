@@ -62,25 +62,47 @@ def _queue(access, order, invoice, data: dict[str, Any]) -> None:
     ).insert(ignore_permissions=True)
 
 
-def _sync(company_id: str, invoice_name: str) -> dict[str, Any]:
-    if company_id in (frappe.conf.get("smartstock_datev") or {}):
-        from smartstock.datev import sync_status
+def transfer_state(key: str) -> dict[str, Any]:
+    row = frappe.db.get_value(TRANSFER, key, ["status", "destination", "external_reference", "last_failure_code"], as_dict=True)
+    if not row:
+        return {"status": "none", "destination": DESTINATION, "external_reference": None}
+    state = {"status": row.status, "destination": row.destination, "external_reference": row.external_reference or None}
+    if row.status == "pending" and row.last_failure_code:
+        state["last_failure_code"] = row.last_failure_code
+    return state
 
-        return sync_status(company_id, invoice_name)
-    row = frappe.db.get_value(TRANSFER, _transfer_key(company_id, invoice_name), ["status", "destination", "external_reference"], as_dict=True)
-    return {"status": row.status, "destination": row.destination, "external_reference": row.external_reference or None} if row else {"status": "none", "destination": DESTINATION, "external_reference": None}
+
+def _sync(company_id: str, invoice_name: str) -> dict[str, Any]:
+    from smartstock.exports import manual_status
+    manual = manual_status(company_id, invoice_name)
+    if manual:
+        return manual
+    transfer = transfer_state(_transfer_key(company_id, invoice_name))
+    if transfer["status"] not in ("none", "pending"):
+        return transfer
+    saved = frappe.db.get_value(COMPANY, company_id, "commerce_settings")
+    provider = (frappe.parse_json(saved) if saved else {}).get("provider")
+    if provider == "generic":
+        return {"destination": "generic", "status": "pending", "external_reference": None}
+    if provider == "datev" or (not provider and company_id in (frappe.conf.get("smartstock_datev") or {})):
+        return {"destination": "DATEV", "status": "pending", "external_reference": None}
+    return transfer
 
 
 def _view(order, invoice, shipment=None) -> dict[str, Any]:
+    from smartstock.receivables import invoice_balance
     source = shipment or order
     tracking = delivery_identities(invoice.company, source.delivery_note)
     return {
         "synchronization": _sync(order.company, invoice.name),
+        **invoice_balance(invoice),
         "order_id": order.name,
         "invoice": invoice.name,
         "delivery_note": source.delivery_note,
         "sales_order": order.sales_order,
         "currency": invoice.currency,
+        "base_currency": frappe.db.get_value("Company", invoice.company, "default_currency"),
+        "base_total": str(invoice.base_grand_total), "exchange_rate": str(invoice.conversion_rate),
         "total": str(invoice.grand_total),
         "net_total": str(invoice.net_total),
         "tax_total": str(invoice.total_taxes_and_charges),
@@ -92,8 +114,13 @@ def _view(order, invoice, shipment=None) -> dict[str, Any]:
 
 def billing_profile(access, payload):
     profiles = frappe.conf.get("smartstock_sales_billing") or {}
-    datev_profiles = frappe.conf.get("smartstock_datev") or {}
-    uses_datev = access.company_id in datev_profiles
+    from smartstock import commerce
+    config = commerce.settings(access)
+    uses_datev = config["provider"] == "datev"
+    manual = config["provider"] in ("generic", "datev")
+    if config["tax_template"] or config["country"] == "PS":
+        return {"local": True, "name": "", "vat_id": "", "country": config["country"],
+                "template": commerce.template(access, config["tax_template"])}, manual
     if uses_datev and frappe.conf.get("smartstock_accounting_destination"):
         raise AccessError("datev_configuration", 409, "Disable automatic accounting delivery before using DATEV on this site.")
     billing = None
@@ -107,15 +134,17 @@ def billing_profile(access, payload):
             raise AccessError("invoice_billing_review", 409, "The selected tax template must be enabled in this company.")
         if frappe.get_cached_value("Company", access.erpnext_company, "default_currency") != "EUR":
             raise AccessError("invoice_billing_review", 409, "The approved billing profile requires EUR.")
-    return billing, uses_datev
+    return billing, manual
 
 
 def apply_billing(invoice, billing):
     if billing:
         from erpnext.controllers.accounts_controller import get_taxes_and_charges
 
-        if invoice.currency != "EUR":
+        if not billing.get("local") and invoice.currency != "EUR":
             raise AccessError("invoice_billing_review", 409, "The delivery must be billed in EUR.")
+        if billing.get("local"):
+            billing["name"] = invoice.customer_name or frappe.db.get_value("Customer", invoice.customer, "customer_name")
         invoice.customer_name = billing["name"]
         invoice.tax_id = billing["vat_id"]
         invoice.taxes_and_charges = billing["template"]
@@ -157,6 +186,8 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
 
     with _as_erpnext():
         invoice = make_sales_invoice(source.delivery_note)
+        from smartstock.commerce import apply_rate, money
+        apply_rate(invoice, order)
         apply_billing(invoice, billing)
         invoice.update_stock = 0
         invoice.remarks = f"SmartStock invoice of order {order.external_order_id} [{ref}] by {access.actor}"
@@ -164,11 +195,26 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
             row.rate = rates[row.item_code]
         invoice.flags.ignore_permissions = True
         invoice.insert()
+        if order.order_source:
+            from decimal import Decimal
+            expected = sum(Decimal(str(rates[r.item_code])) * Decimal(str(r.qty)) for r in invoice.items)
+            if (money(invoice.grand_total) != money(expected)
+                    or invoice.currency != order.agreed_currency or invoice.conversion_rate != order.locked_rate):
+                raise AccessError("invoice_billing_review", 409, "Check inclusive taxes, currency and agreed selling prices.")
+        if frappe.db.get_value("Sales Order", order.sales_order, "advance_paid"):
+            if {item.sales_order for item in invoice.items} != {order.sales_order}:
+                raise AccessError("order_state", 409, "Check the order linked to the shipment.")
+            invoice.only_include_allocated_payments = 1
+            invoice.set_advances()
         invoice.submit()
+        invoice.reload()
+    from smartstock.warranty import snapshot
+    snapshot(access, invoice, note)
     frappe.db.set_value(source.doctype, source.name, {"sales_invoice": invoice.name, "billing_snapshot": frappe.as_json(billing) if billing else None})
     source.reload()
     if not uses_datev:
-        _queue(access, order, invoice, {k: v for k, v in _view(order, invoice, shipment).items() if k not in ("synchronization", "billing")} | {"external_order_id": order.external_order_id, "customer": invoice.customer, "company_id": access.company_id})
+        excluded = ("synchronization", "billing", "total_amount", "outstanding_amount", "paid_amount", "payment_status")
+        _queue(access, order, invoice, {k: v for k, v in _view(order, invoice, shipment).items() if k not in excluded} | {"external_order_id": order.external_order_id, "customer": invoice.customer, "company_id": access.company_id})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "invoice_issued", {}, {"invoice": invoice.name, "delivery_note": source.delivery_note, "reference": ref})
     return _view(order, invoice, shipment)
 
@@ -371,7 +417,9 @@ def inspect_return(payload: dict[str, Any]) -> dict[str, Any]:
             entry.submit()
         credit = None
         if source.sales_invoice:
+            from smartstock.commerce import apply_rate
             credit = invoice_return(source.sales_invoice)
+            apply_rate(credit, order)
             if installment:
                 plan = frappe.parse_json(installment.request_json)
                 shipment_returns.restrict_document(credit, plan["quantities"], plan.get("tracked") or (), plan.get("details"))
@@ -442,6 +490,8 @@ def render_invoice(data, shipment_id, format, reference_label=None, *, locale="d
     if data["billing"]:
         rows.extend([[t["net"], "", data["currency"], data["net_total"]], [t["tax"], "", data["currency"], data["tax_total"]]])
     rows.append([t["total"], "", data["currency"], data["total"]])
+    if data.get("base_currency") and data["currency"] != data["base_currency"]:
+        rows.append([t["total"], data["exchange_rate"], data["base_currency"], data["base_total"]])
     billing = data["billing"]
     details = ""
     if billing:
@@ -449,5 +499,7 @@ def render_invoice(data, shipment_id, format, reference_label=None, *, locale="d
         facts = separator.join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
         details = f"<p>{frappe.utils.escape_html(facts)}</p>"
     reference = f"{identifier(data['invoice'], locale)}, {reference_label or t['delivery']} {identifier(data['delivery_note'], locale)}"
+    from smartstock.printouts import payment_html
+    details += payment_html(data, locale)
     html = page(t["invoice"], reference, [t["description"], t["quantity"], t["price"], t["amount"]], rows, details, locale=locale)
     return _document(shipment_id or data["order_id"], "invoice", html, format)

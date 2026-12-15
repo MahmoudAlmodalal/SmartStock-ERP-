@@ -1,0 +1,20 @@
+{
+  "doctype": "DocType",
+  "name": "SmartStock Customer Payment",
+  "module": "SmartStock",
+  "autoname": "field:operation_key",
+  "engine": "InnoDB",
+  "field_order": ["operation_key", "company", "order", "operation_reference", "request_hash", "payment_entry", "payment_method", "amount", "currency"],
+  "fields": [
+    {"fieldname":"operation_key","label":"Company operation key","fieldtype":"Data","unique":1,"reqd":1},
+    {"fieldname":"company","label":"Company","fieldtype":"Link","options":"SmartStock Company","reqd":1},
+    {"fieldname":"order","label":"Order","fieldtype":"Link","options":"SmartStock Order","reqd":1},
+    {"fieldname":"operation_reference","label":"Operation reference","fieldtype":"Data","reqd":1},
+    {"fieldname":"request_hash","label":"Request hash","fieldtype":"Data","reqd":1},
+    {"fieldname":"payment_entry","label":"Payment Entry","fieldtype":"Link","options":"Payment Entry","reqd":1},
+    {"fieldname":"payment_method","label":"Method","fieldtype":"Data","reqd":1},
+    {"fieldname":"amount","label":"Amount","fieldtype":"Currency","options":"currency","reqd":1},
+    {"fieldname":"currency","label":"Currency","fieldtype":"Link","options":"Currency","reqd":1}
+  ],
+  "permissions": [{"role":"System Manager","read":1}]
+}

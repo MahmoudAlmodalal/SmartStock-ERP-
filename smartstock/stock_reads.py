@@ -33,7 +33,7 @@ def quarantine_stock(company):
     if not warehouse:
         return []
     return frappe.get_all(
-        "Bin", {"warehouse": warehouse, "actual_qty": [">", 0]}, ["item_code", "actual_qty", "stock_value"],
+        "Bin", {"warehouse": warehouse, "actual_qty": [">", 0]}, ["item_code", "actual_qty", "stock_value", "warehouse"],
     )
 
 
@@ -357,6 +357,11 @@ def list_shelf_contents(
         for row in locations
     ]
     rows, totals = shelf_view(shelves, grouped, search)
+    rmas = []
+    if not warehouse_id and "manage_catalog" in company.capabilities:
+        from smartstock.supplier_rma import listing
+
+        rmas = listing(company, products, search)
     if not warehouse_id:
         needle = (search or "").strip().casefold()
         matching_products = {
@@ -410,6 +415,7 @@ def list_shelf_contents(
             }
     return {
         "shelves": rows[offset : offset + size],
+        "supplier_rmas": rmas,
         "staging": staging,
         "totals": totals,
         "page": page,
@@ -467,21 +473,16 @@ def list_movements(
         limit_start=offset,
         limit_page_length=size,
     )
-    receipts = (
-        {
-            r.stock_entry: r
-            for r in frappe.get_all(
-                "SmartStock Receipt",
-                {"stock_entry": ["in", [r.voucher_no for r in rows]]},
-                ["stock_entry", "operation_ref", "actor"],
-            )
-        }
-        if rows
-        else {}
-    )
+    receipts = {}
+    for voucher, field in (("Stock Entry", "stock_entry"), ("Purchase Receipt", "purchase_receipt")):
+        refs = [r.voucher_no for r in rows if r.voucher_type == voucher]
+        if refs:
+            for receipt in frappe.get_all("SmartStock Receipt", {"company": company_id, field: ["in", refs]},
+                                          [field, "operation_ref", "actor"]):
+                receipts[voucher, receipt[field]] = receipt
     out = []
     for r in rows:
-        receipt = receipts.get(r.voucher_no)
+        receipt = receipts.get((r.voucher_type, r.voucher_no))
         location = locations[r.warehouse]
         out.append(
             {

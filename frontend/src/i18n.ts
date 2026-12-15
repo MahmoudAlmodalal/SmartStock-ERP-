@@ -48,5 +48,9 @@ export const t = (path: string, params: Record<string, string | number> = {}) =>
 
 export const numberFormat = computed(() => new Intl.NumberFormat(locale.value));
 export const dateFormat = computed(
-  () => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }),
+  () => new Intl.DateTimeFormat(locale.value === "ar" ? "en-GB" : locale.value, { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }),
 );
+
+export const unitLabel = (code = "") => code === "pcs" ? t("piece") : code;
+export const displayDate = (iso: string) => locale.value === "ar"
+  ? iso.replace(/^(\d{4})-(\d{2})-(\d{2})/, "$3/$2/$1") : iso;

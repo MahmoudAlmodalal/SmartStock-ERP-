@@ -200,3 +200,71 @@ class TestReceiptApi(IntegrationTestCase):
             )
         with signed_in_as(OWNER):
             self.assertEqual(list_movements(COMPANY_A)["total"], 0)
+
+    def test_cost_override_posts_value_and_rejects_unconfirmed_zero(self):
+        import csv
+        from decimal import Decimal
+
+        from smartstock.fixture_data import ADMINISTRATOR
+        from smartstock.operations_report import stock_ageing, summary
+        from smartstock.stock_report import stock_report
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR):
+            before = Decimal(summary(COMPANY_A)["stock"]["value"])
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            currency = frappe.get_cached_value("Company", company, "default_currency")
+            with acting_as(BOTH_RECEIVER):
+                request = receipt(OP1, quantity="4", unit_cost="100", purchase_currency=currency)
+                status, posted = post_receipt(request)
+                self.assertEqual(status, 201)
+                self.assertEqual(frappe.db.get_value("Stock Ledger Entry", posted["movement_id"], "stock_value_difference"), 400)
+                self.assertEqual(denied_code(self, lambda: post_receipt({**request, "unit_cost": "99"})),
+                                 "idempotency_conflict")
+                for confirmed in ({}, {"confirm_zero_cost": True}):
+                    self.assertEqual(denied_code(self, lambda: post_receipt(receipt(
+                        OP2, unit_cost="0", purchase_currency=currency, **confirmed))), "zero_cost_forbidden")
+            self.assertEqual(Decimal(summary(COMPANY_A)["stock"]["value"]) - before, 400)
+            self.assertEqual(Decimal(stock_report(COMPANY_A)["stock_value"]) - before, 400)
+            rows = csv.DictReader(stock_ageing(COMPANY_A, frappe.utils.today())["csv"].splitlines())
+            sku = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "sku")
+            self.assertEqual(sum(Decimal(row["value_0_30"]) for row in rows if row["sku"] == sku), 400)
+
+    def test_partial_native_purchase_receipt(self):
+        from smartstock.orders import _as_erpnext
+        from smartstock.receipt_cost import terms
+        with signed_in_as(BOTH_RECEIVER):
+            shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+            company = frappe.db.get_value("Warehouse", shelf, "company")
+            with _as_erpnext():
+                supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Test PC Parts",
+                    "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0})}).insert()
+                po = frappe.get_doc({"doctype": "Purchase Order", "company": company, "supplier": supplier.name,
+                     "schedule_date": frappe.utils.today(), "items": [{"item_code": ITEM_A, "qty": 4,
+                     "rate": 100, "warehouse": shelf, "schedule_date": frappe.utils.today()}]}).insert()
+                po.submit()
+            row = terms(COMPANY_A, WAREHOUSE_A1, PRODUCT_A)["orders"][0]
+            self.assertEqual(row.remaining, 4)
+            request = receipt(OP1, quantity="2", purchase_order=po.name, purchase_order_item=row.row_id)
+            posted = post_receipt(request)[1]
+            self.assertEqual(post_receipt(request), (200, posted))
+            self.assertEqual(frappe.db.get_value("Stock Ledger Entry", posted["movement_id"],
+                ["voucher_type", "stock_value_difference"]), ("Purchase Receipt", 200))
+            self.assertEqual(terms(COMPANY_A, WAREHOUSE_A1, PRODUCT_A)["orders"][0].remaining, 2)
+            self.assertEqual(denied_code(self, lambda: post_receipt({**request, "quantity": "3",
+                "operation_ref": OP2})), "receipt_exceeds_order")
+
+    def test_converted_and_manager_confirmed_receipts(self):
+        from unittest.mock import patch
+
+        with signed_in_as(BOTH_RECEIVER):
+            with patch("erpnext.setup.utils.get_exchange_rate", return_value=0):
+                self.assertEqual(denied_code(self, lambda: post_receipt(receipt(
+                    OP1, quantity="2", unit_cost="100", purchase_currency="USD"))), "exchange_rate_missing")
+            with patch("erpnext.setup.utils.get_exchange_rate", return_value=0.8):
+                posted = post_receipt(receipt(OP1, quantity="2", unit_cost="100", purchase_currency="USD"))[1]
+            self.assertEqual(frappe.db.get_value("Stock Ledger Entry", posted["movement_id"], "stock_value_difference"), 160)
+            member = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A, "user": BOTH_RECEIVER})
+            frappe.db.set_value("SmartStock Company Membership", member, "role", "Administrator")
+            result = post_receipt(receipt(OP2, quantity="1", unit_cost="0", purchase_currency="EUR", confirm_zero_cost=True))[1]
+            self.assertEqual(frappe.db.get_value("Stock Ledger Entry", result["movement_id"], "stock_value_difference"), 0)
