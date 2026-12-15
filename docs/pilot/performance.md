@@ -6,6 +6,8 @@ Capture at least three independent browser sessions. In the private evidence not
 
 For each session capture at least 20 attempts per action, including both warm and cold starts. The 20-attempt floor is the local evaluator rule, not a new acceptance decision. Measure from user input to the visible result or confirmed completion, not just server response. Record attempts that error or time out with their elapsed duration and `ok: false`. Keep `search` and `availability` separate. Measure receipt submission, pick confirmation and shipment submission independently, each against the same 3 s limit. A legacy generic `write` sample is counted but cannot verify performance. Use integer microseconds and do not include URLs, scanned strings, row contents, operator names or account identifiers.
 
+In a fixture-only Playwright harness, call `createLatencySession()` from `frontend/e2e/pilot-latency-capture.mjs` once per independently created browser session. Wrap each input and matching visible confirmation using `measure(action, start, trigger, confirmVisible)`; the confirmation callback must return `true` only after verifying the exact current result. Set a bounded Playwright timeout so failed confirmations are retained. Export each finished `snapshot()` into the capture's sessions. This helper measures attempts; it does not populate the workload, create independent sessions, or run an operational benchmark.
+
 The UTF-8 JSON capture has:
 
 - `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.
