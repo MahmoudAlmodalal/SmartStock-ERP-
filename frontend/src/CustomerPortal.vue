@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
 import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
 import SectionLinks from "./SectionLinks.vue";
@@ -17,6 +17,8 @@ const devices = ref<{ delivery: string; rows: Awaited<ReturnType<typeof api.port
 const error = ref<ApiError | null>(null);
 const signIn = ref(false);
 const busy = ref(false);
+const documentBusy = ref(false);
+let documentRevision = 0;
 const button = "action";
 const input = "field";
 const card = "panel";
@@ -24,25 +26,43 @@ const scope = (order: PortalOrder, shipment: PortalShipment) => ({
   account_id: accountId.value, order_id: order.order_id, shipment_id: shipment.shipment_id ?? undefined,
 });
 
+function invalidateDocument() {
+  ++documentRevision;
+  documentBusy.value = false;
+}
+watch([accountId, locale], invalidateDocument, { flush: "sync" });
+onMounted(() => window.addEventListener("pagehide", invalidateDocument));
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", invalidateDocument);
+  invalidateDocument();
+});
+
+function handleError(e: unknown) {
+  const failure = e as ApiError;
+  if (failure.code === "authentication_required") {
+    invalidateDocument();
+    accounts.value = null;
+    accountId.value = "";
+    view.value = null;
+    repairs.value = null;
+    signIn.value = true;
+  } else error.value = failure;
+}
+
 async function run(action: () => Promise<void>) {
   error.value = null;
   busy.value = true;
   try {
     await action();
   } catch (e) {
-    const failure = e as ApiError;
-    if (failure.code === "authentication_required") {
-      accounts.value = null;
-      view.value = null;
-      repairs.value = null;
-      signIn.value = true;
-    } else error.value = failure;
+    handleError(e);
   } finally {
     busy.value = false;
   }
 }
 
 async function load(page = 1) {
+  invalidateDocument();
   view.value = await api.portalOrders(accountId.value, page, applied.value);
   returned.value = devices.value = null;
 }
@@ -63,16 +83,28 @@ function savePdf(base64: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function loadRepairs(page: number) {
+  invalidateDocument();
   repairs.value = await api.portalRepairs(accountId.value, page, applied.value);
 }
-const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") => run(async () => {
-  const result = await api.portalDocument(scope(order, shipment), kind);
-  savePdf(result.pdf_base64, (kind === "invoice" ? shipment.invoice : shipment.delivery_note) ?? order.reference);
-});
-const downloadRepair = (repairId: string, invoice: string) => run(async () => {
-  const result = await api.portalRepairInvoice(accountId.value, repairId);
-  savePdf(result.pdf_base64, invoice);
-});
+async function downloadDocument(fetchPdf: () => Promise<{ pdf_base64: string }>, name: string) {
+  if (busy.value || documentBusy.value || !accountId.value) return;
+  const revision = ++documentRevision;
+  documentBusy.value = true;
+  error.value = null;
+  try {
+    const result = await fetchPdf();
+    if (revision === documentRevision) savePdf(result.pdf_base64, name);
+  } catch (e) {
+    if (revision === documentRevision) handleError(e);
+  } finally {
+    if (revision === documentRevision) documentBusy.value = false;
+  }
+}
+const download = (order: PortalOrder, shipment: PortalShipment, kind: "invoice" | "delivery_note") =>
+  downloadDocument(() => api.portalDocument(scope(order, shipment), kind),
+    (kind === "invoice" ? shipment.invoice : shipment.delivery_note) ?? order.reference);
+const downloadRepair = (repairId: string, invoice: string) =>
+  downloadDocument(() => api.portalRepairInvoice(accountId.value, repairId), invoice);
 const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () => {
   const data = await api.portalWarranties(scope(order, shipment));
   devices.value = { delivery: shipment.delivery_note, rows: data.devices };
@@ -95,6 +127,7 @@ const searchRecords = () => run(async () => {
   await Promise.all([load(), loadRepairs(1)]);
 });
 const signOut = () => run(async () => {
+  invalidateDocument();
   await api.logout();
   location.reload();
 });
@@ -148,8 +181,8 @@ function selectLanguage(event: Event) {
               <li v-for="shipment in order.shipments" :key="shipment.delivery_note" class="border-t border-slate-300 py-2 dark:border-slate-600">
                 <p class="code">{{ shipment.delivery_note }}</p>
                 <div class="mt-2 flex flex-wrap gap-2">
-                  <button type="button" :class="button" :disabled="busy" @click="download(order, shipment, 'delivery_note')">{{ t("portalDownloadDelivery") }}</button>
-                  <button v-if="shipment.invoice" type="button" :class="button" :disabled="busy" @click="download(order, shipment, 'invoice')">{{ t("portalDownloadInvoice") }}</button>
+                  <button type="button" :class="button" :disabled="busy || documentBusy" @click="download(order, shipment, 'delivery_note')">{{ t("portalDownloadDelivery") }}</button>
+                  <button v-if="shipment.invoice" type="button" :class="button" :disabled="busy || documentBusy" @click="download(order, shipment, 'invoice')">{{ t("portalDownloadInvoice") }}</button>
                   <button type="button" :class="button" :disabled="busy" @click="warranty(order, shipment)">{{ t("portalWarranty") }}</button>
                   <button v-if="['dispatched', 'partially_returned'].includes(shipment.status) && !activeRequest(order, shipment)" type="button" :class="button" :disabled="busy"
                     @click="returned = { order, shipment, reason: '' }">{{ t("portalRequestReturn") }}</button>
@@ -179,7 +212,7 @@ function selectLanguage(event: Event) {
         <ul class="space-y-2">
           <li v-for="repair in repairs.repairs" :key="repair.repair_id" :class="card">
             <p>{{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ t("repairStatus." + repair.status) }}</p>
-            <button v-if="repair.invoice" type="button" :class="[button, 'mt-2']" :disabled="busy" @click="downloadRepair(repair.repair_id, repair.invoice)">{{ t("portalDownloadInvoice") }}</button>
+            <button v-if="repair.invoice" type="button" :class="[button, 'mt-2']" :disabled="busy || documentBusy" @click="downloadRepair(repair.repair_id, repair.invoice)">{{ t("portalDownloadInvoice") }}</button>
           </li>
         </ul>
         <div class="flex gap-2">

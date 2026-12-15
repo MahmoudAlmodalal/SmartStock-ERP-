@@ -1979,12 +1979,59 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await scenario({ user: "viewer" });
   const portalContext = await browser.newContext({ locale: "en" });
   const portalPage = await portalContext.newPage();
+  const syntheticPortalInvoice = "FIXTURE-PORTAL-INV";
+  await portalPage.route(url => url.pathname.endsWith(".portal_orders"), async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    for (const order of payload.message.orders) {
+      order.shipments = [{ shipment_id: null, delivery_note: "FIXTURE-PORTAL-DN",
+        invoice: syntheticPortalInvoice, status: "dispatched" }];
+    }
+    await route.fulfill({ response, json: payload });
+  });
   await portalPage.goto(BASE + "#/customer-portal");
   const portalOrder = portalPage.locator('[data-test="portal-order"]');
   await portalOrder.getByText(/RAM-001 × 2/).waitFor();
   check("a granted customer sees their direct order in the portal", (await portalOrder.count()) === 1);
   await portalPage.setViewportSize({ width: 320, height: 740 });
   check("customer portal fits a small phone", await portalPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const portalPdf = url => url.pathname.endsWith(".portal_document");
+  let releasePortalPdf;
+  const heldPortalPdf = new Promise(resolve => { releasePortalPdf = resolve; });
+  await portalPage.route(portalPdf, async route => {
+    if (new URL(route.request().url()).searchParams.get("locale") === "en") await heldPortalPdf;
+    await route.fulfill({ json: { message: { pdf_base64: Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64") } } });
+  });
+  await portalPage.evaluate(() => {
+    window.fixturePortalPdfClicks = 0;
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download.endsWith(".pdf")) window.fixturePortalPdfClicks++;
+      return click.call(this);
+    };
+  });
+  try {
+    const requested = portalPage.waitForRequest(req => portalPdf(new URL(req.url())));
+    await portalOrder.getByRole("button", { name: "Download invoice", exact: true }).click();
+    const oldPdf = await requested;
+    assert.equal(new URL(oldPdf.url()).searchParams.get("locale"), "en");
+    await portalPage.getByLabel("Language", { exact: true }).selectOption("ar");
+    const oldReply = portalPage.waitForResponse(res => portalPdf(new URL(res.url())));
+    releasePortalPdf();
+    await (await oldReply).finished();
+    await portalPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("the portal discards a delayed invoice when the customer changes its language",
+      await portalPage.evaluate(() => window.fixturePortalPdfClicks) === 0);
+    const [fresh, request] = await Promise.all([
+      portalPage.waitForEvent("download"), portalPage.waitForRequest(req => portalPdf(new URL(req.url()))),
+      portalOrder.getByRole("button", { name: "تحميل الفاتورة", exact: true }).click(),
+    ]);
+    check("a fresh portal invoice uses the new language and same reference",
+      new URL(request.url()).searchParams.get("locale") === "ar" &&
+      fresh.suggestedFilename() === syntheticPortalInvoice + ".pdf");
+  } finally {
+    releasePortalPdf();
+  }
   await portalContext.close();
   await scenario({ user: "admin" });
   const repairProducts = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
