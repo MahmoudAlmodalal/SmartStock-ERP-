@@ -229,6 +229,7 @@ jobs:
         timeout-minutes: 4
         env:
           PILOT_ASSIGNED_REFERENCE_HANDOFF: ${{ contains(github.event.head_commit.message, '[pilot-assigned-reference-ci]') }}
+          PILOT_ASSIGNED_SUPERVISOR_UI: ${{ contains(github.event.head_commit.message, '[pilot-assigned-supervisor-ui-ci]') }}
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_assigned_pick_preview 1

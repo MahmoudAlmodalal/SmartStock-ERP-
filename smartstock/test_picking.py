@@ -138,22 +138,28 @@ class TestPicking(IntegrationTestCase):
             self.assertEqual(before, (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note")))
 
     def test_fixture_pick_reference_can_be_typed_but_does_not_grant_access(self):
+        from smartstock.access import get_context
         from smartstock.assigned_pick_preview import FLAG
         from smartstock.assigned_pick_reference import _key, _normalize, issue, read
         from smartstock.test_invitations import acting_as
 
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}):
+            self.assertTrue(get_context(COMPANY_A)["assigned_pick_reference_issuance"])
+            with patch.dict(frappe.conf, {FLAG: 0}):
+                self.assertNotIn("assigned_pick_reference_issuance", get_context(COMPANY_A))
             (order,) = reserved_orders("FLOOR-REFERENCE\ti1\t2026-12-01\tRAM-001\t1")
             before = (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"))
             data = issue({"company_id": COMPANY_A, "order_id": order})
             reference = data["reference"]
             try:
                 with acting_as(SINGLE_RECEIVER):
+                    self.assertNotIn("assigned_pick_reference_issuance", get_context(COMPANY_A))
                     expected = {"reference": reference, "lines": [{"sku": "RAM-001", "shelf": "A-01", "quantity": 1}]}
                     self.assertEqual(read(COMPANY_A, reference), expected)
                     self.assertEqual(read(COMPANY_A, reference.lower().replace("-", "")), expected)
                     self.assertEqual(code(self, lambda: issue({"company_id": COMPANY_A, "order_id": order})), "permission_denied")
                 with acting_as(VIEWER):
+                    self.assertNotIn("assigned_pick_reference_issuance", get_context(COMPANY_A))
                     self.assertEqual(code(self, lambda: read(COMPANY_A, reference)), "permission_denied")
                 membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
                                                                                  "user": SINGLE_RECEIVER}, "name")

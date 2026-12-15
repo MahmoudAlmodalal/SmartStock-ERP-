@@ -6,11 +6,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
+import AssignedPickHandoff from "./AssignedPickHandoff.vue";
 import BuildExceptions from "./BuildExceptions.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string }>();
+const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; assignedReferenceIssuance?: boolean }>();
+const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const orders = ref<Order[]>([]);
 const inspectionTarget = ref("");
 const orderHeading = ref<HTMLElement>();
@@ -1005,6 +1007,10 @@ onMounted(() => {
                 <p v-if="entry.credit_note">{{ t("creditNote") }} <span class="code">{{ entry.credit_note }}</span></p>
               </li>
             </ul>
+            <AssignedPickHandoff
+              v-if="assignedReferenceIssuance && o.status === 'confirmed' && picklist?.order_id === o.order_id"
+              :company-id="companyId" :order-id="o.order_id" :login="userLogin" :blocked="actionsBlocked"
+              @session-changed="emit('session-changed', $event)" />
             <table v-if="picklist?.order_id === o.order_id" class="mt-2 text-sm" data-test="picklist">
               <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3">

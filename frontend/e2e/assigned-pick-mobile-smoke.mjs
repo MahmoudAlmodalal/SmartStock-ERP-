@@ -13,6 +13,7 @@ const VIEWER = "viewer@smartstock.example.com";
 const ISSUE = "/api/method/smartstock.api.v1.issue_assigned_pick_reference";
 const READ_REFERENCE = "/api/method/smartstock.api.v1.assigned_pick_by_reference";
 const handoff = process.env.PILOT_ASSIGNED_REFERENCE_HANDOFF === "true";
+const supervisorUi = process.env.PILOT_ASSIGNED_SUPERVISOR_UI === "true";
 
 let stage = "configuration";
 async function run() {
@@ -65,12 +66,13 @@ async function run() {
         || !reply.companies.some(row => row.company_id === COMPANY && row.role === expectedRole)) {
       throw new Error("Unexpected fixture role.");
     }
-    return { context, page, issueCount: () => issueRequests, hasPreview: reply.assigned_pick_preview === true };
+    return { context, page, issueCount: () => issueRequests, hasPreview: reply.assigned_pick_preview === true,
+      canIssue: reply.assigned_pick_reference_issuance === true };
   }
 
   try {
     stage = "admin_fixture_lookup";
-    const { context: adminContext, page: admin, issueCount } = await signedIn(ADMIN, "Administrator");
+    const { context: adminContext, page: admin, issueCount, canIssue } = await signedIn(ADMIN, "Administrator");
     const orderId = await admin.evaluate(async ({ company, reference }) => {
       const params = new URLSearchParams({ company_id: company, search: reference });
       const r = await fetch(`/api/method/smartstock.api.v1.list_orders?${params}`, { cache: "no-store" });
@@ -84,14 +86,30 @@ async function run() {
     let shortCode = null;
     if (handoff) {
       stage = "supervisor_issues_reference";
-      const issued = await admin.evaluate(async ({ path, company, id }) => {
-        const r = await fetch(path, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": window.csrf_token ?? "" },
-          body: JSON.stringify({ company_id: company, order_id: id }),
-        });
-        return r.ok ? (await r.json()).message : null;
-      }, { path: ISSUE, company: COMPANY, id: orderId });
+      let issued;
+      if (supervisorUi) {
+        if (!canIssue) throw new Error("The supervisor must see the fixture issuance control.");
+        await admin.locator('[data-test="nav-orders"]').click();
+        const row = admin.locator('[data-test="order"]').filter({ has: admin.getByText(ORDER, { exact: true }) });
+        await row.locator('[data-test="order-picklist"]').click();
+        const control = row.locator('[data-test="assigned-pick-handoff"]');
+        await control.waitFor();
+        const pending = admin.waitForResponse(r => new URL(r.url()).pathname === ISSUE && r.request().method() === "POST");
+        await control.locator('[data-test="assigned-pick-issue"]').click();
+        const r = await pending;
+        issued = r.ok() ? (await r.json()).message : null;
+        if (!issued || r.request().postDataJSON()?.order_id !== orderId) throw new Error("No code returned for the selected order.");
+        await control.locator('[data-test="assigned-pick-issued-code"]').filter({ hasText: issued.reference }).waitFor();
+      } else {
+        issued = await admin.evaluate(async ({ path, company, id }) => {
+          const r = await fetch(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": window.csrf_token ?? "" },
+            body: JSON.stringify({ company_id: company, order_id: id }),
+          });
+          return r.ok ? (await r.json()).message : null;
+        }, { path: ISSUE, company: COMPANY, id: orderId });
+      }
       if (issueCount() !== 1 || !/^(?:[A-Z2-7]{4}-){3}[A-Z2-7]$/.test(issued?.reference ?? "")
           || issued.expires_in !== 900 || Object.keys(issued).sort().join(",") !== "expires_in,reference") {
         throw new Error("Expected a short-lived opaque fixture code.");
@@ -101,8 +119,8 @@ async function run() {
     }
 
     stage = "assigned_phone_preview";
-    const { page: worker, hasPreview } = await signedIn(WORKER, "Warehouse Employee");
-    if (!hasPreview || await worker.locator("html").getAttribute("dir") !== "rtl") throw new Error("Expected assigned Arabic preview.");
+    const { page: worker, hasPreview, canIssue: workerCanIssue } = await signedIn(WORKER, "Warehouse Employee");
+    if (!hasPreview || workerCanIssue || await worker.locator("html").getAttribute("dir") !== "rtl") throw new Error("Expected assigned Arabic preview only.");
     const panel = worker.locator('[data-test="assigned-pick-preview"]');
     await panel.waitFor();
     const readPath = handoff ? READ_REFERENCE : "/api/method/smartstock.api.v1.assigned_pick_preview";
@@ -143,8 +161,8 @@ async function run() {
     }
 
     stage = "viewer_denied";
-    const { page: viewer, hasPreview: visibleToViewer } = await signedIn(VIEWER, "Viewer");
-    if (visibleToViewer || await viewer.locator('[data-test="assigned-pick-preview"]').count()) {
+    const { page: viewer, hasPreview: visibleToViewer, canIssue: viewerCanIssue } = await signedIn(VIEWER, "Viewer");
+    if (visibleToViewer || viewerCanIssue || await viewer.locator('[data-test="assigned-pick-preview"]').count()) {
       throw new Error("Read-only viewer must not see assigned preview.");
     }
     const denied = await viewer.evaluate(async ({ company, path, field, value }) => {
@@ -152,6 +170,7 @@ async function run() {
       return r.status;
     }, { company: COMPANY, path: readPath, field: handoff ? "reference" : "order_id", value: shortCode ?? orderId });
     if (denied !== 403) throw new Error("Viewer's fixture preview request was not refused.");
+    if (supervisorUi && handoff) console.log("PASS assigned fixture supervisor UI: selected order code issued without posting stock or dispatch");
     console.log(handoff
       ? "PASS assigned Arabic phone handoff: supervisor code only, exact SKU and shelf, unknown code and viewer denied, no stock or order writes"
       : "PASS assigned Arabic phone preview: exact SKU and shelf, ordinary viewer denied, no business writes");

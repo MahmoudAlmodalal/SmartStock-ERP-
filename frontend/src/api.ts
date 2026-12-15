@@ -252,6 +252,7 @@ export interface Context {
   blind_count_workspace?: boolean;
   blind_count_review?: boolean;
   assigned_pick_preview?: boolean;
+  assigned_pick_reference_issuance?: boolean;
   supplier_price_review?: boolean;
 }
 export interface AssignedPickLine { sku: string; shelf: string; quantity: number }
@@ -800,6 +801,8 @@ export const api = {
     call<{ order_id: string; status: string }>("POST", "cancel_order", body).then((r) => r.data),
   assignedPickByReference: (company_id: string, reference: string) =>
     call<AssignedPickReferenceResult>("GET", "assigned_pick_by_reference", { company_id, reference }, "no-store").then((r) => r.data),
+  issueAssignedPickReference: (company_id: string, order_id: string) =>
+    call<{ reference: string; expires_in: number }>("POST", "issue_assigned_pick_reference", { company_id, order_id }).then((r) => r.data),
   assignedPickPreview: (company_id: string, order_id: string) =>
     call<AssignedPickPreview>("GET", "assigned_pick_preview", { company_id, order_id }, "no-store").then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>

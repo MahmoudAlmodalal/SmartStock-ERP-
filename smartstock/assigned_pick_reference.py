@@ -27,11 +27,22 @@ def _key(company_id, token):
     return f"{PREFIX}{company_id}:{token}"
 
 
+def _fixture_enabled(frappe, company_id):
+    return company_id == COMPANY_A and _eligible_site(
+        frappe.local.site, frappe.conf.get("allow_tests"), frappe.conf.get(FLAG))
+
+
+def issuance_enabled(access):
+    """Advertise the supervisor control using the same scope as issuance."""
+    import frappe
+
+    return "manage_orders" in access.capabilities and _fixture_enabled(frappe, access.company_id)
+
+
 def _fixture_guard(frappe, company_id):
     from smartstock.access import AccessError
 
-    if (company_id != COMPANY_A
-            or not _eligible_site(frappe.local.site, frappe.conf.get("allow_tests"), frappe.conf.get(FLAG))):
+    if not _fixture_enabled(frappe, company_id):
         raise AccessError("permission_denied", 403, "Assigned pick preview is not enabled.")
 
 
