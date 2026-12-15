@@ -64,6 +64,28 @@ class TestTrackedOpeningReport(unittest.TestCase):
         mixed["batch"][0]["company_id"] = "other-synthetic-company"
         self.assertTrue(compare_exports(encode(mixed), encode(mixed))["match"])
 
+    def test_linked_mode_requires_explicit_groups_and_compares_serial_to_batch_not_totals(self):
+        first = dict(company_id="company", product_id="dual-product", location_id="shelf", currency="EUR",
+                     unit_value="10.25", serial="PRIVATE-SERIAL-A", batch="PRIVATE-LOT-A", expiry="2099-01-31")
+        second = dict(first, serial="PRIVATE-SERIAL-B", batch="PRIVATE-LOT-B")
+        expected = {"serial": [], "batch": [], "combined": [first, second]}
+        observed = dict(expected, combined=[dict(first, batch=second["batch"]), dict(second, batch=first["batch"])])
+        self.assertEqual(compare_exports(encode(expected), encode(expected))["error"], "invalid_expected_export")
+        self.assertTrue(compare_exports(encode(expected), encode(expected), linked=True)["match"])
+        report = compare_exports(encode(expected), encode(observed), linked=True)
+        self.assertFalse(report["match"])
+        self.assertEqual(report["checks"]["combined"]["issues"]["assigned_batch_changed"], 2)
+        self.assertNotIn("PRIVATE-", json.dumps(report))
+
+    def test_linked_mode_rejects_overlap_between_any_two_sections_and_requires_both_exports(self):
+        approved = manifest()
+        approved["combined"] = [dict(approved["serial"][0], batch="PRIVATE-LINKED", expiry=None)]
+        self.assertEqual(compare_exports(encode(approved), encode(approved), linked=True)["error"],
+                         "mixed_tracking_expected_unsupported")
+        approved["serial"] = []
+        self.assertEqual(compare_exports(encode(approved), encode(manifest()), linked=True)["error"],
+                         "invalid_observed_export")
+
     def test_cli_reports_errors_without_paths_or_raw_input(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "PRIVATE-INPUT-FILENAME"

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from smartstock.batch_opening_rehearsal import BatchOpeningRow, compare_batch_opening
+from smartstock.combined_opening_rehearsal import CombinedOpeningRow, compare_combined_opening
 from smartstock.serialized_opening_rehearsal import SerialOpeningRow, compare_serial_opening
 
 MAX_BYTES = 4 * 1024 * 1024
@@ -28,16 +29,22 @@ def _reject_constant(_):
     raise ValueError("nonfinite input")
 
 
-def _rows(raw: bytes):
+def _rows(raw: bytes, *, linked: bool):
     if len(raw) > MAX_BYTES:
         raise ValueError("manifest too large")
     data = json.loads(raw, object_pairs_hook=_unique, parse_constant=_reject_constant)
-    if not isinstance(data, dict) or set(data) != {"serial", "batch"} or not all(isinstance(rows, list) for rows in data.values()):
+    groups = {"serial", "batch", "combined"} if linked else {"serial", "batch"}
+    if not isinstance(data, dict) or set(data) != groups or not all(isinstance(rows, list) for rows in data.values()):
         raise ValueError("invalid manifest shape")
-    normalized = {"serial": [], "batch": []}
+    normalized = {group: [] for group in sorted(groups)}
     common = {"company_id", "product_id", "location_id", "currency", "unit_value"}
     for category, rows in data.items():
-        required = common | ({"serial"} if category == "serial" else {"batch", "expiry", "quantity"})
+        identity = {"serial"} if category == "serial" else {"batch", "expiry"}
+        if category == "batch":
+            identity.add("quantity")
+        elif category == "combined":
+            identity.add("serial")
+        required = common | identity
         for row in rows:
             if not isinstance(row, dict) or set(row) != required:
                 raise ValueError("invalid row shape")
@@ -54,34 +61,38 @@ def _rows(raw: bytes):
                     if not isinstance(expiry, str) or not DAY.fullmatch(expiry):
                         raise ValueError("require ISO date or null")
                     values["expiry"] = date.fromisoformat(expiry)
-                normalized[category].append(BatchOpeningRow(**values))
+                row_type = BatchOpeningRow if category == "batch" else CombinedOpeningRow
+                normalized[category].append(row_type(**values))
     return normalized
 
 
-def compare_exports(expected: bytes, observed: bytes) -> dict:
+def compare_exports(expected: bytes, observed: bytes, *, linked: bool = False) -> dict:
     try:
-        source = _rows(expected)
+        source = _rows(expected, linked=linked)
     except (ValueError, UnicodeError, RecursionError, InvalidOperation):
         return {"match": False, "error": "invalid_expected_export"}
     try:
-        target = _rows(observed)
+        target = _rows(observed, linked=linked)
     except (ValueError, UnicodeError, RecursionError, InvalidOperation):
         return {"match": False, "error": "invalid_observed_export"}
 
     # A mixed-tracking product needs separate evidence linking each serial to its batch.
     # Independent lists could count the same units twice, even when both exports agree.
     for side, rows in (("expected", source), ("observed", target)):
-        serial_products = {(r.company_id, r.product_id) for r in rows["serial"]
-                           if isinstance(r.company_id, str) and isinstance(r.product_id, str)}
-        batch_products = {(r.company_id, r.product_id) for r in rows["batch"]
-                          if isinstance(r.company_id, str) and isinstance(r.product_id, str)}
-        if serial_products & batch_products:
-            return {"match": False, "error": f"mixed_tracking_{side}_unsupported"}
+        seen = set()
+        for group in rows.values():
+            products = {(r.company_id, r.product_id) for r in group
+                        if isinstance(r.company_id, str) and isinstance(r.product_id, str)}
+            if seen & products:
+                return {"match": False, "error": f"mixed_tracking_{side}_unsupported"}
+            seen.update(products)
 
     results = {}
-    for kind, compare in (("serial", compare_serial_opening), ("batch", compare_batch_opening)):
-        if source[kind] or target[kind]:
-            results[kind] = compare(source[kind], target[kind])
+    checks = (("serial", compare_serial_opening), ("batch", compare_batch_opening), ("combined", compare_combined_opening))
+    for kind, compare in checks:
+        if not source.get(kind) and not target.get(kind):
+            continue
+        results[kind] = compare(source[kind], target[kind])
     if not results:
         return {"match": False, "error": "empty_manifest"}
     return {"match": all(row["match"] for row in results.values()), "checks": results}
@@ -91,10 +102,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Read-only, redacted comparison of tracked-opening fixture evidence.")
     parser.add_argument("expected", type=Path)
     parser.add_argument("observed", type=Path)
+    parser.add_argument("--linked", action="store_true", help="Require an explicit combined array in both fixture exports.")
     args = parser.parse_args()
     try:
         with args.expected.open("rb") as original, args.observed.open("rb") as rehearsal:
-            report = compare_exports(original.read(MAX_BYTES + 1), rehearsal.read(MAX_BYTES + 1))
+            report = compare_exports(original.read(MAX_BYTES + 1), rehearsal.read(MAX_BYTES + 1), linked=args.linked)
     except OSError:
         report = {"match": False, "error": "export_not_readable"}
     print(json.dumps(report, sort_keys=True))
