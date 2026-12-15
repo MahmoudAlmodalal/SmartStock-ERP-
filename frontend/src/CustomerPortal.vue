@@ -132,6 +132,7 @@ const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () 
 });
 const requestReturn = () => run(async () => {
   if (!returned.value || uncertainReturn.value) return;
+  acknowledgedReturnPage.value = null;
   const { order, shipment, reason } = returned.value;
   const history = order.return_requests.filter(row => row.delivery_note === shipment.delivery_note).map(row => row.request_id);
   const attempt = { orderId: order.order_id, delivery: shipment.delivery_note, known: history, reason, page: view.value?.page ?? 1 };

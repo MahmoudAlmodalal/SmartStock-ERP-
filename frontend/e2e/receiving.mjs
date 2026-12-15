@@ -2216,13 +2216,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       returnPosts === 1 && refreshedReturns === 2);
     const secondShipment = { shipment_id: "fixture-lost-reply-shipment", delivery_note: "fixture-lost-reply-delivery",
       invoice: null, status: "dispatched" };
+    const draftShipment = { shipment_id: "fixture-unsaved-return-shipment", delivery_note: "fixture-unsaved-return-delivery",
+      invoice: null, status: "dispatched" };
     let recoveredReturnReads = 0;
     await switchPage.route(url => url.pathname.endsWith(".portal_orders"), route => {
       const recovered = recoveredReturnReads++ > 0;
       return route.fulfill({ json: { message: { orders: [{
         order_id: grants[1] + "-order", reference: orderRef(grants[1]), status: "dispatched", lines: [{ sku: "RAM-001", quantity: 1 }],
         shipments: [{ shipment_id: grants[1] + "-shipment", delivery_note: grants[1] + "-delivery",
-          invoice: invoiceName(grants[1]), status: "dispatched" }, secondShipment],
+          invoice: invoiceName(grants[1]), status: "dispatched" }, secondShipment, ...(recovered ? [draftShipment] : [])],
         return_requests: [{ request_id: "fixture-return-request", delivery_note: grants[1] + "-delivery", status: "authorized" },
           ...(recovered ? [{ request_id: "fixture-lost-reply-return", delivery_note: secondShipment.delivery_note, status: "requested" }] : [])],
       }], page: 1, has_more: false } } });
@@ -2244,6 +2246,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await switchPage.getByText("Request a return · Requested", { exact: true }).waitFor();
     check("a lost return reply is recovered by reading the saved request without resubmission",
       returnPosts === 2 && recoveredReturnReads === 2 && await uncertain.count() === 0);
+    await switchPage.route(returnEndpoint, route => {
+      returnPosts++;
+      assert.equal(route.request().postDataJSON()?.shipment_id, draftShipment.shipment_id);
+      return route.abort("failed");
+    }, { times: 1 });
+    await returnButton.click();
+    const preservedReason = "Synthetic reason still in the return form";
+    const reason = switchPage.getByLabel("Reason for return", { exact: true });
+    await reason.fill(preservedReason);
+    await switchPage.locator('[data-test="portal-order"] form').getByRole("button", { name: "Request a return", exact: true }).click();
+    await uncertain.waitFor();
+    await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
+    await reason.waitFor();
+    check("when the status check finds no saved return it restores the draft and never posts automatically",
+      await reason.inputValue() === preservedReason && returnPosts === 3 && recoveredReturnReads === 3 &&
+      await receipt.count() === 0 && await uncertain.count() === 0);
 
     await Promise.all([waitForPdfRequest(grants[1]), invoiceButton.click()]);
     await Promise.all([
