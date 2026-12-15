@@ -187,7 +187,11 @@ function selectLanguage(event: Event) {
         <ul class="space-y-3">
           <li v-for="order in view.orders" :key="order.order_id" :class="card" data-test="portal-order">
             <p class="font-medium"><span class="code">{{ order.reference }}</span> · {{ t("portalOrderState." + order.status) }}</p>
-            <p class="mt-2">{{ order.lines.map((line) => line.sku + " × " + line.quantity).join(", ") }}</p>
+            <p class="mt-2">
+              <template v-for="(line, index) in order.lines" :key="index">
+                <span v-if="index">, </span><bdi dir="ltr" class="[overflow-wrap:anywhere]">{{ line.sku }} × {{ line.quantity }}</bdi>
+              </template>
+            </p>
             <ul class="mt-2 space-y-2">
               <li v-for="shipment in order.shipments" :key="shipment.delivery_note" class="border-t border-slate-300 py-2 dark:border-slate-600">
                 <p class="code">{{ shipment.delivery_note }}</p>

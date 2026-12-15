@@ -1984,6 +1984,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const response = await route.fetch();
     const payload = await response.json();
     for (const order of payload.message.orders) {
+      order.lines.push({ sku: "09-GPU/2", quantity: 12 });
       order.shipments = [{ shipment_id: null, delivery_note: "FIXTURE-PORTAL-DN",
         invoice: syntheticPortalInvoice, status: "dispatched" }];
     }
@@ -2050,6 +2051,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const oldPdf = await requested;
     assert.equal(new URL(oldPdf.url()).searchParams.get("locale"), "en");
     await portalPage.getByLabel("Language", { exact: true }).selectOption("ar");
+    const mixedLine = portalOrder.locator("bdi").getByText("09-GPU/2 × 12", { exact: true });
+    await mixedLine.waitFor();
+    check("Arabic portal keeps each mixed SKU and its quantity together without widening the phone layout",
+      await mixedLine.evaluate(node => {
+        const style = getComputedStyle(node);
+        return document.documentElement.dir === "rtl" && style.direction === "ltr" && style.unicodeBidi === "isolate"
+          && [...node.parentElement.querySelectorAll("bdi")].map(line => line.textContent).join(",") === "RAM-001 × 2,09-GPU/2 × 12"
+          && document.documentElement.scrollWidth <= innerWidth;
+      }));
     const oldReply = portalPage.waitForResponse(res => portalPdf(new URL(res.url())));
     releasePortalPdf();
     await (await oldReply).finished();
