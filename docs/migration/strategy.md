@@ -42,3 +42,13 @@ python3 -m smartstock.tracked_opening_report --linked "$sample" "$sample"
 ```
 
 In a copy, swap the two `batch` values without changing the serials, then compare the original against the copy. The command exits 1 and reports `assigned_batch_changed: 2` without printing either identifier. This is only a comparison of fixture files; it does not enable tracked stock imports.
+
+#### Review and handoff
+
+Keep the approved manifest and the independently captured readback separate. A result from comparing the sample against itself shows the command works, not that any inventory reconciled. For real rehearsal evidence, use the same approved company, product and shelf mappings on both sides and keep source identifiers in approved restricted storage.
+
+- If identities, shelf assignments, lot links, expiry or quantities disagree, the warehouse lead checks the originating records and physical count. Do not change the approved file just to match the readback.
+- If currency or per-unit valuation disagrees, Finance checks the opening valuation and records the disposition before any approval.
+- In the shared checklist, record the candidate commit, fixture or approved snapshot reference, exit status and summary counts. Do not commit the input files or include raw identifiers in issues. A non-match blocks acceptance; a match is one piece of evidence, not permission to import or enable writes.
+
+The disposable ERPNext backup/restore check independently checks two fixture serial–lot links against their expected identities at both sites, then compares a fingerprint of the native movements and bundles. Equal totals with replacement vouchers do not satisfy the check. This does not certify restoration of a customer's tracked opening balances.
