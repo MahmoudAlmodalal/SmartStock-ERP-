@@ -96,6 +96,10 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             clear-cache
           python3 runtime/verify-receiving "$RUN_ID" 2>&1 | tee /tmp/verify-receiving.log
+          # The HTTPS race leaves one test membership inactive. Clean it up
+          # here even if an earlier failure skips the browser step.
+          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            execute smartstock.fixtures.reset_browser_memberships
       - name: Browser smoke against the real backend
         timeout-minutes: 15
         working-directory: frontend
@@ -108,9 +112,6 @@ jobs:
           npm ci --no-audit --no-fund
           export PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
           export PASSWORD_FILE=../runtime/.local/tenant-fixtures/"$RUN_ID"/password
-          # The HTTPS race deactivates either the fixture owner or administrator.
-          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
-            execute smartstock.fixtures.reset_browser_memberships
           ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             execute smartstock.fixtures.enable_browser_blind_count
           node e2e/real-smoke.mjs
