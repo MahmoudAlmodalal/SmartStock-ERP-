@@ -2245,7 +2245,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
     await switchPage.getByText("Request a return · Requested", { exact: true }).waitFor();
     check("a lost return reply is recovered by reading the saved request without resubmission",
-      returnPosts === 2 && recoveredReturnReads === 2 && await uncertain.count() === 0);
+      returnPosts === 2 && recoveredReturnReads === 2 && await uncertain.count() === 0 &&
+      await receipt.locator("bdi").textContent() === secondShipment.delivery_note);
     await switchPage.route(returnEndpoint, route => {
       returnPosts++;
       assert.equal(route.request().postDataJSON()?.shipment_id, draftShipment.shipment_id);
@@ -2257,6 +2258,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await reason.fill(preservedReason);
     await switchPage.locator('[data-test="portal-order"] form').getByRole("button", { name: "Request a return", exact: true }).click();
     await uncertain.waitFor();
+    check("the uncertain return notice identifies the exact shipment, not the previously confirmed one",
+      await uncertain.locator("bdi").textContent() === draftShipment.delivery_note && await receipt.count() === 0);
     await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
     await reason.waitFor();
     check("when the status check finds no saved return it restores the draft and never posts automatically",

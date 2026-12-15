@@ -568,6 +568,7 @@ const de: typeof en = {
   portalWarranty: "Seriennummern und Garantie",
   portalNoWarranty: "Für diese Lieferung sind keine Seriennummern erfasst.",
   portalWarrantyMissing: "Garantieablauf nicht hinterlegt",
+  portalReturnShipmentReference: "Sendungsreferenz",
   portalReturnUncertain: "Es liegt keine Bestätigung vor. Prüfen Sie den Rücksendestatus, bevor Sie erneut senden.",
   portalReturnAcknowledged: "Rücksendeanfrage eingegangen.",
   portalReturnRefresh: "Rücksendestatus aktualisieren",

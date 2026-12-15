@@ -18,7 +18,7 @@ const error = ref<ApiError | null>(null);
 const signIn = ref(false);
 const busy = ref(false);
 const documentBusy = ref(false);
-const acknowledgedReturnPage = ref<number | null>(null);
+const acknowledgedReturn = ref<{ page: number; delivery: string } | null>(null);
 const uncertainReturn = ref<{ orderId: string; delivery: string; known: string[]; reason: string; page: number } | null>(null);
 let documentRevision = 0;
 const button = "action";
@@ -48,7 +48,7 @@ function handleError(e: unknown) {
     view.value = null;
     repairs.value = null;
     returned.value = devices.value = null;
-    acknowledgedReturnPage.value = null;
+    acknowledgedReturn.value = null;
     uncertainReturn.value = null;
     signIn.value = true;
   } else error.value = failure;
@@ -74,7 +74,7 @@ async function load(page: number) {
 
 async function loadRecords() {
   invalidateDocument();
-  acknowledgedReturnPage.value = null;
+  acknowledgedReturn.value = null;
   uncertainReturn.value = null;
   view.value = repairs.value = null;
   returned.value = devices.value = null;
@@ -132,7 +132,7 @@ const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () 
 });
 const requestReturn = () => run(async () => {
   if (!returned.value || uncertainReturn.value) return;
-  acknowledgedReturnPage.value = null;
+  acknowledgedReturn.value = null;
   const { order, shipment, reason } = returned.value;
   const history = order.return_requests.filter(row => row.delivery_note === shipment.delivery_note).map(row => row.request_id);
   const attempt = { orderId: order.order_id, delivery: shipment.delivery_note, known: history, reason, page: view.value?.page ?? 1 };
@@ -151,7 +151,7 @@ const requestReturn = () => run(async () => {
   const request = { request_id: receipt.request_id, delivery_note: shipment.delivery_note, status: receipt.status };
   order.return_requests = [...order.return_requests.filter(row => row.request_id !== request.request_id), request];
   returned.value = null;
-  acknowledgedReturnPage.value = view.value?.page ?? 1;
+  acknowledgedReturn.value = { page: view.value?.page ?? 1, delivery: shipment.delivery_note };
 });
 const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.return_requests
   .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
@@ -163,7 +163,7 @@ const checkReturn = () => run(async () => {
   const shipment = order?.shipments.find(row => row.delivery_note === attempt.delivery);
   if (!order || !shipment) return;
   if (order.return_requests.some(row => row.delivery_note === attempt.delivery && !attempt.known.includes(row.request_id))) {
-    acknowledgedReturnPage.value = attempt.page;
+    acknowledgedReturn.value = { page: attempt.page, delivery: attempt.delivery };
   } else if (["dispatched", "partially_returned"].includes(shipment.status) && !activeRequest(order, shipment)) {
     returned.value = { order, shipment, reason: attempt.reason };
   }
@@ -207,12 +207,14 @@ function selectLanguage(event: Event) {
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
       <div v-if="uncertainReturn" :class="[card, 'space-y-2']" data-test="portal-return-uncertain">
         <p role="status">{{ t("portalReturnUncertain") }}</p>
+        <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ uncertainReturn.delivery }}</bdi></p>
         <button type="button" :class="button" :disabled="busy" @click="checkReturn">{{ t("portalReturnRefresh") }}</button>
       </div>
-      <div v-if="acknowledgedReturnPage !== null" :class="[card, 'space-y-2']" data-test="portal-return-confirmed">
+      <div v-if="acknowledgedReturn" :class="[card, 'space-y-2']" data-test="portal-return-confirmed">
         <p role="status">{{ t("portalReturnAcknowledged") }}</p>
+        <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ acknowledgedReturn.delivery }}</bdi></p>
         <button type="button" :class="button" :disabled="busy" data-test="portal-return-refresh"
-          @click="run(() => load(acknowledgedReturnPage ?? 1))">{{ t("portalReturnRefresh") }}</button>
+          @click="run(() => load(acknowledgedReturn?.page ?? 1))">{{ t("portalReturnRefresh") }}</button>
       </div>
       <template v-if="accounts">
         <p v-if="!accounts.length" :class="card">{{ t("portalNoAccess") }}</p>
