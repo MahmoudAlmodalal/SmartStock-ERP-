@@ -1,0 +1,9 @@
+{
+  "serial": [
+    {"company_id":"demo-company","product_id":"demo-serial-item","location_id":"demo-shelf-a","currency":"EUR","unit_value":"10.25","serial":"DEMO-OPENING-001"}
+  ],
+  "batch": [
+    {"company_id":"demo-company","product_id":"demo-batch-item","location_id":"demo-shelf-a","currency":"EUR","unit_value":"20.00","batch":"DEMO-BATCH-A","expiry":"2099-01-31","quantity":2},
+    {"company_id":"demo-company","product_id":"demo-batch-item","location_id":"demo-shelf-b","currency":"EUR","unit_value":"20.00","batch":"DEMO-BATCH-A","expiry":"2099-01-31","quantity":3}
+  ]
+}

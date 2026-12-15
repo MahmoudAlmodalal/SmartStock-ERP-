@@ -68,6 +68,16 @@ def compare_exports(expected: bytes, observed: bytes) -> dict:
     except (ValueError, UnicodeError, RecursionError, InvalidOperation):
         return {"match": False, "error": "invalid_observed_export"}
 
+    # A mixed-tracking product needs separate evidence linking each serial to its batch.
+    # Independent lists could count the same units twice, even when both exports agree.
+    for side, rows in (("expected", source), ("observed", target)):
+        serial_products = {(r.company_id, r.product_id) for r in rows["serial"]
+                           if isinstance(r.company_id, str) and isinstance(r.product_id, str)}
+        batch_products = {(r.company_id, r.product_id) for r in rows["batch"]
+                          if isinstance(r.company_id, str) and isinstance(r.product_id, str)}
+        if serial_products & batch_products:
+            return {"match": False, "error": f"mixed_tracking_{side}_unsupported"}
+
     results = {}
     for kind, compare in (("serial", compare_serial_opening), ("batch", compare_batch_opening)):
         if source[kind] or target[kind]:

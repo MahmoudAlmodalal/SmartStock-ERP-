@@ -12,7 +12,7 @@ def manifest(*, serial=True, batch=True):
     scope = dict(company_id="synthetic-company", product_id="synthetic-product", location_id="shelf-1",
                  currency="EUR", unit_value="10.25")
     return {"serial": [dict(scope, serial="PRIVATE-TEST-SERIAL")] if serial else [],
-            "batch": [dict(scope, batch="PRIVATE-TEST-LOT", expiry="2099-01-31", quantity=3)] if batch else []}
+            "batch": [dict(scope, product_id="synthetic-batch-product", batch="PRIVATE-TEST-LOT", expiry="2099-01-31", quantity=3)] if batch else []}
 
 
 def encode(doc):
@@ -52,6 +52,17 @@ class TestTrackedOpeningReport(unittest.TestCase):
             self.assertEqual(compare_exports(good, bad), {"match": False, "error": "invalid_observed_export"})
         empty = encode(manifest(serial=False, batch=False))
         self.assertEqual(compare_exports(empty, empty), {"match": False, "error": "empty_manifest"})
+
+    def test_refuses_same_product_in_both_tracking_groups_even_if_both_exports_agree(self):
+        approved = manifest()
+        mixed = manifest()
+        mixed["batch"][0]["product_id"] = mixed["serial"][0]["product_id"]
+        self.assertEqual(compare_exports(encode(mixed), encode(mixed)),
+                         {"match": False, "error": "mixed_tracking_expected_unsupported"})
+        self.assertEqual(compare_exports(encode(approved), encode(mixed)),
+                         {"match": False, "error": "mixed_tracking_observed_unsupported"})
+        mixed["batch"][0]["company_id"] = "other-synthetic-company"
+        self.assertTrue(compare_exports(encode(mixed), encode(mixed))["match"])
 
     def test_cli_reports_errors_without_paths_or_raw_input(self):
         with tempfile.TemporaryDirectory() as d:
