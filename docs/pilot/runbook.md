@@ -43,7 +43,7 @@ Apply [issue #15](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/15)
 | Receive damaged stock | Quarantined and unavailable for allocation | | |
 | Reverse an incorrect transfer | Linked correction preserves the original movement | | |
 
-After at most two hours of training, a new employee must independently complete three consecutive error-free attempts per routine workflow, including receiving, transfers, counting and picking. Include at least one manual-entry exercise without a scanner. Record training time, attempts, errors and input methods.
+After at most two hours of training, a new employee must independently complete three consecutive error-free attempts per routine workflow, including receiving, transfers, counting and picking. Include at least one manual-entry exercise without a scanner. Record training time, attempts, errors and input methods in the [operator practice record](operator-practice-record.md). A passing picking check in the buyer calculator does not substitute for review of all four workflows.
 
 Before running these exercises, record the fixed pilot threshold in company currency, independent approvers and assigned warehouse access. Check the [warehouse operating rules](../product/warehouse-operations.md) for release-specific requirements.
 
