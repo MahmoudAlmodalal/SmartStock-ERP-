@@ -1,0 +1,66 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from smartstock.tracked_opening_report import compare_exports
+
+
+def manifest(*, serial=True, batch=True):
+    scope = dict(company_id="synthetic-company", product_id="synthetic-product", location_id="shelf-1",
+                 currency="EUR", unit_value="10.25")
+    return {"serial": [dict(scope, serial="PRIVATE-TEST-SERIAL")] if serial else [],
+            "batch": [dict(scope, batch="PRIVATE-TEST-LOT", expiry="2099-01-31", quantity=3)] if batch else []}
+
+
+def encode(doc):
+    return json.dumps(doc).encode()
+
+
+class TestTrackedOpeningReport(unittest.TestCase):
+    def test_reports_match_for_both_groups_or_a_single_nonempty_group(self):
+        for data in (manifest(), manifest(batch=False), manifest(serial=False)):
+            with self.subTest(groups=[key for key, value in data.items() if value]):
+                report = compare_exports(encode(data), encode(data))
+                self.assertTrue(report["match"])
+                self.assertEqual(set(report["checks"]), {key for key, value in data.items() if value})
+
+    def test_detects_substitution_and_missing_expiry_without_identifiers(self):
+        approved = manifest()
+        observed = manifest()
+        observed["serial"][0]["serial"] = "PRIVATE-REPLACEMENT"
+        observed["batch"][0]["expiry"] = None
+        report = compare_exports(encode(approved), encode(observed))
+        self.assertFalse(report["match"])
+        self.assertEqual(report["checks"]["serial"]["issues"]["missing"], 1)
+        self.assertEqual(report["checks"]["batch"]["issues"]["expiry_changed"], 1)
+        self.assertNotIn("PRIVATE-", json.dumps(report))
+
+    def test_ambiguous_or_unknown_input_is_refused_not_ignored(self):
+        good = encode(manifest())
+        malformed = (
+            b'{"serial":[],"serial":[],"batch":[]}',
+            b'{"serial":[],"batch":[],"combined":[]}',
+            b'{"serial":[],"batch":NaN}', b"\xff", b'{}',
+            encode({"serial": [], "batch": [dict(manifest()["batch"][0], expiry="2099-02-30")]}),
+            encode({"serial": [dict(manifest()["serial"][0], unit_value=10.25)], "batch": []}),
+        )
+        for bad in malformed:
+            self.assertEqual(compare_exports(bad, good), {"match": False, "error": "invalid_expected_export"})
+            self.assertEqual(compare_exports(good, bad), {"match": False, "error": "invalid_observed_export"})
+        empty = encode(manifest(serial=False, batch=False))
+        self.assertEqual(compare_exports(empty, empty), {"match": False, "error": "empty_manifest"})
+
+    def test_cli_reports_errors_without_paths_or_raw_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "PRIVATE-INPUT-FILENAME"
+            path.write_bytes(encode(manifest()))
+            cmd = [sys.executable, "-m", "smartstock.tracked_opening_report", str(path)]
+            good = subprocess.run(cmd + [str(path)], capture_output=True, text=True, check=True)
+            self.assertTrue(json.loads(good.stdout)["match"])
+            missing = subprocess.run(cmd + [str(path.with_name("PRIVATE-MISSING-FILE"))], capture_output=True, text=True)
+            self.assertEqual(missing.returncode, 1)
+            self.assertEqual(json.loads(missing.stdout)["error"], "export_not_readable")
+            self.assertNotIn("PRIVATE-", good.stdout + good.stderr + missing.stdout + missing.stderr)
