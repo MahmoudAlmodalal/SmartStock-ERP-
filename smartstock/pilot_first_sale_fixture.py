@@ -1,13 +1,14 @@
 """Verify new pick/dispatch effects and harmless replays on the dedicated CI site."""
 
 from collections import Counter
+from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, WAREHOUSE_A1
 from smartstock.pilot_native_fixture_check import _expect
-from smartstock.pilot_workload_orders import HEADER, _payload, _verified_counts
-from smartstock.pilot_workload_plan import OTHER_SHELF
+from smartstock.pilot_workload_orders import HEADER, _payload, _verified_counts, _verify_seeded_orders
+from smartstock.pilot_workload_plan import OTHER_SHELF, order_rows
 from smartstock.pilot_workload_posting import _guard, _shelf
 
 
@@ -55,6 +56,8 @@ def verify():
         db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
         with patch("smartstock.access._active_actor", return_value={"login": ADMINISTRATOR, "name": ADMINISTRATOR}):
             _expect(_verified_counts(import_orders(payload), 1), (1, 0), "Expected one fresh synthetic order.")
+            _verify_seeded_orders(frappe, order_rows(date.fromisoformat(order_day))[:1])
+            print("PASS dedicated pilot order reconciliation: exact saved reference and product line")
             order = db.get_value("SmartStock Order", {"company": COMPANY_A, "seller_account": payload["seller_account"],
                                                       "marketplace": payload["marketplace"], "external_order_id": external_ref})
             if not order:

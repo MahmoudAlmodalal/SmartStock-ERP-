@@ -1,12 +1,16 @@
 """Import the fixed synthetic order day into the dedicated performance fixture."""
 
 import re
+from collections import Counter
 from datetime import date
 from unittest.mock import patch
 
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A
-from smartstock.pilot_workload_plan import order_rows
-from smartstock.pilot_workload_posting import _guard
+from smartstock.pilot_workload_plan import MAX_BATCH, order_rows
+from smartstock.pilot_workload_posting import _guard, _lock_fixture_company, _seal_plan
+
+SELLER = "Synthetic Performance"
+MARKETPLACE = "DE"
 
 HEADER = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased"
 
@@ -18,7 +22,7 @@ def _payload(order_day):
     lines = [HEADER]
     for ref, day, sku, count in orders:
         lines.append(f"{ref}\tfixture-line-1\t{day}\t{sku}\t{count}")
-    return {"company_id": COMPANY_A, "seller_account": "Synthetic Performance", "marketplace": "DE",
+    return {"company_id": COMPANY_A, "seller_account": SELLER, "marketplace": MARKETPLACE,
             "file_text": "\n".join(lines) + "\n"}, len(orders)
 
 
@@ -30,6 +34,37 @@ def _verified_counts(result, expected):
     return new, duplicate
 
 
+def _verify_seeded_orders(frappe, planned_rows):
+    """Reconcile exactly the seeded seller's orders and rows, not minimum aggregate counts."""
+    expected = {ref: (day, sku, qty) for ref, day, sku, qty in planned_rows}
+    parents = frappe.get_all("SmartStock Order", {
+        "company": COMPANY_A, "seller_account": SELLER, "marketplace": MARKETPLACE,
+    }, ["name", "external_order_id", "purchased_at", "status", "recipient_name", "shipping_address"])
+    if Counter(o.external_order_id for o in parents) != Counter(expected.keys()):
+        raise ValueError("Synthetic seller order references do not exactly match the pinned plan.")
+    names = {}
+    for order in parents:
+        if (order.purchased_at != expected[order.external_order_id][0] or order.status != "imported"
+                or order.recipient_name or order.shipping_address):
+            raise ValueError("Synthetic order date, initial state, or recipient fields differ from the pinned plan.")
+        names[order.name] = order.external_order_id
+
+    skus = [sku for _, sku, _ in expected.values()]
+    products = frappe.get_all("SmartStock Company Product", {
+        "company": COMPANY_A, "sku": ["in", skus], "active": 1,
+    }, ["name", "sku"])
+    if Counter(p.sku for p in products) != Counter(skus):
+        raise ValueError("Synthetic order products do not exactly match active fixture SKUs.")
+    product_ids = {p.sku: p.name for p in products}
+    lines = frappe.get_all("SmartStock Order Line", {
+        "parenttype": "SmartStock Order", "parentfield": "lines", "parent": ["in", list(names)],
+    }, ["parent", "seller_sku", "quantity", "product"])
+    observed = Counter((names[line.parent], line.seller_sku, line.quantity, line.product) for line in lines)
+    planned = Counter((ref, sku, qty, product_ids[sku]) for ref, (_, sku, qty) in expected.items())
+    if observed != planned:
+        raise ValueError("Persisted synthetic order lines do not exactly match the pinned plan.")
+
+
 def seed_orders(order_day):
     """Bench-only; matching replays preview only, and changed inputs do not post."""
     import frappe
@@ -39,15 +74,15 @@ def seed_orders(order_day):
     payload, expected = _payload(order_day)
     db = frappe.db
     try:
-        if db.get_value("SmartStock Company", {"name": COMPANY_A, "active": 1}, "company",
-                        for_update=True) != "Fixture Company A":
-            raise ValueError("The synthetic performance company is missing.")
+        company = _lock_fixture_company(db)
+        _seal_plan(frappe, company, order_day, MAX_BATCH, require_existing=True)
         with patch("smartstock.access._active_actor", return_value={"login": ADMINISTRATOR, "name": ADMINISTRATOR}):
             preview = _verified_counts(import_orders({**payload, "dry_run": True}), expected)
             if preview[0]:
                 saved = _verified_counts(import_orders({**payload, "dry_run": False}), expected)
                 if saved != preview:
                     raise ValueError("Saved synthetic rows differ from the verified preview.")
+        _verify_seeded_orders(frappe, order_rows(date.fromisoformat(order_day)))
         db.commit()
     except Exception:
         db.rollback()
