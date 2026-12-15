@@ -77,8 +77,7 @@ class TestStockReport(IntegrationTestCase):
         day = frappe.utils.nowdate()
         with signed_in_as(ADMINISTRATOR):
             put_stock(6)
-            with patch("smartstock.test_orders.LOCATION_A1_A01", LOCATION_A2_A01):
-                put_stock(4)
+            put_stock(4, location_id=LOCATION_A2_A01)
             current = reported(stock_report(COMPANY_A), "on_hand")
             self.assertEqual(current, {("North Receiving", "A-01"): Decimal(6), ("South Receiving", "A-01"): Decimal(4)})
             self.assertEqual(reported(stock_ageing(COMPANY_A, day), "quantity"), current)
