@@ -75,6 +75,21 @@ describe("read-only put-away preview", () => {
     expect(el("projection")).toBeNull();
   });
 
+  it("explains why bench stock is not movable from a completed receipt", async () => {
+    const { evidence, quantity } = mount();
+    evidence.value = { ...snapshot, receiptRemaining: 0 };
+    quantity.value = null;
+    await nextTick();
+    expect(el("held")?.textContent).toBe("4");
+    expect(el("receipt-remaining")?.textContent).toBe("0");
+    expect(el("movable")?.textContent).toBe("0");
+    expect(el("receipt-complete")?.textContent).toContain("another receipt");
+    quantity.value = 1;
+    await nextTick();
+    expect(el("projection")).toBeNull();
+    expect(el("receipt-complete")?.getAttribute("role")).toBe("status");
+  });
+
   it("labels the preview in Arabic and isolates SKU direction", () => {
     mount("ar");
     expect(document.documentElement.dir).toBe("rtl");

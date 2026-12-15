@@ -9,6 +9,8 @@ const de: typeof en = {
     readOnly: "Nur Vorschau. Es wird kein Bestand bewegt.",
     held: "Aktuell am Wareneingangsplatz",
     shelf: "Aktuell in diesem Lagerfach verfügbar",
+    receiptRemaining: "Restmenge auf diesem Beleg",
+    receiptComplete: "Auf diesem Beleg sind keine Einheiten mehr offen. Bestand am Wareneingangsplatz kann zu einem anderen Beleg gehören.",
     projectedHeld: "Voraussichtlich noch am Wareneingangsplatz",
     projectedShelf: "Voraussichtlich in diesem Lagerfach verfügbar",
     movable: "Aus diesem Beleg umlagerbar",

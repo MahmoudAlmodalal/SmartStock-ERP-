@@ -12,6 +12,7 @@ const copy = {
 const fixture = {
   "demo-a": { heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
   "demo-b": { heldQuantity: 3, receiptRemaining: 1, shelfAvailable: 0, sku: "DEMO-CABLE-2", shelfCode: "A-02" },
+  "demo-c": { heldQuantity: 4, receiptRemaining: 0, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
 } as const;
 type Sample = keyof typeof fixture;
 
@@ -20,7 +21,7 @@ if (import.meta.env.DEV) {
   const receipt = ref<Sample>("demo-a");
   const read = async (scope: PutawayScope, signal: AbortSignal) => {
     signal.throwIfAborted();
-    if (scope.receiptLineKey !== "demo-a" && scope.receiptLineKey !== "demo-b") throw new Error("No sample");
+    if (scope.receiptLineKey !== "demo-a" && scope.receiptLineKey !== "demo-b" && scope.receiptLineKey !== "demo-c") throw new Error("No sample");
     return { ...scope, ...fixture[scope.receiptLineKey] };
   };
   createApp({
@@ -38,9 +39,9 @@ if (import.meta.env.DEV) {
         h("label", [labels[3], h("select", {
           value: receipt.value, onChange: (e: Event) => {
             const value = (e.target as HTMLSelectElement).value;
-            if (value === "demo-a" || value === "demo-b") receipt.value = value;
+            if (value === "demo-a" || value === "demo-b" || value === "demo-c") receipt.value = value;
           },
-        }, [h("option", { value: "demo-a" }, "A"), h("option", { value: "demo-b" }, "B")])]),
+        }, [h("option", { value: "demo-a" }, "A"), h("option", { value: "demo-b" }, "B"), h("option", { value: "demo-c" }, "C")])]),
         h(PutawayPreviewPanel, {
           selection: { companyId: "sample", warehouseId: "sample-warehouse", locationId: fixture[receipt.value].shelfCode,
             productId: fixture[receipt.value].sku, viewerKey: "sample-operator", receiptLineKey: receipt.value },

@@ -7,6 +7,8 @@ export default {
     readOnly: "Preview only. No stock is moved.",
     held: "Currently on the receiving bench",
     shelf: "Currently available on this shelf",
+    receiptRemaining: "Remaining on this receipt",
+    receiptComplete: "No units remain on this receipt. Stock on the bench may belong to another receipt.",
     projectedHeld: "Expected to remain on the bench",
     projectedShelf: "Expected to be available on this shelf",
     movable: "Can move from this receipt",

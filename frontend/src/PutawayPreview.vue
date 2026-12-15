@@ -39,12 +39,14 @@ const fmt = (value: number) => numberFormat.value.format(value);
       <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <div><dt>{{ t('putawayPreview.held') }}</dt><dd data-test="putaway-held">{{ fmt(visible.heldQuantity) }}</dd></div>
         <div><dt>{{ t('putawayPreview.shelf') }}</dt><dd data-test="putaway-shelf">{{ fmt(visible.shelfAvailable) }}</dd></div>
+        <div><dt>{{ t('putawayPreview.receiptRemaining') }}</dt><dd data-test="putaway-receipt-remaining">{{ fmt(visible.receiptRemaining) }}</dd></div>
         <div><dt>{{ t('putawayPreview.movable') }}</dt><dd data-test="putaway-movable">{{ fmt(movable) }}</dd></div>
       </dl>
       <dl v-if="projection" data-test="putaway-projection" class="mt-2 grid grid-cols-1 gap-2 border-t pt-2 sm:grid-cols-2">
         <div><dt>{{ t('putawayPreview.projectedHeld') }}</dt><dd data-test="putaway-after-held">{{ fmt(projection.held) }}</dd></div>
         <div><dt>{{ t('putawayPreview.projectedShelf') }}</dt><dd data-test="putaway-after-shelf">{{ fmt(projection.shelf) }}</dd></div>
       </dl>
+      <p v-else-if="visible.receiptRemaining === 0" data-test="putaway-receipt-complete" role="status">{{ t('putawayPreview.receiptComplete') }}</p>
       <p v-else-if="quantity !== null" data-test="putaway-quantity-unavailable" role="status">{{ t('putawayPreview.quantityUnavailable') }}</p>
     </template>
     <p v-else data-test="putaway-scope-unavailable" role="status">{{ t('putawayPreview.scopeUnavailable') }}</p>

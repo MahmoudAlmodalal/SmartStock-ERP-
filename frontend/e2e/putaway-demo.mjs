@@ -37,6 +37,16 @@ try {
   await refresh();
   assert.equal(await el("preview-quantity").inputValue(), "");
   assert.equal(await el("movable").textContent(), "1");
+  await page.locator("select").nth(1).selectOption("demo-c");
+  await refresh();
+  assert.equal(await el("held").textContent(), "4");
+  assert.equal(await el("receipt-remaining").textContent(), "0");
+  assert.match(await el("receipt-complete").textContent(), /another receipt/);
+  await el("preview-quantity").fill("1");
+  assert.equal(await el("projection").count(), 0);
+  await page.locator("select").first().selectOption("ar");
+  assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
+  assert.match(await el("receipt-complete").textContent(), /سند استلام آخر/);
   assert.equal(await page.locator('form,button[type="submit"]').count(), 0);
   assert.deepEqual(outbound, []);
   console.log("PASS developer put-away preview: mobile RTL, receipt reset and no API or write");
