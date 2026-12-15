@@ -21,6 +21,19 @@ The [verified preview counts](https://github.com/MahmoudAlmodalal/SmartStock-ERP
 
 Before any pilot write, bind the reference to the company and canonical payload, verify the exact native movement, and recheck role, approved hold and available remainder in the same transaction that records the transfer. Keep unresolved histories blocked rather than treating an unknown result as a new move. The fixture verifies a durable operation register after restore, but does not establish two simultaneous writers, a user-facing posting retry, or operator acceptance.
 
+## Operator handoff for a supervised rehearsal
+
+Use only fixture receipts before opening customer writes. The [two-receipt run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49449417312) demonstrated that a shared bench balance does not reopen an exhausted receipt. The [unexpected reservation run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49451057374) refused a fresh transfer and left the ledger unchanged while the bench was reserved. Neither is permission to remove a live reservation.
+
+| What the operator sees | What to do before attempting a new movement |
+|---|---|
+| Stock is on the bench, but this receipt has no units left | Check the receipt and physical labels; select the correct receipt rather than moving against the exhausted one. Keep the earlier receipt and transfer unchanged. |
+| The bench has an unexpected reservation | Stop using that bench for put-away. Have the assigned supervisor reconcile the reservation from the warehouse records. Do not clear it to make the screen proceed. |
+| The intended shelf is under count or has an open discrepancy | Keep the items on the bench. Use another approved shelf only if the warehouse lead authorizes it and confirms the physical destination. An expired counting session is not approval to ignore an unresolved discrepancy. |
+| A response was lost and the move may have committed | Recheck or retry the original request with the same reference and quantities. Do not start another move until the outcome is known. |
+
+In the sign-off record, separate manual observation of an operator from automated fixture evidence. Record the candidate commit, test roles, expected and observed balances, approved exception handling, and original move reference or proof that no move was created. Keep underlying operational documents outside the repository. Live posting, external writers, tracked put-away and operator acceptance remain out of scope for these automated checks.
+
 ### Local visual check (synthetic only)
 
-From the repository root run `npm --prefix frontend ci`, then `npm --prefix frontend run dev -- --host 127.0.0.1` and open `/smartstock/putaway-demo.html` on the local Vite address. This developer-only page is not a production navigation route or part of the normal build. It uses two hard-coded sample receipts, makes no ERPNext requests and has no submit action. In Arabic, refresh receipt A, enter **٢**, then select B and verify the previous quantity and preview disappear. Refresh B before comparing its quantities. The English and German selectors use the same sample data.
+From the repository root run `npm --prefix frontend ci`, then `npm --prefix frontend run dev -- --host 127.0.0.1` and open `/smartstock/putaway-demo.html` on the local Vite address. This developer-only page is not a production navigation route or part of the normal build. It uses three hard-coded sample receipts, makes no ERPNext requests and has no submit action. In Arabic, refresh receipt A, enter **٢**, then select B and verify the previous quantity and preview disappear. Refresh B before comparing its quantities. Switch to C and refresh: the bench still has four, but C has none left and cannot produce a projection. The English and German selectors use the same sample data.
