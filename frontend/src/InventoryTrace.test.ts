@@ -193,6 +193,21 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[data-test="trace-no-component-check"]')?.textContent).toContain("No physical slot check");
   });
 
+  it("explains the printed-label format and never searches with unsupported characters", async () => {
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValue(trace("Device/SL-123.4_A"));
+    await setup();
+    await edit("TEST ١٢");
+    const input = root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!;
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(root.querySelector("#trace-label-format")).not.toBeNull();
+    await submit();
+    expect(search).not.toHaveBeenCalled();
+    await edit("  Device/SL-123.4_A  ");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    await submit();
+    expect(search).toHaveBeenCalledExactlyOnceWith("company", "product", "serial", "Device/SL-123.4_A", 1);
+  });
+
   it("retries the failed movement page without losing the last confirmed results", async () => {
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("TRACE-SERIAL", 1, true))
       .mockRejectedValueOnce(new ApiError("network", 0, "offline"))

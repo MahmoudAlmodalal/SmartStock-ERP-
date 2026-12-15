@@ -15,6 +15,8 @@ const error = ref<ApiError | null>(null);
 const failedPage = ref<number | null>(null);
 const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
+const validIdentifier = (value: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(value);
+const invalidIdentifier = computed(() => !!identifier.value && !validIdentifier(identifier.value));
 let searchRevision = 0;
 watch(productId, () => {
   identity.value = "";
@@ -36,7 +38,7 @@ onBeforeUnmount(() => { ++searchRevision; });
 async function search(page?: number) {
   const criteria = page === undefined
     ? { productId: productId.value, kind: kind.value, identity: identifier.value } : query.value;
-  if (!criteria?.productId || !criteria.identity || busy.value) return;
+  if (!criteria?.productId || !validIdentifier(criteria.identity) || busy.value) return;
   const revision = ++searchRevision;
   if (page === undefined) {
     result.value = null;
@@ -75,8 +77,12 @@ async function search(page?: number) {
           <option v-if="selected?.tracking !== 'serial'" value="batch">{{ t("trackingBatchNumber") }}</option>
         </select>
       </label>
-      <label>{{ t(kind === "serial" ? "trackingSerialNumber" : "trackingBatchNumber") }}<input v-model="identity" :class="input" maxlength="80" required data-test="trace-identifier"></label>
-      <button :class="[button, 'self-end bg-blue-700 text-white']" :disabled="busy">{{ t("trackingFind") }}</button>
+      <label>{{ t(kind === "serial" ? "trackingSerialNumber" : "trackingBatchNumber") }}
+        <input v-model="identity" :class="input" maxlength="80" required data-test="trace-identifier"
+          :aria-invalid="invalidIdentifier || undefined" :aria-describedby="invalidIdentifier ? 'trace-label-format' : undefined">
+      </label>
+      <p v-if="invalidIdentifier" id="trace-label-format" class="sm:col-span-2 text-sm" role="status">{{ t("trackingLabelFormat") }}</p>
+      <button :class="[button, 'self-end bg-blue-700 text-white']" :disabled="busy || invalidIdentifier">{{ t("trackingFind") }}</button>
     </form>
     <p v-if="busy" role="status">{{ t("loading") }}</p>
     <div v-if="error" class="space-y-2">

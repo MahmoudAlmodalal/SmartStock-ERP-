@@ -389,6 +389,7 @@ export default {
   receiptBatchError: "Enter a batch number with letters, digits or . _ / -.",
   trackingSkuSearch: "Find a tracked product by SKU",
   trackingSkuSearchFailed: "Could not search tracked products.",
+  trackingLabelFormat: "Start with an English letter or digit. Use up to 80 letters, digits, dots, underscores, slashes or hyphens.",
   trackingFind: "Find movements",
   trackingWarranty: "Warranty expiry",
   trackingEmpty: "No matching movements.",
