@@ -97,3 +97,40 @@ class TestTrackedOpeningReport(unittest.TestCase):
             self.assertEqual(missing.returncode, 1)
             self.assertEqual(json.loads(missing.stdout)["error"], "export_not_readable")
             self.assertNotIn("PRIVATE-", good.stdout + good.stderr + missing.stdout + missing.stderr)
+
+    def test_cli_linked_documented_sample_and_same_totals_batch_swap(self):
+        root = Path(__file__).resolve().parents[1]
+        sample = root / "docs/migration/examples/tracked-opening-linked-sample.json"
+        ordinary = sample.with_name("tracked-opening-sample.json")
+        entrypoint = [sys.executable, "-m", "smartstock.tracked_opening_report"]
+
+        def run(expected, observed, *, linked=True):
+            flags = ["--linked"] if linked else []
+            result = subprocess.run(entrypoint + flags + [str(expected), str(observed)],
+                                    cwd=root, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.stderr, "")
+            self.assertNotIn(str(sample), result.stdout)
+            self.assertNotIn("PRIVATE-", result.stdout)
+            self.assertNotIn("DEMO-LINKED-", result.stdout)
+            self.assertNotIn("demo-company", result.stdout)
+            return result.returncode, json.loads(result.stdout)
+
+        status, matched = run(sample, sample)
+        self.assertEqual(status, 0)
+        self.assertTrue(matched["match"])
+        self.assertEqual(set(matched["checks"]), {"combined"})
+        self.assertEqual(run(sample, sample, linked=False),
+                         (1, {"match": False, "error": "invalid_expected_export"}))
+        self.assertEqual(run(sample, ordinary),
+                         (1, {"match": False, "error": "invalid_observed_export"}))
+
+        with tempfile.TemporaryDirectory() as directory:
+            changed = Path(directory) / "PRIVATE-SWAPPED-EXPORT.json"
+            observed = json.loads(sample.read_bytes())
+            first, second = observed["combined"]
+            first["batch"], second["batch"] = second["batch"], first["batch"]
+            changed.write_bytes(encode(observed))
+            status, report = run(sample, changed)
+        self.assertEqual(status, 1)
+        self.assertFalse(report["match"])
+        self.assertEqual(report["checks"]["combined"]["issues"]["assigned_batch_changed"], 2)

@@ -33,3 +33,12 @@ For an isolated rehearsal, `python3 -m smartstock.tracked_opening_report expecte
 Use `docs/migration/examples/tracked-opening-sample.json` as a synthetic format example. Compare it against itself first, then compare a copy in which one batch allocation is moved to another shelf. The checker refuses a company/product listed in both serial-only and batch-only sections, even if both sides agree. An item tracked by both needs combined identity evidence, not two independent tallies.
 
 For an explicitly linked serial-and-batch rehearsal, add `--linked` and include a `combined` array in both files (empty if unused). Each combined row includes the common fields, `serial`, `batch`, and `expiry`, but no quantity: one serial is one physical unit. Keep a company/product in only one of the three sections. Equal separate serial and batch totals do not reconcile if their exact links differ. The ordinary command keeps its original two-section format, and neither command imports balances.
+
+Try the linked check from the repository root with the synthetic sample:
+
+```sh
+sample=docs/migration/examples/tracked-opening-linked-sample.json
+python3 -m smartstock.tracked_opening_report --linked "$sample" "$sample"
+```
+
+In a copy, swap the two `batch` values without changing the serials, then compare the original against the copy. The command exits 1 and reports `assigned_batch_changed: 2` without printing either identifier. This is only a comparison of fixture files; it does not enable tracked stock imports.

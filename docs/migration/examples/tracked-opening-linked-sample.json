@@ -1,0 +1,8 @@
+{
+  "serial": [],
+  "batch": [],
+  "combined": [
+    {"company_id":"demo-company","product_id":"demo-linked-item","location_id":"demo-shelf-a","currency":"EUR","unit_value":"10.25","serial":"DEMO-LINKED-001","batch":"DEMO-LINKED-LOT-A","expiry":"2099-01-31"},
+    {"company_id":"demo-company","product_id":"demo-linked-item","location_id":"demo-shelf-a","currency":"EUR","unit_value":"10.25","serial":"DEMO-LINKED-002","batch":"DEMO-LINKED-LOT-B","expiry":"2099-01-31"}
+  ]
+}
