@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 from uuid import uuid4
+from decimal import Decimal
 import base64
 import hashlib
 
@@ -10,7 +11,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.assembly import assemble_order, complete_build, pick_build
 from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, enqueue_after_commit, retry_transfer, scan
-from smartstock.catalog import create_product
+from smartstock.catalog import create_product, update_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
 from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
@@ -18,6 +19,7 @@ from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
 from smartstock.picking import confirm_pick, dispatch_order, print_delivery_note, shipment_options
+from smartstock.quotes import CUSTOMER, convert_quote, create_customer, create_quote
 from smartstock.stock_report import stock_report
 from smartstock.test_assembly import make_bom
 from smartstock.test_orders import balance, code, put_stock, run
@@ -111,6 +113,75 @@ class TestInvoice(IntegrationTestCase):
             (order,) = reserved_orders("I-3\ti1\t2026-12-01\tRAM-001\t1")
             self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "x"})), "order_state")
             self.assertEqual(frappe.db.count("SmartStock Accounting Transfer"), before)
+
+    def test_a_direct_quote_keeps_the_agreed_price_and_exact_built_serial_through_invoice(self):
+        """One synthetic made-to-order sale; no outbound delivery, transfer, or payment."""
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            frappe.db.set_value("SmartStock Company", COMPANY_A, "notify_dispatch", 0)
+            put_stock(5)
+            product = create_product({"company_id": COMPANY_A, "sku": "QUOTE-BUILD-PC", "name": "Fixture quoted PC",
+                                      "unit_code": "pcs", "tracking": "serial", "sales_rate": "425.50"})
+            product_id = product["product_id"]
+            device = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+            bom = make_bom(2, device)
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Synthetic PC build buyer",
+                                        "shipping_address": "Fixture delivery lane 10\n10115 Berlin",
+                                        "destination_country": "DE", "buyer_type": "b2c"})
+            native_customer = frappe.db.get_value(CUSTOMER, customer["customer_id"], "erp_customer")
+            quote = create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                  "valid_until": frappe.utils.nowdate(),
+                                  "lines": [{"product_id": product_id, "quantity": 1}]})
+            self.assertEqual(quote["total"], "425.50")
+            update_product({"company_id": COMPANY_A, "product_id": product_id, "sales_rate": "499.00"})
+            frappe.db.set_value(CUSTOMER, customer["customer_id"], "shipping_address", "Different fixture address")
+            quoted = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
+            converted = convert_quote(quoted)
+            self.assertEqual(convert_quote(quoted)["order_id"], converted["order_id"])
+            order = {"company_id": COMPANY_A, "order_id": converted["order_id"]}
+            started = assemble_order(order)
+            work_order = started["work_order"]
+            self.assertEqual(started["status"], "assembling")
+            self.assertEqual(frappe.db.get_value("Work Order", work_order, "bom_no"), bom)
+            self.assertEqual(assemble_order(order)["work_order"], work_order)
+            build = {"company_id": COMPANY_A, "work_order": work_order}
+            pick_build({**build, "operation_reference": "direct-build-pick"})
+            serial = "DIRECT-QUOTE-PC-001"
+            completion = {**build, "operation_reference": "direct-build-finish", "device_serial": serial}
+            made = complete_build(completion)
+            self.assertEqual(made["device_serial"], serial)
+            self.assertEqual(complete_build(completion)["stock_entry"], made["stock_entry"])
+
+            delivery = dispatch_order(order)
+            self.assertEqual(dispatch_order(order)["delivery_note"], delivery["delivery_note"])
+            note = frappe.get_doc("Delivery Note", delivery["delivery_note"])
+            self.assertEqual((note.customer, note.docstatus, len(note.items)), (native_customer, 1, 1))
+            self.assertIn("Fixture delivery lane 10", note.shipping_address)
+            self.assertNotIn("Different fixture address", note.shipping_address)
+            so = frappe.get_doc("Sales Order", note.items[0].against_sales_order)
+            self.assertEqual((so.customer, so.po_no), (native_customer, quote["quote_id"]))
+            self.assertEqual(Decimal(str(so.items[0].rate)), Decimal("425.50"))
+            self.assertEqual(int(frappe.db.get_value("Work Order", work_order, "produced_qty")), 1)
+            self.assertFalse(frappe.db.get_value("Serial No", serial, "warehouse"))
+            self.assertEqual(balance(), ("3", "0", "3"))
+
+            moves, payments, invoices = ledger(), frappe.db.count("Payment Entry"), frappe.db.count("Sales Invoice")
+            request = {**order, "operation_reference": "direct-build-invoice"}
+            result = issue_invoice(request)
+            self.assertEqual(issue_invoice(request), result)
+            self.assertEqual(result["delivery_note"], note.name)
+            self.assertEqual((result["currency"], Decimal(result["total"])), (quote["currency"], Decimal("425.50")))
+            self.assertEqual(len(result["lines"]), 1)
+            line = result["lines"][0]
+            self.assertEqual((line["item_code"], line["quantity"], line["serial_numbers"]), (device, 1, [serial]))
+            native_invoice = frappe.get_doc("Sales Invoice", result["invoice"])
+            self.assertEqual((native_invoice.customer, native_invoice.update_stock, native_invoice.docstatus),
+                             (native_customer, 0, 1))
+            self.assertEqual(native_invoice.items[0].delivery_note, note.name)
+            self.assertEqual(frappe.db.count("Sales Invoice"), invoices + 1)
+            self.assertEqual(frappe.db.count("Payment Entry"), payments)
+            self.assertEqual(ledger(), moves)
+            self.assertEqual(result["synchronization"]["status"], "pending")
 
 
 class TestReturn(IntegrationTestCase):
