@@ -227,6 +227,8 @@ jobs:
       - name: Verify assigned employee preview on an Arabic phone viewport
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-assigned-mobile-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') && !contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') }}
         timeout-minutes: 4
+        env:
+          PILOT_ASSIGNED_REFERENCE_HANDOFF: ${{ contains(github.event.head_commit.message, '[pilot-assigned-reference-ci]') }}
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_assigned_pick_preview 1

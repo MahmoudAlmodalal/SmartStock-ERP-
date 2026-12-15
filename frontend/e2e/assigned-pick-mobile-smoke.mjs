@@ -1,4 +1,5 @@
-// Native fixture proof of the Arabic phone preview; no application writes are allowed.
+// Native fixture proof of the Arabic phone preview. Only login and, when
+// explicitly enabled, one supervisor cache-only reference issuance are allowed.
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 
@@ -9,6 +10,9 @@ const SKU = "BENCH-PILOT-00001";
 const ADMIN = "administrator@smartstock.example.com";
 const WORKER = "single-receiver@smartstock.example.com";
 const VIEWER = "viewer@smartstock.example.com";
+const ISSUE = "/api/method/smartstock.api.v1.issue_assigned_pick_reference";
+const READ_REFERENCE = "/api/method/smartstock.api.v1.assigned_pick_by_reference";
+const handoff = process.env.PILOT_ASSIGNED_REFERENCE_HANDOFF === "true";
 
 let stage = "configuration";
 async function run() {
@@ -31,6 +35,7 @@ async function run() {
     context.setDefaultTimeout(15000);
     await context.addInitScript(() => localStorage.setItem("smartstock:locale", "ar"));
     let loginRequests = 0;
+    let issueRequests = 0;
     await context.route("**/*", route => {
       const resource = new URL(route.request().url());
       const method = route.request().method();
@@ -38,6 +43,10 @@ async function run() {
       if (method === "GET" || method === "HEAD") return route.continue();
       if (method === "POST" && resource.pathname === "/api/method/login" && loginRequests === 0) {
         loginRequests++;
+        return route.continue();
+      }
+      if (handoff && login === ADMIN && method === "POST" && resource.pathname === ISSUE && issueRequests === 0) {
+        issueRequests++;
         return route.continue();
       }
       return route.abort("blockedbyclient");
@@ -56,12 +65,12 @@ async function run() {
         || !reply.companies.some(row => row.company_id === COMPANY && row.role === expectedRole)) {
       throw new Error("Unexpected fixture role.");
     }
-    return { page, hasPreview: reply.assigned_pick_preview === true };
+    return { context, page, issueCount: () => issueRequests, hasPreview: reply.assigned_pick_preview === true };
   }
 
   try {
     stage = "admin_fixture_lookup";
-    const { page: admin } = await signedIn(ADMIN, "Administrator");
+    const { context: adminContext, page: admin, issueCount } = await signedIn(ADMIN, "Administrator");
     const orderId = await admin.evaluate(async ({ company, reference }) => {
       const params = new URLSearchParams({ company_id: company, search: reference });
       const r = await fetch(`/api/method/smartstock.api.v1.list_orders?${params}`, { cache: "no-store" });
@@ -72,27 +81,65 @@ async function run() {
     }, { company: COMPANY, reference: ORDER });
     if (!/^[0-9a-f-]{36}$/i.test(orderId ?? "")) throw new Error("Expected a reserved fixture order.");
 
+    let shortCode = null;
+    if (handoff) {
+      stage = "supervisor_issues_reference";
+      const issued = await admin.evaluate(async ({ path, company, id }) => {
+        const r = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": window.csrf_token ?? "" },
+          body: JSON.stringify({ company_id: company, order_id: id }),
+        });
+        return r.ok ? (await r.json()).message : null;
+      }, { path: ISSUE, company: COMPANY, id: orderId });
+      if (issueCount() !== 1 || !/^(?:[A-Z2-7]{4}-){3}[A-Z2-7]$/.test(issued?.reference ?? "")
+          || issued.expires_in !== 900 || Object.keys(issued).sort().join(",") !== "expires_in,reference") {
+        throw new Error("Expected a short-lived opaque fixture code.");
+      }
+      shortCode = issued.reference;
+      await adminContext.close();
+    }
+
     stage = "assigned_phone_preview";
     const { page: worker, hasPreview } = await signedIn(WORKER, "Warehouse Employee");
     if (!hasPreview || await worker.locator("html").getAttribute("dir") !== "rtl") throw new Error("Expected assigned Arabic preview.");
     const panel = worker.locator('[data-test="assigned-pick-preview"]');
     await panel.waitFor();
-    const reply = worker.waitForResponse(response => new URL(response.url()).pathname.endsWith(".assigned_pick_preview")
+    const readPath = handoff ? READ_REFERENCE : "/api/method/smartstock.api.v1.assigned_pick_preview";
+    const reply = worker.waitForResponse(response => new URL(response.url()).pathname === readPath
       && response.request().method() === "GET").catch(() => null);
-    await panel.locator('[data-test="assigned-pick-reference"]').fill(orderId);
+    const field = panel.locator('[data-test="assigned-pick-reference"]');
+    await field.fill(shortCode ?? orderId);
     await panel.locator('[data-test="assigned-pick-open"]').click();
     const response = await reply;
     const result = response?.ok() ? (await response.json()).message : null;
     const [reserved] = result?.lines ?? [];
-    if (result?.order_id !== orderId || result.lines.length !== 1 || reserved?.sku !== SKU
+    const exactReference = handoff
+      ? result?.reference === shortCode && Object.keys(result).sort().join(",") === "lines,reference"
+        && !response.url().includes(orderId)
+      : result?.order_id === orderId;
+    if (!exactReference || result.lines.length !== 1 || reserved?.sku !== SKU
         || reserved.shelf !== "B-03" || reserved.quantity !== 1 || Object.keys(reserved).length !== 3) {
       throw new Error("Unexpected fixture preview payload.");
     }
     const line = panel.locator('[data-test="assigned-pick-line"]');
     await line.getByText(SKU, { exact: true }).waitFor();
     await line.getByText("B-03", { exact: true }).waitFor();
+    if (!/[:：]\s*[1١۱]$/.test((await line.locator("span").last().innerText()).trim())) {
+      throw new Error("Expected the reserved quantity in the Arabic panel.");
+    }
     if (await panel.locator("button").count() !== 1 || await worker.locator('[data-test="nav-orders"]').count()) {
       throw new Error("Unexpected write action or order-management navigation.");
+    }
+    if (handoff) {
+      stage = "unknown_reference_clears_preview";
+      const unknown = (shortCode[0] === "A" ? "B" : "A") + shortCode.slice(1);
+      const missing = worker.waitForResponse(r => new URL(r.url()).pathname === READ_REFERENCE);
+      await field.fill(unknown);
+      await panel.locator('[data-test="assigned-pick-open"]').click();
+      if ((await missing).status() !== 404) throw new Error("An unissued code was not refused.");
+      await panel.locator('[data-test="assigned-pick-error"][role="alert"]').waitFor();
+      if (await line.count()) throw new Error("An invalid code left the old pick list visible.");
     }
 
     stage = "viewer_denied";
@@ -100,13 +147,14 @@ async function run() {
     if (visibleToViewer || await viewer.locator('[data-test="assigned-pick-preview"]').count()) {
       throw new Error("Read-only viewer must not see assigned preview.");
     }
-    const denied = await viewer.evaluate(async ({ company, id }) => {
-      const r = await fetch("/api/method/smartstock.api.v1.assigned_pick_preview?"
-        + new URLSearchParams({ company_id: company, order_id: id }), { cache: "no-store" });
+    const denied = await viewer.evaluate(async ({ company, path, field, value }) => {
+      const r = await fetch(path + "?" + new URLSearchParams({ company_id: company, [field]: value }), { cache: "no-store" });
       return r.status;
-    }, { company: COMPANY, id: orderId });
+    }, { company: COMPANY, path: readPath, field: handoff ? "reference" : "order_id", value: shortCode ?? orderId });
     if (denied !== 403) throw new Error("Viewer's fixture preview request was not refused.");
-    console.log("PASS assigned Arabic phone preview: exact SKU and shelf, ordinary viewer denied, no business writes");
+    console.log(handoff
+      ? "PASS assigned Arabic phone handoff: supervisor code only, exact SKU and shelf, unknown code and viewer denied, no stock or order writes"
+      : "PASS assigned Arabic phone preview: exact SKU and shelf, ordinary viewer denied, no business writes");
   } finally {
     await browser.close();
   }
