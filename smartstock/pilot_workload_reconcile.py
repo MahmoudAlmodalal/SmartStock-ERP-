@@ -36,9 +36,8 @@ def _expect_shelf_balances(products, rows, source, target, *, threshold):
         raise ValueError("Native ending shelf balances differ from the synthetic plan.")
 
 
-def _verify_stock(frappe, company, order_day):
+def _verify_plan(frappe, company, batches, planned_skus, ending_target_count):
     db = frappe.db
-    batches = tuple(stock_batches(date.fromisoformat(order_day), MAX_BATCH))
     vouchers = frappe.get_all("Stock Entry", {
         "company": company, "remarks": ["like", REMARK_PREFIX + "%"],
     }, ["name", "remarks", "docstatus"])
@@ -49,7 +48,6 @@ def _verify_stock(frappe, company, order_day):
     if not parent or not opening or not other or opening == other:
         raise ValueError("Expected two separate native fixture shelves.")
     shelves = {None: None, OPENING_SHELF: opening, OTHER_SHELF: other}
-    planned_skus = catalog_skus()
     items = {}
     balances = []
     for offset in range(0, len(planned_skus), 250):
@@ -73,12 +71,19 @@ def _verify_stock(frappe, company, order_day):
         voucher = names[f"{REMARK_PREFIX}{batch.operation_ref}]"]
         _verify(frappe, voucher, company, batch, TRANSFER if batch.source else RECEIPT, expected)
         actual_rows += sum(expected.values())  # _verify compared every native row, including multiplicity.
-    if (len(names), actual_rows) != (VOUCHERS, LEDGER_ROWS):
-        raise ValueError("Native fixture voucher or ledger-row count does not match the reference workload.")
     _expect_shelf_balances([items[sku] for sku in planned_skus], balances, opening, other,
-                           threshold=len(planned_skus) // 2)
+                           threshold=ending_target_count)
     return {"synthetic_stock_vouchers": len(names), "synthetic_native_ledger_rows": actual_rows,
             "ending_shelf_balances_verified": True}
+
+
+def _verify_stock(frappe, company, order_day):
+    batches = tuple(stock_batches(date.fromisoformat(order_day), MAX_BATCH))
+    planned_skus = catalog_skus()
+    result = _verify_plan(frappe, company, batches, planned_skus, len(planned_skus) // 2)
+    if (result["synthetic_stock_vouchers"], result["synthetic_native_ledger_rows"]) != (VOUCHERS, LEDGER_ROWS):
+        raise ValueError("Native fixture voucher or ledger-row count does not match the reference workload.")
+    return result
 
 
 def reconcile(order_day):

@@ -138,6 +138,22 @@ jobs:
           name: synthetic-pilot-pdfs
           path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
           if-no-files-found: ignore
+      - name: Run and replay a full-width batch on a dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-width-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') }}
+        timeout-minutes: 18
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          order_day=$(date -u +%F)
+          runtime/setup-tenant-fixtures perf-ci
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_fixture 1
+          runtime/compose exec -T backend bench --site "$site" set-config smartstock_perf_order_day "$order_day"
+          started=$SECONDS
+          for offset in 0 50 100 50 100; do
+            python3 -m smartstock.pilot_workload_driver --site "$site" --order-day "$order_day" --offset "$offset" --limit 1 --apply
+          done
+          payload=$(python3 -c 'import json,sys; print(json.dumps({"order_day":sys.argv[1]}))' "$order_day")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_width_100_fixture.verify --kwargs "$payload"
+          echo "Pilot seed and exact replay elapsed: $((SECONDS - started)) seconds (not browser latency)."
       - name: Verify two-SKU native pilot seed on a dedicated fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') }}
         timeout-minutes: 14
