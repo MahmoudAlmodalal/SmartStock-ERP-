@@ -180,8 +180,8 @@ def get_product(company_id: str, product_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str, page=None, page_size=None):
-    return _guard(lambda: inventory_trace.trace(company_id, product_id, kind, identifier, page, page_size))
+def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str, page=None, page_size=None, after_movement=None):
+    return _guard(lambda: inventory_trace.trace(company_id, product_id, kind, identifier, page, page_size, after_movement))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

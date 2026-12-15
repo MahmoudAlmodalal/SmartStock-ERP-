@@ -270,6 +270,16 @@ class TestInventoryTrace(IntegrationTestCase):
                        if row["voucher_type"] == "Delivery Note"]
             self.assertEqual([(row["voucher_no"], row["quantity"], row["invoices"]) for row in shipped], [(delivery, "-1", [invoice])])
             self.assertEqual(returnable_items(**shipment)["lines"][0]["serial_numbers"], ["TEST-SERIAL-B"])
+            first_before_return = trace(COMPANY_A, product["product_id"], "serial", serial_number, page=1, page_size=1)
+            boundary = first_before_return["next_after_movement"]
+            self.assertEqual(first_before_return["movements"][0]["voucher_no"], delivery)
+            self.assertEqual(boundary, first_before_return["movements"][0]["movement_id"])
+            continuation = trace(COMPANY_A, product["product_id"], "serial", serial_number,
+                                 page=2, page_size=1, after_movement=boundary)
+            self.assertEqual([row["quantity"] for row in continuation["movements"]], ["1"])
+            self.assertIsNone(continuation["next_after_movement"])
+            self.assertEqual(code(self, lambda: trace(COMPANY_A, product["product_id"], "serial", "TEST-SERIAL-A",
+                                                     page=2, page_size=1, after_movement=boundary)), "validation_error")
             return_shipment({**shipment, "operation_reference": "tracked-return"})
             self.assertEqual(frappe.get_doc("Stock Reservation Entry", reservation).sb_entries[0].delivered_qty, 1)
             returned = inspect_return({**shipment, "operation_reference": "tracked-inspection", "disposition": "restock",
@@ -278,6 +288,12 @@ class TestInventoryTrace(IntegrationTestCase):
             movements = trace(COMPANY_A, product["product_id"], "serial", serial_number)["movements"]
             self.assertEqual(sum(int(m["quantity"]) for m in movements), 1)
             self.assertEqual(movements[0]["voucher_no"], returned["stock_entry"])
+            retried = trace(COMPANY_A, product["product_id"], "serial", serial_number,
+                            page=2, page_size=1, after_movement=boundary)
+            self.assertEqual(retried["movements"], continuation["movements"])
+            self.assertEqual(retried["has_more"], continuation["has_more"])
+            self.assertEqual(trace(COMPANY_A, product["product_id"], "serial", serial_number,
+                                   page=2, page_size=1)["movements"][0]["movement_id"], boundary)
 
             # Exercise paging with native receipt, dispatch and return movements,
             # not just page-shaped mock results. Retrying a read must be stable.

@@ -35,7 +35,7 @@ def delivery_identities(company, delivery_note):
     return {name: {field: sorted(values) for field, values in fields.items() if values} for name, fields in collected.items()}
 
 
-def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
+def trace(company_id, product_id, kind, identifier, page=None, page_size=None, after_movement=None):
     access = _manager(public_uuid(company_id, "company_id"))
     product_id = public_uuid(product_id, "product_id")
     product = frappe.db.get_value(PRODUCT, {"company": access.company_id, "name": product_id}, ["item", "sku"], as_dict=True)
@@ -53,6 +53,25 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
         .where((ledger.company == access.erpnext_company) & (ledger.item_code == product.item)
                & (ledger.is_cancelled == 0) & (entry.parenttype == "Serial and Batch Bundle") & condition)
     )
+    if after_movement is not None:
+        if page <= 1 or not isinstance(after_movement, str) or not 0 < len(after_movement) <= 140:
+            raise _invalid("after_movement", "Restart movement history from the first page.")
+        anchors = (
+            query.select(ledger.posting_datetime, ledger.creation, ledger.name)
+            .where(ledger.name == after_movement).distinct().limit(1).run(as_dict=True)
+        )
+        if not anchors or anchors[0].name != after_movement or not anchors[0].posting_datetime or not anchors[0].creation:
+            raise _invalid("after_movement", "Restart movement history from the first page.")
+        anchor = anchors[0]
+        # Match the same descending sort used for every page, including ties.
+        query = query.where(
+            (ledger.posting_datetime < anchor.posting_datetime)
+            | ((ledger.posting_datetime == anchor.posting_datetime) & (
+                (ledger.creation < anchor.creation)
+                | ((ledger.creation == anchor.creation) & (ledger.name < anchor.name))
+            ))
+        )
+        offset = 0
     movement_fields = (ledger.name, ledger.posting_date, ledger.posting_datetime, ledger.creation, ledger.warehouse,
                        ledger.voucher_type, ledger.voucher_no, ledger.voucher_detail_no)
     movements = (
@@ -79,6 +98,7 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
         component_check = latest(access, product_id, identifier)
     return {
         "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
+        "next_after_movement": movements[-1].name if has_more and movements[-1].posting_datetime and movements[-1].creation else None,
         "original_assembly": original_assembly, "repair_history": repair_history, "installation_history": installation_history, "latest_component_check": component_check,
         "movements": [{
             "movement_id": row.name, "posting_date": str(row.posting_date), "warehouse": row.warehouse,
