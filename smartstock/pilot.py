@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -110,7 +111,7 @@ def sample_metrics(sample, *, permit_gaps=False):
         ref = identifier(order, "ref")
         kind = order["workflow"]
         if ref in seen or kind not in WORKFLOWS:
-            raise ValueError(f"Duplicate order or unknown workflow at {ref}")
+            raise ValueError("Duplicate order or unknown workflow")
         seen.add(ref)
         jobs[kind] += 1
         if permit_gaps and order.get("seconds") is None:
@@ -120,7 +121,7 @@ def sample_metrics(sample, *, permit_gaps=False):
         count = None if permit_gaps and order.get("lines") is None else integer(order, "lines", 0 if permit_gaps else 1)
         errors = None if permit_gaps and order.get("corrected") is None else integer(order, "corrected")
         if count is not None and errors is not None and errors > count:
-            raise ValueError(f"Too many corrected lines at {ref}")
+            raise ValueError("Too many corrected lines for an order")
         if not count or errors is None:
             missing_accuracy[kind] += 1
         else:
@@ -372,6 +373,47 @@ def evaluate(data):
     }
 
 
+MAX_EVIDENCE_BYTES = 10 * 1024 * 1024
+
+
+def _unique_evidence_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("Repeated JSON field.")
+        fields[key] = value
+    return fields
+
+
+def _invalid_evidence_constant(_token):
+    raise ValueError("Non-finite JSON value.")
+
+
+def _finite_evidence_float(token):
+    value = float(token)
+    if not math.isfinite(value):
+        _invalid_evidence_constant(token)
+    return value
+
+
+def _read_evidence(path):
+    try:
+        with path.open("rb") as source:
+            raw = source.read(MAX_EVIDENCE_BYTES + 1)
+    except OSError:
+        raise ValueError("Could not read the evidence file.") from None
+    if len(raw) > MAX_EVIDENCE_BYTES:
+        raise ValueError("Evidence exceeds 10 MiB.")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_evidence_fields,
+                          parse_constant=_invalid_evidence_constant, parse_float=_finite_evidence_float)
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError("Expected a UTF-8 pilot evidence JSON object.") from None
+    if not isinstance(data, dict):
+        raise ValueError("Expected a UTF-8 pilot evidence JSON object.")
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -385,9 +427,11 @@ def main():
         elif args.rounds_example:
             result = example_with_rounds()
         else:
-            result = evaluate(json.loads(args.evidence.read_text(encoding="utf-8")))
-    except (KeyError, ValueError, TypeError, OSError) as exc:
+            result = evaluate(_read_evidence(args.evidence))
+    except ValueError as exc:
         parser.error(f"Invalid pilot evidence: {exc}")
+    except (KeyError, TypeError, AttributeError):
+        parser.error("Invalid pilot evidence: missing or incorrectly typed fields.")
     print(json.dumps(result, indent=2, default=lambda value: round(float(value), 4)))
 
 

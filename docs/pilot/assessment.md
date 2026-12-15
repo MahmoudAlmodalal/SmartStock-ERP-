@@ -38,7 +38,7 @@ Set `source` to `observed` only for validated observations and replace every exa
 
 ## Interpret results
 
-Run `python3 -m smartstock.pilot /path/to/observations.json` after each assessment. Output is JSON. Thresholds use unrounded values. A null relative change means no valid denominator or insufficient data. Zero baseline errors or variance still require zero. A null payback means an input is missing or monthly net savings are not positive; check the reported inputs and gaps.
+Run `python3 -m smartstock.pilot /path/to/observations.json` after each assessment. The file must be a UTF-8 JSON object, at most 10 MiB. Repeated fields and non-finite values are rejected instead of silently replacing an earlier value; no score is produced. The read error does not report the file path. Output is JSON. Thresholds use unrounded values. A null relative change means no valid denominator or insufficient data. Zero baseline errors or variance still require zero. A null payback means an input is missing or monthly net savings are not positive; check the reported inputs and gaps.
 
 | Recommendation | Next action |
 |---|---|
