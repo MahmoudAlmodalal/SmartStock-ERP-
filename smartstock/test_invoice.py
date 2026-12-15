@@ -118,6 +118,7 @@ class TestInvoice(IntegrationTestCase):
         """One synthetic made-to-order sale; no outbound delivery, transfer, or payment."""
         with signed_in_as(ADMINISTRATOR):
             frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
             frappe.db.set_value("SmartStock Company", COMPANY_A, "notify_dispatch", 0)
             put_stock(5)
             product = create_product({"company_id": COMPANY_A, "sku": "QUOTE-BUILD-PC", "name": "Fixture quoted PC",
