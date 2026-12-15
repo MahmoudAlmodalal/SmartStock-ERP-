@@ -24,9 +24,17 @@
     "draft_reference",
     "locked_rate",
     "base_currency",
-    "transaction_currency"
+    "transaction_currency",
+    "agreed_currency"
   ],
   "fields": [
+    {
+      "fieldname": "agreed_currency",
+      "fieldtype": "Link",
+      "label": "Agreed Currency",
+      "options": "Currency",
+      "read_only": 1
+    },
     {
       "fieldname": "draft_reference",
       "fieldtype": "Data",

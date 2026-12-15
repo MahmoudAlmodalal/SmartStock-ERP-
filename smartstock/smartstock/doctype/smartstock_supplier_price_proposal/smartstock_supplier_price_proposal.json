@@ -1,0 +1,28 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": ["company", "supplier_order", "order_line_id", "product", "currency", "open_units", "old_unit_rate", "new_unit_rate", "price_revision", "reason", "proposed_by", "operation_reference", "review_status", "reviewed_by", "reviewed_at", "review_reason", "approved_revision"],
+  "fields": [
+    {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "SmartStock Company", "reqd": 1, "read_only": 1},
+    {"fieldname": "supplier_order", "fieldtype": "Link", "label": "Supplier Order", "options": "SmartStock Supplier Order", "reqd": 1, "search_index": 1, "read_only": 1},
+    {"fieldname": "order_line_id", "fieldtype": "Data", "label": "Original Order Line Reference", "reqd": 1, "read_only": 1},
+    {"fieldname": "product", "fieldtype": "Link", "label": "Product", "options": "SmartStock Company Product", "reqd": 1, "read_only": 1},
+    {"fieldname": "currency", "fieldtype": "Link", "label": "Currency", "options": "Currency", "reqd": 1, "read_only": 1},
+    {"fieldname": "open_units", "fieldtype": "Int", "label": "Open Units", "reqd": 1, "read_only": 1},
+    {"fieldname": "old_unit_rate", "fieldtype": "Data", "label": "Original Unit Rate", "reqd": 1, "read_only": 1},
+    {"fieldname": "new_unit_rate", "fieldtype": "Data", "label": "Proposed Unit Rate", "reqd": 1, "read_only": 1},
+    {"fieldname": "price_revision", "fieldtype": "Int", "label": "Pricing Revision", "reqd": 1, "read_only": 1},
+    {"fieldname": "reason", "fieldtype": "Small Text", "label": "Reason", "reqd": 1, "read_only": 1},
+    {"fieldname": "proposed_by", "fieldtype": "Link", "label": "Proposed By", "options": "User", "reqd": 1, "read_only": 1},
+    {"fieldname": "operation_reference", "fieldtype": "Data", "label": "Proposal Operation Reference", "reqd": 1, "search_index": 1, "read_only": 1},
+    {"fieldname": "review_status", "fieldtype": "Select", "label": "Review Status", "options": "pending\napproved", "default": "pending", "read_only": 1},
+    {"fieldname": "reviewed_by", "fieldtype": "Link", "label": "Reviewed By", "options": "User", "read_only": 1},
+    {"fieldname": "reviewed_at", "fieldtype": "Datetime", "label": "Reviewed At", "read_only": 1},
+    {"fieldname": "review_reason", "fieldtype": "Small Text", "label": "Review Reason", "read_only": 1},
+    {"fieldname": "approved_revision", "fieldtype": "Int", "label": "Approved Revision", "read_only": 1}
+  ],
+  "module": "SmartStock",
+  "name": "SmartStock Supplier Price Proposal",
+  "permissions": [{"role": "System Manager", "read": 1}]
+}

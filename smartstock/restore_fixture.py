@@ -8,6 +8,9 @@ from frappe.utils.background_jobs import get_jobs
 from frappe.utils.file_manager import get_content_hash, save_file
 
 from smartstock.fixture_data import COMPANY_A
+from smartstock.restore_putaway_fixture import putaway_snapshot
+from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
+from smartstock.restore_tracked_fixture import tracked_snapshot
 
 ATTACHMENTS = {
     "smartstock-restore-public.txt": (0, b"SmartStock public restore fixture\n"),
@@ -36,6 +39,32 @@ def seed():
             "payload": frappe.as_json({"fixture": True}),
         }).insert(ignore_permissions=True)
     frappe.db.commit()
+
+
+def native_payables_profile(supplier_id):
+    """Provision a native supplier only for the browser-created backup rehearsal."""
+    from smartstock.access import public_uuid
+    from smartstock.suppliers import SUPPLIER
+
+    if not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+        raise ValueError("Native backup rehearsal is restricted to a disposable fixture site.")
+    supplier_id = public_uuid(supplier_id, "supplier_id")
+    supplier = frappe.db.get_value(SUPPLIER, {"name": supplier_id, "company": COMPANY_A, "active": 1}, "supplier_name")
+    company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+    if supplier != "Restore Check Supplier" or company != "Fixture Company A":
+        raise ValueError("The exact synthetic restore supplier and company are required.")
+    accounts = frappe.db.get_value("Company", company, ["stock_adjustment_account", "default_payable_account", "default_currency"], as_dict=True)
+    if not accounts or not accounts.stock_adjustment_account or not accounts.default_payable_account or accounts.default_currency != "EUR":
+        raise ValueError("The synthetic payable and clearing accounts are missing.")
+    native_name = "SmartStock restore rehearsal native supplier"
+    native = frappe.db.get_value("Supplier", {"supplier_name": native_name, "disabled": 0}, "name")
+    if not native:
+        supplier_group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+        native = frappe.get_doc({"doctype": "Supplier", "supplier_name": native_name, "supplier_type": "Company",
+                                  "supplier_group": supplier_group}).insert(ignore_permissions=True).name
+        frappe.db.commit()
+    return {COMPANY_A: {"suppliers": {supplier_id: native}, "receipt_clearing_account": accounts.stock_adjustment_account,
+                        "payable_account": accounts.default_payable_account}}
 
 
 def _attachment_filter(private, content):
@@ -79,4 +108,7 @@ def snapshot():
         "attachments": attachments,
         "transfer": transfer,
         "notification": notification,
+        "supplier_evidence": supplier_evidence_snapshot(COMPANY_A),
+        "putaway_evidence": putaway_snapshot(),
+        "tracked_evidence": tracked_snapshot(),
     }

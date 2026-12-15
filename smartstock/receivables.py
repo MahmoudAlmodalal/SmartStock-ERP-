@@ -350,7 +350,7 @@ def record_customer_payment(payload):
     if method == "check":
         try:
             day = date.fromisoformat(day).isoformat()
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             raise _invalid("reference_date", "Enter a valid check date.") from None
     else:
         day = None

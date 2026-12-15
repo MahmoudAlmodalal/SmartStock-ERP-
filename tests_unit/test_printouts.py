@@ -31,6 +31,26 @@ class PrintoutTests(unittest.TestCase):
         self.addCleanup(mock.stop)
         return mock.start()
 
+    def test_quote_locales_keep_identifiers_price_and_safe_address_lines(self):
+        from smartstock.printouts import quote_page
+
+        quote = {"quote_id": "QT-09-100", "valid_until": "2026-12-21", "currency": "EUR",
+                 "total": "31.00", "lines": [{"sku": "09-GPU-1", "quantity": 2, "unit_price": "15.50"}]}
+        for language, direction, title in (("ar", "rtl", "عرض سعر"), ("en", "ltr", "Quote"), ("de", "ltr", "Angebot")):
+            with self.subTest(language=language):
+                output = quote_page(quote, "Synthetic shop", "شارع <sample>\n10A-B", language)
+                self.assertIn(f'lang="{language}" dir="{direction}"', output)
+                self.assertIn(f"<h1>{title}</h1>", output)
+                for value in ("QT-09-100", "2026-12-21", "09-GPU-1", "15.50", "31.00", "EUR"):
+                    self.assertIn(value, output)
+                self.assertIn('<div dir="auto">شارع &lt;sample&gt;</div><div dir="auto">10A-B</div>', output)
+                self.assertNotIn("<sample>", output)
+                if language == "ar":
+                    self.assertIn("\u202a09-GPU-1\u202c", output)
+                    self.assertIn("\u202a2026-12-21\u202c", output)
+        with self.assertRaises(AccessError):
+            quote_page(quote, "Synthetic shop", None, "xx")
+
     def test_documents(self):
         from smartstock import assembly, carrier_labels, invoice, picking
 

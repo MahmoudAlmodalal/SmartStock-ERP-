@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import frappe
 from frappe.query_builder.functions import Sum
+from frappe.utils import get_datetime
 from pypika.enums import Order
 
 from smartstock.access import public_uuid
@@ -20,7 +21,8 @@ def delivery_identities(company, delivery_note):
         frappe.qb.from_(ledger).join(entry).on(entry.parent == ledger.serial_and_batch_bundle)
         .select(ledger.voucher_detail_no, ledger.item_code, entry.serial_no, entry.batch_no)
         .where((ledger.company == company) & (ledger.voucher_type == "Delivery Note")
-               & (ledger.voucher_no == delivery_note) & (ledger.is_cancelled == 0))
+               & (ledger.voucher_no == delivery_note) & (ledger.is_cancelled == 0)
+               & (entry.parenttype == "Serial and Batch Bundle"))
         .run(as_dict=True)
     )
     collected = defaultdict(lambda: {"serial_numbers": set(), "batch_numbers": set()})
@@ -33,7 +35,7 @@ def delivery_identities(company, delivery_note):
     return {name: {field: sorted(values) for field, values in fields.items() if values} for name, fields in collected.items()}
 
 
-def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
+def trace(company_id, product_id, kind, identifier, page=None, page_size=None, after_movement=None):
     access = _manager(public_uuid(company_id, "company_id"))
     product_id = public_uuid(product_id, "product_id")
     product = frappe.db.get_value(PRODUCT, {"company": access.company_id, "name": product_id}, ["item", "sku"], as_dict=True)
@@ -49,8 +51,27 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
     query = (
         frappe.qb.from_(ledger).join(entry).on(entry.parent == ledger.serial_and_batch_bundle)
         .where((ledger.company == access.erpnext_company) & (ledger.item_code == product.item)
-               & (ledger.is_cancelled == 0) & condition)
+               & (ledger.is_cancelled == 0) & (entry.parenttype == "Serial and Batch Bundle") & condition)
     )
+    if after_movement is not None:
+        if page <= 1 or not isinstance(after_movement, str) or not 0 < len(after_movement) <= 140:
+            raise _invalid("after_movement", "Restart movement history from the first page.")
+        anchors = (
+            query.select(ledger.posting_datetime, ledger.creation, ledger.name)
+            .where(ledger.name == after_movement).distinct().limit(1).run(as_dict=True)
+        )
+        if not anchors or anchors[0].name != after_movement or not anchors[0].posting_datetime or not anchors[0].creation:
+            raise _invalid("after_movement", "Restart movement history from the first page.")
+        anchor = anchors[0]
+        # Match the same descending sort used for every page, including ties.
+        query = query.where(
+            (ledger.posting_datetime < anchor.posting_datetime)
+            | ((ledger.posting_datetime == anchor.posting_datetime) & (
+                (ledger.creation < anchor.creation)
+                | ((ledger.creation == anchor.creation) & (ledger.name < anchor.name))
+            ))
+        )
+        offset = 0
     movement_fields = (ledger.name, ledger.posting_date, ledger.posting_datetime, ledger.creation, ledger.warehouse,
                        ledger.voucher_type, ledger.voucher_no, ledger.voucher_detail_no)
     movements = (
@@ -77,9 +98,12 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
         component_check = latest(access, product_id, identifier)
     return {
         "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
+        "next_after_movement": movements[-1].name if has_more and movements[-1].posting_datetime and movements[-1].creation else None,
         "original_assembly": original_assembly, "repair_history": repair_history, "installation_history": installation_history, "latest_component_check": component_check,
         "movements": [{
             "movement_id": row.name, "posting_date": str(row.posting_date), "warehouse": row.warehouse,
+            "posting_datetime": get_datetime(row.posting_datetime).strftime("%Y-%m-%dT%H:%M:%S")
+            if row.posting_datetime else None,
             "voucher_type": row.voucher_type, "voucher_no": row.voucher_no, "quantity": format_quantity(Decimal(str(row.quantity))),
             "invoices": invoices.get(row.voucher_detail_no, []), "work_order": works.get(row.voucher_no),
         } for row in movements],
@@ -128,8 +152,8 @@ def _original_assembly(access, finished_item, serial):
     identities = defaultdict(list)
     if bundles:
         for row in frappe.get_all("Serial and Batch Entry",
-                                  {"parent": ["in", sorted(bundles)], "parenttype": "Serial and Batch Bundle", "qty": ["<", 0]},
-                                  ["parent", "serial_no", "batch_no"]):
+                                  filters={"parent": ["in", sorted(bundles)], "parenttype": "Serial and Batch Bundle", "qty": ["<", 0]},
+                                  fields=["parent", "serial_no", "batch_no"]):
             identities[row.parent].append(row)
     return {
         "work_order": match.work_order, "stock_entry": match.stock_entry,
@@ -171,5 +195,6 @@ def _work_orders(company, movements):
     if not vouchers:
         return {}
     return {row.name: row.work_order for row in frappe.get_all(
-        "Stock Entry", {"name": ["in", list(vouchers)], "company": company, "docstatus": 1}, ["name", "work_order"],
+        "Stock Entry", filters={"name": ["in", sorted(vouchers)], "company": company, "docstatus": 1},
+        fields=["name", "work_order"],
     )}

@@ -10,7 +10,7 @@ from typing import Literal
 import frappe
 
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid
-from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor
+from smartstock.blind_count_baseline import BASELINE, _snapshot, baseline_has_successor, linked_discrepancy_root
 from smartstock.blind_count_capture import _assigned_shelf, _rehearsal_access
 from smartstock.blind_count_discrepancies import ATTEMPT, require_no_open_discrepancy
 from smartstock.blind_count_lease import require_owned_active_lease
@@ -44,7 +44,7 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"],
         raise _invalid("quantity", str(error)) from None
     baseline = frappe.db.get_value(
         BASELINE, {"name": baseline_id, "company": access.company_id},
-        ["opened_by", "location", "product", "snapshot_json", "investigation_root"], as_dict=True, for_update=True,
+        ["opened_by", "location", "product", "snapshot_json", "investigation_root", "recaptured_from"], as_dict=True, for_update=True,
     )
     if not baseline or (phase == "first" and baseline.opened_by != access.actor):
         raise AccessError("permission_denied", 403, "This count baseline is not available for this submission.")
@@ -71,23 +71,24 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"],
     snapshot = json.loads(baseline.snapshot_json)
     if snapshot != _snapshot(access, shelf, baseline.product):
         raise AccessError("count_baseline_changed", 409, "Stock changed. Ask for a supervised recapture if a discrepancy is open; otherwise start a new count.")
+    root = linked_discrepancy_root(access, baseline_id, baseline)
     expected = Observation(snapshot["quantity"])
     current = CountAttempt(access.actor, seen)
     if phase == "first":
         require_no_open_discrepancy(access.company_id, baseline.location, baseline.product,
-                                    investigation_root=baseline.investigation_root or None)
+                                    investigation_root=root)
         require_owned_active_lease(access, baseline_id, baseline.location, baseline.product, required=require_lease)
-        state = review_state(expected, current)
+        state = review_state(expected, current, linked_discrepancy=bool(root))
     else:
         first = frappe.db.get_value(
             ATTEMPT, {"company": access.company_id, "baseline": baseline_id, "phase": "first"},
             ["counted_by", "observed_quantity", "review_state"], as_dict=True, for_update=True,
         )
-        if not first or first.review_state != "recount_required":
+        if not first or (first.review_state != "recount_required" and not (root and first.review_state == "matched")):
             raise AccessError("count_recount_unavailable", 409, "A first count discrepancy must be recorded before a recount.")
         first_attempt = CountAttempt(first.counted_by, Observation(first.observed_quantity))
         if phase == "recount":
-            state = review_state(expected, first_attempt, recount=current)
+            state = review_state(expected, first_attempt, recount=current, linked_discrepancy=bool(root))
         else:
             recount = frappe.db.get_value(
                 ATTEMPT, {"company": access.company_id, "baseline": baseline_id, "phase": "recount"},
@@ -96,7 +97,7 @@ def _submit_quantity(payload: dict, phase: Literal["first", "recount", "final"],
             if not recount or recount.review_state != "investigation_required":
                 raise AccessError("count_investigation_unavailable", 409, "First count and recount must disagree before a final count.")
             state = review_state(expected, first_attempt, recount=CountAttempt(recount.counted_by, Observation(recount.observed_quantity)),
-                                 final=current, investigation_reference=investigation)
+                                 final=current, investigation_reference=investigation, linked_discrepancy=bool(root))
 
     saved = frappe.get_doc({
         "doctype": ATTEMPT, "company": access.company_id, "baseline": baseline_id, "operation_key": operation_key,

@@ -21,3 +21,34 @@ Before target writes open, rollback can restore routing to the preserved legacy 
 ## Source retirement and data cutover
 
 On 7 December 2026 the owner directed removal of the Django and Next.js source, root Compose definition and legacy CI from the active tree before ERP-002. The source was compared byte-for-byte with a fresh checkout of the recovery bundle before removal. Keep that archive available for migration, parity verification and rollback. Operational cutover still requires signed acceptance of the replacement and a verified restore of actual customer data. Database, volume and customer file disposal requires a separate recorded decision after retention and recovery requirements have been met. [Source recovery checkpoint](../testing/verification-evidence.md#source-recovery-checkpoint)
+
+### Serial-only opening reconciliation (offline rehearsal)
+
+The ordinary opening-stock importer still refuses tracked balances. The offline serial rehearsal compares an approved expected manifest with readback from an isolated fixture, one row per physical serialized unit. Company, product, shelf, exact serial spelling, currency and per-unit valuation must all agree. Equal counts or total value do not pass if a serial is missing, replaced or on the wrong shelf. The comparison reports counts by failure type, not serial numbers. It does not import a file, move stock, verify batches, authorize cutover, or replace warehouse and Finance sign-off.
+
+The separate batch-only rehearsal allows one lot to span shelves, but requires the quantity on each exact shelf, expiry and per-unit value to match independently. Equal totals do not pass if quantities are exchanged between shelves. A missing expiry is never substituted for a recorded expiry. This comparison also reports counts only and leaves the tracked opening import disabled.
+
+For an isolated rehearsal, `python3 -m smartstock.tracked_opening_report expected.json observed.json` accepts two JSON objects, both with explicit `serial` and `batch` arrays. Put only single-serial or batch-only rows in their respective arrays. Each row needs `company_id`, `product_id`, `location_id`, `currency`, and `unit_value` as a decimal **string**. A serial row adds `serial`; a batch row adds `batch`, whole-number `quantity`, and `expiry` (ISO date or null). Missing fields, duplicates, empty evidence and unknown sections stop the check. Output contains counts and broad failure categories, not file paths or identity values; a non-match exits with status 1. The checker is local and read-only and never connects to ERPNext or imports balances.
+
+Use `docs/migration/examples/tracked-opening-sample.json` as a synthetic format example. Compare it against itself first, then compare a copy in which one batch allocation is moved to another shelf. The checker refuses a company/product listed in both serial-only and batch-only sections, even if both sides agree. An item tracked by both needs combined identity evidence, not two independent tallies.
+
+For an explicitly linked serial-and-batch rehearsal, add `--linked` and include a `combined` array in both files (empty if unused). Each combined row includes the common fields, `serial`, `batch`, and `expiry`, but no quantity: one serial is one physical unit. Keep a company/product in only one of the three sections. Equal separate serial and batch totals do not reconcile if their exact links differ. The ordinary command keeps its original two-section format, and neither command imports balances.
+
+Try the linked check from the repository root with the synthetic sample:
+
+```sh
+sample=docs/migration/examples/tracked-opening-linked-sample.json
+python3 -m smartstock.tracked_opening_report --linked "$sample" "$sample"
+```
+
+In a copy, swap the two `batch` values without changing the serials, then compare the original against the copy. The command exits 1 and reports `assigned_batch_changed: 2` without printing either identifier. This is only a comparison of fixture files; it does not enable tracked stock imports.
+
+#### Review and handoff
+
+Keep the approved manifest and the independently captured readback separate. A result from comparing the sample against itself shows the command works, not that any inventory reconciled. For real rehearsal evidence, use the same approved company, product and shelf mappings on both sides and keep source identifiers in approved restricted storage.
+
+- If identities, shelf assignments, lot links, expiry or quantities disagree, the warehouse lead checks the originating records and physical count. Do not change the approved file just to match the readback.
+- If currency or per-unit valuation disagrees, Finance checks the opening valuation and records the disposition before any approval.
+- In the shared checklist, record the candidate commit, fixture or approved snapshot reference, exit status and summary counts. Do not commit the input files or include raw identifiers in issues. A non-match blocks acceptance; a match is one piece of evidence, not permission to import or enable writes.
+
+The disposable ERPNext backup/restore check independently checks two fixture serial–lot links against their expected identities at both sites, then compares a fingerprint of the native movements and bundles. Equal totals with replacement vouchers do not satisfy the check. This does not certify restoration of a customer's tracked opening balances.

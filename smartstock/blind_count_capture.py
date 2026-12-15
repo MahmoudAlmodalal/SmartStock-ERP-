@@ -9,24 +9,23 @@ import json
 import frappe
 
 from smartstock.access import AccessError, COMPANY, MEMBERSHIP, public_uuid, require_company_access
+from smartstock.blind_count_profiles import COUNTER_ROLES, REHEARSAL_PROFILE, enabled_for_company
 from smartstock.blind_count_rules import Observation
 from smartstock.members import _record_audit
 from smartstock.orders import _invalid
 from smartstock.stock_reads import LOCATION, PRODUCT, _assigned_warehouses
 
 OBSERVATION = "SmartStock Blind Count Observation"
-REHEARSAL_PROFILE = "smartstock_blind_count_rehearsal"
 
 
 def _rehearsal_access(company_id: str, *, lock: bool = True):
     access = require_company_access(company_id)
-    profile = frappe.conf.get(REHEARSAL_PROFILE)
-    if not isinstance(profile, dict) or profile.get(company_id) is not True:
+    if not enabled_for_company(REHEARSAL_PROFILE, company_id):
         raise AccessError("permission_denied", 403, "Blind count capture is not enabled for this rehearsal company.")
     if lock:
         frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
         access = require_company_access(company_id)
-    if frappe.db.get_value(MEMBERSHIP, access.membership, "role") not in {"Owner", "Administrator", "Warehouse Employee"}:
+    if frappe.db.get_value(MEMBERSHIP, access.membership, "role") not in COUNTER_ROLES:
         raise AccessError("permission_denied", 403, "Blind count capture is not allowed.")
     return access
 

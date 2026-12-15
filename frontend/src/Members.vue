@@ -4,7 +4,9 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; selfLogin: string; canManageOwners: boolean; canEditProfile: boolean }>();
+import SupplierPriceReviewPanel from "./SupplierPriceReview.vue";
+
+const props = defineProps<{ companyId: string; selfLogin: string; canManageOwners: boolean; canEditProfile: boolean; canReviewSupplierPrices?: boolean }>();
 const emit = defineEmits<{ (e: "ownership-changed"): void }>();
 const members = ref<Member[]>([]);
 const invitations = ref<Invitation[]>([]);
@@ -144,6 +146,7 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
 
 <template>
   <section class="space-y-6" data-test="members">
+    <SupplierPriceReviewPanel v-if="canReviewSupplierPrices" :company-id="companyId" />
     <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="members-error">✕ {{ t("errors." + error.code) }}</div>
 
     <p v-if="transferred && !error" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="transfer-done">✓ {{ t("transferDone") }}</p>

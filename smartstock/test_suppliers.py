@@ -1,16 +1,18 @@
 """Supplier list tests."""
 
+from decimal import Decimal
 from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, SINGLE_RECEIVER, VIEWER
 from smartstock.members import AUDIT
 from smartstock.access import AccessError
 from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_A
 from smartstock.suppliers import add_supplier, create_supplier_order, list_supplier_orders, list_supplier_receipts, list_suppliers, receive_supplier_order, record_supplier_invoice, record_supplier_payment, reverse_supplier_order
 from smartstock.orders import _as_erpnext
+from smartstock.suppliers import SUPPLIER_BILL_PREVIEW_PROFILE, SUPPLIER_PRICE_AGREEMENT_PROFILE, preview_supplier_bill
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import code
 from smartstock.test_receiving import signed_in_as
@@ -74,6 +76,128 @@ class TestSupplierOrders(IntegrationTestCase):
         with acting_as(VIEWER):
             self.assertEqual(code(self, lambda: create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": PRODUCT_A, "quantity": 1})), "permission_denied")
         self.assertEqual(list_supplier_orders(COMPANY_A)["orders"], [])
+
+    def test_agreed_price_is_binding_on_multiple_receipts_even_after_flag_is_disabled(self):
+        from uuid import uuid4
+
+        request = {"company_id": COMPANY_A, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                   "operation_reference": str(uuid4()),
+                   "lines": [{"product_id": PRODUCT_A, "quantity": 10, "agreed_unit_rate": "100.0000"}]}
+        with patch.dict(frappe.conf):
+            frappe.conf.pop(SUPPLIER_PRICE_AGREEMENT_PROFILE, None)
+            self.assertNotIn("pricing_currency", list_supplier_orders(COMPANY_A))
+            self.assertEqual(code(self, lambda: create_supplier_order(request)), "permission_denied")
+        with patch.dict(frappe.conf, {SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True}}):
+            self.assertEqual(list_supplier_orders(COMPANY_A)["pricing_currency"], "EUR")
+            with acting_as(SINGLE_RECEIVER):
+                self.assertNotIn("pricing_currency", list_supplier_orders(COMPANY_A))
+            self.assertEqual(code(self, lambda: create_supplier_order({**request, "agreed_currency": "USD"})), "validation_error")
+            order = create_supplier_order(request)["order_id"]
+        canonical_retry = {**request, "lines": [{**request["lines"][0], "agreed_unit_rate": "100"}]}
+        changed = {**request, "lines": [{**request["lines"][0], "agreed_unit_rate": "110"}]}
+        self.assertEqual(code(self, lambda: create_supplier_order(changed)), "idempotency_conflict")
+        self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", order, "agreed_currency"), "EUR")
+        self.assertEqual(frappe.db.get_value("SmartStock Supplier Order Line", {"parent": order}, "agreed_unit_rate"), "100")
+        first = {"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01,
+                 "reference": "AGREED-R1", "lines": [{"product_id": PRODUCT_A, "quantity": 6}]}
+        frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 150)
+        with patch.dict(frappe.conf):
+            frappe.conf.pop(SUPPLIER_PRICE_AGREEMENT_PROFILE, None)
+            self.assertEqual(create_supplier_order(canonical_retry)["order_id"], order)
+            original = list_supplier_orders(COMPANY_A)["orders"][0]
+            self.assertEqual((original["agreed_currency"], original["lines"][0]["agreed_unit_rate"]), ("EUR", "100"))
+            with acting_as(SINGLE_RECEIVER):
+                restricted = list_supplier_orders(COMPANY_A)["orders"][0]
+                self.assertNotIn("agreed_currency", restricted)
+                self.assertNotIn("agreed_unit_rate", restricted["lines"][0])
+            receipt1 = receive_supplier_order(first)
+            self.assertEqual(receipt1["status"], "partial")
+            self.assertEqual(receive_supplier_order(first)["receipt_stock_entry"], receipt1["receipt_stock_entry"])
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "approved_rate", 110)
+            receipt2 = receive_supplier_order({**first, "reference": "AGREED-R2", "lines": [{"product_id": PRODUCT_A, "quantity": 4}]})
+        self.assertEqual(receipt2["status"], "received")
+        rows = [frappe.get_doc("Stock Entry", receipt["receipt_stock_entry"]).items[0] for receipt in (receipt1, receipt2)]
+        self.assertEqual([(int(row.qty), Decimal(str(row.basic_rate))) for row in rows], [(6, Decimal(100)), (4, Decimal(100))])
+
+    def test_proposed_supplier_price_is_pending_and_only_for_verified_open_units(self):
+        from uuid import uuid4
+
+        from smartstock.supplier_amendment_requests import PROPOSAL, PROPOSAL_PROFILE, propose_outstanding_price, supplier_price_snapshot
+
+        flags = {SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True}, PROPOSAL_PROFILE: {COMPANY_A: True}}
+        with patch.dict(frappe.conf, flags):
+            draft = {"company_id": COMPANY_A, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                     "operation_reference": str(uuid4()), "lines": [{"product_id": PRODUCT_A, "quantity": 10, "agreed_unit_rate": "100"}]}
+            order = create_supplier_order(draft)["order_id"]
+            received = {"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01,
+                        "reference": "PROPOSE-FIRST", "lines": [{"product_id": PRODUCT_A, "quantity": 6}]}
+            receive_supplier_order(received)
+            snapshot = supplier_price_snapshot(COMPANY_A, order, PRODUCT_A)
+            self.assertEqual((snapshot["open_units"], snapshot["unit_rate"], snapshot["price_revision"]), (4, "100", 1))
+            proposal = {"company_id": COMPANY_A, "order_id": order, "product_id": PRODUCT_A,
+                        "operation_reference": str(uuid4()), "expected_open_units": snapshot["open_units"],
+                        "expected_price_revision": snapshot["price_revision"], "expected_currency": snapshot["currency"],
+                        "expected_unit_rate": snapshot["unit_rate"], "proposed_unit_rate": "110", "reason": "Supplier advised new offer"}
+            native = ("Stock Entry", "Stock Ledger Entry", "Purchase Invoice", "GL Entry")
+            before = [frappe.db.count(doctype) for doctype in native]
+            pending = propose_outstanding_price(proposal)
+            self.assertEqual((pending["status"], pending["open_units"], pending["proposed_unit_rate"]), ("pending", 4, "110"))
+            self.assertEqual(propose_outstanding_price(proposal), pending)
+            self.assertEqual(supplier_price_snapshot(COMPANY_A, order, PRODUCT_A)["pending_proposal_id"], pending["proposal_id"])
+            self.assertEqual(code(self, lambda: propose_outstanding_price({**proposal, "operation_reference": str(uuid4())})), "supplier_price_proposal_exists")
+            self.assertEqual([frappe.db.count(doctype) for doctype in native], before)
+            self.assertEqual(frappe.db.count(PROPOSAL, {"supplier_order": order}), 1)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_price_proposed"}), 1)
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: supplier_price_snapshot(COMPANY_A, order, PRODUCT_A)), "permission_denied")
+            later = receive_supplier_order({**received, "reference": "PROPOSE-LATER", "lines": [{"product_id": PRODUCT_A, "quantity": 1}]})
+            self.assertEqual(Decimal(str(frappe.get_doc("Stock Entry", later["receipt_stock_entry"]).items[0].basic_rate)), Decimal(100))
+            self.assertEqual(propose_outstanding_price(proposal), pending)
+            self.assertEqual(code(self, lambda: propose_outstanding_price({**proposal, "operation_reference": str(uuid4())})), "stale_price_proposal")
+            self.assertEqual(frappe.db.count(PROPOSAL, {"supplier_order": order}), 1)
+
+    def test_independent_price_approval_changes_only_future_receipts_and_replay_does_nothing(self):
+        from uuid import uuid4
+
+        from smartstock.fixture_data import OWNER
+        from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
+        from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
+        from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal, supplier_price_review
+
+        flags = {SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True}, PROPOSAL_PROFILE: {COMPANY_A: True},
+                 APPROVED_PRICE_PROFILE: {COMPANY_A: True}}
+        with patch.dict(frappe.conf, flags):
+            order = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                                          "operation_reference": str(uuid4()), "lines": [{"product_id": PRODUCT_A, "quantity": 10,
+                                                                                           "agreed_unit_rate": "100"}]})["order_id"]
+            receive = {"company_id": COMPANY_A, "order_id": order, "location_id": LOCATION_A1_A01}
+            original = receive_supplier_order({**receive, "reference": "PRICE-ORIGINAL", "lines": [{"product_id": PRODUCT_A, "quantity": 6}]})
+            proposal = propose_outstanding_price({"company_id": COMPANY_A, "order_id": order, "product_id": PRODUCT_A,
+                "operation_reference": str(uuid4()), "expected_open_units": 4, "expected_price_revision": 1, "expected_currency": "EUR",
+                "expected_unit_rate": "100", "proposed_unit_rate": "110", "reason": "Later supplier offer"})
+            review = {"company_id": COMPANY_A, "proposal_id": proposal["proposal_id"], "review_reason": "Confirmed later lot rate independently"}
+            self.assertEqual(code(self, lambda: approve_supplier_proposal(review)), "permission_denied")
+            doctypes = ("Stock Entry", "Stock Ledger Entry", "Purchase Invoice", "GL Entry")
+            before = [frappe.db.count(doctype) for doctype in doctypes]
+            with acting_as(OWNER):
+                initial = supplier_price_review(COMPANY_A, proposal["proposal_id"])
+                self.assertEqual((initial["state"], initial["open_units"], initial["proposed_unit_rate"]), ("pending", 4, "110"))
+                approved = approve_supplier_proposal(review)
+                self.assertEqual(supplier_price_review(COMPANY_A, proposal["proposal_id"])["state"], "approved")
+                self.assertEqual(approve_supplier_proposal(review), approved)
+                self.assertEqual(code(self, lambda: approve_supplier_proposal({**review, "review_reason": "Different review"})), "idempotency_conflict")
+            self.assertEqual((approved["status"], approved["price_revision"]), ("approved", 2))
+            self.assertEqual([frappe.db.count(doctype) for doctype in doctypes], before)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_price_approved"}), 1)
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["price_proposals"]["count"], 1)
+            # Disabling new approvals does not undo the price already authorized for the remaining units.
+            with patch.dict(frappe.conf, {APPROVED_PRICE_PROFILE: {COMPANY_A: False}}):
+                later = receive_supplier_order({**receive, "reference": "PRICE-LATER"})
+            head = frappe.db.get_value("SmartStock Supplier Order Line", {"parent": order},
+                                      ["agreed_unit_rate", "effective_unit_rate", "price_revision"], as_dict=True)
+            self.assertEqual((head.agreed_unit_rate, head.effective_unit_rate, head.price_revision), ("100", "110", 2))
+            rows = [frappe.get_doc("Stock Entry", r["receipt_stock_entry"]).items[0] for r in (original, later)]
+            self.assertEqual([(int(row.qty), Decimal(str(row.basic_rate))) for row in rows], [(6, Decimal(100)), (4, Decimal(110))])
 
 
 class TestSupplierReceipt(IntegrationTestCase):
@@ -153,6 +277,825 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": str(expected), "reference": "INV-2"})), "idempotency_conflict")
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_invoice_recorded"}), 1)
 
+    def test_bill_uses_posted_lot_values_after_catalog_rate_changes_without_receiving_again(self):
+        from smartstock.catalog import update_product
+
+        order = {"company_id": COMPANY_A, "order_id": self.order}
+        scope = {**order, "location_id": LOCATION_A1_A01, "lines": [{"product_id": PRODUCT_A, "quantity": 2}]}
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "10.00"})
+        part = receive_supplier_order({**scope, "reference": "LOT-FIRST"})
+        self.assertEqual(part["status"], "partial")
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "12.00"})
+        last = receive_supplier_order({**scope, "reference": "LOT-SECOND"})
+        self.assertEqual(last["status"], "received")
+        self.assertNotEqual(last["receipt_stock_entry"], part["receipt_stock_entry"])
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "20.00"})
+        receipts = list_supplier_receipts(COMPANY_A, self.order)["receipts"]
+        self.assertEqual([row["posted_cost"] for row in receipts],
+                         [{"amount": "20.00", "currency": "EUR"}, {"amount": "24.00", "currency": "EUR"}])
+        with acting_as(SINGLE_RECEIVER):
+            staff = list_supplier_receipts(COMPANY_A, self.order)["receipts"]
+            self.assertEqual([row["stock_entry"] for row in staff], [row["stock_entry"] for row in receipts])
+            self.assertTrue(all("posted_cost" not in row and "posted_cost_unavailable" not in row for row in staff))
+        before = (frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Entry"))
+        bill = {**order, "amount": "44.00", "reference": "LOT-BILL"}
+        self.assertEqual(code(self, lambda: record_supplier_invoice({**bill, "amount": "80.00"})), "validation_error")
+        saved = record_supplier_invoice(bill)
+        self.assertEqual(record_supplier_invoice(bill), saved)
+        self.assertEqual(Decimal(saved["invoice_amount"]), Decimal("44.00"))
+        self.assertEqual((frappe.db.count("Stock Ledger Entry"), frappe.db.count("Stock Entry")), before)
+        for receipt, rate in ((part, Decimal("10.00")), (last, Decimal("12.00"))):
+            posted = frappe.get_doc("Stock Entry", receipt["receipt_stock_entry"])
+            self.assertEqual((Decimal(str(posted.items[0].basic_rate)), int(posted.items[0].qty)), (rate, 2))
+
+    def test_preview_matches_one_partial_receipt_lot_without_creating_a_bill(self):
+        from smartstock.catalog import update_product
+
+        order = {"company_id": COMPANY_A, "order_id": self.order}
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "10.00"})
+        received = receive_supplier_order({
+            **order, "location_id": LOCATION_A1_A01, "reference": "PREVIEW-R1",
+            "lines": [{"product_id": PRODUCT_A, "quantity": 2}],
+        })
+        entry = frappe.get_doc("Stock Entry", received["receipt_stock_entry"])
+        line = entry.items[0].name
+        selected = {**order, "lines": [{"receipt_line_id": line, "quantity": 2}]}
+        update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "approved_rate": "25.00"})
+        doctypes = ("Stock Ledger Entry", "Stock Entry", "Purchase Invoice", "GL Entry")
+        before = [frappe.db.count(doctype) for doctype in doctypes]
+        # The browser fixture opts in during setup. Prove the real default with
+        # the key absent, then restore the fixture profile for the other checks.
+        with patch.dict(frappe.conf):
+            frappe.conf.pop(SUPPLIER_BILL_PREVIEW_PROFILE, None)
+            self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
+            self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
+        with patch.dict(frappe.conf, {SUPPLIER_BILL_PREVIEW_PROFILE: {COMPANY_A: True}}):
+            expected_line = {"receipt_line_id": line, "quantity": 2, "unit_rate": str(Decimal(str(entry.items[0].basic_rate))),
+                             "sku": "RAM-001"}
+            self.assertEqual(list_supplier_receipts(COMPANY_A, self.order)["receipts"][0]["bill_preview_lines"], [expected_line])
+            self.assertEqual(preview_supplier_bill(selected), {
+                "order_id": self.order, "currency": "EUR", "receipt_subtotal": "20.00", "posted": False,
+                "lines": [{"receipt_line_id": line, "stock_entry": entry.name, "quantity": 2,
+                           "unit_rate": str(Decimal(str(entry.items[0].basic_rate))), "subtotal": "20.00"}],
+            })
+            excessive = {**selected, "lines": [{"receipt_line_id": line, "quantity": 3}]}
+            self.assertEqual(code(self, lambda: preview_supplier_bill(excessive)), "bill_exceeds_unbilled")
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: preview_supplier_bill(selected)), "permission_denied")
+                self.assertNotIn("bill_preview_lines", list_supplier_receipts(COMPANY_A, self.order)["receipts"][0])
+            self.assertEqual(code(self, lambda: record_supplier_invoice({
+                **order, "amount": "20.00", "reference": "PREVIEW-IS-NOT-A-BILL",
+            })), "order_state")
+        self.assertEqual([frappe.db.count(doctype) for doctype in doctypes], before)
+
+    def test_prospective_native_receipt_has_exact_landed_cost_candidate_without_posting_a_voucher(self):
+        from smartstock.catalog import create_product
+        from smartstock.access import require_company_access
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
+
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        product_id = create_product({"company_id": COMPANY_A, "sku": "LCV-NATIVE-REHEARSAL", "name": "Synthetic freight fixture",
+                                     "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+        unit = frappe.db.get_value("Item", item, "stock_uom")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        access = require_company_access(COMPANY_A)
+        with _as_erpnext():
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic LCV rehearsal supplier",
+                                       "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            native = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                     "currency": "EUR", "conversion_rate": 1, "items": [{"item_code": item, "qty": 2,
+                                      "received_qty": 2, "rate": 10, "warehouse": shelf, "uom": unit,
+                                      "stock_uom": unit, "conversion_factor": 1}]})
+            native.flags.ignore_permissions = True
+            native.insert()
+            native.submit()
+            before = (frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item}))
+            voucher = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": company,
+                                      "purchase_receipts": [{"receipt_document_type": "Purchase Receipt", "receipt_document": native.name}]})
+            voucher.validate_receipt_documents()
+            voucher.get_items_from_purchase_receipts()
+            self.assertEqual(len(voucher.items), 1)
+            row = voucher.items[0]
+            self.assertEqual((row.receipt_document, row.purchase_receipt_item, row.item_code, int(row.qty)),
+                             (native.name, native.items[0].name, item, 2))
+            self.assertEqual(verified_native_receipt_lines(access, native.name, supplier.name, shelf,
+                [ExpectedReceiptLine(product_id, 2, Decimal(10))]),
+                (NativeReceiptLine(native.name, native.items[0].name, product_id, 2, Decimal(10)),))
+            self.assertEqual(code(self, lambda: verified_native_receipt_lines(access, native.name, supplier.name, shelf,
+                [ExpectedReceiptLine(product_id, 3, Decimal(10))])), "native_receipt_evidence_unverified")
+            self.assertGreater(before[1], 0)
+            self.assertEqual((frappe.db.count("Landed Cost Voucher"), frappe.db.count("Stock Ledger Entry", {"item_code": item})), before)
+
+    def test_mixed_native_receipt_quarantines_rejected_units_outside_saleable_balance(self):
+        from smartstock.access import require_company_access
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.orders import _allocate, _shelves
+        from smartstock.stock_reads import list_balances
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
+
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        product = create_product({"company_id": COMPANY_A, "sku": "NATIVE-MIXED-RECEIPT", "name": "Synthetic damaged delivery",
+                                  "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        unit = frappe.db.get_value("Item", item, "stock_uom")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+        access = require_company_access(COMPANY_A)
+        with _as_erpnext():
+            quarantine = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": "Mixed Receipt Fixture Quarantine",
+                                         "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic mixed delivery supplier",
+                                       "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": "EUR", "conversion_rate": 1, "rejected_warehouse": quarantine.name,
+                                      "items": [{"item_code": item, "qty": 5, "received_qty": 6, "rejected_qty": 1,
+                                                 "rate": 10, "warehouse": shelf, "rejected_warehouse": quarantine.name,
+                                                 "uom": unit, "stock_uom": unit, "conversion_factor": 1}]})
+            receipt.flags.ignore_permissions = True
+            receipt.insert()
+            receipt.submit()
+        self.assertEqual(tuple(int(receipt.items[0].get(field)) for field in ("received_qty", "qty", "rejected_qty")), (6, 5, 1))
+        ledger_filter = {"item_code": item, "voucher_type": "Purchase Receipt", "voucher_no": receipt.name, "is_cancelled": 0}
+        movements = frappe.get_all("Stock Ledger Entry", ledger_filter, ["warehouse", "actual_qty"])
+        self.assertCountEqual([(row.warehouse, int(row.actual_qty)) for row in movements], [(shelf, 5), (quarantine.name, 1)])
+        for native_warehouse, quantity in ((shelf, 5), (quarantine.name, 1)):
+            actual = frappe.db.get_value("Bin", {"item_code": item, "warehouse": native_warehouse}, "actual_qty")
+            self.assertEqual(Decimal(str(actual)), Decimal(quantity))
+        # Stock reads follow warehouse assignments. The fixture administrator has none.
+        unassigned = list_balances(COMPANY_A, product_id=product)["balances"][0]
+        self.assertEqual((Decimal(unassigned["available_quantity"]), unassigned["locations"]), (Decimal(0), []))
+        with acting_as(SINGLE_RECEIVER):
+            balance = list_balances(COMPANY_A, product_id=product, warehouse_id=WAREHOUSE_A1)["balances"][0]
+        self.assertEqual(Decimal(balance["available_quantity"]), Decimal(5))
+        self.assertEqual([row["location_id"] for row in balance["locations"]], [LOCATION_A1_A01])
+        shelves = _shelves(COMPANY_A)
+        self.assertNotIn(quarantine.name, shelves)
+        self.assertEqual(_allocate(item, 6, shelves, {}), ([(shelf, 5)], 1))
+        for expected_quantity in (5, 6, 5):
+            self.assertEqual(code(self, lambda: verified_native_receipt_lines(access, receipt.name, supplier.name, shelf,
+                [ExpectedReceiptLine(product, expected_quantity, Decimal(10))])), "native_receipt_evidence_unverified")
+        self.assertEqual(frappe.db.count("Stock Ledger Entry", ledger_filter), 2)
+
+    def test_incoming_putaway_hold_is_not_allocatable_until_native_transfer(self):
+        import re
+        from uuid import uuid4
+
+        from smartstock.access import require_company_access
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import LOCATION_A2_A01, WAREHOUSE_A1, WAREHOUSE_A2
+        from smartstock.orders import _allocate, _shelves
+        from smartstock.putaway_movement import PutAwayMovement, verified_putaway_movement
+        from smartstock.putaway_preview import SOURCE_PROFILE, putaway_fixture_preview
+        from smartstock.putaway_recovery import PutAwayHistory, PutAwayIntent, PutAwayReview, review_putaway
+        from smartstock.putaway_route import ROUTE_PROFILE, resolve_putaway_route
+        from smartstock.putaway_rehearsal import post_putaway_rehearsal
+        from smartstock.putaway_register import DOCTYPE, operation_key, recover_registered_putaway
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.stock_reads import list_balances
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Incoming put-away rehearsal is limited to a disposable site.")
+        access = require_company_access(COMPANY_A)
+        company = access.erpnext_company
+        self.assertEqual(company, "Fixture Company A")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        product = create_product({"company_id": COMPANY_A, "sku": "NATIVE-INCOMING-HOLD",
+                                  "name": "Synthetic goods awaiting put-away", "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        uom = frappe.db.get_value("Item", item, "stock_uom")
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+        parent_name = frappe.db.get_value("Warehouse", parent, "warehouse_name")
+
+        def balance():
+            with acting_as(SINGLE_RECEIVER):
+                return list_balances(COMPANY_A, product_id=product, warehouse_id=WAREHOUSE_A1)["balances"][0]
+
+        def on_hand(native_warehouse):
+            return Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": native_warehouse}, "actual_qty") or 0))
+
+        def counts():
+            return tuple(frappe.db.count(dt, {"company": company}) for dt in ("Purchase Receipt", "Stock Entry", "Purchase Invoice"))
+
+        before = counts()
+        with _as_erpnext():
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"{parent_name} Incoming Hold",
+                                  "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic put-away supplier",
+                                       "supplier_type": "Company", "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": currency, "conversion_rate": 1,
+                                      "items": [{"item_code": item, "qty": 4, "received_qty": 4, "rate": 10, "warehouse": hold.name,
+                                                 "uom": uom, "stock_uom": uom, "conversion_factor": 1}]})
+            receipt.flags.ignore_permissions = True
+            receipt.insert()
+            receipt.submit()
+
+        # Resolve the configured pair as a real fixture employee before moving any stock.
+        # The other warehouse and its shelf are inaccessible to this employee.
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf):
+            frappe.conf.pop(ROUTE_PROFILE, None)
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)),
+                             "putaway_route_unavailable")
+            frappe.conf[ROUTE_PROFILE] = {COMPANY_A: {WAREHOUSE_A1: hold.name}}
+            route = resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)
+            self.assertEqual((route.access.actor, route.incoming_hold, route.location_id, route.shelf),
+                             (SINGLE_RECEIVER, hold.name, LOCATION_A1_A01, shelf))
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A2, product, LOCATION_A2_A01)),
+                             "permission_denied")
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A2_A01)),
+                             "putaway_route_unavailable")
+            frappe.conf[ROUTE_PROFILE] = {COMPANY_A: {WAREHOUSE_A1: shelf}}
+            self.assertEqual(code(self, lambda: resolve_putaway_route(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01)),
+                             "putaway_route_unavailable")
+
+        shelves = _shelves(COMPANY_A)
+        self.assertNotIn(hold.name, shelves)
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(4), Decimal(0)))
+        self.assertEqual(Decimal(balance()["available_quantity"]), Decimal(0))
+        self.assertEqual(_allocate(item, 4, shelves, {}), ([], 4))
+        expected = [ExpectedReceiptLine(product, 4, Decimal(10))]
+        evidence = (NativeReceiptLine(receipt.name, receipt.items[0].name, product, 4, Decimal(10)),)
+        self.assertEqual(verified_native_receipt_lines(access, receipt.name, supplier.name, hold.name, expected), evidence)
+        request = PutAwayIntent(COMPANY_A, "fixture-putaway-1", receipt.name, receipt.items[0].name, item, hold.name, shelf, 2)
+        self.assertEqual(review_putaway(request, (), accepted_quantity=4, verified_history=True, verified_route=True),
+                         PutAwayReview("new_review_only"))
+
+        with _as_erpnext():
+            move = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Transfer", "company": company,
+                                   "items": [{"item_code": item, "qty": 2, "s_warehouse": hold.name, "t_warehouse": shelf}]})
+            move.flags.ignore_permissions = True
+            move.insert()
+            move.submit()
+
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
+        saleable = balance()
+        self.assertEqual(Decimal(saleable["available_quantity"]), Decimal(2))
+        self.assertEqual([r["location_id"] for r in saleable["locations"]], [LOCATION_A1_A01])
+        self.assertEqual(_allocate(item, 4, shelves, {}), ([(shelf, 2)], 2))
+        self.assertEqual(verified_native_receipt_lines(access, receipt.name, supplier.name, hold.name, expected), evidence)
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+
+        # Rebuild the synthetic history only after independently checking the native entry.
+        ledger_scope = {"voucher_no": move.name, "voucher_type": "Stock Entry", "company": company, "item_code": item,
+                        "is_cancelled": 0}
+        ledger = frappe.get_all("Stock Ledger Entry", ledger_scope, ["warehouse", "actual_qty"])
+        self.assertCountEqual([(row.warehouse, Decimal(str(row.actual_qty))) for row in ledger],
+                              [(hold.name, Decimal(-2)), (shelf, Decimal(2))])
+        checked = verified_putaway_movement(route, move.name, 2)
+        self.assertEqual(checked, PutAwayMovement(move.name, move.items[0].name, 2))
+        for voucher, requested in ((move.name, 1), (receipt.name, 2)):
+            self.assertEqual(code(self, lambda: verified_putaway_movement(route, voucher, requested)),
+                             "putaway_movement_unverified")
+        retry = review_putaway(request, (PutAwayHistory(request, checked.voucher),), accepted_quantity=4,
+                               verified_history=True, verified_route=True)
+        self.assertEqual(retry, PutAwayReview("already_posted", move.name))
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
+
+        # Verify the restored schema enforces one company operation key and one record per native voucher.
+        indexes = frappe.db.sql("""
+            select INDEX_NAME, COLUMN_NAME from INFORMATION_SCHEMA.STATISTICS
+            where TABLE_SCHEMA = database() and TABLE_NAME = %s and NON_UNIQUE = 0
+            order by INDEX_NAME, SEQ_IN_INDEX
+        """, (f"tab{DOCTYPE}",))
+        indexed = {}
+        for key_name, column_name in indexes:
+            indexed.setdefault(key_name, []).append(column_name)
+        self.assertIn(["operation_key"], indexed.values())
+        self.assertIn(["stock_entry"], indexed.values())
+
+        # Test persistence without adding a public operation or an automatic write path.
+        reference = str(uuid4())
+        key = operation_key(COMPANY_A, reference)
+        self.assertIsNone(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2))
+        record = frappe.get_doc({"doctype": DOCTYPE, "company": COMPANY_A, "operation_ref": reference,
+                                 "operation_key": key, "product": product, "warehouse": WAREHOUSE_A1,
+                                 "location": LOCATION_A1_A01, "incoming_hold": hold.name, "shelf": shelf,
+                                 "source_receipt": receipt.name, "source_detail": receipt.items[0].name, "quantity": 2,
+                                 "stock_entry": checked.voucher, "stock_entry_detail": checked.child,
+                                 "actor": route.access.actor}).insert(ignore_permissions=True)
+        self.assertEqual(frappe.db.get_value(DOCTYPE, record.name, "actor"), SINGLE_RECEIVER)
+        self.assertEqual(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2), checked)
+        self.assertEqual(code(self, lambda: recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 1)),
+                         "idempotency_conflict")
+        with self.assertRaisesRegex(frappe.ValidationError, "append-only"):
+            record.quantity = 1
+            record.save(ignore_permissions=True)
+        self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": key}), 1)
+        self.assertEqual(recover_registered_putaway(route, reference, receipt.name, receipt.items[0].name, 2), checked)
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+
+        # The next partial request is executed through the isolated posting helper.
+        second_ref = str(uuid4())
+        second_key = operation_key(COMPANY_A, second_ref)
+
+        def submit_again(ref=second_ref, qty=2, target=LOCATION_A1_A01, source_detail=None):
+            return post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, product, target, ref,
+                                          receipt=receipt.name, receipt_detail=source_detail or receipt.items[0].name,
+                                          supplier=supplier.name, accepted_quantity=4, unit_rate=Decimal(10), quantity=qty)
+
+        real_get_doc = frappe.get_doc
+
+        def fail_register(*args, **kwargs):
+            if args and isinstance(args[0], dict) and args[0].get("doctype") == DOCTYPE:
+                raise RuntimeError("Synthetic register write failure")
+            return real_get_doc(*args, **kwargs)
+
+        source_key, review_key = str(uuid4()), str(uuid4())
+        config = {
+            ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}},
+            SOURCE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: {source_key: {
+                "product": product, "receipt": receipt.name, "detail": receipt.items[0].name,
+                "supplier": supplier.name, "accepted_quantity": 4, "unit_rate": "10.00",
+            }}}},
+        }
+
+        def read_preview(source=source_key):
+            return putaway_fixture_preview(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01,
+                                           source_key=source, review_key=review_key)
+
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            self.assertEqual(read_preview(), {
+                "companyId": COMPANY_A, "warehouseId": WAREHOUSE_A1, "locationId": LOCATION_A1_A01,
+                "productId": product, "viewerKey": SINGLE_RECEIVER, "receiptLineKey": source_key, "reviewKey": review_key,
+                "heldQuantity": 2, "receiptRemaining": 2, "shelfAvailable": 2,
+                "sku": "NATIVE-INCOMING-HOLD", "shelfCode": "A-01",
+            })
+            self.assertEqual(code(self, lambda: read_preview(str(uuid4()))), "putaway_preview_unavailable")
+            with patch.object(frappe, "get_doc", side_effect=fail_register):
+                with self.assertRaisesRegex(RuntimeError, "Synthetic register write failure"):
+                    submit_again()
+            self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": second_key}))
+            self.assertEqual(counts(), (before[0] + 1, before[1] + 1, before[2]))
+            self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(2)))
+            second = submit_again()
+            self.assertEqual(submit_again(), second)
+            self.assertNotEqual(second.voucher, checked.voucher)
+            self.assertEqual(code(self, lambda: submit_again(qty=1)), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: submit_again(target=LOCATION_A1_B03)), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: submit_again(source_detail="another-receipt-line")),
+                             "native_receipt_evidence_unverified")
+            self.assertEqual(code(self, lambda: submit_again(str(uuid4()), 1)), "putaway_quantity_unavailable")
+            updated = read_preview()
+            self.assertEqual((updated["heldQuantity"], updated["receiptRemaining"], updated["shelfAvailable"]), (0, 0, 4))
+        with acting_as(VIEWER), patch.dict(frappe.conf, {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}):
+            self.assertEqual(code(self, submit_again), "permission_denied")
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 2, before[2]))
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(0), Decimal(4)))
+        self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": second_key}), 1)
+
+        # A different receipt of the same SKU adds physical stock to the same bench,
+        # but cannot reopen the consumed source line or steal its operation reference.
+        with _as_erpnext():
+            another = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": currency, "conversion_rate": 1,
+                                      "items": [{"item_code": item, "qty": 3, "received_qty": 3, "rate": 10,
+                                                 "warehouse": hold.name, "uom": uom, "stock_uom": uom,
+                                                 "conversion_factor": 1}]})
+            another.flags.ignore_permissions = True
+            another.insert()
+            another.submit()
+        another_key = str(uuid4())
+        config[SOURCE_PROFILE][COMPANY_A][WAREHOUSE_A1][another_key] = {
+            "product": product, "receipt": another.name, "detail": another.items[0].name,
+            "supplier": supplier.name, "accepted_quantity": 3, "unit_rate": "10.00",
+        }
+
+        def submit_another(ref, qty):
+            return post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01, ref,
+                                          receipt=another.name, receipt_detail=another.items[0].name,
+                                          supplier=supplier.name, accepted_quantity=3, unit_rate=Decimal(10), quantity=qty)
+
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            old, new = read_preview(), read_preview(another_key)
+            self.assertEqual((old["heldQuantity"], old["receiptRemaining"]), (3, 0))
+            self.assertEqual((new["heldQuantity"], new["receiptRemaining"]), (3, 3))
+            self.assertEqual(code(self, lambda: submit_again(str(uuid4()), 1)), "putaway_quantity_unavailable")
+            self.assertEqual(code(self, lambda: submit_another(second_ref, 2)), "idempotency_conflict")
+            self.assertEqual(counts(), (before[0] + 2, before[1] + 2, before[2]))
+            distinct_ref = str(uuid4())
+            another_move = submit_another(distinct_ref, 1)
+            self.assertEqual(submit_another(distinct_ref, 1), another_move)
+            self.assertEqual(submit_again(), second)
+            self.assertNotEqual(another_move.voucher, second.voucher)
+            old, new = read_preview(), read_preview(another_key)
+            self.assertEqual((old["heldQuantity"], old["receiptRemaining"], old["shelfAvailable"]), (2, 0, 5))
+            self.assertEqual((new["heldQuantity"], new["receiptRemaining"], new["shelfAvailable"]), (2, 2, 5))
+        self.assertEqual(counts(), (before[0] + 2, before[1] + 3, before[2]))
+
+        # Simulate an unexpected reservation against the incoming bench on the
+        # disposable site. Never use it for put-away, even with an open receipt.
+        hold_bin = frappe.db.get_value("Bin", {"item_code": item, "warehouse": hold.name}, "name")
+        self.assertTrue(hold_bin)
+        self.assertFalse(frappe.db.get_value("Bin", hold_bin, "reserved_stock"))
+        blocked_ref = str(uuid4())
+        blocked_key = operation_key(COMPANY_A, blocked_ref)
+        try:
+            frappe.db.set_value("Bin", hold_bin, "reserved_stock", 1)
+            with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+                self.assertEqual(code(self, lambda: read_preview(another_key)), "putaway_preview_unavailable")
+                self.assertEqual(code(self, lambda: submit_another(blocked_ref, 1)), "putaway_quantity_unavailable")
+                self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": blocked_key}))
+                self.assertEqual(counts(), (before[0] + 2, before[1] + 3, before[2]))
+                self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(5)))
+        finally:
+            frappe.db.set_value("Bin", hold_bin, "reserved_stock", 0)
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            recovered = submit_another(blocked_ref, 1)
+            self.assertEqual(submit_another(blocked_ref, 1), recovered)
+            self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": blocked_key}), 1)
+            updated = read_preview(another_key)
+            self.assertEqual((updated["heldQuantity"], updated["receiptRemaining"], updated["shelfAvailable"]), (1, 1, 6))
+        self.assertEqual(counts(), (before[0] + 2, before[1] + 4, before[2]))
+
+        # The optional blind-count gate must refuse a fresh movement to the
+        # active count shelf without making delivery recovery unsafe.
+        from datetime import datetime, timedelta
+
+        from smartstock.blind_count_baseline import open_quantity_baseline
+        from smartstock.blind_count_capture import REHEARSAL_PROFILE
+        from smartstock.blind_count_lease import refresh_quantity_count_lease
+        from smartstock.putaway_rehearsal import PUTAWAY_COUNT_GUARD_PROFILE
+        from smartstock.test_blind_count_baseline import baseline_request
+
+        counted_scope = {**config, REHEARSAL_PROFILE: {COMPANY_A: True}, PUTAWAY_COUNT_GUARD_PROFILE: {COMPANY_A: True}}
+        clock = "smartstock.blind_count_lease._utc_now"
+        start = datetime(2026, 12, 14, 8, 0)
+        counted_ref = str(uuid4())
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, counted_scope):
+            baseline = open_quantity_baseline(baseline_request(product_id=product))["baseline_id"]
+            with patch(clock, return_value=start):
+                refresh_quantity_count_lease(COMPANY_A, baseline)
+                self.assertEqual(code(self, lambda: submit_another(counted_ref, 1)), "count_lease_busy")
+                self.assertEqual(submit_another(blocked_ref, 1), recovered)
+                self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": operation_key(COMPANY_A, counted_ref)}))
+                self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(1), Decimal(6)))
+                self.assertEqual(counts(), (before[0] + 2, before[1] + 4, before[2]))
+            with patch(clock, return_value=start + timedelta(minutes=15)):
+                released = submit_another(counted_ref, 1)
+                self.assertEqual(submit_another(counted_ref, 1), released)
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(0), Decimal(7)))
+        self.assertEqual(counts(), (before[0] + 2, before[1] + 5, before[2]))
+
+        # A submitted mismatch is different from an idle lease: it still
+        # blocks the affected shelf after the lease expires, not the other shelf.
+        from smartstock.blind_count_attempts import submit_first_count
+        from smartstock.test_blind_count_attempts import attempt_request
+
+        with _as_erpnext():
+            third = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                    "currency": currency, "conversion_rate": 1,
+                                    "items": [{"item_code": item, "qty": 2, "received_qty": 2, "rate": 10,
+                                               "warehouse": hold.name, "uom": uom, "stock_uom": uom,
+                                               "conversion_factor": 1}]})
+            third.flags.ignore_permissions = True
+            third.insert()
+            third.submit()
+        alternate = frappe.db.get_value("SmartStock Location", LOCATION_A1_B03, "erpnext_warehouse")
+        pending_ref, alternate_ref = str(uuid4()), str(uuid4())
+
+        def submit_third(ref, location):
+            return post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, product, location, ref,
+                                          receipt=third.name, receipt_detail=third.items[0].name,
+                                          supplier=supplier.name, accepted_quantity=2, unit_rate=Decimal(10), quantity=1)
+
+        next_day = start + timedelta(days=1)
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, counted_scope):
+            baseline = open_quantity_baseline(baseline_request(product_id=product))["baseline_id"]
+            with patch(clock, return_value=next_day):
+                refresh_quantity_count_lease(COMPANY_A, baseline)
+                submit_first_count(attempt_request(baseline, 6))
+            with patch(clock, return_value=next_day + timedelta(minutes=20)):
+                self.assertEqual(code(self, lambda: submit_third(pending_ref, LOCATION_A1_A01)),
+                                 "count_discrepancy_pending")
+                self.assertEqual(submit_another(counted_ref, 1), released)
+                self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": operation_key(COMPANY_A, pending_ref)}))
+                self.assertEqual(counts(), (before[0] + 3, before[1] + 5, before[2]))
+                moved_elsewhere = submit_third(alternate_ref, LOCATION_A1_B03)
+                self.assertEqual(submit_third(alternate_ref, LOCATION_A1_B03), moved_elsewhere)
+        self.assertEqual((on_hand(hold.name), on_hand(shelf), on_hand(alternate)),
+                         (Decimal(1), Decimal(7), Decimal(1)))
+        self.assertEqual(counts(), (before[0] + 3, before[1] + 6, before[2]))
+
+    def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
+        import re
+
+        from smartstock.catalog import create_product
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("A valuation write is only permitted on the disposable fixture site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        self.assertEqual(currency, "EUR")
+        freight_account = frappe.db.get_value("Account", {"company": company, "is_group": 0,
+                                                          "account_name": "Expenses Included In Valuation"}, "name")
+        self.assertTrue(freight_account)
+        product = create_product({"company_id": COMPANY_A, "sku": "LCV-PRE-DISPATCH", "name": "Synthetic freight allocation",
+                                  "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        uom = frappe.db.get_value("Item", item, "stock_uom")
+        warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        self.assertTrue(item and uom and warehouse)
+
+        def decimal(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        def active_stock():
+            return frappe.get_all("Stock Ledger Entry", filters={"item_code": item, "company": company, "is_cancelled": 0},
+                                  fields=["voucher_type", "voucher_no", "voucher_detail_no", "actual_qty", "stock_value_difference"])
+
+        with _as_erpnext():
+            group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic pre-dispatch freight supplier",
+                                       "supplier_type": "Company", "supplier_group": group}).insert(ignore_permissions=True)
+            receipts = []
+            for quantity, unit_rate in ((6, 100), (4, 110)):
+                doc = frappe.new_doc("Purchase Receipt")
+                doc.update({"company": company, "supplier": supplier.name, "currency": currency, "conversion_rate": 1})
+                doc.append("items", {"item_code": item, "qty": quantity, "received_qty": quantity,
+                                     "rate": unit_rate, "warehouse": warehouse,
+                                     "uom": uom, "stock_uom": uom, "conversion_factor": 1})
+                doc.flags.ignore_permissions = True
+                doc.insert()
+                doc.submit()
+                receipts.append(doc)
+
+            exact_lots = {(doc.name, doc.items[0].name): qty for doc, qty in zip(receipts, (6, 4), strict=True)}
+            stock_before = active_stock()
+            self.assertEqual({(row.voucher_no, row.voucher_detail_no): row.actual_qty for row in stock_before}, exact_lots)
+            self.assertEqual(sum(decimal(row.stock_value_difference) for row in stock_before), Decimal("1040.00"))
+            untouched = ("Purchase Invoice", "Stock Entry", "Payment Entry", "Delivery Note", "Purchase Receipt")
+            unchanged_counts = [frappe.db.count(dt, {"company": company}) for dt in untouched]
+            voucher = frappe.new_doc("Landed Cost Voucher")
+            voucher.update({"company": company, "distribute_charges_based_on": "Qty"})
+            for doc in receipts:
+                voucher.append("purchase_receipts", {"receipt_document_type": doc.doctype,
+                                                     "receipt_document": doc.name, "supplier": supplier.name,
+                                                     "posting_date": doc.posting_date, "grand_total": doc.base_grand_total})
+            voucher.append("taxes", {"description": "Synthetic eligible freight",
+                                     "expense_account": freight_account, "amount": 60})
+            voucher.flags.ignore_permissions = True
+            voucher.insert()
+            voucher.submit()
+
+        self.assertEqual(len(voucher.items), 2)
+        self.assertEqual({(row.receipt_document, row.purchase_receipt_item): decimal(row.applicable_charges)
+                          for row in voucher.items},
+                         {(doc.name, doc.items[0].name): Decimal(amount)
+                          for doc, amount in zip(receipts, ("36.00", "24.00"), strict=True)})
+        stock_after = active_stock()
+        self.assertEqual(len(stock_after), 2)
+        self.assertEqual({(row.voucher_no, row.voucher_detail_no): row.actual_qty for row in stock_after}, exact_lots)
+        self.assertEqual({row.voucher_type for row in stock_after}, {"Purchase Receipt"})
+        self.assertEqual(sum(decimal(row.stock_value_difference) for row in stock_after), Decimal("1100.00"))
+        self.assertEqual({row.voucher_no: decimal(row.stock_value_difference) for row in stock_after},
+                         {receipts[0].name: Decimal("636.00"), receipts[1].name: Decimal("464.00")})
+        freight_ledger = frappe.get_all("GL Entry", filters={"company": company, "account": freight_account,
+                                                            "voucher_type": "Purchase Receipt", "is_cancelled": 0,
+                                                            "voucher_no": ["in", [doc.name for doc in receipts]]},
+                                        fields=["credit", "debit"])
+        self.assertEqual(sum(decimal(row.credit) - decimal(row.debit) for row in freight_ledger), Decimal("60.00"))
+        self.assertEqual([frappe.db.count(dt, {"company": company}) for dt in untouched], unchanged_counts)
+        self.assertEqual([decimal(frappe.db.get_value("Purchase Receipt", doc.name, "base_grand_total"))
+                          for doc in receipts], [Decimal("600.00"), Decimal("440.00")])
+
+    def test_native_late_freight_reposts_fifo_shipment_and_remaining_value_in_disposable_site(self):
+        import re
+        from datetime import timedelta
+
+        from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
+        from erpnext.stock.utils import get_valuation_method
+        from smartstock.access import require_company_access
+        from smartstock.catalog import create_product
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, NativeReceiptLine, verified_native_receipt_lines
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Late freight and valuation reposts are limited to the disposable test site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        currency, cost_center = frappe.db.get_value("Company", company, ["default_currency", "cost_center"])
+        self.assertEqual(currency, "EUR")
+        scope = {"company": company, "is_group": 0}
+        freight_account = frappe.db.get_value("Account", {**scope, "account_name": "Expenses Included In Valuation"}, "name")
+        cogs_account = frappe.db.get_value("Account", {**scope, "account_type": "Cost of Goods Sold"}, "name")
+        self.assertTrue(freight_account and cogs_account and cost_center)
+        product = create_product({"company_id": COMPANY_A, "sku": "LCV-FIFO-SHIPPED",
+                                  "name": "Synthetic FIFO late freight", "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        uom = frappe.db.get_value("Item", item, "stock_uom")
+        warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        self.assertTrue(item and uom and warehouse)
+        access = require_company_access(COMPANY_A)
+        clock = frappe.utils.now_datetime().replace(microsecond=0) - timedelta(minutes=4)
+
+        def original_line(receipt, supplier, quantity, rate):
+            return verified_native_receipt_lines(access, receipt.name, supplier, warehouse,
+                                                 [ExpectedReceiptLine(product, quantity, Decimal(rate))])
+
+        def stamp(offset):
+            date = clock + timedelta(minutes=offset)
+            return {"posting_date": date.date(), "posting_time": date.time().isoformat(), "set_posting_time": 1}
+
+        def cents(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        def inventory_and_expense(delivery):
+            entries = frappe.get_all("Stock Ledger Entry", filters={"company": company, "item_code": item,
+                                                                     "warehouse": warehouse, "is_cancelled": 0},
+                                     fields=["voucher_type", "voucher_no", "stock_value_difference", "actual_qty"])
+            departures = [e for e in entries if e.voucher_type == "Delivery Note" and e.voucher_no == delivery.name]
+            self.assertEqual([e.actual_qty for e in departures], [-2])
+            expense = frappe.get_all("GL Entry", filters={"company": company, "voucher_type": "Delivery Note",
+                                                            "voucher_no": delivery.name, "account": cogs_account,
+                                                            "is_cancelled": 0}, fields=["debit", "credit"])
+            return (sum(e.actual_qty for e in entries), sum(cents(e.stock_value_difference) for e in entries),
+                    -cents(departures[0].stock_value_difference), sum(cents(e.debit) - cents(e.credit) for e in expense))
+
+        with _as_erpnext():
+            fixture_item = frappe.get_doc("Item", item)
+            fixture_item.valuation_method = "FIFO"
+            fixture_item.save(ignore_permissions=True)
+            self.assertEqual(get_valuation_method(item, company), "FIFO")
+            # Choose the native per-transaction queue mode in the uncommitted fixture.
+            frappe.db.set_single_value("Stock Reposting Settings", "item_based_reposting", 0)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic FIFO late freight supplier",
+                                       "supplier_type": "Company",
+                                       "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            customer = frappe.get_doc({"doctype": "Customer", "customer_name": "Synthetic FIFO late freight buyer",
+                                       "customer_type": "Company",
+                                       "customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}, "name"),
+                                       "territory": frappe.db.get_value("Territory", {"is_group": 0}, "name")
+                                       }).insert(ignore_permissions=True)
+            receipts = []
+            for offset, (quantity, rate) in enumerate(((6, 100), (4, 110))):
+                row = {"item_code": item, "qty": quantity, "received_qty": quantity, "rate": rate,
+                       "warehouse": warehouse, "uom": uom, "stock_uom": uom, "conversion_factor": 1}
+                receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                          "currency": currency, "conversion_rate": 1, "items": [row], **stamp(offset)})
+                receipt.flags.ignore_permissions = True
+                receipt.insert()
+                receipt.submit()
+                receipts.append(receipt)
+            first, second = receipts
+            first_evidence = (NativeReceiptLine(first.name, first.items[0].name, product, 6, Decimal(100)),)
+            second_evidence = (NativeReceiptLine(second.name, second.items[0].name, product, 4, Decimal(110)),)
+            self.assertEqual(original_line(first, supplier.name, 6, 100), first_evidence)
+            self.assertEqual(original_line(second, supplier.name, 4, 110), second_evidence)
+            delivery = frappe.get_doc({"doctype": "Delivery Note", "company": company, "customer": customer.name,
+                                       "currency": currency, "conversion_rate": 1, **stamp(2),
+                                       "items": [{"item_code": item, "qty": 2, "rate": 150, "warehouse": warehouse,
+                                                  "uom": uom, "stock_uom": uom, "conversion_factor": 1,
+                                                  "expense_account": cogs_account, "cost_center": cost_center}]})
+            delivery.flags.ignore_permissions = True
+            delivery.insert()
+            delivery.submit()
+            self.assertEqual(inventory_and_expense(delivery), (8, Decimal("840.00"), Decimal("200.00"), Decimal("200.00")))
+
+            receipt_ids = [doc.name for doc in receipts]
+            repost_scope = {"company": company, "voucher_type": "Purchase Receipt", "voucher_no": ["in", receipt_ids],
+                            "via_landed_cost_voucher": 1, "docstatus": 1}
+            self.assertFalse(frappe.db.exists("Repost Item Valuation", repost_scope))
+            untouched = ("Purchase Receipt", "Delivery Note", "Stock Entry", "Purchase Invoice", "Payment Entry")
+            counts = [frappe.db.count(doctype, {"company": company}) for doctype in untouched]
+            voucher = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": company, "distribute_charges_based_on": "Qty",
+                                      "purchase_receipts": [{"receipt_document_type": doc.doctype, "receipt_document": doc.name,
+                                                             "supplier": supplier.name, "posting_date": doc.posting_date,
+                                                             "grand_total": doc.base_grand_total} for doc in receipts],
+                                      "taxes": [{"description": "Synthetic late freight", "expense_account": freight_account,
+                                                 "amount": 60}]})
+            voucher.flags.ignore_permissions = True
+            voucher.insert()
+            voucher.submit()
+            self.assertEqual({(row.receipt_document, row.purchase_receipt_item): cents(row.applicable_charges)
+                              for row in voucher.items},
+                             {(doc.name, doc.items[0].name): Decimal(charge)
+                              for doc, charge in zip(receipts, ("36.00", "24.00"), strict=True)})
+            related = frappe.get_all("Repost Item Valuation", filters=repost_scope, pluck="name", order_by="posting_date, posting_time, creation")
+            self.assertTrue(related, "The late freight needs a native valuation repost for the later shipment.")
+            for identity in related:
+                job = frappe.get_doc("Repost Item Valuation", identity)
+                self.assertEqual(job.based_on, "Transaction")
+                self.assertIn(job.voucher_no, receipt_ids)
+                if job.status == "Queued":
+                    # Run only this exact fixture's native job, with commits disabled by frappe.in_test.
+                    repost(job)
+                self.assertIn(frappe.db.get_value("Repost Item Valuation", identity, "status"), ("Completed", "Skipped"))
+            self.assertIn("Completed", [frappe.db.get_value("Repost Item Valuation", identity, "status") for identity in related])
+
+        self.assertEqual(inventory_and_expense(delivery), (8, Decimal("888.00"), Decimal("212.00"), Decimal("212.00")))
+        self.assertEqual(original_line(first, supplier.name, 6, 100), first_evidence)
+        self.assertEqual(original_line(second, supplier.name, 4, 110), second_evidence)
+        # Remaining FIFO stock and the new valuation are not the original quantity or purchase rate.
+        for quantity, rate in ((4, 100), (6, 106)):
+            self.assertEqual(code(self, lambda: original_line(first, supplier.name, quantity, rate)),
+                             "native_receipt_evidence_unverified")
+        self.assertEqual([frappe.db.count(doctype, {"company": company}) for doctype in untouched], counts)
+        self.assertEqual([cents(frappe.db.get_value("Purchase Receipt", name, "base_grand_total"))
+                          for name in receipt_ids], [Decimal("600.00"), Decimal("440.00")])
+
+    def test_prior_supplier_credit_holds_whole_order_return_before_stock_or_credit_moves(self):
+        import re
+
+        from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+        from erpnext.controllers.sales_and_purchase_return import get_returned_qty_map_for_row
+        from smartstock.catalog import create_product
+        from smartstock.payables import LOT_EVIDENCE_PROFILE, reverse_bill
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_bill_readback import invoice_lot_evidence
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Price-only credit rehearsal is permitted only on a disposable test site.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        accounts = frappe.get_doc("Company", company)
+        self.assertEqual(accounts.default_currency, "EUR")
+        product = create_product({"company_id": COMPANY_A, "sku": "CREDIT-KEPT-SIX", "approved_rate": "100.00",
+                                  "name": "Synthetic price credit goods", "unit_code": "pcs"})["product_id"]
+        item = frappe.db.get_value("SmartStock Company Product", product, "item")
+        warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        with _as_erpnext():
+            native_supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic price credit supplier",
+                                              "supplier_type": "Company",
+                                              "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
+                                              }).insert(ignore_permissions=True)
+
+        def cents(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        def stock_evidence():
+            return (frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"),
+                    frappe.db.count("Stock Ledger Entry", {"company": company, "item_code": item}))
+
+        draft = create_supplier_order({"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": product, "quantity": 6})
+        request = {"company_id": COMPANY_A, "order_id": draft["order_id"]}
+        receipt = receive_supplier_order({**request, "location_id": LOCATION_A1_A01, "reference": "CREDIT-KEPT-RECEIPT"})
+        self.assertEqual(stock_evidence()[0], 6)
+        profile = {COMPANY_A: {"suppliers": {self.supplier: native_supplier.name},
+                               "receipt_clearing_account": accounts.stock_adjustment_account,
+                               "payable_account": accounts.default_payable_account}}
+        with patch.dict(frappe.conf, {"smartstock_supplier_payables": profile,
+                                      LOT_EVIDENCE_PROFILE: {COMPANY_A: True}}):
+            original_result = record_supplier_invoice({**request, "amount": "600", "reference": "CREDIT-KEPT-BILL"})
+            invoice_id = original_result["purchase_invoice"]
+            invoice_doc = frappe.get_doc("Purchase Invoice", invoice_id)
+            self.assertEqual((cents(invoice_doc.grand_total), cents(invoice_doc.outstanding_amount)), (Decimal(600), Decimal(600)))
+            self.assertEqual([row.qty for row in invoice_doc.items], [6])
+            exact_link = invoice_lot_evidence(COMPANY_A, draft["order_id"])
+            self.assertEqual(exact_link["status"], "verified")
+            stock_before = stock_evidence()
+            with _as_erpnext():
+                price_note = make_debit_note(invoice_id)
+                price_note.update_stock = 0
+                price_note.update_outstanding_for_self = 0
+                self.assertEqual([(row.purchase_invoice_item, row.qty) for row in price_note.items],
+                                 [(invoice_doc.items[0].name, -6)])
+                price_note.items[0].rate = 10
+                price_note.items[0].price_list_rate = 10
+                price_note.flags.ignore_permissions = True
+                price_note.insert()
+                price_note.submit()
+                self.assertEqual(cents(price_note.grand_total), Decimal("-60"))
+                used = get_returned_qty_map_for_row(invoice_id, native_supplier.name, invoice_doc.items[0].name, "Purchase Invoice")
+                self.assertEqual(used.qty_in_stock_uom, 6)
+                mapped_again = make_debit_note(invoice_id)
+                self.assertFalse(any(row.qty < 0 for row in mapped_again.items),
+                                 "The price-only return consumes the native mapper's quantity, not physical stock.")
+            self.assertEqual(stock_evidence(), stock_before)
+            self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", invoice_id, "outstanding_amount")), Decimal(540))
+            self.assertEqual(invoice_lot_evidence(COMPANY_A, draft["order_id"]), exact_link)
+
+            def document_counts():
+                return tuple(frappe.db.count(doctype, {"company": company}) for doctype in ("Purchase Invoice", "Stock Entry"))
+
+            counts_before = document_counts()
+            with patch("smartstock.payables.reverse_bill", wraps=reverse_bill) as native_credit:
+                with self.assertRaises(AccessError) as stopped:
+                    reverse_supplier_order({**request, "action": "return", "expected_status": "received",
+                                            "stock_entry": receipt["stock_entry"], "invoice_reference": "CREDIT-KEPT-BILL",
+                                            "payment_entry": None})
+                self.assertEqual((stopped.exception.code, stopped.exception.status), ("supplier_credit_review_required", 409))
+                native_credit.assert_not_called()
+            # Direct invocation does not perform an HTTP rollback: these unchanged
+            # rows prove that the preflight stopped the return before either write.
+            self.assertEqual(stock_evidence(), stock_before)
+            self.assertEqual(document_counts(), counts_before)
+            self.assertEqual(cents(frappe.db.get_value("Purchase Invoice", invoice_id, "outstanding_amount")), Decimal(540))
+            self.assertEqual(invoice_lot_evidence(COMPANY_A, draft["order_id"]), exact_link)
+            saved = frappe.db.get_value("SmartStock Supplier Order", draft["order_id"], ["status", "purchase_credit"], as_dict=True)
+            self.assertEqual(saved.status, "received")
+            self.assertFalse(saved.purchase_credit)
+
     def test_only_a_received_order_can_be_billed_and_only_by_the_right_role(self):
         self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "order_state")
         receive_supplier_order({"company_id": COMPANY_A, "order_id": self.order, "location_id": LOCATION_A1_A01})
@@ -160,6 +1103,10 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "permission_denied")
 
     def test_native_purchase_invoice_payment_and_return_link_to_a_fully_received_order(self):
+        from smartstock.payables import LOT_EVIDENCE_PROFILE, SUPPLIER_BILL_LOT
+        from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
+        from smartstock.supplier_bill_readback import invoice_lot_evidence
+
         company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
         accounts = frappe.get_doc("Company", company)
         with _as_erpnext():
@@ -175,16 +1122,62 @@ class TestSupplierInvoice(IntegrationTestCase):
             "payment_account": accounts.default_cash_account,
         }
         order = {"company_id": COMPANY_A, "order_id": self.order}
-        with patch.dict(frappe.conf, {"smartstock_supplier_payables": {COMPANY_A: settings}}):
-            receipt = receive_supplier_order({**order, "location_id": LOCATION_A1_A01})
+        with patch.dict(frappe.conf, {"smartstock_supplier_payables": {COMPANY_A: settings},
+                                      LOT_EVIDENCE_PROFILE: {COMPANY_A: True}}):
+            receipts = [receive_supplier_order({**order, "location_id": LOCATION_A1_A01, "reference": reference,
+                                               "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
+                        for reference in ("BILL-LOT-1", "BILL-LOT-2")]
+            stock_before = [frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")]
             payable = record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})
+            self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
             def clearing_amount(voucher, side):
                 return frappe.db.get_value("GL Entry", {"voucher_no": voucher, "company": company,
                     "account": accounts.stock_received_but_not_billed, "is_cancelled": 0}, side)
 
-            self.assertEqual(clearing_amount(receipt["stock_entry"], "credit"), 40)
+            self.assertEqual(sum(clearing_amount(r["receipt_stock_entry"], "credit") for r in receipts), 40)
             self.assertEqual(clearing_amount(payable["purchase_invoice"], "debit"), 40)
             self.assertEqual(frappe.db.get_value("Purchase Invoice", payable["purchase_invoice"], "update_stock"), 0)
+            # This is the native validation only: no landed-cost voucher is saved or submitted.
+            before_vouchers = frappe.db.count("Landed Cost Voucher")
+            for doctype, source, expected_error in (
+                ("Stock Entry", receipts[0]["receipt_stock_entry"], "Manufacture or Repack"),
+                ("Purchase Invoice", payable["purchase_invoice"], "no stock impact"),
+            ):
+                voucher = frappe.get_doc({"doctype": "Landed Cost Voucher", "company": company,
+                                         "purchase_receipts": [{"receipt_document_type": doctype, "receipt_document": source}]})
+                with self.assertRaises(frappe.ValidationError) as invalid_lcv:
+                    voucher.validate_receipt_documents()
+                self.assertIn(expected_error, str(invalid_lcv.exception))
+            self.assertEqual(frappe.db.count("Landed Cost Voucher"), before_vouchers)
+            self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
+            invoice = frappe.get_doc("Purchase Invoice", payable["purchase_invoice"])
+            seen = frappe.get_all(SUPPLIER_BILL_LOT, filters={"supplier_order": self.order}, fields=["company", "purchase_invoice", "invoice_line_id", "stock_entry", "receipt_line_id", "billed_quantity", "unit_rate"])
+            original = [(r["receipt_stock_entry"], frappe.get_doc("Stock Entry", r["receipt_stock_entry"]).items[0].name) for r in receipts]
+            self.assertEqual({(r.stock_entry, r.receipt_line_id) for r in seen}, set(original))
+            by_entry = {r.stock_entry: r.invoice_line_id for r in seen}
+            self.assertEqual([by_entry[entry] for entry, _ in original], [line.name for line in invoice.items])
+            self.assertEqual({(r.company, r.purchase_invoice, r.billed_quantity, Decimal(r.unit_rate)) for r in seen},
+                             {(COMPANY_A, invoice.name, 2, Decimal(10))})
+            self.assertEqual(record_supplier_invoice({**order, "amount": "40", "reference": "FIXTURE-BILL-1"})["purchase_invoice"], invoice.name)
+            self.assertEqual(frappe.db.count(SUPPLIER_BILL_LOT, {"supplier_order": self.order}), 2)
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["native_bill_lots"]["count"], 2)
+            traced = invoice_lot_evidence(COMPANY_A, self.order)
+            self.assertEqual((traced["status"], traced["scope"], traced["purchase_invoice"]), ("verified", "linked_invoice_only", invoice.name))
+            self.assertEqual([(row["stock_entry"], row["receipt_line_id"]) for row in traced["lines"]], original)
+            self.assertEqual({row["sku"] for row in traced["lines"]}, {"RAM-001"})
+            self.assertEqual({row["item_code"] for row in traced["lines"]}, {line.item_code for line in invoice.items})
+            self.assertEqual({row["shelf_code"] for row in traced["lines"]}, {"A-01"})
+            for row in traced["lines"]:
+                self.assertEqual(row["posted_on"], str(frappe.db.get_value("Stock Entry", row["stock_entry"], "posting_date")))
+            was_active = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "active")
+            try:
+                frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", 0)
+                self.assertEqual(invoice_lot_evidence(COMPANY_A, self.order), traced)
+            finally:
+                frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "active", was_active)
+            self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: invoice_lot_evidence(COMPANY_A, self.order)), "permission_denied")
             payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
             paid = record_supplier_payment(payment)
             self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])

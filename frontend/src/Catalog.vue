@@ -7,13 +7,15 @@ import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
 import CatalogPanel from "./CatalogPanel.vue";
 import { computed, reactive, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierInvoiceLotEvidence, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
 import { displayDate, t } from "./i18n";
 import SerialInput from "./SerialInput.vue";
+import SupplierPriceProposal from "./SupplierPriceProposal.vue";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
+import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
 
 const props = defineProps<{ userLogin:string; reorder?: string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
@@ -112,14 +114,69 @@ const suppliers = ref<Supplier[]>([]);
 const supplierName = ref("");
 const supplierEmail = ref("");
 const supplierOrders = ref<SupplierOrder[]>([]);
+const supplierProposalsEnabled = ref(false);
+const proposalTarget = ref<{orderId: string; productId: string; sku: string} | null>(null);
+function canProposePrice(order: SupplierOrder, line: SupplierOrder["lines"][number]) {
+  if (!supplierProposalsEnabled.value || !order.agreed_currency || !line.agreed_unit_rate) return false;
+  return (['draft', 'partial'].includes(order.status) && remainingFor(line) > 0)
+    || !!loadPriceProposal(priceProposalKey(props.companyId, props.userLogin, order.order_id, line.product_id),
+      props.companyId, order.order_id, line.product_id);
+}
+type VerifiedInvoiceLots = Extract<SupplierInvoiceLotEvidence, { status: "verified" }>;
+const invoiceEvidence = ref<{ order: string; invoice: string; state: "loading" | "unverified" | "error" | "ready"; value?: VerifiedInvoiceLots } | null>(null);
+let invoiceEvidenceRevision = 0;
+onBeforeUnmount(() => { ++invoiceEvidenceRevision; });
+async function toggleInvoiceEvidence(order: SupplierOrder) {
+  const invoice = order.purchase_invoice;
+  if (!invoice) return;
+  const revision = ++invoiceEvidenceRevision;
+  if (invoiceEvidence.value?.order === order.order_id && invoiceEvidence.value.invoice === invoice && invoiceEvidence.value.state !== "error") {
+    invoiceEvidence.value = null;
+    return;
+  }
+  const company = props.companyId;
+  const current = () => revision === invoiceEvidenceRevision && company === props.companyId;
+  const opened = { order: order.order_id, invoice };
+  invoiceEvidence.value = { ...opened, state: "loading" };
+  try {
+    const read = await api.supplierInvoiceLotEvidence(company, order.order_id);
+    if (!current()) return;
+    if (read?.order_id !== order.order_id || read.scope !== "linked_invoice_only") {
+      invoiceEvidence.value = { ...opened, state: "error" };
+    } else if (read.status !== "verified") {
+      invoiceEvidence.value = { ...opened, state: "unverified" };
+    } else if (read.purchase_invoice === invoice && /^[A-Z]{3}$/.test(read.currency) && read.lines?.length
+      && read.lines.every(line => !!line.receipt_line_id && !!line.stock_entry && !!line.item_code && Number.isSafeInteger(line.quantity)
+        && line.quantity > 0 && /^\d+(?:\.\d+)?$/.test(line.unit_rate) && Number(line.unit_rate) > 0)) {
+      invoiceEvidence.value = { ...opened, state: "ready", value: read };
+    } else {
+      invoiceEvidence.value = { ...opened, state: "error" };
+    }
+  } catch {
+    if (current()) invoiceEvidence.value = { ...opened, state: "error" };
+  }
+}
 const replenishmentRevision = ref(0);
 const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
 let supplierHistoryRevision = 0;
-onBeforeUnmount(() => { ++supplierHistoryRevision; });
+let supplierPreviewRevision = 0;
+type PreviewQty = { receipt_line_id: string; quantity: number };
+const supplierPreviewChoice = ref<{ entry: string; quantities: Record<string, string>; invalid: boolean } | null>(null);
+const supplierPreview = ref<{ entry: string; status: "pending" | "error" | "ready"; value?: SupplierBillPreview } | null>(null);
+function clearSupplierPreview() {
+  ++supplierPreviewRevision;
+  supplierPreview.value = null;
+}
+function resetSupplierPreview() {
+  clearSupplierPreview();
+  supplierPreviewChoice.value = null;
+}
+onBeforeUnmount(() => { ++supplierHistoryRevision; resetSupplierPreview(); });
 
 function closeSupplierHistory(orderId: string) {
   if (supplierHistory.value?.orderId === orderId) {
     ++supplierHistoryRevision;
+    resetSupplierPreview();
     supplierHistory.value = null;
   }
 }
@@ -129,6 +186,7 @@ async function toggleSupplierHistory(orderId: string) {
     return;
   }
   const revision = ++supplierHistoryRevision;
+  resetSupplierPreview();
   supplierHistory.value = { orderId };
   try {
     const result = await api.supplierReceipts(props.companyId, orderId);
@@ -138,19 +196,84 @@ async function toggleSupplierHistory(orderId: string) {
   }
 }
 
+function togglePreviewChoice(receipt: SupplierReceipt) {
+  clearSupplierPreview();
+  supplierPreviewChoice.value = supplierPreviewChoice.value?.entry === receipt.stock_entry ? null
+    : { entry: receipt.stock_entry, quantities: Object.create(null) as Record<string, string>, invalid: false };
+}
+function editPreviewQuantity(receipt: SupplierReceipt, line: string, value: string) {
+  const choice = supplierPreviewChoice.value;
+  if (choice?.entry !== receipt.stock_entry) return;
+  clearSupplierPreview();
+  choice.quantities[line] = value;
+  choice.invalid = false;
+}
+function previewSelectedQuantities(orderId: string, receipt: SupplierReceipt) {
+  const choice = supplierPreviewChoice.value;
+  if (choice?.entry !== receipt.stock_entry) return;
+  const selected: PreviewQty[] = [];
+  for (const line of receipt.bill_preview_lines ?? []) {
+    const entered = choice.quantities[line.receipt_line_id]?.trim();
+    if (!entered) continue;
+    const qty = Number(entered);
+    if (!/^\d+$/.test(entered) || !Number.isSafeInteger(qty) || qty < 1 || qty > line.quantity) {
+      choice.invalid = true;
+      return;
+    }
+    selected.push({ receipt_line_id: line.receipt_line_id, quantity: qty });
+  }
+  choice.invalid = selected.length === 0;
+  if (!choice.invalid) return showSupplierBillPreview(orderId, receipt, selected);
+}
+
+async function showSupplierBillPreview(orderId: string, receipt: SupplierReceipt, selected?: PreviewQty[]) {
+  if (supplierHistory.value?.orderId !== orderId || !receipt.bill_preview_lines?.length) return;
+  const currentCompany = props.companyId;
+  const request = ++supplierPreviewRevision;
+  const entry = receipt.stock_entry;
+  if (!selected) supplierPreviewChoice.value = null;
+  const lines = selected ?? receipt.bill_preview_lines.map(({ receipt_line_id, quantity }) => ({ receipt_line_id, quantity }));
+  supplierPreview.value = { entry, status: "pending" };
+  try {
+    const result = await api.previewSupplierBill({ company_id: currentCompany, order_id: orderId, lines });
+    if (request !== supplierPreviewRevision || props.companyId !== currentCompany) return;
+    const named = new Map(lines.map(line => [line.receipt_line_id, line.quantity]));
+    const recordedRates = new Map(receipt.bill_preview_lines.map(line => [line.receipt_line_id, line.unit_rate]));
+    const matching = result?.order_id === orderId && result.posted === false && /^[A-Z]{3}$/.test(result.currency)
+      && result.currency === receipt.posted_cost?.currency
+      && /^\d+\.\d{2}$/.test(result.receipt_subtotal) && result.lines?.length === named.size
+      && result.lines.every(line => line.stock_entry === entry && named.get(line.receipt_line_id) === line.quantity
+        && recordedRates.get(line.receipt_line_id) === line.unit_rate
+        && /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(line.unit_rate)
+        && Number.isFinite(Number(line.unit_rate)) && Number(line.unit_rate) > 0
+        && /^\d+\.\d{2}$/.test(line.subtotal))
+      && new Set(result.lines.map(line => line.receipt_line_id)).size === named.size;
+    supplierPreview.value = matching ? { entry, status: "ready", value: result } : { entry, status: "error" };
+  } catch {
+    if (request === supplierPreviewRevision && props.companyId === currentCompany) supplierPreview.value = { entry, status: "error" };
+  }
+}
+
 const orderSupplier = ref("");
 const purchaseCurrencies=ref<string[]>([]), purchaseCurrency=ref(""), unitCost=ref("");
 onMounted(async()=>{
   try{
     const config=await api.currencies(props.companyId);
     purchaseCurrencies.value=config.currencies;
-    if(config.currencies.length>1&&!purchaseCurrency.value&&!pendingLines.value.length)purchaseCurrency.value=config.purchase_currency;
+    if(config.currencies.length>1&&!agreedDraftCurrency.value&&!purchaseCurrency.value&&!pendingLines.value.length)purchaseCurrency.value=config.purchase_currency;
   }catch{ /* Existing approved-rate purchase drafts remain available. */ }
 });
 const orderProduct = shallowRef<SkuSelection | null>(null);
 const orderQty = ref("");
+const priceIntakeCurrency = ref("");
+const agreedDraftCurrency = ref("");
+const orderUnitRate = ref("");
+const validAgreedRate = (value: unknown): value is string => typeof value === "string"
+  && /^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?$/.test(value) && Number(value) > 0;
+const pricedDraftUnavailable = computed(() => !!agreedDraftCurrency.value && agreedDraftCurrency.value !== priceIntakeCurrency.value);
+watch(() => orderProduct.value?.product_id, () => { orderUnitRate.value = ""; }, { flush: "sync" });
 const orderInvalid = ref(false);
-type DraftLine = { unit_cost?:string; product_id: string; quantity: number; sku: string };
+type DraftLine = { unit_cost?: string; product_id: string; quantity: number; sku: string; agreed_unit_rate?: string };
 const pendingLines = ref<DraftLine[]>([]);
 const receiveShelf = ref<Record<string, string>>({});
 const unitScans = ref<Record<string,string>>({});
@@ -196,11 +319,18 @@ function clearSupplierReceipt(attempt: SupplierReceiptAttempt) {
     if (readPendingSupplierReceipt()?.request.reference === attempt.request.reference) sessionStorage.removeItem(supplierReceiptKey);
   } catch { /* Replaying an acknowledged receipt with the same reference is safe. */ }
 }
+async function loadSupplierOrders() {
+  const result = await api.supplierOrders(props.companyId);
+  supplierOrders.value = result.orders;
+  priceIntakeCurrency.value = /^[A-Z]{3}$/.test(result.pricing_currency ?? "") ? result.pricing_currency! : "";
+  supplierProposalsEnabled.value = result.amendment_proposals === true;
+  if (!supplierProposalsEnabled.value) proposalTarget.value = null;
+}
 async function refreshSupplierOrders() {
   supplierOrdersRefreshing.value = true;
   supplierOrderRefreshError.value = false;
   try {
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   } catch {
     supplierOrderRefreshError.value = true;
   } finally {
@@ -218,7 +348,7 @@ async function saveSupplier() {
     supplierName.value = "";
     supplierEmail.value = "";
     suppliers.value = (await api.suppliers(props.companyId)).suppliers;
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   });
 }
 function currentLine(): DraftLine | null {
@@ -227,7 +357,10 @@ function currentLine(): DraftLine | null {
   if (!product || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
   if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
   if(purchaseCurrency.value && !(Number(unitCost.value)>0))return null;
-  return { product_id: product.product_id, quantity: Number(q), sku: product.sku, ...(purchaseCurrency.value?{unit_cost:unitCost.value}:{}) };
+  const rate = orderUnitRate.value.trim();
+  if (agreedDraftCurrency.value && (pricedDraftUnavailable.value || !validAgreedRate(rate))) return null;
+  return { product_id: product.product_id, quantity: Number(q), sku: product.sku, ...(purchaseCurrency.value ? {unit_cost:unitCost.value} : {}),
+    ...(agreedDraftCurrency.value ? { agreed_unit_rate: rate } : {}) };
 }
 function addLine() {
   const line = currentLine();
@@ -237,6 +370,7 @@ function addLine() {
   unitCost.value="";
   orderProduct.value = null;
   orderQty.value = "";
+  orderUnitRate.value = "";
 }
 const productsById = computed(() => new Map(products.value.map(product => [product.product_id, product])));
 const skuOf = (id: string) => productsById.value.get(id)?.sku ?? "";
@@ -301,7 +435,8 @@ type DraftRequest = {
   company_id: string;
   supplier_id: string;
   operation_reference: string;
-  lines: { product_id: string; quantity: number }[];
+  agreed_currency?: string;
+  lines: { product_id: string; quantity: number; agreed_unit_rate?: string }[];
 };
 type DraftAttempt = { request: DraftRequest; summary: string };
 const draftKey = "smartstock:pending-supplier-draft:" + JSON.stringify([props.companyId, props.userLogin]);
@@ -310,8 +445,10 @@ function readSupplierDraft(): DraftAttempt | null {
     const saved: DraftAttempt | null = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
     if (saved?.request?.company_id === props.companyId && typeof saved.request.operation_reference === "string" &&
         typeof saved.request.supplier_id === "string" && Array.isArray(saved.request.lines) &&
-        saved.request.lines.length > 0 && saved.request.lines.every(line =>
-          typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0) &&
+        saved.request.lines.length > 0 && (saved.request.agreed_currency === undefined ||
+          (typeof saved.request.agreed_currency === "string" && /^[A-Z]{3}$/.test(saved.request.agreed_currency))) &&
+        saved.request.lines.every(line => typeof line?.product_id === "string" && Number.isInteger(line.quantity) && line.quantity > 0 &&
+          (saved.request.agreed_currency ? validAgreedRate(line.agreed_unit_rate) : line.agreed_unit_rate === undefined)) &&
         typeof saved.summary === "string") return saved;
   } catch { /* No readable pending draft. */ }
   return null;
@@ -347,8 +484,10 @@ async function postSupplierDraft(attempt: DraftAttempt, retry: boolean) {
       if (index >= 0) goToSupplierOrderPage(Math.floor(index / SUPPLIER_ORDER_PAGE_SIZE) + 1);
     }
     orderQty.value = "";
+    orderUnitRate.value = "";
     pendingLines.value = [];
     unitCost.value = "";
+    agreedDraftCurrency.value = "";
   } catch (failure) {
     const apiError = failure instanceof ApiError ? failure : new ApiError("server", 0, "The draft acknowledgement could not be read.");
     // A fresh rejection need not be retried. A retry can be refused for lost
@@ -366,18 +505,20 @@ function retrySupplierDraft() {
   if (pendingSupplierDraft.value) return postSupplierDraft(pendingSupplierDraft.value, true);
 }
 async function saveSupplierOrder() {
-  if (!loaded.value || supplierDraftLocked.value) return;
+  if (!loaded.value || supplierDraftLocked.value || pricedDraftUnavailable.value) return;
   const last = currentLine();
-  const filled = !!orderProduct.value || !!orderQty.value.trim();
+  const filled = !!orderProduct.value || !!orderQty.value.trim() || !!orderUnitRate.value.trim();
   orderInvalid.value = !orderSupplier.value || (filled && !last) || (!last && pendingLines.value.length === 0);
   if (orderInvalid.value) return;
   const staged = [...pendingLines.value, ...(last ? [last] : [])];
-  const lines = staged.map(({ product_id, quantity, unit_cost }) => ({ product_id, quantity, ...(unit_cost?{unit_cost}:{}) }));
+  const lines = staged.map(({ product_id, quantity, unit_cost, agreed_unit_rate }) => ({ product_id, quantity, ...(unit_cost ? {unit_cost} : {}),
+    ...(agreed_unit_rate !== undefined ? { agreed_unit_rate } : {}) }));
   draftStorageError.value = false;
   const attempt: DraftAttempt = {
-    request: { company_id: props.companyId, supplier_id: orderSupplier.value, ...(purchaseCurrency.value?{currency:purchaseCurrency.value}:{}), lines, operation_reference: crypto.randomUUID() },
+    request: { company_id: props.companyId, supplier_id: orderSupplier.value, ...(purchaseCurrency.value ? {currency:purchaseCurrency.value} : {}), lines, operation_reference: crypto.randomUUID(),
+      ...(agreedDraftCurrency.value ? { agreed_currency: agreedDraftCurrency.value } : {}) },
     summary: [suppliers.value.find(s => s.supplier_id === orderSupplier.value)?.name,
-      ...staged.map(line => `${line.sku} × ${line.quantity}`)].filter(Boolean).join(" · "),
+      ...staged.map(line => `${line.sku} × ${line.quantity}` + (line.agreed_unit_rate ? ` @ ${line.agreed_unit_rate} ${agreedDraftCurrency.value}` : ""))].filter(Boolean).join(" · "),
   };
   try {
     sessionStorage.setItem(draftKey, JSON.stringify(attempt));
@@ -520,11 +661,10 @@ async function reviewReturn(order: SupplierOrder) {
 }
 function confirmReturn() {
   const review = returnReview.value;
-  if (!review?.rows?.length || busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(review.order.order_id)) return;
-  returnReview.value = null;
-  return reverseOrder(review.order);
+  if (!review?.rows?.length || review.failure || busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(review.order.order_id)) return;
+  return reverseOrder(review.order, review);
 }
-async function reverseOrder(o: SupplierOrder) {
+async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
   if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)) return;
   if (o.status !== "draft" && o.status !== "partial" && o.status !== "received") return;
   const expected = o.status;
@@ -535,9 +675,17 @@ async function reverseOrder(o: SupplierOrder) {
         expected_status: expected, stock_entry: o.stock_entry, invoice_reference: o.invoice_reference,
         payment_entry: o.payment_entry,
       });
+      if (review && returnReview.value === review) returnReview.value = null;
       rememberSupplierOrder(updated);
       ++replenishmentRevision.value;
     } catch (failure) {
+      if (review && returnReview.value === review) {
+        if ((failure as ApiError).code === "supplier_credit_review_required") {
+          returnReview.value = { ...review, failure: failure as ApiError };
+          return;
+        }
+        returnReview.value = null;
+      }
       if ((failure as ApiError).code === "supplier_order_changed") {
         closeSupplierHistory(o.order_id);
         await refreshSupplierOrders();
@@ -550,7 +698,7 @@ async function saveInvoice(o: SupplierOrder) {
   if (!(invoiceAmount.value[o.order_id] || "").trim() || !(invoiceRef.value[o.order_id] || "").trim()) return;
   await run("orders", async () => {
     await api.recordSupplierInvoice({ company_id: props.companyId, order_id: o.order_id, amount: invoiceAmount.value[o.order_id].trim(), reference: invoiceRef.value[o.order_id].trim() });
-    supplierOrders.value = (await api.supplierOrders(props.companyId)).orders;
+    await loadSupplierOrders();
   });
 }
 const recordPayment = (order: SupplierOrder) => run("orders", async () => {
@@ -789,7 +937,7 @@ const { searchText, stage, page, total, failed, fetching, changePage, run: searc
   });
 const matching = computed(() => searchText.value.trim() || stage.value || page.value > 1 ? results.value : products.value);
 const productDraft = useDraft(props.companyId,"product",{sku,name,barcode,tracking});
-const purchaseDraft = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines,purchaseCurrency,unitCost});
+const purchaseDraft = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines,purchaseCurrency,unitCost,agreedDraftCurrency,orderUnitRate});
 const catalogColumns=computed(()=>[
   {id:"sku",title:"SKU",value:(p:Product)=>p.sku},
   {id:"name",title:t("productName"),value:(p:Product)=>p.name},
@@ -959,8 +1107,24 @@ const catalogColumns=computed(()=>[
                 </div>
                 <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
                   <li v-for="o in visibleSupplierOrders" :class="{highlighted:record===o.order_id}" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
-                    <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
                     <bdi v-if="o.currency">{{ o.currency }} × {{ o.exchange_rate }} · {{ o.base_total }} {{ o.base_currency }}</bdi>
+                    <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
+                    <div v-if="o.agreed_currency" class="basis-full" data-test="supplier-saved-agreement">
+                      <span>{{ t("supplierSavedAgreement") }}</span>
+                      <ul class="flex flex-wrap gap-3">
+                        <li v-for="line in supplierLines(o).filter(line => line.agreed_unit_rate)" :key="line.product_id">
+                          <bdi>{{ supplierSku(line) }}</bdi> · <bdi dir="ltr">{{ line.agreed_unit_rate }} {{ o.agreed_currency }}</bdi>
+                          <button v-if="canProposePrice(o, line)" type="button" :class="button" data-test="supplier-proposal-open"
+                            @click="proposalTarget = { orderId: o.order_id, productId: line.product_id, sku: supplierSku(line) }">{{ t("supplierProposalOpen") }}</button>
+                        </li>
+                      </ul>
+                    </div>
+                    <p v-else-if="o.agreement_unavailable" class="basis-full" data-test="supplier-saved-agreement-unavailable">
+                      {{ t("supplierSavedAgreementUnavailable") }}
+                    </p>
+                    <SupplierPriceProposal v-if="proposalTarget?.orderId === o.order_id" :key="proposalTarget.orderId + ':' + proposalTarget.productId"
+                      :company-id="companyId" :user-login="userLogin" :order-id="proposalTarget.orderId" :product-id="proposalTarget.productId"
+                      :sku="proposalTarget.sku" :input="input" :button="button" @close="proposalTarget = null" />
                     <template v-if="o.status === 'draft' || o.status === 'partial'">
                       <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
                         <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
@@ -986,6 +1150,30 @@ const catalogColumns=computed(()=>[
                     <template v-else-if="o.invoice_amount">
                       <span data-test="order-invoice">{{ t("supplierOrderInvoiced", { amount: o.invoice_amount ?? "", reference: o.invoice_reference ?? "" }) }}</span>
                       <span v-if="o.purchase_invoice" class="code">{{ o.purchase_invoice }}</span>
+                      <button v-if="o.purchase_invoice" type="button" :class="button" data-test="supplier-invoice-lot-open"
+                        :aria-expanded="invoiceEvidence?.order === o.order_id && invoiceEvidence.invoice === o.purchase_invoice"
+                        @click="toggleInvoiceEvidence(o)">{{ t("supplierInvoiceLotsOpen") }}</button>
+                      <div v-if="invoiceEvidence?.order === o.order_id && invoiceEvidence.invoice === o.purchase_invoice"
+                        class="basis-full" data-test="supplier-invoice-lot-evidence">
+                        <p v-if="invoiceEvidence.state === 'loading'" role="status">{{ t("loading") }}</p>
+                        <p v-else-if="invoiceEvidence.state === 'error'" role="alert">{{ t("supplierInvoiceLotsError") }}</p>
+                        <p v-else-if="invoiceEvidence.state === 'unverified'" data-test="supplier-invoice-lots-unverified">{{ t("supplierInvoiceLotsUnverified") }}</p>
+                        <template v-else-if="invoiceEvidence.value">
+                          <p>{{ t("supplierInvoiceLotsScope") }}</p>
+                          <ul>
+                            <li v-for="(line, i) in invoiceEvidence.value.lines" :key="line.receipt_line_id + ':' + i" data-test="supplier-invoice-lot-row">
+                              <bdi>{{ line.stock_entry }}</bdi> · <bdi data-test="supplier-invoice-lot-sku">{{ typeof line.sku === "string" && line.sku.trim() ? line.sku : line.item_code }}</bdi> ·
+                              <bdi dir="ltr">{{ line.quantity }} × {{ line.unit_rate }} {{ invoiceEvidence.value.currency }}</bdi>
+                              <span v-if="line.posted_on && /^\d{4}-\d{2}-\d{2}$/.test(line.posted_on)"> · {{ t("supplierInvoiceLotPostingDate") }}
+                                <bdi dir="ltr" data-test="supplier-invoice-lot-date">{{ line.posted_on }}</bdi>
+                              </span>
+                              <span v-if="line.shelf_code"> · {{ t("supplierInvoiceLotOriginalShelf") }}
+                                <bdi data-test="supplier-invoice-lot-shelf">{{ line.shelf_code }}</bdi>
+                              </span>
+                            </li>
+                          </ul>
+                        </template>
+                      </div>
                       <span v-if="o.outstanding_amount != null" data-test="supplier-outstanding">{{ t("supplierPaymentOutstanding", { amount: o.outstanding_amount }) }}</span>
                       <ul v-if="o.payments?.length" class="basis-full">
                         <li v-for="payment in o.payments" :key="payment.payment_entry" data-test="supplier-payment">
@@ -1008,19 +1196,19 @@ const catalogColumns=computed(()=>[
                     <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
                       <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
                       <p>{{ t("supplierReturnReviewStock") }}</p>
-                      <p v-if="returnReview.failure" role="alert">{{ t("errors." + returnReview.failure.code) }}</p>
-                      <p v-else-if="!returnReview.rows" role="status">{{ t("loading") }}</p>
-                      <ul v-else class="list-inside list-disc">
+                      <p v-if="returnReview.failure" role="alert" data-test="supplier-return-review-error">{{ t("errors." + returnReview.failure.code) }}</p>
+                      <p v-if="!returnReview.failure && !returnReview.rows" role="status">{{ t("loading") }}</p>
+                      <ul v-if="returnReview.rows" class="list-inside list-disc">
                         <li v-for="line in returnReview.rows" :key="line.key" data-test="supplier-return-shelf-line">
                           <bdi>{{ line.shelf }}</bdi> · <bdi>{{ line.sku }} × {{ line.quantity }}</bdi>
                         </li>
                       </ul>
-                      <p v-if="returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
+                      <p v-if="!returnReview.failure && returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
                         {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewVoid") }}
                         <bdi>{{ returnReview.order.invoice_reference }}</bdi>
                       </p>
                       <div class="flex flex-wrap gap-2">
-                        <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
+                        <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || !!returnReview.failure || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
                         <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
                       </div>
                     </div>
@@ -1041,6 +1229,44 @@ const catalogColumns=computed(()=>[
                             <LabelButton v-for="serial in line.serial_numbers" :key="serial" :title="line.sku || skuOf(line.product_id)" :value="serial" show-value />
                           </template>
                           · {{ receipt.lines.map((line) => (line.sku || skuOf(line.product_id) || "–") + " × " + line.quantity).join(", ") }}
+                          <span v-if="receipt.posted_cost" class="block" data-test="supplier-receipt-posted-cost">
+                            {{ t("supplierReceiptPostedCost") }}: <bdi dir="ltr">{{ receipt.posted_cost.amount }} {{ receipt.posted_cost.currency }}</bdi>
+                          </span>
+                          <span v-else-if="receipt.posted_cost_unavailable" class="block">{{ t("supplierReceiptCostUnavailable") }}</span>
+                          <template v-if="receipt.bill_preview_lines?.length && ['partial', 'received'].includes(o.status) && !o.invoice_reference">
+                            <button type="button" :class="button" :disabled="supplierPreview?.status === 'pending'"
+                              data-test="supplier-bill-preview" @click="showSupplierBillPreview(o.order_id, receipt)">{{ t("supplierBillPreviewOpen") }}</button>
+                            <button type="button" :class="button" :aria-expanded="supplierPreviewChoice?.entry === receipt.stock_entry"
+                              data-test="supplier-bill-preview-select" @click="togglePreviewChoice(receipt)">{{ t("supplierBillPreviewSelect") }}</button>
+                            <div v-if="supplierPreviewChoice?.entry === receipt.stock_entry" class="space-y-2" data-test="supplier-bill-preview-choices">
+                              <label v-for="lot in receipt.bill_preview_lines" :key="lot.receipt_line_id" class="block">
+                                {{ t("supplierBillPreviewQty", { sku: lot.sku || lot.receipt_line_id, quantity: lot.quantity }) }}
+                                <input :value="supplierPreviewChoice.quantities[lot.receipt_line_id] ?? ''" :class="[input, 'w-24']" dir="ltr"
+                                  :disabled="supplierPreview?.status === 'pending'" inputmode="numeric" maxlength="12" autocomplete="off"
+                                  data-test="supplier-bill-preview-quantity" @keydown.enter.prevent
+                                  @input="editPreviewQuantity(receipt, lot.receipt_line_id, ($event.target as HTMLInputElement).value)" />
+                              </label>
+                              <p v-if="supplierPreviewChoice.invalid" role="alert" data-test="supplier-bill-preview-quantity-error">{{ t("supplierBillPreviewInvalidQty") }}</p>
+                              <button type="button" :class="button" :disabled="supplierPreview?.status === 'pending'" data-test="supplier-bill-preview-selected"
+                                @click="previewSelectedQuantities(o.order_id, receipt)">{{ t("supplierBillPreviewSelected") }}</button>
+                            </div>
+                            <template v-if="supplierPreview?.entry === receipt.stock_entry">
+                              <p v-if="supplierPreview.status === 'pending'" role="status">{{ t("loading") }}</p>
+                              <p v-else-if="supplierPreview.status === 'error'" role="alert">{{ t("supplierBillPreviewFailed") }}</p>
+                              <div v-else-if="supplierPreview.value" data-test="supplier-bill-preview-result">
+                                <p>{{ t("supplierBillPreviewSubtotal") }}: <bdi dir="ltr" data-test="supplier-bill-preview-total">{{ supplierPreview.value.receipt_subtotal }} {{ supplierPreview.value.currency }}</bdi></p>
+                                <ul class="list-inside list-disc">
+                                  <li v-for="line in supplierPreview.value.lines" :key="line.receipt_line_id" data-test="supplier-bill-preview-result-line">
+                                    <bdi>{{ receipt.bill_preview_lines?.find(lot => lot.receipt_line_id === line.receipt_line_id)?.sku || line.receipt_line_id }}</bdi>
+                                    <span> · {{ t("supplierBillPreviewLineQty") }} <bdi dir="ltr">{{ line.quantity }}</bdi></span>
+                                    <span> · {{ t("supplierBillPreviewLineRate") }} <bdi dir="ltr">{{ line.unit_rate }} {{ supplierPreview.value.currency }}</bdi></span>
+                                    <span> · {{ t("supplierBillPreviewLineAmount") }} <bdi dir="ltr">{{ line.subtotal }} {{ supplierPreview.value.currency }}</bdi></span>
+                                  </li>
+                                </ul>
+                                <p>{{ t("supplierBillPreviewOnly") }}</p>
+                              </div>
+                            </template>
+                          </template>
                         </li>
                       </ol>
                     </div>
@@ -1050,22 +1276,46 @@ const catalogColumns=computed(()=>[
                 <p v-else class="text-sm" data-test="supplier-orders-empty">{{ t("supplierOrdersEmpty") }}</p>
                 <fieldset class="space-y-3" :disabled="supplierDraftLocked">
                   <label class="block"><span class="font-medium">{{ t("supplier") }}</span>
-                    <select v-model="orderSupplier" :class="input" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
+                    <select v-model="orderSupplier" :class="input" :disabled="!!agreedDraftCurrency && (!!orderUnitRate || pendingLines.length > 0)" data-test="order-supplier"><option value="">–</option><option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option></select>
                   </label>
-                  <label v-if="purchaseCurrencies.length">{{ t("exportBuy") }}
+                  <label v-if="purchaseCurrencies.length && !agreedDraftCurrency">{{ t("exportBuy") }}
                     <select class="field" v-model="purchaseCurrency" :disabled="!!pendingLines.length"><option value="">–</option><option v-for="c in purchaseCurrencies" :key="c">{{ c }}</option></select>
                   </label>
                   <label v-if="purchaseCurrency">{{ t("exportCost") }} ({{ purchaseCurrency }})<input class="field" data-test="order-unit-cost" v-model="unitCost" inputmode="decimal"></label>
-                  <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines"><li v-for="l in pendingLines" :key="l.product_id" data-test="order-line">{{ l.sku }} × {{ l.quantity }} {{ l.unit_cost }} {{ purchaseCurrency }}</li></ul>
+                  <label v-if="!purchaseCurrency && (priceIntakeCurrency || agreedDraftCurrency)" class="block">
+                    <input type="checkbox" :checked="!!agreedDraftCurrency" :disabled="pendingLines.length > 0 || !!orderUnitRate || !priceIntakeCurrency"
+                      data-test="supplier-agreement-mode" @change="agreedDraftCurrency = ($event.target as HTMLInputElement).checked ? priceIntakeCurrency : ''" />
+                    {{ t("supplierAgreementMode", { currency: agreedDraftCurrency || priceIntakeCurrency }) }}
+                  </label>
+                  <ul v-if="pendingLines.length" class="text-sm" data-test="order-lines">
+                    <li v-for="(l, i) in pendingLines" :key="l.product_id" data-test="order-line">
+                      {{ l.sku }} × {{ l.quantity }} {{ l.unit_cost }} {{ purchaseCurrency }}
+                      <template v-if="l.agreed_unit_rate">
+                        · <bdi dir="ltr">{{ l.agreed_unit_rate }} {{ agreedDraftCurrency }}</bdi>
+                        <button type="button" :class="button" :aria-label="t('supplierAgreementRemove', { sku: l.sku })"
+                          data-test="supplier-agreement-remove" @click="pendingLines.splice(i, 1)">{{ t("supplierAgreementRemove", { sku: l.sku }) }}</button>
+                      </template>
+                    </li>
+                  </ul>
                   <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
                     :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
                   <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
                     <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
                   </label>
-                  <p v-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t("countInvalid") }}</p>
+                  <label v-if="agreedDraftCurrency" class="block"><span class="font-medium">{{ t("supplierAgreementUnitRate", { currency: agreedDraftCurrency }) }}</span>
+                    <input v-model="orderUnitRate" dir="ltr" inputmode="decimal" maxlength="14" autocomplete="off" :disabled="!orderSupplier || !orderProduct" :class="input"
+                      :aria-invalid="orderInvalid && !validAgreedRate(orderUnitRate.trim())" data-test="supplier-agreement-rate" />
+                  </label>
+                  <div v-if="pricedDraftUnavailable" data-test="supplier-agreement-unavailable">
+                    <p role="alert">{{ t("supplierAgreementUnavailable") }}</p>
+                    <button type="button" :class="button" data-test="supplier-agreement-discard" @click="pendingLines = []; orderUnitRate = ''; agreedDraftCurrency = ''">
+                      {{ t("supplierAgreementDiscard") }}
+                    </button>
+                  </div>
+                  <p v-else-if="orderInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="order-invalid">✕ {{ t(agreedDraftCurrency ? "supplierAgreementInvalid" : "countInvalid") }}</p>
                   <div class="flex flex-wrap gap-2">
-                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
-                    <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
+                    <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || pricedDraftUnavailable" data-test="order-add-line" @click="addLine">{{ t("supplierOrderAddLine") }}</button>
+                    <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || pricedDraftUnavailable" data-test="order-add">{{ t("supplierOrderAdd") }}</button>
                   </div>
                 </fieldset>
               </form>

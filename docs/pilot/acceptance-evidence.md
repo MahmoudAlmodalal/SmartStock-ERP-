@@ -6,7 +6,24 @@ Use the [Finance worksheet](finance-acceptance.md), [language checklist](localiz
 
 ## Latest verified development build
 
-[`06bae85` on ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49176160516) passed 239 server tests, 145 of 145 real-browser checks and a restore onto a second disposable site on December 13, 2026. The restore matched memberships, companies, stock, audit, attachments and pending work, with an empty background queue on the restored site. No live Finance system was contacted.
+[`c07193a` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) passed 336 Frappe tests, 193 of 193 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. The restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.
+
+The same run matched serial receipt, dispatch and return posting times to ERPNext's ledger, and verified 18 synthetic ERPNext PDFs across Arabic, English and German. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+
+The browser smoke run does not satisfy [latency acceptance under a representative workload](performance.md). The offline checker is ready to evaluate a capture, but no retailer-sized run or pilot result is recorded here.
+
+### Supplier purchasing and freight
+
+| Verified on disposable ERPNext fixtures | Not established for the retailer |
+|---|---|
+| [Price approval](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49326970726) by someone other than the requester changed the rate only on a later receipt. [Quantity preview](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49336659279) showed one of two received units at EUR 10.00 without posting a bill or moving stock. | Approved supplier master data and accounting destination, full partial-bill and credit workflow, and a trial using real redacted supplier documents. |
+| [Native receipt valuation before dispatch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49350323499) allocated EUR 60 as EUR 36 and EUR 24. Stock rose from EUR 1,040 to EUR 1,100, with ten units and original receipt amounts unchanged. | The existing Material Receipt and non-stock invoice are not compatible voucher targets. The native Purchase Receipt exercise did not change the operational route or approve a workaround for historical receipts. |
+| [Late freight after a FIFO dispatch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49352985745) reconciled the posted delivery after its native valuation reposts completed. Cost of goods sold rose from EUR 200 to EUR 212, and eight remaining units from EUR 840 to EUR 888. The isolated test created no purchase invoice or payment. | Live valuation policy, physical lot traceability, independent Finance approval, and atomic duplicate protection covering a lost response and simultaneous submissions. |
+| [Mixed native supplier receipt](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49379392319) put five accepted units on A-01 and one rejected unit in an unmapped native warehouse. An assigned employee saw five available; allocation for six left one short. The accepted-only receipt checker refused the mixed document. | A designated quarantine workflow, visibility for authorized staff, handling of replacement deliveries and supplier credits, and independent warehouse and Finance acceptance. This test did not switch SmartStock receiving to native Purchase Receipts. |
+
+The accepted-only native receipt check compares the full received count with the accepted stock quantity and requires the original receipt child's exact posted stock movement. It stops on missing or conflicting evidence. This is read-only and does not tell Finance how many units remain available to bill.
+
+These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
 ### Order import and operator recovery
 
@@ -52,6 +69,10 @@ The sales operator still needs to walk through a representative accepted quote a
 | Handle a delivery after the order is complete | [The saved reference reused the original stock entry; a different reference was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49075291563). Stock and receipt history were unchanged by the rejected call. |
 | Cancel or return with two tabs open | [A stale Cancel after another tab received two units was refused](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49078003438). The order stayed partial and the two units remained in stock. |
 | Review a deliberate supplier return | [The review identified stock quantities and the recorded invoice](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49080360519). Keeping the order sent no write; confirmation posted one return and voided the fixture invoice. |
+
+The fully received order's bill uses the original posted receipt quantities and rates. Changing a catalog rate later does not reprice an earlier delivery. This check does not enable partial billing or approve price amendments for undelivered quantities. A separately opted-in Finance rehearsal can preview explicit units from individual posted receipt lines, even during a partial delivery. The opt-in receipt history exposes exact selectable line references only to staff authorized for invoices. The preview shows a subtotal before taxes and charges and has no posting effect. It does not match or account for bills entered outside SmartStock, does not establish any partial bill as paid, and is not a launch setting.
+
+The [purchasing decision's freight example](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/17#issuecomment-7673419713) is also covered by an offline calculation: 60.00 in freight splits into 36.00 and 24.00 across the 6- and 4-unit lots. The goods total stays 1,040.00; the inventory calculation is 1,100.00. Separate tests cover value weighting, agreed explicit amounts, recoverable-tax exclusion, duplicate charge references and deterministic penny reconciliation. These tests neither create a landed-cost voucher nor reconcile an ERPNext stock or payable ledger. Late costs, price approvals, separate partial bills and ledger reconciliation still need distinct integrated evidence.
 
 On the approved pilot site, the warehouse operator still needs to match an actual delivery and return to the physical shelf count, and Finance needs to confirm the invoice or credit treatment. The synthetic checks do not authorize stock movements or payments.
 
@@ -163,6 +184,7 @@ The [sample](opening-stock-sample.json) is fictional. The checker requires the m
 | Warehouse operator and Finance reviewer | Pending |
 | Ready-made order reference and build-to-order reference | Pending |
 | Baseline measurements | Pending |
+| [Warehouse/Finance operational switch verification](runbook.md#record-the-operational-switch-once), for observed derived savings | Pending |
 
 | Acceptance check | Evidence required for a pass | Result |
 |---|---|---|

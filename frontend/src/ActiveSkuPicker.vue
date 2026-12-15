@@ -19,6 +19,7 @@ const props = defineProps<{
   describedBy?: string;
   placeholder?: string;
   tracked?: boolean;
+  ordinaryPieces?: boolean;
   excludedIds?: string[];
   inputClass: string;
   buttonClass: string;
@@ -32,7 +33,7 @@ const loading = ref(false);
 const failed = ref(false);
 
 const eligible = (product: Product) => props.tracked
-  ? !!product.tracking && product.tracking !== "none" : product.active;
+  ? !!product.tracking && product.tracking !== "none" : product.active && (!props.ordinaryPieces || ((product.tracking ?? "none") === "none" && product.unit_code === "pcs"));
 const choices = computed(() => {
   const rows = (query.value ? matches.value : props.products.filter(eligible))
     .filter(row => !props.excludedIds?.includes(row.product_id));

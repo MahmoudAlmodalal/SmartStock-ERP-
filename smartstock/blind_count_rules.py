@@ -84,10 +84,11 @@ def review_state(
     recount: CountAttempt | None = None,
     final: CountAttempt | None = None,
     investigation_reference: str | None = None,
+    linked_discrepancy: bool = False,
 ) -> CountState:
     """Evaluate immutable attempts in their recorded order without authorizing any write."""
     first_difference = compare(expected, first.observation)
-    if not first_difference.exists:
+    if not first_difference.exists and not linked_discrepancy:
         if recount is not None or final is not None or investigation_reference is not None:
             raise ValueError("A matched first count does not enter discrepancy review.")
         return "matched"

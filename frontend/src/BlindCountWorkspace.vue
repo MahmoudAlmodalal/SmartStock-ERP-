@@ -1,0 +1,169 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import BlindCountScopeCard from "./BlindCountScopeCard.vue";
+import BlindCountStart from "./BlindCountStart.vue";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
+import { api, ApiError, type BlindCountScope, type Location, type Product } from "./api";
+import { t } from "./i18n";
+
+const props = defineProps<{ companyId: string; login: string; reviewEnabled?: boolean }>();
+const emit = defineEmits<{ "session-changed": [] }>();
+const hasDraft = ref(false);
+const products = ref<Product[]>([]);
+const selected = ref<SkuSelection | null>(null);
+const locations = ref<Location[]>([]);
+const locationId = ref("");
+const search = ref("");
+const page = ref(1);
+const hasNext = ref(false);
+const shelvesError = ref(false);
+const productsError = ref(false);
+const shelvesBusy = ref(false);
+const preview = ref<BlindCountScope | null>(null);
+const previewBusy = ref(false);
+const previewError = ref("");
+const scope = computed(() => selected.value && locationId.value ? {
+  company_id: props.companyId, location_id: locationId.value, product_id: selected.value.product_id,
+} : null);
+
+let shelfRevision = 0, previewRevision = 0, companyRevision = 0;
+let shelfTimer: ReturnType<typeof setTimeout> | undefined;
+
+function loadShelves(delay = false) {
+  const revision = ++shelfRevision;
+  const company = props.companyId;
+  const currentPage = page.value;
+  const query = search.value.trim();
+  clearTimeout(shelfTimer);
+  shelvesBusy.value = true;
+  shelvesError.value = false;
+  locations.value = [];
+  hasNext.value = false;
+  const run = async () => {
+    try {
+      const result = await api.locations(company, query || undefined, currentPage);
+      if (revision !== shelfRevision) return;
+      locations.value = result.locations.filter(shelf => shelf.active);
+      hasNext.value = currentPage * 100 < result.total;
+    } catch {
+      if (revision === shelfRevision) shelvesError.value = true;
+    } finally {
+      if (revision === shelfRevision) shelvesBusy.value = false;
+    }
+  };
+  if (delay) shelfTimer = setTimeout(run, 250);
+  else void run();
+}
+
+function searchShelves(event: Event) {
+  search.value = (event.target as HTMLInputElement).value;
+  locationId.value = "";
+  page.value = 1;
+  loadShelves(true);
+}
+
+function shelfPage(step: number) {
+  page.value += step;
+  locationId.value = "";
+  loadShelves();
+}
+
+async function loadProducts() {
+  const revision = ++companyRevision;
+  productsError.value = false;
+  try {
+    const result = await api.catalog(props.companyId, undefined, 1);
+    if (revision === companyRevision) products.value = result.products;
+  } catch {
+    if (revision === companyRevision) productsError.value = true;
+  }
+}
+
+watch(() => props.companyId, () => {
+  locationId.value = search.value = "";
+  page.value = 1;
+  selected.value = null;
+  products.value = [];
+  loadShelves();
+  void loadProducts();
+}, { immediate: true });
+
+watch(scope, () => {
+  ++previewRevision;
+  preview.value = null;
+  previewBusy.value = false;
+  previewError.value = "";
+}, { flush: "sync" });
+
+async function inspectScope() {
+  if (!scope.value || previewBusy.value) return;
+  const chosen = scope.value;
+  const revision = ++previewRevision;
+  preview.value = null;
+  previewError.value = "";
+  previewBusy.value = true;
+  try {
+    const result = await api.previewBlindCount(chosen);
+    if (revision !== previewRevision) return;
+    if (result.location_id !== chosen.location_id || result.product_id !== chosen.product_id || result.unit_code !== "pcs" || !result.warehouse_name) {
+      throw new ApiError("unknown", 0, "The preview did not match the selected count.");
+    }
+    preview.value = result;
+  } catch (e) {
+    if (revision === previewRevision) previewError.value = e instanceof ApiError ? e.code : "unknown";
+  } finally {
+    if (revision === previewRevision) previewBusy.value = false;
+  }
+}
+
+onBeforeUnmount(() => {
+  ++companyRevision;
+  ++shelfRevision;
+  ++previewRevision;
+  clearTimeout(shelfTimer);
+});
+
+const input = "mt-1 block w-full min-h-11 rounded border border-slate-400 bg-white px-3 dark:bg-slate-800";
+const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-50";
+</script>
+
+<template>
+  <section class="space-y-4 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="blind-count-workspace">
+    <h2 class="text-xl font-semibold">{{ t("navBlindCount") }}</h2>
+    <p>{{ t("blindCountPreviewHelp") }}</p>
+    <form v-if="!hasDraft" class="space-y-3" @submit.prevent="inspectScope">
+      <label class="block">{{ t("blindCountShelfSearch") }}
+        <input :value="search" type="search" :class="input" maxlength="64" autocomplete="off"
+          data-test="blind-count-shelf-search" @input="searchShelves">
+      </label>
+      <p v-if="shelvesBusy" role="status">{{ t("loading") }}</p>
+      <div v-else-if="shelvesError" role="alert">
+        <span>{{ t("errors.unknown") }}</span>
+        <button type="button" :class="button" @click="loadShelves()">{{ t("retry") }}</button>
+      </div>
+      <label class="block">{{ t("colShelf") }}
+        <select v-model="locationId" :class="input" data-test="blind-count-shelf" required :disabled="shelvesBusy">
+          <option value="">–</option>
+          <option v-for="shelf in locations" :key="shelf.location_id" :value="shelf.location_id">
+            {{ shelf.warehouse_name }} · {{ shelf.location_code }}<template v-if="shelf.label"> · {{ shelf.label }}</template>
+          </option>
+        </select>
+      </label>
+      <div v-if="page > 1 || hasNext" class="flex gap-2">
+        <button type="button" :class="button" :disabled="shelvesBusy || page <= 1" @click="shelfPage(-1)">{{ t("blindCountPrev") }}</button>
+        <button type="button" :class="button" :disabled="shelvesBusy || !hasNext" @click="shelfPage(1)">{{ t("blindCountNext") }}</button>
+      </div>
+      <div v-if="productsError" role="alert">
+        <span>{{ t("errors.unknown") }}</span>
+        <button type="button" :class="button" @click="loadProducts">{{ t("retry") }}</button>
+      </div>
+      <ActiveSkuPicker :key="companyId" v-model="selected" :company-id="companyId" :products="products" ordinary-pieces required
+        search-test="blind-count" select-test="blind-count-product" :input-class="input" :button-class="button" />
+      <button type="submit" :class="button" :disabled="!scope || previewBusy" data-test="blind-count-preview">{{ t("blindCountPreview") }}</button>
+    </form>
+    <p v-if="previewError" role="alert" data-test="blind-count-preview-error">{{ t("errors." + previewError) }}</p>
+    <BlindCountScopeCard v-if="preview && !hasDraft" :scope="preview" data-test="blind-count-scope" />
+    <BlindCountStart :company-id="companyId" :login="login" :scope="preview" :button-class="button" :review-enabled="reviewEnabled"
+      @has-draft="hasDraft = $event" @session-changed="emit('session-changed')" />
+  </section>
+</template>

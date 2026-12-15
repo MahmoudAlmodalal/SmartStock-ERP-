@@ -321,6 +321,218 @@ def _require_browser_fixture():
         raise ValueError("Browser setup requires a disposable Company A fixture site.")
 
 
+def enable_browser_blind_count():
+    """Enable the workspace and read-only reservation context on the isolated browser fixture."""
+    import json
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+
+    from smartstock.blind_count_disposition import DISPOSITION_PROFILE
+    from smartstock.blind_count_profiles import REHEARSAL_PROFILE, WORKSPACE_PROFILE
+    from smartstock.blind_count_review import RESERVATION_CONTEXT_PROFILE
+
+    _require_browser_fixture()
+    path = Path(frappe.get_site_path("site_config.json"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    for key in (REHEARSAL_PROFILE, WORKSPACE_PROFILE, RESERVATION_CONTEXT_PROFILE, DISPOSITION_PROFILE):
+        config[key] = {data.COMPANY_A: True}
+    # Keep credentials out of CI output. Swap atomically while the web stack runs.
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def set_browser_blind_count_labels(language: str):
+    """Swap only the two synthetic warehouse display names, not their identities."""
+    _require_browser_fixture()
+    if language not in {"en", "ar"}:
+        raise ValueError("Choose the synthetic English or Arabic labels.")
+    labels = (
+        (data.WAREHOUSE_A1, "North Receiving", "المستودع الشمالي"),
+        (data.WAREHOUSE_A2, "South Receiving", "المستودع الجنوبي"),
+    )
+    for warehouse, english, arabic in labels:
+        name = frappe.db.get_value("SmartStock Warehouse", {"name": warehouse, "company": data.COMPANY_A}, "warehouse")
+        if not name or frappe.db.get_value("Warehouse", name, "warehouse_name") not in {english, arabic}:
+            raise ValueError("Expected the synthetic browser warehouse.")
+        frappe.db.set_value("Warehouse", name, "warehouse_name", arabic if language == "ar" else english)
+    frappe.db.commit()
+
+
+def record_browser_zero_count_rehearsal(baseline_id: str):
+    """Prepare one verified zero decision from the exact disposable handoff case."""
+    from uuid import uuid4
+
+    from smartstock.access import AccessError, public_uuid
+    from smartstock.blind_count_attempts import ATTEMPT
+    from smartstock.blind_count_baseline import BASELINE, recapture_quantity_baseline
+    from smartstock.blind_count_discrepancies import require_no_open_discrepancy
+    from smartstock.blind_count_disposition import record_zero_adjustment
+    from smartstock.blind_count_workspace import resume_count, save_first_count, save_recount
+    from smartstock.orders import _as_erpnext
+    from smartstock.test_invitations import acting_as
+
+    _require_browser_fixture()
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    scope = {"company": data.COMPANY_A, "location": data.LOCATION_A1_B03, "product": data.PRODUCT_A}
+    baseline = frappe.db.get_value(BASELINE, {"name": baseline_id, **scope},
+                                   ["opened_by", "recaptured_from"], as_dict=True, for_update=True)
+    expected_actors = {"first": data.BOTH_RECEIVER, "recount": data.SINGLE_RECEIVER}
+    if not baseline or baseline.recaptured_from or baseline.opened_by != expected_actors["first"]:
+        raise ValueError("Expected the original synthetic handoff discrepancy.")
+    pair = frappe.get_all(ATTEMPT, {"company": data.COMPANY_A, "baseline": baseline_id},
+                          ["phase", "counted_by", "observed_quantity"], limit_page_length=4)
+    if len(pair) != 2 or {row.phase: (row.counted_by, row.observed_quantity) for row in pair} != {
+        "first": (expected_actors["first"], 0), "recount": (expected_actors["recount"], 2),
+    }:
+        raise ValueError("Expected the exact unverified handoff observations.")
+
+    location = frappe.db.get_value("SmartStock Location", {"name": scope["location"], "active": 1},
+                                   ["warehouse", "erpnext_warehouse"], as_dict=True)
+    if not location or not frappe.db.exists("SmartStock Warehouse", {
+        "name": location.warehouse, "company": scope["company"], "active": 1,
+    }):
+        raise ValueError("The synthetic handoff shelf is unavailable.")
+    warehouse = location.erpnext_warehouse
+    item = frappe.db.get_value("SmartStock Company Product", {"name": scope["product"], "company": scope["company"]}, "item")
+    company = frappe.db.get_value("SmartStock Company", scope["company"], "company")
+    if not (warehouse and item and company) or frappe.db.get_value("Warehouse", warehouse, "company") != company:
+        raise ValueError("The synthetic handoff shelf is unavailable.")
+    # This separate setup receipt invalidates the old snapshot. The decision
+    # itself must leave stock, reservations and financial records untouched.
+    receipt = frappe.get_doc({
+        "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company, "to_warehouse": warehouse,
+        "items": [{"item_code": item, "qty": 1, "t_warehouse": warehouse, "basic_rate": 10,
+                   "set_basic_rate_manually": 1}],
+    })
+    with _as_erpnext():
+        receipt.flags.ignore_permissions = True
+        receipt.insert()
+        receipt.submit()
+    observed = frappe.db.get_value("Bin", {"warehouse": warehouse, "item_code": item}, "actual_qty")
+    if observed is None or observed != int(observed) or observed < 1:
+        raise ValueError("Expected a positive whole-piece synthetic balance.")
+
+    with acting_as(data.OWNER):
+        replacement = recapture_quantity_baseline({
+            "company_id": data.COMPANY_A, "baseline_id": baseline_id,
+            "investigation_reference": "BROWSER-ZERO-REHEARSAL", "operation_reference": str(uuid4()),
+        })["baseline_id"]
+    fresh = {"company_id": data.COMPANY_A, "baseline_id": replacement}
+    with acting_as(expected_actors["first"]):
+        resume_count(fresh)
+        first = save_first_count({**fresh, "operation_reference": str(uuid4()), "quantity": int(observed)})
+    with acting_as(expected_actors["recount"]):
+        recount = save_recount({**fresh, "operation_reference": str(uuid4()), "quantity": int(observed)})
+    doc_types = ("Stock Entry", "Stock Ledger Entry", "Stock Reservation Entry", "GL Entry")
+    before = [frappe.db.count(doctype) for doctype in doc_types]
+    with acting_as(data.OWNER):
+        record_zero_adjustment({**fresh, "first_attempt_id": first["attempt_id"],
+                                "recount_attempt_id": recount["attempt_id"], "operation_reference": str(uuid4())})
+    if before != [frappe.db.count(doctype) for doctype in doc_types]:
+        raise ValueError("The zero-adjustment rehearsal unexpectedly changed stock or accounting.")
+    try:
+        require_no_open_discrepancy(scope["company"], scope["location"], scope["product"])
+    except AccessError as error:
+        if error.code != "count_discrepancy_pending":
+            raise
+    else:
+        raise ValueError("The rehearsal unexpectedly released its discrepancy hold.")
+    frappe.db.commit()
+
+
+def age_browser_blind_count_lease(baseline_id: str, stage: str):
+    """Age the one synthetic lease so the browser can check real idle boundaries."""
+    from datetime import timedelta
+
+    from smartstock.access import public_uuid
+    from smartstock.blind_count_baseline import BASELINE
+    from smartstock.blind_count_discrepancies import ATTEMPT
+    from smartstock.blind_count_lease import LEASE, _utc_now
+
+    _require_browser_fixture()
+    ages = {"warn": 11, "expire": 16}
+    if stage not in ages:
+        raise ValueError("Use a supported synthetic lease stage.")
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    if not frappe.db.exists(BASELINE, {
+        "name": baseline_id, "company": data.COMPANY_A, "location": data.LOCATION_A1_A01, "product": data.PRODUCT_A,
+    }) or frappe.db.exists(ATTEMPT, {"baseline": baseline_id, "phase": "first"}):
+        raise ValueError("Expected the unsubmitted blind browser fixture count.")
+    lease = frappe.db.get_value(LEASE, {
+        "baseline": baseline_id, "scope_key": f"{data.COMPANY_A}:{data.LOCATION_A1_A01}:{data.PRODUCT_A}",
+    }, "name", for_update=True)
+    if not lease:
+        raise ValueError("Expected the blind browser fixture lease.")
+    frappe.db.set_value(LEASE, lease, "last_activity", _utc_now() - timedelta(minutes=ages[stage]))
+    frappe.db.commit()
+
+
+def seed_browser_recount_stock(scope: str = "primary"):
+    """Ensure both synthetic observations differ from the private opening balance."""
+    from decimal import Decimal
+
+    _require_browser_fixture()
+    locations = {"primary": data.LOCATION_A1_A01, "handoff": data.LOCATION_A1_B03}
+    if scope not in locations:
+        raise ValueError("Choose one of the disposable browser stock scopes.")
+    warehouse = frappe.db.get_value("SmartStock Location", locations[scope], "erpnext_warehouse")
+    item = frappe.db.get_value("SmartStock Company Product", {"name": data.PRODUCT_A, "company": data.COMPANY_A}, "item")
+    company = frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company")
+    if not (item and warehouse and company) or frappe.db.get_value("Warehouse", warehouse, "company") != company:
+        raise ValueError("Expected the disposable blind-count stock scope.")
+    current = Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty") or 0))
+    if current != current.to_integral_value():
+        raise ValueError("Expected whole-piece synthetic stock.")
+    if current >= 5:
+        return
+    entry = frappe.get_doc({
+        "doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": company, "to_warehouse": warehouse,
+        "items": [{"item_code": item, "qty": int(5 - current), "t_warehouse": warehouse,
+                   "basic_rate": 10, "set_basic_rate_manually": 1}],
+    })
+    entry.flags.ignore_permissions = True
+    entry.insert()
+    entry.submit()
+    frappe.db.commit()
+
+
+def verify_browser_blind_count_evidence(baseline_id: str, attempt_id: str, recount_id: str, scope: str = "primary"):
+    """Verify exactly two synthetic observations, still requiring investigation."""
+    from smartstock.access import public_uuid
+    from smartstock.blind_count_baseline import BASELINE
+    from smartstock.blind_count_discrepancies import ATTEMPT
+
+    _require_browser_fixture()
+    baseline_id = public_uuid(baseline_id, "baseline_id")
+    locations = {"primary": data.LOCATION_A1_A01, "handoff": data.LOCATION_A1_B03}
+    if scope not in locations or not frappe.db.exists(BASELINE, {
+        "name": baseline_id, "company": data.COMPANY_A, "location": locations[scope], "product": data.PRODUCT_A,
+    }):
+        raise ValueError("Expected a disposable browser baseline in the exact test scope.")
+    attempt_id = public_uuid(attempt_id, "attempt_id")
+    recount_id = public_uuid(recount_id, "recount_id")
+    saved = frappe.get_all(
+        ATTEMPT, filters={"company": data.COMPANY_A, "baseline": baseline_id},
+        fields=["name", "phase", "observed_quantity", "review_state", "counted_by"], limit=3,
+    )
+    evidence = {r.phase: (r.name, r.observed_quantity, r.review_state) for r in saved}
+    if len(saved) != 2 or evidence != {
+        "first": (attempt_id, 0, "recount_required"), "recount": (recount_id, 2, "investigation_required"),
+    }:
+        raise ValueError("Expected one first count and one recount, with the discrepancy still open.")
+    if scope == "handoff" and {row.phase: row.counted_by for row in saved} != {
+        "first": data.BOTH_RECEIVER, "recount": data.SINGLE_RECEIVER,
+    }:
+        raise ValueError("Expected the two distinct browser fixture counters.")
+
+
 def reset_browser_memberships():
     """Restore whichever scoped membership was deactivated by the preceding HTTPS race."""
     _require_browser_fixture()

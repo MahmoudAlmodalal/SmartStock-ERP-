@@ -646,7 +646,8 @@ class TestAssemblyToOrder(IntegrationTestCase):
             self.assertFalse(summary["has_more"])
             self.assertEqual(len(summary["visits"]), 1)
             row = summary["visits"][0]
-            self.assertEqual(set(row), {"repair_id", "received_date", "status"})
+            self.assertEqual(set(row), {"repair_id", "display_code", "received_date", "status"})
+            self.assertEqual(row["display_code"], visit["display_code"])
             self.assertEqual((row["repair_id"], row["status"]), (visit["repair_id"], "received"))
             self.assertNotEqual(row["repair_id"], prefix_visit["repair_id"])
             for _ in range(5):

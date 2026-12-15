@@ -14,9 +14,13 @@ Inspect the four files per language. Look for an internal shelf code `40-10-2`, 
 
 The mock browser suite in `frontend/e2e/run.sh` checks that each print action follows language changes. The synthetic HTML checks and mock server do not establish live ERPNext behavior or PDF font support.
 
+## Server PDF evidence
+
+The isolated ERP-002 smoke workflow exports 18 synthetic server PDFs (stocked and assembled order paths in Arabic, English and German), then checks the original SKU and internal shelf identifiers in their extracted text. Customer delivery and invoice PDFs must not contain shelf codes. The six synthetic invoices also check that the printed EUR net amount, tax and total match the posted synthetic invoices. These fixed test amounts are not a tax or billing configuration for the live pilot. The [verified synthetic run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49290112942) passed all 18 files and all six invoice summaries. Use its **synthetic-pilot-pdfs** artifact to compare the server output. For acceptance, use the artifact from the exact candidate you test and print it on the intended printer. This automated check does not establish Arabic shaping, physical-print quality, signature or Finance approval.
+
 ## Operator and Finance checks
 
-1. Select each language. Import a seller file and convert a manually entered quote to a direct order. Verify that order references, shelf locations, mixed-language names, quantities and serial input remain readable in the order and picking screens.
+1. Select each language. Import a seller file, print a manually entered quote in that language, and convert the quote to a direct order. Verify that its reference, expiry date and net price survive translation. Verify that order references, shelf locations, mixed-language names, quantities and serial input remain readable in the order and picking screens.
 2. Print the stocked pick list and assembly parts list before and after collection. Check direction, shelf and item identity, quantities, missing parts and line breaks. Verify reservations and stock remain unchanged by printing.
 3. Dispatch and invoice each order. Check names, addresses, shipping references, serials, taxes and totals against the posted documents. Check both HTML and server PDF output on the target printer. Review Arabic shaping, punctuation and page breaks.
 4. Record each application revision, language, order path, anonymized evidence link and reviewer decision. Leave unverified rows pending.

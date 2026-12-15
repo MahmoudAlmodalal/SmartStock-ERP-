@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type Product, type SupplierOrder } from "./api";
 import Catalog from "./Catalog.vue";
+import { applyLocale, locale, translate } from "./i18n";
 
 vi.mock("./InventoryTrace.vue", () => ({ default: { render: () => null } }));
 vi.mock("./Replenishment.vue", () => ({ default: { render: () => null } }));
@@ -86,6 +87,382 @@ describe("catalog product editor", () => {
     expect(root.querySelector('[data-test="product-sku"]')).not.toBeNull();
     await tab("products");
     expect(root.querySelector('[role="tabpanel"] [data-test="catalog-error"]')).not.toBeNull();
+  });
+
+  it("requires an explicit agreed price and replays that same priced draft after reload", async () => {
+    expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [], pricing_currency: "EUR" });
+    vi.mocked(api.suppliers).mockResolvedValue({ suppliers: [{ supplier_id: "supplier-1", name: "Supplier", email: "", active: true }] });
+    const saved: SupplierOrder = {
+      order_id: "priced-fixture", supplier_id: "supplier-1", supplier: "Supplier", product_id: "A", quantity: 6,
+      lines: [{ product_id: "A", quantity: 6 }], status: "draft", location_id: null, stock_entry: null,
+      invoice_amount: null, invoice_reference: null,
+    };
+    const request = vi.spyOn(api, "createSupplierOrder").mockResolvedValueOnce({} as SupplierOrder).mockResolvedValueOnce(saved);
+    const key = 'smartstock:pending-supplier-draft:' + JSON.stringify(["company", "admin"]);
+    const reload = async () => {
+      app.unmount();
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    await tab("orders");
+    };
+    const set = (test: string, value: string, event = "input") => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event(event));
+    };
+    const submit = () => root.querySelector('[data-test="supplier-order-form"]')!.dispatchEvent(new Event("submit"));
+    try {
+      await reload();
+      const mode = root.querySelector<HTMLInputElement>('[data-test="supplier-agreement-mode"]')!;
+      mode.checked = true;
+      mode.dispatchEvent(new Event("change"));
+      set("order-supplier", "supplier-1", "change");
+      set("order-product", "A", "change");
+      set("order-qty", "6");
+      await flush();
+      set("supplier-agreement-rate", "99.00");
+      set("order-product", "B", "change");
+      await flush();
+      expect(root.querySelector<HTMLInputElement>('[data-test="supplier-agreement-rate"]')!.value).toBe("");
+      set("order-product", "A", "change");
+      await flush();
+      set("supplier-agreement-rate", "100.00001");
+      submit();
+      expect(request).not.toHaveBeenCalled();
+      set("supplier-agreement-rate", "100.0000");
+      submit();
+      await flush();
+      const first = request.mock.calls[0][0];
+      expect(first).toMatchObject({ company_id: "company", agreed_currency: "EUR", supplier_id: "supplier-1",
+        lines: [{ product_id: "A", quantity: 6, agreed_unit_rate: "100.0000" }] });
+      expect(root.querySelector('[data-test="supplier-draft-pending"]')?.textContent).toContain("100.0000 EUR");
+      // Configuration removal should not strip prices or mint another retry reference.
+      vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [] });
+      await reload();
+      root.querySelector<HTMLButtonElement>('[data-test="supplier-draft-retry"]')!.click();
+      await flush();
+      expect(request.mock.calls).toEqual([[first], [first]]);
+      expect(sessionStorage.getItem(key)).toBeNull();
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  });
+
+  it("shows historical receipt value only when the response includes a verified posted cost", async () => {
+    const listed: SupplierOrder = {
+      order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 4,
+      status: "received", lines: [{ product_id: "A", quantity: 4 }],
+      location_id: null, stock_entry: "receipt-1", invoice_reference: null, invoice_amount: null,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [listed] });
+    const history = vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [
+      { stock_entry: "receipt-1", reference: null, warehouse_name: null, location_code: null,
+        lines: [{ product_id: "A", sku: "A", quantity: 2 }], posted_cost: { amount: "20.00", currency: "EUR" } },
+      { stock_entry: "receipt-2", reference: null, warehouse_name: null, location_code: null,
+        lines: [{ product_id: "A", sku: "A", quantity: 2 }] },
+    ] });
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-history"]')!.click();
+    await flush();
+    expect(history).toHaveBeenCalledExactlyOnceWith("company", "purchase-1");
+    const rows = [...root.querySelectorAll('[data-test="supplier-receipt-row"]')];
+    expect(rows[0].querySelector('[data-test="supplier-receipt-posted-cost"] bdi')?.textContent).toBe("20.00 EUR");
+    expect(rows[1].querySelector('[data-test="supplier-receipt-posted-cost"]')).toBeNull();
+  });
+
+  it("shows verified original supplier draft prices without mixing them with unavailable or unpriced rows", async () => {
+    const base: SupplierOrder = { order_id: "draft-1", supplier_id: "supplier-1", supplier: "Synthetic supplier",
+      product_id: "A", quantity: 4, status: "draft", lines: [{ product_id: "A", quantity: 4 }],
+      location_id: null, stock_entry: null, invoice_reference: null, invoice_amount: null };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [
+      { ...base, agreed_currency: "EUR", lines: [{ product_id: "A", quantity: 4, agreed_unit_rate: "18.75" }] },
+      { ...base, order_id: "draft-2", agreement_unavailable: true }, { ...base, order_id: "draft-3" },
+    ] });
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    const [verified, unavailable, legacy] = [...root.querySelectorAll('[data-test="supplier-order"]')];
+    expect(verified.querySelector('[data-test="supplier-saved-agreement"]')?.textContent).toContain("18.75 EUR");
+    expect(unavailable.querySelector('[data-test="supplier-saved-agreement-unavailable"]')).not.toBeNull();
+    expect(unavailable.textContent).not.toContain("18.75");
+    expect(legacy.querySelector('[data-test^="supplier-saved-agreement"]')).toBeNull();
+  });
+
+  it("reads only the selected invoice's receipt links and drops evidence if the panel is closed", async () => {
+    const order: SupplierOrder = { order_id: "called-order", supplier_id: "s", supplier: "Supplier", product_id: "A",
+      quantity: 4, status: "received", lines: [{ product_id: "A", quantity: 4 }], location_id: null,
+      stock_entry: "MATERIAL-1", purchase_invoice: "NATIVE-1", invoice_reference: "BILL-1", invoice_amount: "40" };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    const value = { order_id: order.order_id, scope: "linked_invoice_only" as const, status: "verified" as const,
+      purchase_invoice: "NATIVE-1", currency: "EUR", lines: [{ receipt_line_id: "lot-ID", stock_entry: "MATERIAL-1",
+        item_code: "internal-native-ram-id", sku: "RAM-07" as string | null, quantity: 4, unit_rate: "10",
+        posted_on: "2026-12-14" as string | null, shelf_code: "A-01" as string | null }] };
+    let release!: (result: typeof value) => void;
+    const delayed = new Promise<typeof value>(resolve => { release = resolve; });
+    const read = vi.spyOn(api, "supplierInvoiceLotEvidence").mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce({ order_id: order.order_id, scope: "linked_invoice_only", status: "unverified" })
+      .mockResolvedValueOnce(value)
+      .mockResolvedValueOnce({ ...value, lines: [{ ...value.lines[0], sku: null, posted_on: null, shelf_code: null }] });
+    const posting = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    const open = root.querySelector<HTMLButtonElement>('[data-test="supplier-invoice-lot-open"]')!;
+    open.click();
+    await flush();
+    open.click();
+    release(value);
+    await flush();
+    expect(read.mock.calls[0]).toEqual(["company", "called-order"]);
+    expect(root.querySelector('[data-test="supplier-invoice-lot-evidence"]')).toBeNull();
+    open.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-invoice-lots-unverified"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')).toBeNull();
+    open.click();
+    open.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')?.textContent).toContain("4 × 10 EUR");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-sku"]')?.textContent).toBe("RAM-07");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-row"]')?.textContent).not.toContain("internal-native-ram-id");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-date"]')?.textContent).toBe("2026-12-14");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-shelf"]')?.textContent).toBe("A-01");
+    open.click();
+    open.click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-sku"]')?.textContent).toBe("internal-native-ram-id");
+    expect(root.querySelector('[data-test="supplier-invoice-lot-date"]')).toBeNull();
+    expect(root.querySelector('[data-test="supplier-invoice-lot-shelf"]')).toBeNull();
+    expect(posting).not.toHaveBeenCalled();
+  });
+
+  it("shows the Finance hold without marking an already credited supplier order returned", async () => {
+    const order: SupplierOrder = {
+      order_id: "credited-receipt", supplier_id: "s", supplier: "Synthetic Supplier", product_id: "A",
+      quantity: 6, status: "received", lines: [{ product_id: "A", quantity: 6 }], location_id: null,
+      stock_entry: "RECEIPT-6", purchase_invoice: "BILL-6", invoice_reference: "BILL-REF", invoice_amount: "600",
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "RECEIPT-6", reference: null, warehouse_name: "Stores", location_code: "A-01",
+      lines: [{ product_id: "A", sku: "RAM-07", quantity: 6 }],
+    }] });
+    const reverse = vi.spyOn(api, "reverseSupplierOrder").mockRejectedValue(new ApiError("supplier_credit_review_required", 409, "Fixture credit hold."));
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    root.querySelector<HTMLButtonElement>('[data-test="order-return"]')!.click();
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-return-confirm"]')!.click();
+    await flush();
+    expect(reverse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ order_id: "credited-receipt", action: "return" }));
+    const previous = locale.value;
+    try {
+      for (const language of ["en", "ar", "de"] as const) {
+        applyLocale(language);
+        await nextTick();
+        const expected = translate(language, "errors.supplier_credit_review_required");
+        expect(expected).not.toBe("errors.supplier_credit_review_required");
+        expect(root.querySelector('[data-test="supplier-return-review-error"]')?.textContent).toContain(expected);
+      }
+    } finally {
+      applyLocale(previous);
+    }
+    expect(root.querySelector('[data-test="catalog-error"]')).toBeNull();
+    expect(root.querySelector('[data-test="supplier-return-shelf-line"]')?.textContent).toContain("RAM-07");
+    expect(root.querySelector('[data-test="supplier-return-invoice-effect"]')).toBeNull();
+    const confirm = root.querySelector<HTMLButtonElement>('[data-test="supplier-return-confirm"]')!;
+    expect(confirm.disabled).toBe(true);
+    confirm.click();
+    await flush();
+    expect(reverse).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-return-stock-entry"]')).toBeNull();
+    expect(root.querySelector('[data-test="order-return"]')).not.toBeNull();
+  });
+
+  it("resumes an unconfirmed pending price proposal without changing the original price", async () => {
+    const order: SupplierOrder = { order_id: "open-priced-order", supplier_id: "s", supplier: "Supplier", product_id: "A", quantity: 10,
+      status: "partial", agreed_currency: "EUR", location_id: null, stock_entry: "R1", invoice_amount: null, invoice_reference: null,
+      lines: [{ product_id: "A", quantity: 10, remaining_quantity: 4, received_quantity: 6, agreed_unit_rate: "100" }] };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order], pricing_currency: "EUR", amendment_proposals: true });
+    const snapshot = vi.spyOn(api, "supplierOutstandingPrice").mockResolvedValue({ order_id: order.order_id, product_id: "A",
+      currency: "EUR", open_units: 4, unit_rate: "100", price_revision: 1 });
+    const request = vi.spyOn(api, "proposeSupplierPrice").mockRejectedValueOnce(new ApiError("network", 0, "simulated no acknowledgement"))
+      .mockResolvedValueOnce({ proposal_id: "PENDING-1", order_id: order.order_id, product_id: "A", status: "pending", currency: "EUR",
+        open_units: 4, current_unit_rate: "100", proposed_unit_rate: "110", price_revision: 1 });
+    const receipt = vi.spyOn(api, "receiveSupplierOrder");
+    const payment = vi.spyOn(api, "recordSupplierInvoice");
+    const reload = async () => {
+      app.unmount();
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    await tab("orders");
+    };
+    const button = (test: string) => root.querySelector<HTMLButtonElement>(`[data-test="${test}"]`)!;
+    const set = (test: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    const key = 'smartstock:supplier-price-proposal:' + JSON.stringify(["company", "admin", order.order_id, "A"]);
+    try {
+      await reload();
+      button("supplier-proposal-open").click();
+      await flush();
+      expect(button("supplier-proposal-submit").disabled).toBe(true);
+      set("supplier-proposal-rate", "110.00");
+      set("supplier-proposal-reason", "New price offered by supplier");
+      await flush();
+      button("supplier-proposal-submit").click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-proposal-pending"]')?.textContent).toContain("4 × 110.00 EUR");
+      await reload();
+      button("supplier-proposal-open").click();
+      await flush();
+      expect(snapshot).toHaveBeenCalledTimes(1);
+      button("supplier-proposal-retry").click();
+      await flush();
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[0][0]).toEqual(request.mock.calls[1][0]);
+      expect(root.querySelector('[data-test="supplier-proposal-saved"]')?.textContent).toContain("PENDING-1");
+      expect(root.querySelector('[data-test="supplier-saved-agreement"]')?.textContent).toContain("100 EUR");
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(receipt).not.toHaveBeenCalled();
+      expect(payment).not.toHaveBeenCalled();
+      snapshot.mockResolvedValue({ order_id: order.order_id, product_id: "A", currency: "EUR", open_units: 4,
+        unit_rate: "100", price_revision: 1, pending_proposal_id: "PENDING-1" });
+      await reload();
+      button("supplier-proposal-open").click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-proposal-saved"]')?.textContent).toContain("PENDING-1");
+      expect(root.querySelector('[data-test="supplier-proposal-submit"]')).toBeNull();
+    } finally { sessionStorage.removeItem(key); }
+  });
+
+  it("previews the exact receipt lines without billing, and discards a preview after closing history", async () => {
+    const listed: SupplierOrder = {
+      order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 4, status: "partial", lines: [{ product_id: "A", quantity: 4 }],
+      location_id: null, stock_entry: "receipt-1", invoice_reference: null, invoice_amount: null,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [listed] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "receipt-1", reference: null, warehouse_name: null, location_code: null,
+      lines: [{ product_id: "A", sku: "A", quantity: 2 }], posted_cost: { amount: "20.00", currency: "EUR" },
+      bill_preview_lines: [{ receipt_line_id: "receipt-line-1", quantity: 2, unit_rate: "10.00", sku: "A" }],
+    }] });
+    const matched = { order_id: "purchase-1", posted: false as const, currency: "EUR", receipt_subtotal: "20.00",
+      lines: [{ receipt_line_id: "receipt-line-1", stock_entry: "receipt-1", quantity: 2, unit_rate: "10.00", subtotal: "20.00" }] };
+    let release!: (value: typeof matched) => void;
+    const delayed = new Promise<typeof matched>(resolve => { release = resolve; });
+    const preview = vi.spyOn(api, "previewSupplierBill").mockReturnValueOnce(delayed).mockResolvedValue(matched);
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    const history = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-history"]')!;
+    const open = () => root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview"]')!;
+    history().click();
+    await flush();
+    open().click();
+    await flush();
+    expect(preview).toHaveBeenCalledExactlyOnceWith({
+      company_id: "company", order_id: "purchase-1", lines: [{ receipt_line_id: "receipt-line-1", quantity: 2 }],
+    });
+    history().click();
+    release(matched);
+    await flush();
+    expect(root.querySelector('[data-test="supplier-bill-preview-result"]')).toBeNull();
+    history().click();
+    await flush();
+    open().click();
+    await flush();
+    expect(root.querySelector('[data-test="supplier-bill-preview-result"] bdi')?.textContent).toBe("20.00 EUR");
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview-select"]')!.click();
+    await flush();
+    const amount = root.querySelector<HTMLInputElement>('[data-test="supplier-bill-preview-quantity"]')!;
+    const chosen = root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview-selected"]')!;
+    for (const invalid of ["3", "1.5", "0", "-1"]) {
+      amount.value = invalid;
+      amount.dispatchEvent(new Event("input"));
+      chosen.click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-bill-preview-quantity-error"]')).not.toBeNull();
+    }
+    expect(preview).toHaveBeenCalledTimes(2);
+    preview.mockResolvedValueOnce({ ...matched, receipt_subtotal: "10.00", lines: [{ ...matched.lines[0], quantity: 1, subtotal: "10.00" }] });
+    amount.value = "1";
+    amount.dispatchEvent(new Event("input"));
+    chosen.click();
+    await flush();
+    expect(preview).toHaveBeenLastCalledWith({ company_id: "company", order_id: "purchase-1",
+      lines: [{ receipt_line_id: "receipt-line-1", quantity: 1 }] });
+    expect(root.querySelector('[data-test="supplier-bill-preview-result"] bdi')?.textContent).toBe("10.00 EUR");
+    expect(bill).not.toHaveBeenCalled();
+  });
+
+  it("shows the original SKU and rate for each exact preview line, rejecting changed rates or currency", async () => {
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [{
+      order_id: "purchase-two-lines", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 4, status: "partial", lines: [{ product_id: "A", quantity: 2 }, { product_id: "B", quantity: 2 }],
+      location_id: null, stock_entry: "receipt-2", invoice_reference: null, invoice_amount: null,
+    }] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "receipt-2", reference: null, warehouse_name: null, location_code: null,
+      posted_cost: { amount: "25.00", currency: "EUR" },
+      lines: [{ product_id: "A", sku: "RAM-07", quantity: 2 }, { product_id: "B", sku: "GPU-09", quantity: 1 }],
+      bill_preview_lines: [
+        { receipt_line_id: "receipt-line-a", quantity: 2, unit_rate: "10.00", sku: "RAM-07" },
+        { receipt_line_id: "receipt-line-b", quantity: 1, unit_rate: "5.00", sku: "GPU-09" },
+      ],
+    }] });
+    const result = { order_id: "purchase-two-lines", posted: false as const, currency: "EUR", receipt_subtotal: "25.00",
+      lines: [
+        { receipt_line_id: "receipt-line-b", stock_entry: "receipt-2", quantity: 1, unit_rate: "5.00", subtotal: "5.00" },
+        { receipt_line_id: "receipt-line-a", stock_entry: "receipt-2", quantity: 2, unit_rate: "10.00", subtotal: "20.00" },
+      ] };
+    const preview = vi.spyOn(api, "previewSupplierBill").mockResolvedValue(result);
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-receipt-history"]')!.click();
+    await flush();
+    const open = root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview"]')!;
+    open.click();
+    await flush();
+    const displayed = [...root.querySelectorAll('[data-test="supplier-bill-preview-result-line"]')];
+    expect(displayed.map(row => [...row.querySelectorAll("bdi")].map(value => value.textContent))).toEqual([
+      ["GPU-09", "1", "5.00 EUR", "5.00 EUR"], ["RAM-07", "2", "10.00 EUR", "20.00 EUR"],
+    ]);
+    for (const changed of [
+      { ...result, currency: "USD" },
+      { ...result, lines: [{ ...result.lines[0], unit_rate: "50.00" }, result.lines[1]] },
+    ]) {
+      preview.mockResolvedValueOnce(changed);
+      open.click();
+      await flush();
+      expect(root.querySelector('[data-test="supplier-bill-preview-result"]')).toBeNull();
+      expect(root.querySelector('[data-test="supplier-receipt-row"] [role="alert"]')).not.toBeNull();
+    }
+    expect(bill).not.toHaveBeenCalled();
   });
 
   it("does not reopen an earlier product when its reply finishes last", async () => {

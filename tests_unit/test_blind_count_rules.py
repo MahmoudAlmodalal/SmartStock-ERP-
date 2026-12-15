@@ -42,6 +42,15 @@ class BlindCountRulesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             review_state(expected, first, recount=first)
 
+    def test_matching_replacement_in_open_case_still_requires_blind_verification(self):
+        expected = Observation(4)
+        first = CountAttempt("worker", expected)
+        matching = CountAttempt("second", expected)
+        different = CountAttempt("second", Observation(3))
+        self.assertEqual(review_state(expected, first, linked_discrepancy=True), "recount_required")
+        self.assertEqual(review_state(expected, first, recount=matching, linked_discrepancy=True), "independent_review")
+        self.assertEqual(review_state(expected, first, recount=different, linked_discrepancy=True), "investigation_required")
+
     def test_two_person_team_can_recount_without_authorizing_the_counter(self):
         expected = Observation(10)
         first = CountAttempt("employee", Observation(8))

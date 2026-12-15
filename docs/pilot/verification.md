@@ -11,7 +11,7 @@ On 13 December 2026 the three branches started from `e19fd00` and were combined 
 | ERPNext | 193 passes and one skip in the full 194-test run. The skipped shelf archive test passed separately after adding one unit to the empty fixture shelf. |
 | Pilot orders | Two fixture tests passed again after the Arabic PDF changes. Both exercised posting, dispatch, invoicing, HTML and PDF generation in Arabic, English and German, and a synthetic accounting acknowledgement with retry. |
 | Assembly | All 16 assembly tests passed again after the parts list change. They cover serialized GPU quarantine, replacement, dispatch, paused build printing, supervisor return and repeated operations. |
-| Assessment | The [synthetic example](assessment.md) met the example thresholds and returned `rehearsal_only`. The speed gate uses the combined median for comparable order mixes. Each workflow also has its own reported median. |
+| Assessment | The [synthetic example](assessment.md) returns `reject` and `rehearsal_only`: stocked picking improves by 30%, but PC parts picking improves by 21.43%. The lower workflow improvement controls the speed gate; each workflow must maintain its own accuracy. |
 
 The disposable Docker project used the pinned Frappe and ERPNext revisions with this checkout's SmartStock source mounted read-only. The fixture had two companies and three warehouses. The focused modules are `smartstock.test_pilot_orders`, `smartstock.test_assembly` and `smartstock.test_locations`.
 

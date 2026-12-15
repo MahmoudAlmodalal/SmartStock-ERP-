@@ -5,8 +5,9 @@
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { execSync as runCommand } from "node:child_process";
+import { execSync as runCommand, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { runBlindCountSmoke, runBlindRecountHandoff, runBlindReviewSmoke } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
@@ -187,7 +188,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await owner.fill('[data-test="usr"]', "owner@smartstock.example.com");
     await owner.fill('[data-test="pwd"]', PASSWORD);
     await owner.click('[data-test="signin-submit"]');
-    await owner.waitForURL(`**#/${companyA}/receiving`);
+    await owner.waitForURL(`**#/${companyA}/home`);
     await owner.click('[data-test="nav-stock"]');
     await owner.evaluate(() => {
       window.stockExportClicks = 0;
@@ -206,6 +207,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await owner.click(button);
     await started;
     await owner.selectOption('[data-test="company"]', companyB);
+    await owner.waitForURL(`**#/${companyB}/home`);
+    await owner.click('[data-test="nav-stock"]');
     await owner.waitForURL(`**#/${companyB}/stock`);
     const [nextFile, nextReply] = await Promise.all([
       owner.waitForEvent("download"),
@@ -233,7 +236,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Catalog flow as the fixture administrator: supplier, draft order, receive onto a shelf, return.
 {
-  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  // This scenario intercepts Catalog GETs to emulate a deliberately omitted SKU.
+  // Keep those requests under Playwright's routing, not a staff service worker.
+  const adminCtx = await smokeContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 900, height: 1100 } });
   const admin = await adminCtx.newPage();
   const stage = async (name) => { try { await admin.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); } catch {} };
   try {
@@ -324,20 +329,37 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForSelector('[data-test="supplier-order"]', { timeout: 45000 });
     check("real: after a reload the suppliers and earlier orders are listed again", (await admin.locator('[data-test="order-supplier"] option:not([value=""])').count()) >= 1 && (await admin.locator('[data-test="supplier-order"]').count()) === 1);
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
+    await admin.locator('[data-test="supplier-agreement-mode"]').check();
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "5");
+    await admin.fill('[data-test="supplier-agreement-rate"]', "10.00");
     await admin.click('[data-test="order-add-line"]');
     await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
     await admin.fill('[data-test="order-qty"]', "3");
-    await admin.click('[data-test="order-add"]');
+    await admin.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const agreed = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
+    check("real: the Finance draft submits the exact agreed price for each SKU in the company currency",
+      agreed.body.agreed_currency === "EUR" && agreed.body.lines.map(line => line.agreed_unit_rate).join(",") === "10.00,5.00");
     await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 30000 });
     const two = admin.locator('[data-test="supplier-order"]').last();
     check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
+    await admin.reload();
+    await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 45000 });
+    const savedPrices = await two.locator('[data-test="supplier-saved-agreement"]').innerText();
+    check("real: Finance can reopen the exact saved prices without repricing the supplier draft",
+      savedPrices.includes("10 EUR") && savedPrices.includes("5 EUR"));
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
     await two.locator('[data-test="part-qty"]').first().fill("2");
     const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",
       () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), options);
-    const firstPart = await receivePart({ loseReply: true });
+    const fixtureProduct = "a0000000-0000-4000-8002-000000000001";
+    let firstPart;
+    setRateSafe(fixtureProduct, 13);
+    try {
+      firstPart = await receivePart({ loseReply: true });
+    } finally {
+      setRateSafe(fixtureProduct, 10);
+    }
     assert.ok(firstPart.data.stock_entry, "the fixture partial delivery must create a Stock Entry");
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ timeout: 30000 });
     await admin.reload();
@@ -351,6 +373,83 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(replay.body, firstPart.body);
     check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
+    await two.locator('[data-test="supplier-proposal-open"]').first().click();
+    const proposalPanel = two.locator('[data-test="supplier-proposal-panel"]');
+    const beforeProposal = await proposalPanel.locator('[data-test="supplier-proposal-snapshot"]').innerText();
+    await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("11");
+    await proposalPanel.locator('[data-test="supplier-proposal-reason"]').fill("Synthetic supplier proposal in fixture");
+    const proposedRate = await fixturePostReply(admin, "propose_supplier_price", () => proposalPanel.locator('[data-test="supplier-proposal-submit"]').click());
+    await proposalPanel.locator('[data-test="supplier-proposal-saved"]').waitFor();
+    check("real: Finance proposes 11 for only the three outstanding units and the old agreed price remains unchanged",
+      beforeProposal.includes("3 × 10 EUR") && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
+      proposedRate.data.proposed_unit_rate === "11" && (await two.locator('[data-test="supplier-saved-agreement"]').innerText()).includes("10 EUR"));
+    await proposalPanel.locator('[data-test="supplier-proposal-close"]').click();
+    const reviewerContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+    try {
+      const reviewer = await reviewerContext.newPage();
+      const company = "a0000000-0000-4000-8000-000000000001";
+      await reviewer.goto(`${BASE}/smartstock?company=${company}`);
+      await reviewer.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+      await reviewer.fill('[data-test="usr"]', "owner@smartstock.example.com");
+      await reviewer.fill('[data-test="pwd"]', PASSWORD);
+      await reviewer.click('[data-test="signin-submit"]');
+      await reviewer.waitForFunction((id) =>
+        document.querySelector('[data-test="company"]')?.value === id &&
+        document.querySelector('[data-test="nav-members"]')?.hash === `#/${id}/members`, company, { timeout: 45000 });
+      await reviewer.click('[data-test="nav-members"]');
+      const storedProposal = reviewer.locator('[data-test="supplier-price-review"]');
+      await storedProposal.locator('[data-test="supplier-review-reference"]').fill(proposedRate.data.proposal_id);
+      await storedProposal.locator('[data-test="supplier-review-load"]').click();
+      const evidence = await storedProposal.locator('[data-test="supplier-review-evidence"]').innerText();
+      check("real: a separate owner can review the exact proposal in Members, but an approval needs a reason",
+        evidence.includes("10 → 11 EUR") && evidence.includes("3 outstanding units") &&
+        evidence.includes("Synthetic supplier proposal in fixture") &&
+        await storedProposal.locator('[data-test="supplier-review-approve"]').isDisabled());
+      // Do not approve in this browser journey. The seller invoice below must remain at its original value.
+    } finally {
+      await reviewerContext.close();
+    }
+    const previewHistory = two.locator('[data-test="supplier-receipt-history"]');
+    await previewHistory.click();
+    const previewLot = two.locator('[data-test="supplier-receipt-row"]').filter({ hasText: firstPart.data.stock_entry });
+    const previewPosts = [];
+    const countPreviewPosts = request => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "POST" && path.includes("/api/method/smartstock.api.v1.")) {
+        previewPosts.push(path.split(".").pop());
+      }
+    };
+    admin.on("request", countPreviewPosts);
+    try {
+      const preview = await fixturePostReply(admin, "preview_supplier_bill",
+        () => previewLot.locator('[data-test="supplier-bill-preview"]').click());
+      const shown = await previewLot.locator('[data-test="supplier-bill-preview-result"]').innerText();
+      check("real: Finance previews exactly two received units at their posted cost, without a bill or a stock write",
+        preview.data.posted === false && preview.data.currency === "EUR" && preview.data.receipt_subtotal === "20.00" &&
+        preview.data.lines.length === 1 && preview.data.lines[0].stock_entry === firstPart.data.stock_entry &&
+        preview.data.lines[0].quantity === 2 && shown.includes("20.00 EUR") && shown.includes("Preview only") &&
+        await two.locator('[data-test="invoice-save"]').count() === 0 &&
+        JSON.stringify(previewPosts) === '["preview_supplier_bill"]');
+      await previewLot.locator('[data-test="supplier-bill-preview-select"]').click();
+      const quantity = previewLot.locator('[data-test="supplier-bill-preview-quantity"]');
+      await quantity.fill("3");
+      await previewLot.locator('[data-test="supplier-bill-preview-selected"]').click();
+      await previewLot.locator('[data-test="supplier-bill-preview-quantity-error"]').waitFor();
+      assert.equal(previewPosts.length, 1);
+      await quantity.fill("1");
+      const selected = await fixturePostReply(admin, "preview_supplier_bill",
+        () => previewLot.locator('[data-test="supplier-bill-preview-selected"]').click());
+      const selectedSubtotal = await previewLot.locator('[data-test="supplier-bill-preview-total"]').innerText();
+      const selectedLine = await previewLot.locator('[data-test="supplier-bill-preview-result-line"] bdi').allInnerTexts();
+      check("real: Finance can preview one unit of a two-unit supplier receipt without posting a bill",
+        selected.data.posted === false && selected.data.lines[0].quantity === 1 && selected.data.receipt_subtotal === "10.00" &&
+        selectedSubtotal === "10.00 EUR" && JSON.stringify(previewPosts) === '["preview_supplier_bill","preview_supplier_bill"]');
+      check("real: supplier bill preview displays the exact SKU, selected quantity, original rate, and line subtotal",
+        selectedLine.join("|") === `RAM-001|1|${selected.data.lines[0].unit_rate} EUR|10.00 EUR`);
+    } finally {
+      admin.off("request", countPreviewPosts);
+      await previewHistory.click();
+    }
     await two.locator('[data-test="order-shelf"]').selectOption({ label: "B-03" });
     await two.locator('[data-test="part-qty"]').first().fill("2");
     // Send the exact same delivery twice while both HTTPS requests are in flight.
@@ -585,25 +684,51 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // Model the first Catalog page omitting one product while keeping the order API real.
     const productList = url => url.pathname.endsWith(".list_products");
+    let catalogPagesWithoutSku = 0;
     await admin.route(productList, async route => {
       const request = new URL(route.request().url());
       if (request.searchParams.has("search")) return route.continue();
       const response = await route.fetch();
       const payload = await response.json();
-      const products = payload.message.products.filter(product => product.sku !== "SMOKE-2");
+      const initial = payload.message.products;
+      const products = initial.filter(product => product.sku !== "SMOKE-2");
+      if (products.length < initial.length) catalogPagesWithoutSku++;
       await route.fulfill({ response, json: { ...payload, message: { ...payload.message, products } } });
     });
     try {
+      const draftRead = admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "purchase";
+      });
       await admin.reload();
       await admin.click('[data-test="catalog-tab-orders"]');
+      const preference = (await (await draftRead).json()).message;
+      const draftPicker = admin.locator('[data-test="order-product"]');
+      await draftPicker.waitFor();
+      const restoredSku = preference.revision ? preference.value?.fields?.orderProduct?.product_id : null;
+      if (restoredSku) {
+        // A restored draft legitimately keeps its selected SKU outside the
+        // first Catalog page. Clear it only after restoration finishes.
+        await admin.waitForFunction(id => document.querySelector('[data-test="order-product"]')?.value === id, restoredSku);
+        await draftPicker.selectOption("");
+      }
       await admin.locator('[data-test="supplier-order-search"]').waitFor();
       await admin.fill('[data-test="supplier-order-search"]', "smoke-2");
       await admin.selectOption('[data-test="supplier-order-status"]', "returned");
       const matched = admin.locator('[data-test="supplier-order"]');
-      await matched.waitFor();
-      check("real: supplier orders show and find a SKU outside the initial Catalog response",
-        (await matched.count()) === 1 && (await matched.innerText()).includes("SMOKE-2 × 3") &&
-        (await admin.locator('[data-test="order-product"] option').allTextContents()).every(label => !label.includes("SMOKE-2")));
+      await matched.first().waitFor();
+      const returnedRows = await matched.allInnerTexts();
+      const initialChoices = await admin.locator('[data-test="order-product"] option').allTextContents();
+      const outsideCatalog = catalogPagesWithoutSku > 0 && initialChoices.length > 1 &&
+        initialChoices.every(label => !label.includes("SMOKE-2"));
+      const returnedOrderMatches = returnedRows.length === 1 && returnedRows[0].includes("SMOKE-2 × 3") &&
+        returnedRows[0].includes(postedReturn.return_stock_entry);
+      if (!outsideCatalog || !returnedOrderMatches) console.log("synthetic off-page supplier evidence", {
+        catalogPagesWithoutSku, initialChoiceCount: initialChoices.length,
+        skuInitiallyVisible: initialChoices.some(label => label.includes("SMOKE-2")),
+        returnedRows: returnedRows.length, returnedOrderMatches,
+      });
+      check("real: supplier orders show and find a SKU outside the initial Catalog response", outsideCatalog && returnedOrderMatches);
 
       await admin.click('[data-test="supplier-order-clear-filters"]');
       await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
@@ -791,10 +916,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: refreshing shows the confirmed order without a second confirmation request",
       confirmationPosts === 1 && (await admin.locator('[data-test="orders-refresh-error"]').count()) === 0);
     admin.off("request", recordConfirm);
+    await admin.locator('[data-test="locale"]').selectOption("en");
     await ord.locator('[data-test="order-documents"]').click();
     const [pl] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-picklist"]').click()]);
     await pl.waitForLoadState();
-    check("real: the pick list printout opens from the backend", (await pl.content()).includes("Kommissionierliste"));
+    await pl.getByRole("heading", { name: "Pick list", exact: true }).waitFor();
+    check("real: the pick list printout opens from the backend in the selected language", await pl.locator("html").getAttribute("lang") === "en");
     await pl.close();
     await ord.locator('[data-test="order-documents"]').click();
     await ord.locator('[data-test="order-picklist"]').click();
@@ -811,7 +938,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-test="order-documents"]').click();
     const [dn] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="order-print-delivery"]').click()]);
     await dn.waitForLoadState();
-    check("real: the delivery note printout opens from the backend", (await dn.content()).includes("Lieferschein"));
+    await dn.getByRole("heading", { name: "Delivery note", exact: true }).waitFor();
+    check("real: the delivery note printout opens from the backend in the selected language", await dn.locator("html").getAttribute("lang") === "en");
     await dn.close();
     await stage("real-orders-dispatched");
     // Synthetic accounting destination that loses its acknowledgement: the outcome is unclear and Finance must reconcile.
@@ -866,7 +994,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-test="order-documents"]').click();
     const [bill] = await Promise.all([adminCtx.waitForEvent("page", { timeout: 45000 }), ord.locator('[data-test="invoice-print"]').click()]);
     await bill.waitForLoadState();
-    check("real: the invoice printout opens from the backend", (await bill.content()).includes("Rechnung"));
+    await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
+    check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");
     await bill.close();
     await ord.locator('[data-test="order-more"]').click();
     await ord.locator('[data-test="shipment-return"]').click();
@@ -1303,7 +1432,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
     await admin.fill('[data-test="pwd"]', PASSWORD);
     await admin.click('[data-test="signin-submit"]');
-    await admin.waitForURL(`**#/${company}/receiving`);
+    await admin.waitForURL(`**#/${company}/home`);
     await admin.click('[data-test="nav-orders"]');
     await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-seller"]', "Assembly Smoke Seller");
@@ -1320,7 +1449,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: assembly reserves a work order for the default BOM", started.status === "assembling" && !!started.work_order);
     await order.locator('[data-test="order-documents"]').click();
     const [parts] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="build-print"]').click()]);
-    await parts.getByRole("heading", { name: "Kommissionierliste Montage", exact: true }).waitFor();
+    await parts.getByRole("heading", { name: "Parts list", exact: true }).waitFor();
     const partRow = parts.locator("tbody tr").filter({ hasText: part });
     const partCells = await partRow.locator("td").allTextContents();
     check("real: the assembly parts list shows the component, shelf and two pieces",
@@ -1388,7 +1517,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await order.locator('[data-status="dispatched"]').waitFor();
     await order.locator('[data-test="order-documents"]').click();
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
-    await delivery.getByRole("heading", { name: "Lieferschein", exact: true }).waitFor();
+    await delivery.getByRole("heading", { name: "Delivery note", exact: true }).waitFor();
     const deliveryCells = await delivery.locator("tbody tr").filter({ hasText: device }).locator("td").allTextContents();
     check("real: the assembled device dispatches with a matching delivery note",
       sent.order_id === started.order_id && sent.status === "dispatched" && !!sent.delivery_note &&
@@ -1405,7 +1534,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       Number(billed.lines[0].rate) === 40 && (await number.innerText()).trim() === billed.invoice);
     await order.locator('[data-test="order-documents"]').click();
     const [bill] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="invoice-print"]').click()]);
-    await bill.getByRole("heading", { name: "Rechnung", exact: true }).waitFor();
+    await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
     const billText = await bill.locator("body").innerText();
     const itemCells = await bill.locator("tbody tr").filter({ hasText: "Synthetic assembled device" }).locator("td").allTextContents();
     check("real: the assembled device invoice print matches its invoice, delivery and amount",
@@ -1480,8 +1609,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await page.waitForSelector('[data-test="transfer-target"]', { timeout: 30000 });
     await page.waitForFunction((u) => [...document.querySelectorAll('[data-test="transfer-target"] option')].some((o) => o.value === u), to, { timeout: 30000 });
     await page.selectOption('[data-test="transfer-target"]', to);
-    await page.click('[data-test="transfer-submit"]');
-    await page.waitForSelector('[data-test="transfer-done"]', { timeout: 30000 });
+    let transferPosts = 0;
+    const countTransfer = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".transfer_ownership")) transferPosts++;
+    };
+    page.on("request", countTransfer);
+    try {
+      await page.click('[data-test="transfer-submit"]');
+      await page.locator('[data-test="transfer-confirm"]').waitFor();
+      assert.equal(transferPosts, 0, "Opening the review must not transfer ownership.");
+      const result = await fixturePostReply(page, "transfer_ownership", () => page.click('[data-test="transfer-confirm"]'));
+      assert.equal(result.data.owner, to);
+      await page.waitForSelector('[data-test="transfer-done"]', { timeout: 30000 });
+      assert.equal(transferPosts, 1);
+    } finally {
+      page.off("request", countTransfer);
+    }
   };
   const roleOf = (page, user) => page.locator(`[data-test="member"][data-user="${user}"] [data-test="role"]`).inputValue();
   let restored = false;
@@ -2312,8 +2455,22 @@ function setCompanyBFixtureMembership(enabled) {
     assert.equal(started.status, "assembling");
     assert.ok(started.work_order);
     await act("pick_build", "build-pick");
-    await order.locator('[data-test="build-complete"]').click();
-    await order.locator('[data-test="build-serial-value"]').fill(serial);
+    const ready = order.locator('[data-test="build-complete"]:enabled');
+    await ready.waitFor();
+    const preparationCalls = [];
+    const observePreparation = request => {
+      const action = new URL(request.url()).pathname.split(".").pop();
+      if (["build_completion_options", "list_orders", "complete_build"].includes(action)) {
+        preparationCalls.push([request.method(), action]);
+      }
+    };
+    admin.on("request", observePreparation);
+    try {
+      await ready.click();
+      await order.locator('[data-test="build-serial-value"]').fill(serial);
+    } finally { admin.off("request", observePreparation); }
+    check("real: opening the native serial scanner only reads the tracking mode",
+      JSON.stringify(preparationCalls) === JSON.stringify([["GET", "build_completion_options"]]));
     const lost = await act("complete_build", "build-serial-confirm", { loseReply: true });
     const pending = admin.locator('[data-test="build-serial-pending"]');
     await pending.waitFor();
@@ -2440,6 +2597,47 @@ function setCompanyBFixtureMembership(enabled) {
     const visitText = await visits.innerText();
     assert.match(visitText, /They do not confirm which parts were installed/);
     assert.ok(!visitText.includes(privateNote) && !visitText.includes(buyer));
+
+    // Use the real read with a one-row page; interrupt only the first continuation.
+    const nativeTraceRequest = url => url.pathname.endsWith(".trace_inventory")
+      && url.searchParams.get("identifier") === serial;
+    const reads = [];
+    let firstMovement;
+    let resumedMovement;
+    await admin.route(nativeTraceRequest, async route => {
+      const url = new URL(route.request().url());
+      const page = Number(url.searchParams.get("page"));
+      reads.push([page, url.searchParams.get("after_movement")]);
+      if (reads.length === 2) return route.abort("failed");
+      url.searchParams.set("page_size", "1");
+      const response = await route.fetch({ url: url.href });
+      if (response.ok()) {
+        const { message } = await response.json();
+        if (page === 1) firstMovement = message.movements[0];
+        if (page === 2) resumedMovement = message.movements[0];
+      }
+      await route.fulfill({ response });
+    });
+    try {
+      await find.click();
+      const next = catalogTrace.getByRole("button", { name: "Next", exact: true });
+      await next.waitFor();
+      assert.ok(firstMovement?.movement_id);
+      assert.match(firstMovement.posting_datetime, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
+      await catalogTrace.locator(`time[datetime="${firstMovement.posting_datetime}"]`).waitFor();
+      await next.click();
+      const retry = catalogTrace.locator('[data-test="trace-retry-page"]');
+      await retry.waitFor();
+      assert.equal((await catalogTrace.locator('[data-test="trace-confirmed-page"]').textContent()).trim(), "Movement page 1");
+      await retry.click();
+      await catalogTrace.getByText("Movement page 2", { exact: true }).waitFor();
+      assert.deepEqual(reads, [[1, null], [2, firstMovement.movement_id], [2, firstMovement.movement_id]]);
+      assert.ok(resumedMovement && resumedMovement.movement_id !== firstMovement.movement_id);
+      assert.equal(await catalogTrace.locator("li").getByText(resumedMovement.voucher_no, { exact: true }).count(), 1);
+      check("real: inventory trace retries from the same native movement and shows the ERPNext posting time", true);
+    } finally {
+      await admin.unroute(nativeTraceRequest);
+    }
     await identity.fill("FIXTURE-OTHER-UNIT");
     await visits.waitFor({ state: "detached" });
     check("real: the exact manufactured serial shows only minimal service custody and hides it when the serial changes", true);
@@ -2455,6 +2653,175 @@ function setCompanyBFixtureMembership(enabled) {
     check("real: tracked assembly and inspection release", false);
   } finally {
     try { await ctx.close(); } finally { if (granted) setCompanyBFixtureMembership(false); }
+  }
+}
+
+try {
+  const blindFixture = (method, args) => {
+    execSync(`../runtime/compose exec -T backend bench --site ${SITE} execute smartstock.fixtures.${method} --kwargs '${JSON.stringify(args)}'`,
+      { stdio: "pipe", timeout: 60000 });
+  };
+  blindFixture("set_browser_blind_count_labels", { language: "ar" });
+  try {
+    blindFixture("seed_browser_recount_stock", {});
+    await runBlindCountSmoke({
+      context, stockObserver: page, base: BASE, check, shots: SHOTS,
+      ageLease: (baseline, stage) => blindFixture("age_browser_blind_count_lease", { baseline_id: baseline, stage }),
+      verifyEvidence: (baseline, attempt, recount) => blindFixture("verify_browser_blind_count_evidence", {
+        baseline_id: baseline, attempt_id: attempt, recount_id: recount,
+      }),
+    });
+  } finally {
+    blindFixture("set_browser_blind_count_labels", { language: "en" });
+  }
+  const secondary = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  const defaultCounter = "both-receiver@smartstock.example.com";
+  const primary = USER === defaultCounter ? context : await smokeContext({ ignoreHTTPSErrors: true });
+  async function loginCounter(ctx, email) {
+    const login = await ctx.newPage();
+    try {
+      await login.goto(BASE + "/smartstock");
+      await login.fill('[data-test="usr"]', email);
+      await login.fill('[data-test="pwd"]', PASSWORD);
+      await login.click('[data-test="signin-submit"]');
+      await login.locator('[data-test="nav-receiving"]').waitFor();
+    } finally {
+      await login.close();
+    }
+  }
+  try {
+    if (primary !== context) await loginCounter(primary, defaultCounter);
+    await loginCounter(secondary, "single-receiver@smartstock.example.com");
+    blindFixture("seed_browser_recount_stock", { scope: "handoff" });
+    let handoffBaseline;
+    await runBlindRecountHandoff({
+      original: primary, assigned: secondary, stockObserver: page, base: BASE, check, shots: SHOTS,
+      verifyEvidence: (baseline, attempt, recount) => {
+        blindFixture("verify_browser_blind_count_evidence", {
+          baseline_id: baseline, attempt_id: attempt, recount_id: recount, scope: "handoff",
+        });
+        handoffBaseline = baseline;
+      },
+    });
+    const supervisor = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 390, height: 844 } });
+    try {
+      await loginCounter(supervisor, "owner@smartstock.example.com");
+      await runBlindReviewSmoke({
+        supervisor, counter: secondary, stockObserver: page, base: BASE, check, shots: SHOTS,
+        prepareZeroRehearsal: () => {
+          assert.ok(handoffBaseline, "The synthetic recount must be verified before rehearsal");
+          blindFixture("record_browser_zero_count_rehearsal", { baseline_id: handoffBaseline });
+        },
+      });
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await secondary.close();
+    if (primary !== context) await primary.close();
+  }
+} catch (error) {
+  // Bench captures the Python diagnostic separately from the command wrapper.
+  // Keep only the bounded exception/validation lines from the disposable fixture.
+  const diagnostics = [error.stderr, error.stdout].flatMap(value => value?.toString().split(/\r?\n/) ?? [])
+    .filter(line => /Error:|Exception:|count_[a-z_]+|Expected the (exact|original)/.test(line)).slice(-8);
+  console.log("real blind count failed:", String(error).slice(0, 380), diagnostics.join(" | ").slice(0, 1400));
+  check("real: blind count rehearsal", false);
+}
+
+// Leave real, linked invoice evidence in the disposable source before backup.
+// The earlier purchasing tests deliberately used reference-only invoices.
+if (results.every(([, ok]) => ok)) {
+  const financeContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const fixtureCompany = "a0000000-0000-4000-8000-000000000001";
+    const finance = await financeContext.newPage();
+    await finance.goto(`${BASE}/smartstock?company=${fixtureCompany}`);
+    await finance.waitForSelector('[data-test="signin"]', { timeout: 45000 });
+    await finance.fill('[data-test="usr"]', "administrator@smartstock.example.com");
+    await finance.fill('[data-test="pwd"]', PASSWORD);
+    await finance.click('[data-test="signin-submit"]');
+    await finance.waitForURL(`**#/${fixtureCompany}/home`);
+    await finance.click('[data-test="nav-catalog"]');
+    await finance.fill('[data-test="supplier-name"]', "Restore Check Supplier");
+    const added = await fixturePostReply(finance, "add_supplier", () => finance.click('[data-test="supplier-add"]'));
+    // Use a dedicated SKU so earlier receipts, quarantines, or blind-count holds cannot affect this rehearsal.
+    const restoreSku = "RESTORE-BILL-LOT";
+    await finance.fill('[data-test="product-sku"]', restoreSku);
+    await finance.fill('[data-test="product-name"]', "Restore bill lot fixture");
+    const created = await fixturePostReply(finance, "create_product", () => finance.click('[data-test="product-add"]'));
+    assert.equal(created.data.sku, restoreSku);
+    await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
+    await finance.locator('[data-test="supplier-agreement-mode"]').check();
+    await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
+    await finance.selectOption('[data-test="order-product"]', { label: `${restoreSku} · Restore bill lot fixture` });
+    await finance.fill('[data-test="order-qty"]', "2");
+    await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const drafted = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
+    const row = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
+    await row.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+    await row.locator('[data-test="part-qty"]').fill("1");
+    const part = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive-part"]').click());
+    await row.locator('[data-test="order-shelf"]').selectOption({ label: "B-03" });
+    await row.locator('[data-test="order-receive"]:enabled').waitFor();
+    const remainder = await fixturePostReply(finance, "receive_supplier_order", () => row.locator('[data-test="order-receive"]').click());
+
+    // Apply the fixture-only profile after the other scenarios and refresh every
+    // live web worker. Frappe v16 caches site configuration per process; a
+    // separate bench clear-cache process does not refresh the web workers.
+    const compose = (...args) => execFileSync("../runtime/compose", args,
+      { timeout: 60000, encoding: "utf8", stdio: "pipe" });
+    const bench = (...args) => compose("exec", "-T", "backend", "bench", "--site", SITE, ...args);
+    const output = bench("execute", "smartstock.restore_fixture.native_payables_profile", "--kwargs", JSON.stringify({ supplier_id: added.data.supplier_id }));
+    const config = JSON.parse(output.trim().split(/\r?\n/).at(-1));
+    assert.ok(config[fixtureCompany]?.suppliers?.[added.data.supplier_id]);
+    bench("set-config", "-p", "--", "smartstock_supplier_payables", JSON.stringify(config));
+    bench("set-config", "-p", "--", "smartstock_supplier_bill_lot_evidence", `{"${fixtureCompany}":True}`);
+    compose("restart", "backend");
+    const deadline = Date.now() + 45000;
+    let live = false;
+    do {
+      try {
+        live = await finance.evaluate(async () => {
+          const reply = await fetch("/api/method/ping", { cache: "no-store", signal: AbortSignal.timeout(2500) });
+          return reply.ok && (await reply.json()).message === "pong";
+        });
+      } catch {
+        // The gateway may temporarily return 502 while workers start.
+      }
+      if (!live) await new Promise(resolve => setTimeout(resolve, 500));
+    } while (!live && Date.now() < deadline);
+    assert.ok(live, "The disposable ERPNext web workers did not restart over HTTPS");
+
+    await row.locator('[data-test="invoice-amount"]').fill("10");
+    await row.locator('[data-test="invoice-ref"]').fill("RESTORE-NATIVE-LOT-1");
+    const bill = await fixturePostReply(finance, "record_supplier_invoice", () => row.locator('[data-test="invoice-save"]').click());
+    assert.equal(bill.data.order_id, drafted.data.order_id, "The invoice acknowledgement must identify this fixture order");
+    assert.ok(bill.data.purchase_invoice, "The live request recorded a reference only; expected a native ERPNext purchase invoice");
+    assert.ok(!bill.data.payment_entry, "The fixture must not record a supplier payment");
+    await row.locator('[data-test="supplier-invoice-lot-open"]').click();
+    const evidence = row.locator('[data-test="supplier-invoice-lot-row"]');
+    await evidence.first().waitFor();
+    const linked = await evidence.allInnerTexts();
+    const deliveries = [part.data.receipt_stock_entry, remainder.data.receipt_stock_entry];
+    check("real: the backup source contains two verified native invoice-to-receipt links, with no payment",
+      linked.length === 2 && new Set(deliveries).size === 2 &&
+      deliveries.every(entry => entry && linked.some(line => line.includes(entry) && line.includes("1 × 5 EUR"))));
+    check("real: verified invoice links show the company SKU for both original receipt lines",
+      (await evidence.locator('[data-test="supplier-invoice-lot-sku"]').allInnerTexts()).join("|") === `${restoreSku}|${restoreSku}`);
+    const first = evidence.filter({ hasText: part.data.receipt_stock_entry });
+    const second = evidence.filter({ hasText: remainder.data.receipt_stock_entry });
+    const dates = await evidence.locator('[data-test="supplier-invoice-lot-date"]').allInnerTexts();
+    check("real: two distinct invoice receipt links display their original shelves and ERPNext receipt dates",
+      (await first.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "A-01" &&
+      (await second.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "B-03" &&
+      dates.length === 2 && dates.every(date => /^\d{4}-\d{2}-\d{2}$/.test(date)));
+  } catch (error) {
+    console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
+    check("real: native supplier evidence for backup", false);
+  } finally {
+    await financeContext.close();
   }
 }
 

@@ -5,6 +5,8 @@ from uuid import UUID
 
 import frappe
 
+from smartstock.blind_count_profiles import REVIEWER_ROLES, workspace_enabled
+
 COMPANY = "SmartStock Company"
 MEMBERSHIP = "SmartStock Company Membership"
 RECEIVE_STOCK = "receive_stock"
@@ -16,6 +18,7 @@ ROLE_CAPABILITIES = {
         "manage_company_profile",
         "manage_memberships",
         "manage_owner_assignments",
+        "review_supplier_price_proposals",
     ),
     "Administrator": (
         *READ_CAPABILITIES,
@@ -60,6 +63,9 @@ class CompanyContext(TypedDict):
     capabilities: NotRequired[tuple[str, ...]]
     dashboard_view: NotRequired[str]
     sales_billing_required: NotRequired[bool]
+    blind_count_workspace: NotRequired[bool]
+    blind_count_review: NotRequired[bool]
+    supplier_price_review: NotRequired[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +192,14 @@ def get_context(company_id: str | None) -> CompanyContext:
             context["dashboard_view"] = saved
         context["company_id"] = selection.company_id
         context["capabilities"] = selection.capabilities
+        role = next((c["role"] for c in context["companies"] if c["company_id"] == selection.company_id), "")
+        context["blind_count_workspace"] = workspace_enabled(selection.company_id, role)
+        context["blind_count_review"] = context["blind_count_workspace"] and role in REVIEWER_ROLES
+        if "review_supplier_price_proposals" in selection.capabilities:
+            from smartstock.supplier_amendment_reviews import supplier_reviews_enabled
+
+            if supplier_reviews_enabled(selection):
+                context["supplier_price_review"] = True
         from smartstock.commerce import settings
         context["sales_billing_required"] = not settings(selection)["tax_template"] and (
             selection.company_id in (frappe.conf.get("smartstock_sales_billing") or {})

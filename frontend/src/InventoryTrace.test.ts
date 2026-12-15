@@ -103,6 +103,35 @@ describe("inventory trace search", () => {
     expect(componentPanel()).toBeNull();
   });
 
+  it("requires a fresh scan after changing product or switching between serial and batch", async () => {
+    const replacementProduct = { ...product, product_id: "replacement", sku: "TRACE-002" };
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("OLD"))
+      .mockResolvedValueOnce({ ...trace("NEW-LOT"), sku: replacementProduct.sku });
+    await setup([product, replacementProduct]);
+    await edit("OLD");
+    await submit();
+    expect(result()).toContain("OLD");
+    chooseProduct(replacementProduct.product_id);
+    await flush();
+    expect(root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!.value).toBe("");
+    expect(result()).toBeUndefined();
+    await submit();
+    expect(search).toHaveBeenCalledTimes(1);
+
+    await edit("UNSENT-SERIAL");
+    const kind = root.querySelector<HTMLSelectElement>('[data-test="trace-kind"]')!;
+    kind.value = "batch";
+    kind.dispatchEvent(new Event("change"));
+    await flush();
+    expect(root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!.value).toBe("");
+    await submit();
+    expect(search).toHaveBeenCalledTimes(1);
+    await edit("NEW-LOT");
+    await submit();
+    expect(search).toHaveBeenLastCalledWith("company", replacementProduct.product_id, "batch", "NEW-LOT", 1);
+    expect(result()).toBe("TRACE-002 · NEW-LOT");
+  });
+
   it("shows original posted parts separately from current history and clears them when the serial changes", async () => {
     locale.value = "en";
     vi.spyOn(api, "traceInventory").mockResolvedValueOnce({
@@ -164,6 +193,113 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[data-test="trace-no-component-check"]')?.textContent).toContain("No physical slot check");
   });
 
+  it("explains the printed-label format and never searches with unsupported characters", async () => {
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValue(trace("Device/SL-123.4_A"));
+    await setup();
+    await edit("TEST ١٢");
+    const input = root.querySelector<HTMLInputElement>('[data-test="trace-identifier"]')!;
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(root.querySelector("#trace-label-format")).not.toBeNull();
+    await submit();
+    expect(search).not.toHaveBeenCalled();
+    await edit("  Device/SL-123.4_A  ");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    await submit();
+    expect(search).toHaveBeenCalledExactlyOnceWith("company", "product", "serial", "Device/SL-123.4_A", 1);
+  });
+
+  it("shows the exact ERPNext posting time and preserves a date-only older result", async () => {
+    locale.value = "en";
+    const base = { posting_date: "2026-12-15", warehouse: "Test shelf", voucher_type: "Stock Entry",
+      quantity: "1", invoices: [], work_order: null };
+    vi.spyOn(api, "traceInventory").mockResolvedValue({
+      ...trace("TIMED"), movements: [
+        { ...base, movement_id: "new", voucher_no: "NEW", posting_datetime: "2026-12-15T00:05:07" },
+        { ...base, movement_id: "old", voucher_no: "OLD" },
+      ],
+    });
+    await setup();
+    await edit("TIMED");
+    await submit();
+    const times = [...root.querySelectorAll("time")];
+    expect(times.map(time => [time.dateTime, time.textContent])).toEqual([
+      ["2026-12-15T00:05:07", "2026-12-15 00:05:07"], ["2026-12-15", "2026-12-15"],
+    ]);
+    expect(root.textContent).toContain("Movement posting times use the ERPNext site time zone.");
+  });
+
+  it("retries the failed movement page without losing the last confirmed results", async () => {
+    locale.value = "en";
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("TRACE-SERIAL", 1, true))
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce(trace("TRACE-SERIAL", 2));
+    await setup();
+    await edit("TRACE-SERIAL");
+    await submit();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-next"]')!.click();
+    await flush();
+    expect(result()).toContain("TRACE-SERIAL");
+    const pageStatus = root.querySelector('[data-test="trace-confirmed-page"]')!;
+    expect(pageStatus.getAttribute("role")).toBe("status");
+    expect(pageStatus.getAttribute("aria-atomic")).toBe("true");
+    expect(pageStatus.textContent).toBe("Movement page 1");
+    expect(root.querySelector('[role="alert"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-page"]')!.click();
+    await flush();
+    expect(search.mock.calls).toEqual([1, 2, 2].map(page => ["company", "product", "serial", "TRACE-SERIAL", page]));
+    expect(pageStatus.textContent).toBe("Movement page 2");
+    locale.value = "ar";
+    await flush();
+    expect(pageStatus.textContent).toBe(`صفحة الحركات ${new Intl.NumberFormat("ar").format(2)}`);
+    expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("uses saved boundaries for next, retry and previous, and drops them on a fresh first page", async () => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "A" })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ ...trace("PART", 2, true), next_after_movement: "B" })
+      .mockResolvedValueOnce({ ...trace("PART", 3), next_after_movement: null })
+      .mockResolvedValueOnce({ ...trace("PART", 2, true), next_after_movement: "B" })
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "NEW" })
+      .mockResolvedValueOnce({ ...trace("PART", 2), next_after_movement: null });
+    await setup();
+    await edit("PART");
+    await submit();
+    const click = async (selector: string, index = 0) => {
+      root.querySelectorAll<HTMLButtonElement>(selector)[index].click();
+      await flush();
+    };
+    await click('[data-test="trace-next"]');
+    await click('[data-test="trace-retry-page"]');
+    await click('[data-test="trace-next"]');
+    await click('[data-test="trace-prev"]');
+    await click('[data-test="trace-prev"]');
+    await click('[data-test="trace-next"]');
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "A"], [2, "A"], [3, "B"], [2, "A"], [1], [2, "NEW"]]);
+  });
+
+  it("returns to page one instead of silently shifting when the server rejects a boundary", async () => {
+    locale.value = "en";
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "OLD" })
+      .mockRejectedValueOnce(new ApiError("validation_error", 400, "Invalid", { after_movement: "Restart" }))
+      .mockResolvedValueOnce({ ...trace("PART", 1), next_after_movement: null });
+    await setup();
+    await edit("PART");
+    await submit();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-next"]')!.click();
+    await flush();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("Movement history changed.");
+    expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent).toBe("Movement page 1");
+    root.querySelector<HTMLButtonElement>('[data-test="trace-restart"]')!.click();
+    await flush();
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "OLD"], [1]]);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("clears a completed lookup when edited and keeps page reads scoped to the submitted criteria", async () => {
     const page = pending();
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("FIRST", 1, true)).mockReturnValueOnce(page.promise);
@@ -176,6 +312,9 @@ describe("inventory trace search", () => {
     expect(search).toHaveBeenLastCalledWith("company", "product", "serial", "FIRST", 2);
     await edit("NEXT");
     expect(result()).toBeUndefined();
+    const pageStatus = root.querySelector('[data-test="trace-confirmed-page"]')!;
+    expect(pageStatus.textContent).toBe("");
+    expect(pageStatus.classList.contains("sr-only")).toBe(true);
     page.reject(new ApiError("network", 0, "offline"));
     await flush();
     expect(root.querySelector('[role="alert"]')).toBeNull();

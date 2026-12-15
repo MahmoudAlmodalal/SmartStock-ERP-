@@ -235,8 +235,8 @@ def get_product(company_id: str, product_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str, page=None, page_size=None):
-    return _guard(lambda: inventory_trace.trace(company_id, product_id, kind, identifier, page, page_size))
+def trace_inventory(company_id: str, product_id: str, kind: str, identifier: str, page=None, page_size=None, after_movement=None):
+    return _guard(lambda: inventory_trace.trace(company_id, product_id, kind, identifier, page, page_size, after_movement))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -664,8 +664,8 @@ def convert_sales_quote():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_sales_quote(company_id: str, quote_id: str, format: str = "html"):
-    return _guard(lambda: quotes.print_quote(company_id, quote_id, format))
+def print_sales_quote(company_id: str, quote_id: str, format: str = "html", locale: str = "de"):
+    return _guard(lambda: quotes.print_quote(company_id, quote_id, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -702,6 +702,27 @@ def start_blind_count():
     return _guard(lambda: start_count(_body()))
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def blind_count_status(company_id: str, baseline_id: str):
+    from smartstock.blind_count_workspace import count_status
+
+    return _guard(lambda: count_status(company_id, baseline_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def find_blind_recount(company_id: str, location_id: str, product_id: str):
+    from smartstock.blind_count_workspace import find_recount
+
+    return _guard(lambda: find_recount(company_id, location_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def blind_recount_status(company_id: str, baseline_id: str):
+    from smartstock.blind_count_workspace import recount_status
+
+    return _guard(lambda: recount_status(company_id, baseline_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def resume_blind_count():
     from smartstock.blind_count_workspace import resume_count
@@ -714,6 +735,27 @@ def save_first_blind_count():
     from smartstock.blind_count_workspace import save_first_count
 
     return _guard(lambda: save_first_count(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def find_blind_count_review(company_id: str, location_id: str, product_id: str):
+    from smartstock.blind_count_workspace import find_review
+
+    return _guard(lambda: find_review(company_id, location_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def preview_blind_count_review(company_id: str, baseline_id: str):
+    from smartstock.blind_count_workspace import review_count
+
+    return _guard(lambda: review_count(company_id, baseline_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def save_blind_recount():
+    from smartstock.blind_count_workspace import save_recount
+
+    return _guard(lambda: save_recount(_body()))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -792,6 +834,11 @@ def reverse_supplier_order():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
+def preview_supplier_bill():
+    return _guard(lambda: suppliers.preview_supplier_bill(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))
 
@@ -801,6 +848,36 @@ def record_customer_payment():
     from smartstock.receivables import record_customer_payment
 
     return _guard(lambda: record_customer_payment(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def supplier_invoice_lot_evidence(company_id: str, order_id: str):
+    from smartstock.supplier_bill_readback import invoice_lot_evidence
+    return _guard(lambda: invoice_lot_evidence(company_id, order_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def propose_supplier_price():
+    from smartstock.supplier_amendment_requests import propose_outstanding_price
+    return _guard(lambda: propose_outstanding_price(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def supplier_outstanding_price(company_id: str, order_id: str, product_id: str):
+    from smartstock.supplier_amendment_requests import supplier_price_snapshot
+    return _guard(lambda: supplier_price_snapshot(company_id, order_id, product_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def approve_supplier_price_proposal():
+    from smartstock.supplier_amendment_reviews import approve_supplier_proposal
+    return _guard(lambda: approve_supplier_proposal(_body()))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def review_supplier_price_proposal(company_id: str, proposal_id: str):
+    from smartstock.supplier_amendment_reviews import supplier_price_review
+    return _guard(lambda: supplier_price_review(company_id, proposal_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

@@ -306,8 +306,9 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(checked[0]["repair_id"], ticket["repair_id"])
             self.assertEqual(checked[0]["stock_issue_state"], "posted")
             self.assertEqual(set(checked[0]), {
-                "installation_id", "repair_id", "part_serial", "stock_entry", "recorded_date", "stock_issue_state",
+                "installation_id", "repair_id", "display_code", "part_serial", "stock_entry", "recorded_date", "stock_issue_state",
             })
+            self.assertEqual(checked[0]["display_code"], ticket["display_code"])
             unrelated = inventory_trace.trace(COMPANY_A, host_product, "serial", "FIXTURE-REPAIR-OTHER-HOST")
             self.assertIsNone(unrelated["installation_history"])
             self.assertIsNone(unrelated["latest_component_check"])

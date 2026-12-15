@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LabelButton from "./LabelButton.vue";
 import { canViewProfit, profitAccess } from "./profit";
-import { computed, provide, nextTick, onMounted, ref, watch } from "vue";
+import { computed, provide, onBeforeUnmount, nextTick, onMounted, ref, watch } from "vue";
 import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
@@ -30,7 +30,8 @@ import Finance from "./Finance.vue";
 import Reports from "./Reports.vue";
 import Repairs from "./Repairs.vue";
 import Quotes from "./Quotes.vue";
-import { formatRoute, parseRoute, VIEWS, type Route, type View } from "./route";
+import BlindCountWorkspace from "./BlindCountWorkspace.vue";
+import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
@@ -73,7 +74,7 @@ const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
-const views = computed(() => permitted(caps.value));
+const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true));
 const current = computed(() => ctx.value?.companies.find(c => c.company_id === companyId.value));
 provide(profitAccess, computed(() => canViewProfit(current.value?.role)));
 const tablet = matchMedia("(min-width:761px) and (max-width:1100px)");
@@ -163,7 +164,7 @@ async function selectDashboard(next: string) {
   }
 }
 const canManageOrders = computed(() => caps.value.includes("manage_orders"));
-
+const canBlindCount = computed(() => ctx.value?.blind_count_workspace === true);
 const canReceive = computed(() => caps.value.includes("receive_stock"));
 const product = computed(() => products.value.find((p) => p.product_id === productId.value) ?? receiptProduct.value);
 const needsSerial = computed(() => ["serial", "serial_batch"].includes(product.value?.tracking ?? "none"));
@@ -242,11 +243,11 @@ async function loadCompany() {
     if (selected.company_id !== id) throw new ApiError("permission_denied", 403, "Company context did not match");
     ctx.value = selected;
     dashboard.value = selected.dashboard_view ?? "overview";
-    if (!views.value.includes(view.value)) view.value = "home";
+    if (!views.value.includes(view.value) && view.value !== "blindCount") view.value = "home";
     localStorage.setItem("smartstock:company", id);
     syncHash();
     if (canReceive.value) pending.value = loadPending(localStorage, key.value);
-    await refresh();
+    if (view.value !== "blindCount") await refresh();
   } catch (e) {
     if (!isCurrentCompany(id, epoch)) return;
     noteSession(e);
@@ -265,6 +266,9 @@ async function refreshCapabilities(ownershipChanged = false) {
     if (token !== generation) return;
     if (selected.user.login !== ctx.value?.user.login) { location.reload(); return; }
     if (selected.capabilities?.join() !== caps.value.join() ||
+        (selected.blind_count_workspace === true) !== (ctx.value?.blind_count_workspace === true) ||
+        (selected.blind_count_review === true) !== (ctx.value?.blind_count_review === true) ||
+        (selected.supplier_price_review === true) !== (ctx.value?.supplier_price_review === true) ||
         selected.companies.find(c => c.company_id === companyId.value)?.role !== current.value?.role) {
       if (ownershipChanged && permitted(selected.capabilities ?? []).includes("members")) {
         ctx.value = selected;
@@ -339,7 +343,7 @@ function onHashChange() {
   view.value = route.view;
   if (route.companyId && route.companyId !== companyId.value && ctx.value?.companies.some((c) => c.company_id === route.companyId)) {
     companyId.value = route.companyId;
-  } else if (!views.value.includes(view.value)) {
+  } else if (!views.value.includes(view.value) && view.value !== "blindCount") {
     view.value = "home";
     syncHash();
   }
@@ -568,9 +572,19 @@ onMounted(() => {
   window.addEventListener("focus", checkSession);
   return boot();
 });
+onBeforeUnmount(() => {
+  window.removeEventListener("hashchange", onHashChange);
+  window.removeEventListener("focus", checkSession);
+});
 async function checkSession() {
-  if (!ctx.value || expired.value) return;
+  if (!ctx.value || expired.value || view.value === "blindCount") return;
   await refreshCapabilities();
+}
+async function reloadBlindCountSession() {
+  if (view.value !== "blindCount") return;
+  ctx.value = null;
+  booting.value = true;
+  await boot();
 }
 const setTheme = (e: Event) =>
   applyTheme((e.target as HTMLSelectElement).value as Theme, document, localStorage, matchMedia("(prefers-color-scheme: dark)").matches);
@@ -656,6 +670,11 @@ const movementColumns=computed(()=>[
           :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
         <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }} <button class="underline" @click="refresh">{{ t("retry") }}</button></div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
+        <template v-if="view === 'blindCount' && !expired">
+          <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
+            :login="ctx.user.login" :review-enabled="ctx.blind_count_review === true" @session-changed="reloadBlindCountSession" />
+          <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
+        </template>
         <SerialLookup v-if="canManageOrders && view === 'repairs'" :company="companyId" :key="companyId+view" />
         <PCBuilder v-if="((view === 'orders' && !canManageOrders) || view === 'quotes') && (caps.includes('configure_pc') || caps.includes('assemble_pc'))"
           :key="companyId+view+'pc'" :company="companyId" :caps="caps" :expanded="view==='orders'" />
@@ -666,7 +685,7 @@ const movementColumns=computed(()=>[
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Catalog :reorder="query.get('reorder') ?? ''" :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Warehouse :warehouse="query.get('warehouse') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
-        <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" @ownership-changed="refreshCapabilities(true)" />
+        <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>

@@ -16,6 +16,9 @@ export type ApiErrorCode =
   | "receipt_rate_missing"
   | "receipt_exceeds_order"
   | "supplier_order_changed"
+  | "supplier_credit_review_required"
+  | "stale_price_proposal"
+  | "supplier_price_proposal_exists"
   | "stock_in_use"
   | "unit_mismatch"
   | "idempotency_conflict"
@@ -57,6 +60,15 @@ export type ApiErrorCode =
   | "count_review_required"
   | "count_discrepancy_pending"
   | "count_lease_busy"
+  | "count_lease_expired"
+  | "count_lease_required"
+  | "count_lease_closed"
+  | "count_lease_clock"
+  | "count_baseline_changed"
+  | "count_baseline_superseded"
+  | "count_attempt_exists"
+  | "count_recount_unavailable"
+  | "count_recount_conflict"
   | "count_guard_configuration"
   | "count_reservation_blocked"
   | "transfer_not_found"
@@ -99,6 +111,8 @@ export class ApiError extends Error {
 const KNOWN: ApiErrorCode[] = [
   "receivables_configuration", "advance_active",
   "exchange_rate_missing", "exchange_rate_changed", "accounting_conflict", "accounting_review",
+  "stale_price_proposal",
+  "supplier_price_proposal_exists",
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
@@ -126,6 +140,15 @@ const KNOWN: ApiErrorCode[] = [
   "count_review_required",
   "count_discrepancy_pending",
   "count_lease_busy",
+  "count_lease_expired",
+  "count_lease_required",
+  "count_lease_closed",
+  "count_lease_clock",
+  "count_baseline_changed",
+  "count_baseline_superseded",
+  "count_attempt_exists",
+  "count_recount_unavailable",
+  "count_recount_conflict",
   "count_guard_configuration",
   "count_reservation_blocked",
   "transfer_not_found",
@@ -160,6 +183,7 @@ const KNOWN: ApiErrorCode[] = [
   "receipt_rate_missing",
   "receipt_exceeds_order",
   "supplier_order_changed",
+  "supplier_credit_review_required",
   "stock_in_use",
   "unit_mismatch",
   "idempotency_conflict",
@@ -195,7 +219,7 @@ export function toApiError(status: number, body: any): ApiError {
   return new ApiError("unknown", status, "Request failed.");
 }
 
-async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>): Promise<{ status: number; data: T }> {
+async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache): Promise<{ status: number; data: T }> {
   const clean = Object.fromEntries(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ""),
   );
@@ -205,6 +229,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
     response = await fetch(BASE + name + query, {
       method,
       credentials: "same-origin",
+      cache,
       headers: {
         Accept: "application/json",
         ...(method === "POST"
@@ -234,6 +259,9 @@ export interface Context {
   capabilities?: string[];
   dashboard_view?: string;
   sales_billing_required?: boolean;
+  blind_count_workspace?: boolean;
+  blind_count_review?: boolean;
+  supplier_price_review?: boolean;
 }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; configure_pc?: boolean; assemble_pc?: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
@@ -270,7 +298,8 @@ export interface InventoryTrace {
   repair_history?: { visits: { repair_id: string; display_code?: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
   installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; display_code?: string; recorded_date: string })[];
     has_more: boolean } | null;
-  movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
+  next_after_movement?: string | null;
+  movements: { movement_id: string; posting_date: string; posting_datetime?: string | null; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
 }
 export interface PortalAccount { account_id: string; company: string; customer: string }
 export interface PortalShipment { shipment_id: string | null; delivery_note: string; invoice: string | null; status: string }
@@ -429,9 +458,49 @@ export interface ImportResult { dry_run: boolean; rows: number; orders_new: numb
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
-export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null; lines: { product_id: string; sku: string | null; quantity: number; serial_numbers?: string[] }[] }
-export interface SupplierOrder { currency?:string; base_total?:string; base_currency?:string; exchange_rate?:string; order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; has_serial_no?: boolean; has_batch_no?: boolean; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null }[]; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
+export interface SupplierReceipt { location_id?: string | null; stock_entry: string; reference: string | null; warehouse_name: string | null; location_code: string | null;
+  posted_cost?: { amount: string; currency: string }; posted_cost_unavailable?: true;
+  bill_preview_lines?: { receipt_line_id: string; quantity: number; unit_rate: string; sku?: string | null }[];
+  lines: { product_id: string; sku: string | null; quantity: number; serial_numbers?: string[] }[] }
+export interface SupplierBillPreview { order_id: string; currency: string; receipt_subtotal: string; posted: false;
+  lines: { receipt_line_id: string; stock_entry: string; quantity: number; unit_rate: string; subtotal: string }[] }
+export type SupplierInvoiceLotEvidence = { order_id: string; scope: "linked_invoice_only" } & (
+  { status: "unverified" | "no_native_invoice" }
+  | { status: "verified"; purchase_invoice: string; currency: string;
+      lines: { receipt_line_id: string; stock_entry: string; item_code: string; sku?: string | null; quantity: number; unit_rate: string;
+        posted_on?: string | null; shelf_code?: string | null }[] });
+export interface SupplierPriceSnapshot { order_id: string; product_id: string; currency: string; open_units: number; unit_rate: string; price_revision: number; pending_proposal_id?: string; }
+export interface SupplierPriceProposalRequest { company_id: string; order_id: string; product_id: string; operation_reference: string;
+  expected_currency: string; expected_open_units: number; expected_unit_rate: string; expected_price_revision: number;
+  proposed_unit_rate: string; reason: string; }
+export interface SupplierPriceProposal { proposal_id: string; order_id: string; product_id: string; currency: string; open_units: number;
+  current_unit_rate: string; proposed_unit_rate: string; price_revision: number; status: "pending" | "approved"; }
+export interface SupplierPriceReview { proposal_id: string; order_id: string; product_id: string; sku?: string | null; currency: string;
+  open_units: number; current_unit_rate: string; proposed_unit_rate: string; price_revision: number;
+  reason: string; proposed_by: string; state: "pending" | "approved" | "unavailable"; }
+export interface SupplierOrder { currency?:string; base_total?:string; base_currency?:string; exchange_rate?:string; order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; has_serial_no?: boolean; has_batch_no?: boolean; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
+type BlindCountCompany = { company_id: string };
+export type BlindCountSelection = BlindCountCompany & { location_id: string; product_id: string };
+export type BlindCountBaseline = BlindCountCompany & { baseline_id: string };
+export type BlindCountStart = BlindCountSelection & { operation_reference: string };
+export type BlindCountSave = BlindCountBaseline & { operation_reference: string; quantity: number };
+export type BlindCountState = "active" | "idle_warning" | "expired" | "not_acquired" | "closed" | "changed";
+export type BlindCountScope = Omit<BlindCountSelection, "company_id"> & {
+  warehouse_id: string; warehouse_name: string; location_code: string; location_label: string; sku: string; unit_code: "pcs";
+};
+export type BlindRecountReadiness =
+  | { state: "required"; scope: BlindCountScope }
+  | { state: "not_required" | "recorded" | "changed" | "superseded" };
+export type BlindRecountLookup =
+  | { state: "required"; scope: BlindCountScope; baseline_id: string }
+  | Exclude<BlindRecountReadiness, { state: "required" }>;
+export type BlindCountReview =
+  | { state: "independent_review" | "investigation_required"; scope: BlindCountScope;
+      expected_quantity: number; first_quantity: number; recount_quantity: number; final_quantity?: number; zero_adjustment_rehearsed?: true;
+      reservation_context?: { reserved_quantity: number; shortfall_quantity?: number } }
+  | { state: "first_count_required" | "recount_required" | "matched" | "baseline_changed" };
+export type BlindCountReviewLookup = BlindCountReview | { state: "not_found" };
 export interface StockCount { count_id: string; location_id: string; product_id: string; system_quantity: number; counted_quantity: number; difference: number; stock_entry: string | null; replayed: boolean; quantity_now?: number; warehouse_name?: string | null; location_code?: string | null; sku?: string | null }
 export interface ShelfRow { location_id: string; warehouse_id: string; location_code: string; label: string; active: boolean }
 export interface Location { location_id: string; warehouse_id: string; warehouse_name: string; location_code: string; label: string; active: boolean }
@@ -658,8 +727,8 @@ export const api = {
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
-  traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number) =>
-    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page }).then((r) => r.data),
+  traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number, after_movement?: string) =>
+    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }).then((r) => r.data),
   product: (company_id: string, product_id: string) =>
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
   exportProducts: (company_id:string,product_ids:string[],locale:string)=>
@@ -683,7 +752,7 @@ export const api = {
   convertSalesQuote: (body: { company_id: string; quote_id: string }) =>
     call<SalesQuote>("POST", "convert_sales_quote", body).then((r) => r.data),
   salesQuotePdf: (company_id: string, quote_id: string) =>
-    call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf" }).then((r) => r.data),
+    call<{ pdf_base64: string }>("GET", "print_sales_quote", { company_id, quote_id, format: "pdf", locale: locale.value }, "no-store").then((r) => r.data),
   importOrders: (body: { company_id: string; seller_account: string; marketplace: string; file_text: string; dry_run: string }) =>
     call<ImportResult>("POST", "import_orders", body).then((r) => r.data),
   importReviews: (company_id: string, page = 1) =>
@@ -697,16 +766,29 @@ export const api = {
   addSupplier: (body: { company_id: string; name: string; email: string }): Promise<Supplier> =>
     call<Supplier>("POST", "add_supplier", body).then((r) => r.data),
   supplierReceipts: (company_id: string, order_id: string) =>
-    call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }).then((r) => r.data),
-  supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[] }> =>
-    call<{ orders: SupplierOrder[] }>("GET", "list_supplier_orders", { company_id }).then((r) => r.data),
+    call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }, "no-store").then((r) => r.data),
+  previewSupplierBill: (body: { company_id: string; order_id: string; lines: { receipt_line_id: string; quantity: number }[] }) =>
+    call<SupplierBillPreview>("POST", "preview_supplier_bill", body, "no-store").then((r) => r.data),
+  supplierInvoiceLotEvidence: (company_id: string, order_id: string) =>
+    call<SupplierInvoiceLotEvidence>("GET", "supplier_invoice_lot_evidence", { company_id, order_id }, "no-store").then((r) => r.data),
+  supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }> =>
+    call<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }>("GET", "list_supplier_orders", { company_id }, "no-store").then((r) => r.data),
+  supplierOutstandingPrice: (company_id: string, order_id: string, product_id: string) =>
+    call<SupplierPriceSnapshot>("GET", "supplier_outstanding_price", { company_id, order_id, product_id }, "no-store").then((r) => r.data),
+  proposeSupplierPrice: (body: SupplierPriceProposalRequest) =>
+    call<SupplierPriceProposal>("POST", "propose_supplier_price", { ...body }, "no-store").then((r) => r.data),
+  reviewSupplierPriceProposal: (company_id: string, proposal_id: string) =>
+    call<SupplierPriceReview>("GET", "review_supplier_price_proposal", { company_id, proposal_id }, "no-store").then((r) => r.data),
+  approveSupplierPriceProposal: (body: {company_id: string; proposal_id: string; review_reason: string}) =>
+    call<{ proposal_id: string; status: "approved"; price_revision: number }>("POST", "approve_supplier_price_proposal", body, "no-store").then((r) => r.data),
   reorderRules: (company_id: string) =>
     call<{ rules: ReorderRule[] }>("GET", "reorder_rules", { company_id }).then((r) => r.data),
   setReorderRule: (body: { company_id: string; product_id: string; supplier_id: string | null; minimum?: number; target?: number; lead_days?: number }) =>
     call<{ product_id: string }>("POST", "set_reorder_rule", body).then((r) => r.data),
   createReorderDraft: (body: { company_id: string; product_id: string; supplier_id: string; quantity: number; operation_reference: string }) =>
     call<SupplierOrder>("POST", "create_reorder_draft", body).then((r) => r.data),
-  createSupplierOrder: (body: { company_id: string; supplier_id: string; operation_reference?: string; product_id?: string; quantity?: number; lines?: { product_id: string; quantity: number }[] }): Promise<SupplierOrder> =>
+  createSupplierOrder: (body: { company_id: string; supplier_id: string; operation_reference?: string; product_id?: string; quantity?: number;
+    currency?: string; agreed_currency?: string; lines?: { product_id: string; quantity: number; unit_cost?: string; agreed_unit_rate?: string }[] }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "create_supplier_order", body).then((r) => r.data),
   receiveSupplierOrder: (body: { company_id: string; order_id: string; location_id: string; lines?: { product_id: string; quantity: number; serial_numbers?: string[]; batch_number?: string }[]; reference?: string }): Promise<SupplierOrder & { receipt_stock_entry?: string }> =>
     call<SupplierOrder & { receipt_stock_entry?: string }>("POST", "receive_supplier_order", body).then((r) => r.data),
@@ -729,6 +811,26 @@ export const api = {
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
   stockReport: (company_id: string) =>
     call<{ filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }).then((r) => r.data),
+  previewBlindCount: (scope: BlindCountSelection) =>
+    call<BlindCountScope>("GET", "preview_blind_count_scope", scope).then((r) => r.data),
+  startBlindCount: (body: BlindCountStart) =>
+    call<{ baseline_id: string; state: Exclude<BlindCountState, "changed"> }>("POST", "start_blind_count", body).then((r) => r.data),
+  blindCountStatus: (scope: BlindCountBaseline) =>
+    call<{ state: BlindCountState }>("GET", "blind_count_status", scope, "no-store").then((r) => r.data),
+  findBlindRecount: (scope: BlindCountSelection) =>
+    call<BlindRecountLookup>("GET", "find_blind_recount", scope, "no-store").then((r) => r.data),
+  blindRecountStatus: (scope: BlindCountBaseline) =>
+    call<BlindRecountReadiness>("GET", "blind_recount_status", scope, "no-store").then((r) => r.data),
+  resumeBlindCount: (body: BlindCountBaseline) =>
+    call<{ state: "active" }>("POST", "resume_blind_count", body).then((r) => r.data),
+  saveFirstBlindCount: (body: BlindCountSave) =>
+    call<{ attempt_id: string }>("POST", "save_first_blind_count", body).then((r) => r.data),
+  findBlindCountReview: (scope: BlindCountSelection) =>
+    call<BlindCountReviewLookup>("GET", "find_blind_count_review", scope, "no-store").then((r) => r.data),
+  previewBlindCountReview: (scope: BlindCountBaseline) =>
+    call<BlindCountReview>("GET", "preview_blind_count_review", scope, "no-store").then((r) => r.data),
+  saveBlindRecount: (body: BlindCountSave) =>
+    call<{ attempt_id: string }>("POST", "save_blind_recount", body).then((r) => r.data),
   countStock: (body: { company_id: string; location_id: string; product_id: string; counted_quantity: number; operation_reference: string }) =>
     call<StockCount>("POST", "count_stock", body).then((r) => r.data),
   listCounts: (company_id: string) => call<{ counts: StockCount[] }>("GET", "list_counts", { company_id }).then((r) => r.data),

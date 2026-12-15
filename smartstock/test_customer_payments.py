@@ -245,9 +245,9 @@ class TestCustomerPayments(IntegrationTestCase):
             )
 
     def test_foreign_receipt_cents_and_credit(self):
-        from smartstock.invoice import inspect_return, return_shipment
+        from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 
-        with signed_in_as(ADMINISTRATOR), self.prepare("ILS", 0.25):
+        with signed_in_as(ADMINISTRATOR), self.prepare("USD", 0.9):
             base = self.base
             deposit = record_customer_payment(
                 dict(
@@ -262,20 +262,17 @@ class TestCustomerPayments(IntegrationTestCase):
             dispatch_order(base)
             invoice = issue_invoice(dict(base, operation_reference="invoice"))
             self.check_balance(invoice, "250.01", "749.99", "partial")
-            request_return = dict(
-                base,
-                operation_reference="return",
-                lines=[{"item_code": invoice["lines"][0]["item_code"], "quantity": 1}],
-            )
-            back = return_shipment(request_return)
-            inspect_return(
-                dict(
-                    base,
-                    operation_reference="inspect",
-                    return_id=back["return_id"],
-                    disposition="scrap",
-                )
-            )
+            # An unapplied credit has its own outstanding balance. Exercise an
+            # explicit credit against the original invoice in ERPNext.
+            with _as_erpnext():
+                credit = make_sales_return(invoice["invoice"])
+                credit.update_stock = 0
+                credit.update_outstanding_for_self = 0
+                credit.items[0].qty = -1
+                credit.conversion_rate = 0.9
+                credit.insert()
+                credit.submit()
+                self.assertEqual((credit.grand_total, credit.update_outstanding_for_self, credit.return_against, credit.outstanding_amount, frappe.db.get_value("Sales Invoice",invoice["invoice"],"outstanding_amount")),(-500,0,invoice["invoice"],0,224.99))
             self.check_balance(self.card(), "250.01", "249.99", "partial")
             settled = record_customer_payment(
                 dict(

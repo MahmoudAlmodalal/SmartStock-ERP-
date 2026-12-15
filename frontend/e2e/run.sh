@@ -17,6 +17,7 @@ for _ in $(seq 30); do
     node e2e/pc-operations.mjs
     node e2e/rtl.mjs
     node e2e/receiving.mjs
+    node e2e/putaway-demo.mjs
     exit
   fi
   sleep 0.5

@@ -1,0 +1,29 @@
+{
+  "autoname": "UUID",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "module": "SmartStock",
+  "name": "SmartStock Putaway Rehearsal Record",
+  "field_order": [
+    "company", "operation_ref", "operation_key", "product", "warehouse", "location",
+    "incoming_hold", "shelf", "source_receipt", "source_detail", "quantity",
+    "stock_entry", "stock_entry_detail", "actor"
+  ],
+  "fields": [
+    {"fieldname": "company", "label": "Company", "fieldtype": "Link", "options": "SmartStock Company", "reqd": 1},
+    {"fieldname": "operation_ref", "label": "Operation reference", "fieldtype": "Data", "length": 36, "reqd": 1},
+    {"fieldname": "operation_key", "label": "Company and operation reference", "fieldtype": "Data", "length": 80, "unique": 1, "reqd": 1},
+    {"fieldname": "product", "label": "Product", "fieldtype": "Link", "options": "SmartStock Company Product", "reqd": 1},
+    {"fieldname": "warehouse", "label": "Warehouse", "fieldtype": "Link", "options": "SmartStock Warehouse", "reqd": 1},
+    {"fieldname": "location", "label": "Shelf location", "fieldtype": "Link", "options": "SmartStock Location", "reqd": 1},
+    {"fieldname": "incoming_hold", "label": "Original incoming hold", "fieldtype": "Link", "options": "Warehouse", "reqd": 1},
+    {"fieldname": "shelf", "label": "Original saleable shelf", "fieldtype": "Link", "options": "Warehouse", "reqd": 1},
+    {"fieldname": "source_receipt", "label": "Original purchase receipt", "fieldtype": "Link", "options": "Purchase Receipt", "reqd": 1},
+    {"fieldname": "source_detail", "label": "Original receipt line", "fieldtype": "Data", "length": 140, "reqd": 1},
+    {"fieldname": "quantity", "label": "Whole units transferred", "fieldtype": "Int", "reqd": 1},
+    {"fieldname": "stock_entry", "label": "Posted transfer", "fieldtype": "Link", "options": "Stock Entry", "unique": 1, "reqd": 1},
+    {"fieldname": "stock_entry_detail", "label": "Posted transfer line", "fieldtype": "Data", "length": 140, "reqd": 1},
+    {"fieldname": "actor", "label": "Authorized employee", "fieldtype": "Link", "options": "User", "reqd": 1}
+  ],
+  "permissions": []
+}

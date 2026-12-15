@@ -38,7 +38,9 @@ jobs:
           npm ci
           npm run typecheck
           npm test
+          node --test e2e/pilot-latency-capture.node-check.mjs
           npm run build
+          node e2e/verify-production-preview.mjs
       - name: Python unit tests (mocked ERPNext)
         run: python -m unittest discover -s tests_unit -v
       - name: Browser checks against the mock API
@@ -83,8 +85,9 @@ jobs:
         run: |
           runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets /home/frappe/frappe-bench/assets | head -30; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
       - name: Frappe tests (phase 02 to 03, includes test_receipts)
+        id: frappe-tests
         run: |
-          runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+          runtime/compose exec -T -e SMARTSTOCK_PILOT_PDF_EVIDENCE=1 backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             run-tests --app smartstock 2>&1 | tee /tmp/frappe-tests.log
       - name: Receiving API and /smartstock over HTTPS
         id: receiving
@@ -108,6 +111,8 @@ jobs:
           # The HTTPS race deactivates either the fixture owner or administrator.
           ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             execute smartstock.fixtures.reset_browser_memberships
+          ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
+            execute smartstock.fixtures.enable_browser_blind_count
           node e2e/real-smoke.mjs
       - uses: actions/upload-artifact@v4
         if: always()
@@ -120,6 +125,79 @@ jobs:
         if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
         timeout-minutes: 10
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
+      - name: Verify synthetic pilot PDF identifiers and amounts
+        if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}
+        run: |
+          command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+          mkdir -p "$RUNNER_TEMP/smartstock-pilot-pdfs"
+          runtime/compose cp backend:/tmp/smartstock-synthetic-pilot-pdfs/. "$RUNNER_TEMP/smartstock-pilot-pdfs/"
+          python3 runtime/verify-pilot-pdfs "$RUNNER_TEMP/smartstock-pilot-pdfs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-pilot-pdfs
+          path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
+          if-no-files-found: ignore
+      - name: Run and replay a full-width batch on a dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-width-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') }}
+        timeout-minutes: 18
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          order_day=$(date -u +%F)
+          runtime/setup-tenant-fixtures perf-ci
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_fixture 1
+          runtime/compose exec -T backend bench --site "$site" set-config smartstock_perf_order_day "$order_day"
+          started=$SECONDS
+          for offset in 0 50 100 50 100; do
+            python3 -m smartstock.pilot_workload_driver --site "$site" --order-day "$order_day" --offset "$offset" --limit 1 --apply
+          done
+          payload=$(python3 -c 'import json,sys; print(json.dumps({"order_day":sys.argv[1]}))' "$order_day")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_width_100_fixture.verify --kwargs "$payload"
+          echo "Pilot seed and exact replay elapsed: $((SECONDS - started)) seconds (not browser latency)."
+      - name: Verify two-SKU native pilot seed on a dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') }}
+        timeout-minutes: 14
+        run: |
+          runtime/setup-tenant-fixtures perf-ci
+          runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
+            set-config -p smartstock_perf_fixture 1
+          runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
+            execute smartstock.pilot_native_fixture_check.verify
+      - name: Verify the synthetic pilot operator roster on the disposable fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') }}
+        timeout-minutes: 5
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
+          python3 -c 'import secrets; print(secrets.token_hex(32))' |
+            runtime/compose exec -T backend bash -ec '
+              IFS= read -r SMARTSTOCK_PILOT_OPERATOR_SEED
+              export SMARTSTOCK_PILOT_OPERATOR_SEED
+              bench --site "$1" execute smartstock.pilot_fixture_operators.verify_seed
+            ' fixture-operator-seed "$site"
+      - name: Verify real first pick and dispatch versus replay on the dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+        timeout-minutes: 5
+        run: |
+          runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
+            execute smartstock.pilot_first_sale_fixture.verify
+      - name: Capture read-only search timings on the dedicated pilot fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
+        timeout-minutes: 4
+        working-directory: frontend
+        env:
+          PILOT_FIXTURE_SITE: fixture-perf-ci-a.smartstock.localhost
+          PILOT_FIXTURE_PASSWORD_FILE: ../runtime/.local/tenant-fixtures/perf-ci/password
+          PILOT_READ_CAPTURE: ${{ runner.temp }}/pilot-read-smoke.json
+        run: |
+          export PILOT_FIXTURE_PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
+          node e2e/pilot-fixture-read-probe.mjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
+        with:
+          name: pilot-read-timing-smoke-only
+          path: ${{ runner.temp }}/pilot-read-smoke.json
+          if-no-files-found: error
       - name: Collect logs on failure
         if: failure()
         run: |

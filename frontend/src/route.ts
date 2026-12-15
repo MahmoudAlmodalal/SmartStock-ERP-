@@ -1,5 +1,5 @@
-export type View = "home" | "receiving" | "stock" | "warehouse" | "members" | "catalog" | "orders" | "finance" | "reports" | "quotes" | "repairs";
-export const VIEWS: View[] = ["home", "stock", "receiving", "warehouse", "catalog", "orders", "quotes", "repairs", "finance", "reports", "members"];
+export type View = "home" | "receiving" | "stock" | "warehouse" | "members" | "catalog" | "orders" | "finance" | "reports" | "quotes" | "repairs" | "blindCount";
+export const VIEWS: View[] = ["home", "stock", "receiving", "warehouse", "catalog", "orders", "quotes", "repairs", "finance", "reports", "members", "blindCount"];
 export interface Route { companyId: string; view: View; orderReference?: string }
 const quoteReference = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
