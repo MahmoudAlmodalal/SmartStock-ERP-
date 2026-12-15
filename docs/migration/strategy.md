@@ -21,3 +21,7 @@ Before target writes open, rollback can restore routing to the preserved legacy 
 ## Source retirement and data cutover
 
 On 7 December 2026 the owner directed removal of the Django and Next.js source, root Compose definition and legacy CI from the active tree before ERP-002. The source was compared byte-for-byte with a fresh checkout of the recovery bundle before removal. Keep that archive available for migration, parity verification and rollback. Operational cutover still requires signed acceptance of the replacement and a verified restore of actual customer data. Database, volume and customer file disposal requires a separate recorded decision after retention and recovery requirements have been met. [Source recovery checkpoint](../testing/verification-evidence.md#source-recovery-checkpoint)
+
+### Serial-only opening reconciliation (offline rehearsal)
+
+The ordinary opening-stock importer still refuses tracked balances. The offline serial rehearsal compares an approved expected manifest with readback from an isolated fixture, one row per physical serialized unit. Company, product, shelf, exact serial spelling, currency and per-unit valuation must all agree. Equal counts or total value do not pass if a serial is missing, replaced or on the wrong shelf. The comparison reports counts by failure type, not serial numbers. It does not import a file, move stock, verify batches, authorize cutover, or replace warehouse and Finance sign-off.
