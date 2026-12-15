@@ -104,6 +104,35 @@ class TestPicking(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: confirm_pick({"company_id": COMPANY_A, "order_id": LOCATION_A1_A01})), "permission_denied")
                 self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, LOCATION_A1_A01)), "permission_denied")
 
+    def test_assigned_employee_fixture_preview_is_read_only_and_rechecks_assignment(self):
+        from smartstock.assigned_pick_preview import FLAG, preview
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 0}):
+            (order,) = reserved_orders("FLOOR-PREVIEW\ti1\t2026-12-01\tRAM-001\t1")
+            before = (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"))
+            request = {"company_id": COMPANY_A, "order_id": order}
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "permission_denied")
+            with patch.dict(frappe.conf, {FLAG: 1}):
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(preview(COMPANY_A, order), {"order_id": order, "lines": [
+                        {"sku": "RAM-001", "shelf": "A-01", "quantity": 1},
+                    ]})
+                    self.assertEqual(code(self, lambda: confirm_pick(request)), "permission_denied")
+                    self.assertEqual(code(self, lambda: dispatch_order(request)), "permission_denied")
+                    frappe.db.set_value("SmartStock Order", order, "marketplace_hold", "fixture hold")
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
+                    frappe.db.set_value("SmartStock Order", order, "marketplace_hold", "")
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "permission_denied")
+                membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
+                                                                                 "user": SINGLE_RECEIVER}, "name")
+                frappe.db.delete("SmartStock Warehouse Assignment", {"membership": membership})
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
+            self.assertEqual(before, (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note")))
+
     def test_dispatch_takes_the_staged_piece_out_and_a_repeat_changes_nothing(self):
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):
             (order,) = reserved_orders("D-1\ti1\t2026-12-01\tRAM-001\t1")

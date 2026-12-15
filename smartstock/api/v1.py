@@ -380,6 +380,13 @@ def cancel_order():
     return _guard(lambda: orders.cancel_order(_body()))
 
 
+@frappe.whitelist(methods=["GET"])
+def assigned_pick_preview(company_id: str, order_id: str):
+    from smartstock.assigned_pick_preview import preview
+
+    return _guard(lambda: preview(company_id, order_id))
+
+
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_pick_list(company_id: str, order_id: str):
     return _guard(lambda: picking.get_pick_list(company_id, order_id))
