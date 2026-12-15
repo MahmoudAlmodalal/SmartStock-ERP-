@@ -566,6 +566,7 @@ export default {
   portalWarranty: "Serial numbers and warranty",
   portalNoWarranty: "No serial numbers are recorded for this delivery.",
   portalWarrantyMissing: "Warranty expiry unavailable",
+  portalReturnUncertain: "We did not receive confirmation. Check the return status before sending the request again.",
   portalReturnAcknowledged: "Return request received.",
   portalReturnRefresh: "Refresh return status",
   portalRequestReturn: "Request a return",

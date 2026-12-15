@@ -2214,6 +2214,36 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await switchPage.getByText("Request a return · Authorized", { exact: true }).waitFor();
     check("refreshing an acknowledged return returns to its page and uses only reads",
       returnPosts === 1 && refreshedReturns === 2);
+    const secondShipment = { shipment_id: "fixture-lost-reply-shipment", delivery_note: "fixture-lost-reply-delivery",
+      invoice: null, status: "dispatched" };
+    let recoveredReturnReads = 0;
+    await switchPage.route(url => url.pathname.endsWith(".portal_orders"), route => {
+      const recovered = recoveredReturnReads++ > 0;
+      return route.fulfill({ json: { message: { orders: [{
+        order_id: grants[1] + "-order", reference: orderRef(grants[1]), status: "dispatched", lines: [{ sku: "RAM-001", quantity: 1 }],
+        shipments: [{ shipment_id: grants[1] + "-shipment", delivery_note: grants[1] + "-delivery",
+          invoice: invoiceName(grants[1]), status: "dispatched" }, secondShipment],
+        return_requests: [{ request_id: "fixture-return-request", delivery_note: grants[1] + "-delivery", status: "authorized" },
+          ...(recovered ? [{ request_id: "fixture-lost-reply-return", delivery_note: secondShipment.delivery_note, status: "requested" }] : [])],
+      }], page: 1, has_more: false } } });
+    });
+    await switchPage.route(returnEndpoint, route => {
+      returnPosts++;
+      assert.equal(route.request().postDataJSON()?.shipment_id, secondShipment.shipment_id);
+      return route.abort("failed");
+    }, { times: 1 });
+    await refreshReturn.click();
+    await returnButton.click();
+    await switchPage.getByLabel("Reason for return", { exact: true }).fill("Synthetic lost acknowledgement");
+    await switchPage.locator('[data-test="portal-order"] form').getByRole("button", { name: "Request a return", exact: true }).click();
+    const uncertain = switchPage.locator('[data-test="portal-return-uncertain"]');
+    await uncertain.waitFor();
+    check("an ambiguous return response blocks another write until the status is checked",
+      returnPosts === 2 && await returnButton.isDisabled());
+    await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
+    await switchPage.getByText("Request a return · Requested", { exact: true }).waitFor();
+    check("a lost return reply is recovered by reading the saved request without resubmission",
+      returnPosts === 2 && recoveredReturnReads === 2 && await uncertain.count() === 0);
 
     await Promise.all([waitForPdfRequest(grants[1]), invoiceButton.click()]);
     await Promise.all([

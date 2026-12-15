@@ -19,6 +19,7 @@ const signIn = ref(false);
 const busy = ref(false);
 const documentBusy = ref(false);
 const acknowledgedReturnPage = ref<number | null>(null);
+const uncertainReturn = ref<{ orderId: string; delivery: string; known: string[]; reason: string; page: number } | null>(null);
 let documentRevision = 0;
 const button = "action";
 const input = "field";
@@ -48,6 +49,7 @@ function handleError(e: unknown) {
     repairs.value = null;
     returned.value = devices.value = null;
     acknowledgedReturnPage.value = null;
+    uncertainReturn.value = null;
     signIn.value = true;
   } else error.value = failure;
 }
@@ -73,6 +75,7 @@ async function load(page: number) {
 async function loadRecords() {
   invalidateDocument();
   acknowledgedReturnPage.value = null;
+  uncertainReturn.value = null;
   view.value = repairs.value = null;
   returned.value = devices.value = null;
   if (!accountId.value) return;
@@ -128,11 +131,21 @@ const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () 
   devices.value = { delivery: shipment.delivery_note, rows: data.devices };
 });
 const requestReturn = () => run(async () => {
-  if (!returned.value) return;
+  if (!returned.value || uncertainReturn.value) return;
   const { order, shipment, reason } = returned.value;
-  const receipt = await api.requestPortalReturn({ ...scope(order, shipment), reason });
-  if (!receipt?.request_id || !["requested", "authorized"].includes(receipt.status)) {
-    throw new ApiError("server", 502, "Missing return request confirmation.");
+  const history = order.return_requests.filter(row => row.delivery_note === shipment.delivery_note).map(row => row.request_id);
+  const attempt = { orderId: order.order_id, delivery: shipment.delivery_note, known: history, reason, page: view.value?.page ?? 1 };
+  let receipt;
+  try {
+    receipt = await api.requestPortalReturn({ ...scope(order, shipment), reason });
+    if (!receipt?.request_id || !["requested", "authorized"].includes(receipt.status)) {
+      throw new ApiError("server", 502, "Missing return request confirmation.");
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError) || !["network", "server"].includes(e.code)) throw e;
+    uncertainReturn.value = attempt;
+    returned.value = null;
+    return;
   }
   const request = { request_id: receipt.request_id, delivery_note: shipment.delivery_note, status: receipt.status };
   order.return_requests = [...order.return_requests.filter(row => row.request_id !== request.request_id), request];
@@ -141,6 +154,20 @@ const requestReturn = () => run(async () => {
 });
 const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.return_requests
   .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
+const checkReturn = () => run(async () => {
+  const attempt = uncertainReturn.value;
+  if (!attempt) return;
+  await load(attempt.page);
+  const order = view.value?.orders.find(row => row.order_id === attempt.orderId);
+  const shipment = order?.shipments.find(row => row.delivery_note === attempt.delivery);
+  if (!order || !shipment) return;
+  if (order.return_requests.some(row => row.delivery_note === attempt.delivery && !attempt.known.includes(row.request_id))) {
+    acknowledgedReturnPage.value = attempt.page;
+  } else if (["dispatched", "partially_returned"].includes(shipment.status) && !activeRequest(order, shipment)) {
+    returned.value = { order, shipment, reason: attempt.reason };
+  }
+  uncertainReturn.value = null;
+});
 const switchAccount = () => { search.value = ""; return searchRecords(); };
 const searchRecords = () => run(async () => {
   applied.value = search.value.trim();
@@ -177,6 +204,10 @@ function selectLanguage(event: Event) {
       </header>
       <SignIn v-if="signIn" />
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
+      <div v-if="uncertainReturn" :class="[card, 'space-y-2']" data-test="portal-return-uncertain">
+        <p role="status">{{ t("portalReturnUncertain") }}</p>
+        <button type="button" :class="button" :disabled="busy" @click="checkReturn">{{ t("portalReturnRefresh") }}</button>
+      </div>
       <div v-if="acknowledgedReturnPage !== null" :class="[card, 'space-y-2']" data-test="portal-return-confirmed">
         <p role="status">{{ t("portalReturnAcknowledged") }}</p>
         <button type="button" :class="button" :disabled="busy" data-test="portal-return-refresh"
@@ -213,7 +244,7 @@ function selectLanguage(event: Event) {
                   <button type="button" :class="button" :disabled="busy || documentBusy" @click="download(order, shipment, 'delivery_note')">{{ t("portalDownloadDelivery") }}</button>
                   <button v-if="shipment.invoice" type="button" :class="button" :disabled="busy || documentBusy" @click="download(order, shipment, 'invoice')">{{ t("portalDownloadInvoice") }}</button>
                   <button type="button" :class="button" :disabled="busy" @click="warranty(order, shipment)">{{ t("portalWarranty") }}</button>
-                  <button v-if="['dispatched', 'partially_returned'].includes(shipment.status) && !activeRequest(order, shipment)" type="button" :class="button" :disabled="busy"
+                  <button v-if="['dispatched', 'partially_returned'].includes(shipment.status) && !activeRequest(order, shipment)" type="button" :class="button" :disabled="busy || !!uncertainReturn"
                     @click="returned = { order, shipment, reason: '' }">{{ t("portalRequestReturn") }}</button>
                 </div>
                 <div v-if="devices?.delivery === shipment.delivery_note" class="mt-2 text-sm">
