@@ -671,6 +671,31 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual((new["heldQuantity"], new["receiptRemaining"], new["shelfAvailable"]), (2, 2, 5))
         self.assertEqual(counts(), (before[0] + 2, before[1] + 3, before[2]))
 
+        # Simulate an unexpected reservation against the incoming bench on the
+        # disposable site. Never use it for put-away, even with an open receipt.
+        hold_bin = frappe.db.get_value("Bin", {"item_code": item, "warehouse": hold.name}, "name")
+        self.assertTrue(hold_bin)
+        self.assertFalse(frappe.db.get_value("Bin", hold_bin, "reserved_stock"))
+        blocked_ref = str(uuid4())
+        blocked_key = operation_key(COMPANY_A, blocked_ref)
+        try:
+            frappe.db.set_value("Bin", hold_bin, "reserved_stock", 1)
+            with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+                self.assertEqual(code(self, lambda: read_preview(another_key)), "putaway_preview_unavailable")
+                self.assertEqual(code(self, lambda: submit_another(blocked_ref, 1)), "putaway_quantity_unavailable")
+                self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": blocked_key}))
+                self.assertEqual(counts(), (before[0] + 2, before[1] + 3, before[2]))
+                self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(2), Decimal(5)))
+        finally:
+            frappe.db.set_value("Bin", hold_bin, "reserved_stock", 0)
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            recovered = submit_another(blocked_ref, 1)
+            self.assertEqual(submit_another(blocked_ref, 1), recovered)
+            self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": blocked_key}), 1)
+            updated = read_preview(another_key)
+            self.assertEqual((updated["heldQuantity"], updated["receiptRemaining"], updated["shelfAvailable"]), (1, 1, 6))
+        self.assertEqual(counts(), (before[0] + 2, before[1] + 4, before[2]))
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 
