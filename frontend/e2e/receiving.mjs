@@ -2296,17 +2296,43 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await repairsPanel.locator('[data-test="repair-search-submit"]').click();
     await repairsPanel.locator('[data-test="repair-search-empty"]').waitFor();
     check("a partial device serial does not return another repair", (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+    const recordSearch = repairsPanel.getByRole("searchbox");
+    const recordButton = repairsPanel.locator('[data-test="repair-record-search-submit"]');
+    await recordSearch.fill("Workshop");
+    const submittedSearch = admin.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_repairs") && url.searchParams.get("search") === "Workshop";
+    });
+    await recordButton.click();
+    await submittedSearch;
+    await recordSearch.fill("not yet applied");
+    const combinedRequest = admin.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith(".list_repairs") && url.searchParams.get("serial_number") === "TERMINAL-001";
+    });
     await serial.fill(" TERMINAL-001 ");
     await serial.press("Enter");
+    check("exact serial is combined with the applied record search, not its unsubmitted draft",
+      new URL((await combinedRequest).url()).searchParams.get("search") === "Workshop");
     const recovered = repairsPanel.locator('[data-test="repair-row"]').getByRole("button", { name: /TERMINAL-001/ });
     await recovered.click();
     await repair.getByText(/Returned · No power/).waitFor();
     check("the full device serial retrieves a returned repair beyond the initial list",
       (await repair.innerText()).includes("REPAIR-INV-MOCK-1"));
+    const onlyRecord = admin.waitForRequest(request => recentRepairs(new URL(request.url())));
     await repairsPanel.locator('[data-test="repair-search-clear"]').click();
     await repair.waitFor({ state: "detached" });
-    check("clearing repair search returns to recent rows and closes the hidden result",
+    check("clearing the serial keeps the applied record search and closes the hidden result",
+      new URL((await onlyRecord).url()).searchParams.get("search") === "Workshop" &&
+      (await recordSearch.inputValue()) === "not yet applied" &&
       (await serial.inputValue()) === "" && (await repairsPanel.locator('[data-test="repair-row"]').count()) === 0);
+    await recordSearch.fill("");
+    const recentWithoutFilter = admin.waitForResponse(response => {
+      const url = new URL(response.url());
+      return recentRepairs(url) && !url.searchParams.has("search");
+    });
+    await recordButton.click();
+    await recentWithoutFilter;
   } finally { await admin.unroute(recentRepairs); }
 
   const intakeSubmit = repairsPanel.locator('[data-test="repair-intake-submit"]');

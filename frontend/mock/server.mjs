@@ -386,8 +386,12 @@ createServer(async (req, res) => {
       const repairs = state.repairs ??= [];
       if (m[1] === "list_repairs") {
         const serial = q.get("serial_number")?.trim().toLowerCase();
+        const search = q.get("search")?.trim().toLowerCase();
         const matching = repairs.filter(row => row.company_id === companyId
-          && (!serial || row.serial_number.toLowerCase() === serial));
+          && (!serial || row.serial_number.toLowerCase() === serial)
+          && (!search || [row.repair_id, row.device, row.serial_number, row.status, row.invoice,
+            state.sales.customers.find(customer => customer.customer_id === row.customer_id)?.display_name]
+            .some(value => String(value ?? "").toLowerCase().includes(search))));
         const found = page(matching, q);
         return send(res, 200, { message: { repairs: found.slice, page: found.page, has_more: found.page * found.page_size < matching.length, diagnosis_only: false } });
       }

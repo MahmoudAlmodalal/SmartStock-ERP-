@@ -10,7 +10,8 @@ import { locale, t } from "./i18n";
 const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean; printingAllowed?: boolean }>();
 const input = "field";
 const button = "action";
-const term=ref(props.initial??"");
+const recordSearch = ref(props.initial ?? "");
+const appliedRecordSearch = ref(recordSearch.value.trim());
 const card = "panel";
 const company = { company_id: props.companyId };
 const rows = ref<Awaited<ReturnType<typeof api.repairs>> | null>(null);
@@ -357,8 +358,12 @@ function clearIntakeReference() {
   } catch { intakeStorageIssue.value = "cleanup"; }
 }
 
+function loadRepairs(page: number, serial = appliedSerial.value, search = appliedRecordSearch.value) {
+  return api.repairs(props.companyId, page, serial, search || undefined);
+}
+
 async function refresh(repairId?: string) {
-  rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1, appliedSerial.value, term.value || undefined);
+  rows.value = await loadRepairs(rows.value?.page ?? 1);
   if (repairId) {
     const loaded = await api.repairDetail(props.companyId, repairId);
     if (detail.value?.repair_id === loaded.repair_id) detail.value = loaded;
@@ -642,18 +647,20 @@ function print(repairId: string) {
   });
 }
 const page = (number: number) => run(async () => {
-  rows.value = await api.repairs(props.companyId, number, appliedSerial.value, term.value || undefined);
+  rows.value = await loadRepairs(number);
 });
-function searchRepairs(clear = false) {
+function applyFilters({ serial, search }: { serial?: string; search?: string }) {
   if (busy.value) return;
-  const serial = clear ? "" : serialSearch.value.trim();
   return run(async () => {
-    const result = await api.repairs(props.companyId, 1, serial);
+    const result = await loadRepairs(1, serial, search);
     rows.value = result;
-    appliedSerial.value = serialSearch.value = serial;
+    if (serial !== undefined) appliedSerial.value = serialSearch.value = serial;
+    if (search !== undefined) appliedRecordSearch.value = recordSearch.value = search;
     if (detail.value && !result.repairs.some(row => row.repair_id === detail.value?.repair_id)) detail.value = null;
   });
 }
+const searchRepairs = (clear = false) => applyFilters({ serial: clear ? "" : serialSearch.value.trim() });
+const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
 </script>
 
 <template>
@@ -755,9 +762,10 @@ function searchRepairs(clear = false) {
         data-test="repair-search-clear" @click="searchRepairs(true)">{{ t("ordersSearchClear") }}</button>
     </form>
     <p v-if="appliedSerial && !rows?.repairs.length" role="status" data-test="repair-search-empty">{{ t("repairSerialEmpty") }}</p>
-    <form class="flex gap-2" @submit.prevent="page(1)">
-      <input class="field" type="search" :aria-label="t('recordSearch')" v-model="term" :placeholder="t('recordSearch')"/>
-      <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
+    <form class="flex gap-2" @submit.prevent="searchRecords">
+      <input class="field" type="search" :aria-label="t('recordSearch')" v-model="recordSearch"
+        :placeholder="t('recordSearch')" :disabled="busy" maxlength="140"/>
+      <button class="action" :disabled="busy" data-test="repair-record-search-submit">{{ t("manufacturingSearch") }}</button>
     </form>
     <p v-if="rows && !rows.repairs.length" class="panel subtle">{{ t("noRecords") }}</p>
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
