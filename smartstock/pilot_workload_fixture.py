@@ -41,3 +41,11 @@ def snapshot(order_day):
     import frappe
 
     return _snapshot(frappe.local.site, frappe.conf.get("allow_tests") in (1, True), frappe.db, order_day)
+
+
+def require_complete(order_day):
+    """Fail the seed runner when its final read-only preflight finds missing data."""
+    report = snapshot(order_day)
+    if report["below_minimum"]:
+        raise ValueError("The synthetic fixture is missing required workload counts.")
+    return report

@@ -23,7 +23,7 @@ class TestPilotWorkloadDriver(unittest.TestCase):
         self.assertEqual(final["steps"], ["smartstock.pilot_workload_posting.post_batch",
                                           "smartstock.pilot_workload_orders.seed_orders",
                                           "smartstock.pilot_workload_reconcile.reconcile",
-                                          "smartstock.pilot_workload_fixture.snapshot"])
+                                          "smartstock.pilot_workload_fixture.require_complete"])
         self.assertEqual(final["next_offset"], 328)
         run.assert_not_called()
 

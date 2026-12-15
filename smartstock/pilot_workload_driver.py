@@ -36,7 +36,7 @@ def _steps(order_day):
                  for index, _ in enumerate(stock_batches(parsed)))
     steps.extend((Step("smartstock.pilot_workload_orders.seed_orders", {"order_day": order_day}),
                   Step("smartstock.pilot_workload_reconcile.reconcile", {"order_day": order_day}),
-                  Step("smartstock.pilot_workload_fixture.snapshot", {"order_day": order_day})))
+                  Step("smartstock.pilot_workload_fixture.require_complete", {"order_day": order_day})))
     return steps
 
 

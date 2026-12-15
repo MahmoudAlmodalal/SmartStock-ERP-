@@ -138,6 +138,16 @@ jobs:
           name: synthetic-pilot-pdfs
           path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
           if-no-files-found: ignore
+      - name: Run the complete synthetic seed within a bounded budget
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        timeout-minutes: 48
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          order_day=$(date -u +%F)
+          runtime/setup-tenant-fixtures perf-ci
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_fixture 1
+          runtime/compose exec -T backend bench --site "$site" set-config smartstock_perf_order_day "$order_day"
+          python3 -m smartstock.pilot_seed_campaign --site "$site" --order-day "$order_day" --seconds 2400 --apply
       - name: Run and replay a full-width batch on a dedicated fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-width-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') }}
         timeout-minutes: 18
