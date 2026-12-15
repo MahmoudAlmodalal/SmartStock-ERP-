@@ -20,13 +20,16 @@ def _whole(value, minimum, label):
     return value
 
 
-def _instant(value):
+def _timestamp(value):
     if not isinstance(value, str):
         raise ValueError("Expected an ISO timestamp with an explicit UTC offset")
-    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    try:
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("Expected an ISO timestamp with an explicit UTC offset") from None
     if instant.utcoffset() is None:
         raise ValueError("Collection timestamp requires an explicit UTC offset")
-    return instant.astimezone(timezone.utc)
+    return instant
 
 
 def _register(rows, weeks, ids):
@@ -34,6 +37,10 @@ def _register(rows, weeks, ids):
     if not isinstance(rows, list):
         raise ValueError("Job register must be a list")
     kept, excluded = [], dict.fromkeys(sorted(EXCLUSIONS), 0)
+    # Each retained local calendar date constrains the possible first day of week 1.
+    # The intersection must not be empty; otherwise week labels cannot describe one
+    # contiguous calendar. Use local dates so seasonal UTC offset shifts do not move jobs.
+    earliest_anchor = latest_anchor = None
     for row in rows:
         ref = _label(row["ref"])
         if ref in ids:
@@ -51,7 +58,14 @@ def _register(rows, weeks, ids):
         week = _whole(row["week"], 1, "Observation week")
         if week > weeks:
             raise ValueError("Job week falls outside its observation period")
-        instant = _instant(row["started_at"])
+        timestamp = _timestamp(row["started_at"])
+        upper = timestamp.date().toordinal() - (week - 1) * 7
+        lower = upper - 6
+        earliest_anchor = lower if earliest_anchor is None else max(earliest_anchor, lower)
+        latest_anchor = upper if latest_anchor is None else min(latest_anchor, upper)
+        if earliest_anchor > latest_anchor:
+            raise ValueError("Collection dates do not fit the declared observation weeks.")
+        instant = timestamp.astimezone(timezone.utc)
         key = (kind, *(_label(row[field]) for field in GROUP_FIELDS),
                _whole(row["planned_lines"], 1, "Planned lines"))
         kept.append((instant, ref, week, key, row))
@@ -84,7 +98,7 @@ def match_registers(baseline_rows, pilot_rows, baseline_weeks, pilot_weeks, *, c
     if baseline and pilot and baseline[-1][0] >= pilot[0][0]:
         raise ValueError("Baseline and evaluation collection windows overlap")
     if correction_started_at is not None:
-        cutoff = _instant(correction_started_at)
+        cutoff = _timestamp(correction_started_at).astimezone(timezone.utc)
         if (baseline and baseline[-1][0] >= cutoff) or (pilot and pilot[0][0] < cutoff):
             raise ValueError("Corrective evaluation must use only work after correction started")
     candidates = defaultdict(deque)

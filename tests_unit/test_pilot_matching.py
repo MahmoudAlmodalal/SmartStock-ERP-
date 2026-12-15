@@ -53,6 +53,26 @@ class TestPilotJobMatching(unittest.TestCase):
                 row["seconds"] = 588
         return data
 
+    def test_cannot_pack_four_observation_weeks_into_one_local_week(self):
+        data = self.passing_register()
+        base = datetime(2026, 6, 15, tzinfo=timezone.utc)
+        for index, row in enumerate(data["pilot"]["register"]):
+            row["started_at"] = (base + timedelta(days=row["week"] - 1, seconds=index)).isoformat()
+        with self.assertRaisesRegex(ValueError, "do not fit the declared observation weeks"):
+            evaluate(data)
+
+    def test_week_consistency_uses_local_calendar_not_utc_date(self):
+        baseline = [
+            job("first", "2026-03-25T00:30:00+02:00"),
+            job("last", "2026-03-31T23:30:00+03:00"),
+            job("next", "2026-04-01T00:30:00+03:00", week=2),
+        ]
+        _, _, report = match_registers(baseline, [], 2, 1)
+        self.assertEqual(report["baseline"]["missing_weeks"]["stocked"], [])
+        invalid = [*baseline[:2], {**baseline[2], "started_at": "2026-03-31T23:45:00+03:00"}]
+        with self.assertRaisesRegex(ValueError, "do not fit the declared observation weeks"):
+            match_registers(invalid, [], 2, 1)
+
     def test_a_missing_week_in_either_workflow_blocks_commercial_result(self):
         data = self.passing_register()
         self.assertEqual(evaluate(data)["recommendation"], "eligible")
