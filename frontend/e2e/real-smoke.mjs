@@ -2547,6 +2547,47 @@ function setCompanyBFixtureMembership(enabled) {
     const visitText = await visits.innerText();
     assert.match(visitText, /They do not confirm which parts were installed/);
     assert.ok(!visitText.includes(privateNote) && !visitText.includes(buyer));
+
+    // Use the real read with a one-row page; interrupt only the first continuation.
+    const nativeTraceRequest = url => url.pathname.endsWith(".trace_inventory")
+      && url.searchParams.get("identifier") === serial;
+    const reads = [];
+    let firstMovement;
+    let resumedMovement;
+    await admin.route(nativeTraceRequest, async route => {
+      const url = new URL(route.request().url());
+      const page = Number(url.searchParams.get("page"));
+      reads.push([page, url.searchParams.get("after_movement")]);
+      if (reads.length === 2) return route.abort("failed");
+      url.searchParams.set("page_size", "1");
+      const response = await route.fetch({ url: url.href });
+      if (response.ok()) {
+        const { message } = await response.json();
+        if (page === 1) firstMovement = message.movements[0];
+        if (page === 2) resumedMovement = message.movements[0];
+      }
+      await route.fulfill({ response });
+    });
+    try {
+      await find.click();
+      const next = catalogTrace.getByRole("button", { name: "Next", exact: true });
+      await next.waitFor();
+      assert.ok(firstMovement?.movement_id);
+      assert.match(firstMovement.posting_datetime, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
+      await catalogTrace.locator(`time[datetime="${firstMovement.posting_datetime}"]`).waitFor();
+      await next.click();
+      const retry = catalogTrace.locator('[data-test="trace-retry-page"]');
+      await retry.waitFor();
+      assert.equal((await catalogTrace.locator('[data-test="trace-confirmed-page"]').textContent()).trim(), "Movement page 1");
+      await retry.click();
+      await catalogTrace.getByText("Movement page 2", { exact: true }).waitFor();
+      assert.deepEqual(reads, [[1, null], [2, firstMovement.movement_id], [2, firstMovement.movement_id]]);
+      assert.ok(resumedMovement && resumedMovement.movement_id !== firstMovement.movement_id);
+      assert.equal(await catalogTrace.locator("li").getByText(resumedMovement.voucher_no, { exact: true }).count(), 1);
+      check("real: inventory trace retries from the same native movement and shows the ERPNext posting time", true);
+    } finally {
+      await admin.unroute(nativeTraceRequest);
+    }
     await identity.fill("FIXTURE-OTHER-UNIT");
     await visits.waitFor({ state: "detached" });
     check("real: the exact manufactured serial shows only minimal service custody and hides it when the serial changes", true);
