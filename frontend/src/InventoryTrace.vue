@@ -12,6 +12,7 @@ const identity = ref("");
 const result = ref<InventoryTrace | null>(null);
 const query = ref<{ productId: string; kind: string; identity: string } | null>(null);
 const error = ref<ApiError | null>(null);
+const failedPage = ref<number | null>(null);
 const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
 let searchRevision = 0;
@@ -25,6 +26,7 @@ function clearSearch() {
   ++searchRevision;
   busy.value = false;
   error.value = null;
+  failedPage.value = null;
   result.value = null;
   query.value = null;
 }
@@ -42,13 +44,17 @@ async function search(page?: number) {
   }
   busy.value = true;
   error.value = null;
+  failedPage.value = null;
   try {
     const response = await api.traceInventory(props.companyId, criteria.productId, criteria.kind, criteria.identity, page ?? 1);
     if (revision !== searchRevision) return;
     result.value = response;
     query.value = criteria;
   } catch (e) {
-    if (revision === searchRevision) error.value = e as ApiError;
+    if (revision === searchRevision) {
+      error.value = e as ApiError;
+      if (page !== undefined && result.value) failedPage.value = page;
+    }
   } finally {
     if (revision === searchRevision) busy.value = false;
   }
@@ -73,7 +79,11 @@ async function search(page?: number) {
       <button :class="[button, 'self-end bg-blue-700 text-white']" :disabled="busy">{{ t("trackingFind") }}</button>
     </form>
     <p v-if="busy" role="status">{{ t("loading") }}</p>
-    <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
+    <div v-if="error" class="space-y-2">
+      <p role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
+      <button v-if="failedPage !== null" type="button" :class="button" data-test="trace-retry-page"
+        @click="search(failedPage)">{{ t("retry") }}</button>
+    </div>
     <template v-if="result">
       <p class="font-medium code" data-test="trace-result">{{ result.sku }} · {{ result.identifier }}</p>
       <p v-if="result.warranty_expiry">{{ t("trackingWarranty") }} {{ result.warranty_expiry }}</p>

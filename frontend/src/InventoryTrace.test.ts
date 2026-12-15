@@ -193,6 +193,24 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[data-test="trace-no-component-check"]')?.textContent).toContain("No physical slot check");
   });
 
+  it("retries the failed movement page without losing the last confirmed results", async () => {
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("TRACE-SERIAL", 1, true))
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce(trace("TRACE-SERIAL", 2));
+    await setup();
+    await edit("TRACE-SERIAL");
+    await submit();
+    root.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
+    await flush();
+    expect(result()).toContain("TRACE-SERIAL");
+    expect(root.querySelector('[role="alert"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-page"]')!.click();
+    await flush();
+    expect(search.mock.calls).toEqual([1, 2, 2].map(page => ["company", "product", "serial", "TRACE-SERIAL", page]));
+    expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("clears a completed lookup when edited and keeps page reads scoped to the submitted criteria", async () => {
     const page = pending();
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("FIRST", 1, true)).mockReturnValueOnce(page.promise);
