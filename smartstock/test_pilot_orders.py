@@ -19,7 +19,7 @@ from smartstock.fixture_data import (
 )
 from smartstock.fixtures import _require_browser_fixture
 from smartstock.orders import _as_erpnext
-from smartstock.test_orders import run
+from smartstock.test_orders import run_address
 from smartstock.test_receiving import signed_in_as
 
 
@@ -50,7 +50,8 @@ class TestPilotOrders(IntegrationTestCase):
         return rows
 
     def order(self, quantities):
-        run(*(f"PILOT-1\ti{i}\t2026-12-01\t{sku}\t{qty}" for i, (sku, qty) in enumerate(quantities.items())))
+        address = "Synthetic buyer\tشارع تجريبي PILOT-ARABIC-LINE\tPILOT-LATIN-LINE\t\tBerlin\t\t10115\tDE"
+        run_address(*(f"PILOT-1\ti{i}\t2026-12-01\t{sku}\t{qty}\t{address}" for i, (sku, qty) in enumerate(quantities.items())))
         return {"company_id": COMPANY_A, "order_id": orders.list_orders(COMPANY_A)["orders"][0]["order_id"]}
 
     def check_prints(self, render, ref, skus):

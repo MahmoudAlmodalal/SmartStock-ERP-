@@ -88,7 +88,7 @@ class PrintoutTests(unittest.TestCase):
             company="company",
             delivery_note="DN-1",
             external_order_id="SO-1",
-            shipping_address="عميل <name>\nVia 5",
+            shipping_address="عميل <name> PILOT-ARABIC-LINE\nPILOT-LATIN-LINE",
         )
         note = Record(
             name="DN-1", posting_date="2026-12-13", items=[Record(item_code="gpu", qty=2, item_name=name)]
@@ -144,6 +144,13 @@ class PrintoutTests(unittest.TestCase):
                 self.assertIn("09-GPU-2", parts)
                 delivery = picking.render_delivery_note(order, None, "html", locale)["html"]
                 bill = invoice.render_invoice(data, None, "html", locale=locale)["html"]
+                align = "right" if locale == "ar" else "left"
+                self.assertIn(
+                    f'<div style="text-align:{align};margin-bottom:0.6em">'
+                    '<div dir="auto">عميل &lt;name&gt; PILOT-ARABIC-LINE</div>'
+                    '<div dir="auto">PILOT-LATIN-LINE</div></div>',
+                    delivery,
+                )
                 for kind, doc, title in zip(
                     ("pick", "parts", "delivery", "invoice"), (pick, parts, delivery, bill), titles
                 ):

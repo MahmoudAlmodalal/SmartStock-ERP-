@@ -8,7 +8,7 @@ from smartstock import assembly_inspections, notifications, pick_serials, shipme
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.members import _record_audit
-from smartstock.printouts import identifier, labels, page
+from smartstock.printouts import address_block, identifier, labels, page
 from smartstock.receipt_rules import serial_numbers
 from smartstock.orders import (
     ORDER,
@@ -446,10 +446,7 @@ def render_delivery_note(order, shipment, format, locale="de"):
         names[row.item_code] = row.item_name
     skus = {i: frappe.db.get_value("SmartStock Company Product", {"company": order.company, "item": i}, "sku") for i in totals}
     rows = [[identifier(skus[i], locale), names[i], totals[i]] for i in totals]
-    details = ""
-    if order.shipping_address:
-        lines = "".join(f'<div dir="auto">{frappe.utils.escape_html(line)}</div>' for line in order.shipping_address.splitlines() if line.strip())
-        details = f"<h2>{t['address']}</h2>{lines}"
+    details = address_block(order.shipping_address, t["address"], locale)
     from smartstock.carrier_labels import tracking_for_delivery
 
     tracking = tracking_for_delivery(order.company, note.name)

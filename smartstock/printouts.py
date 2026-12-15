@@ -64,18 +64,22 @@ def page(title: str, reference: str, head: list[str], rows: list[list], details:
     )
 
 
+def address_block(address: str | None, heading: str, locale: str) -> str:
+    """Keep mixed-script address lines on the document's common margin."""
+    lines = "".join(f'<div dir="auto">{escape(line)}</div>' for line in (address or "").splitlines() if line.strip())
+    if not lines:
+        return ""
+    align = "right" if locale == "ar" else "left"
+    return f'<h2>{escape(heading)}</h2><div style="text-align:{align};margin-bottom:0.6em">{lines}</div>'
+
+
 def quote_page(view: dict, company: str, address: str | None, locale: str) -> str:
     """Render immutable quote amounts and individual mixed-direction address lines."""
     t = labels(locale)
     rows = [[identifier(line["sku"], locale), line["quantity"], line["unit_price"],
              f"{Decimal(line['unit_price']) * line['quantity']:.2f}"] for line in view["lines"]]
     rows.append([t["net_quote_total"], "", view["currency"], view["total"]])
-    details = "".join(f'<div dir="auto">{escape(line)}</div>' for line in (address or "").splitlines() if line.strip())
-    if details:
-        # Each address line infers its script direction, but the whole block
-        # keeps one visual edge even when the address mixes Arabic and Latin.
-        align = "right" if locale == "ar" else "left"
-        details = f'<h2>{escape(t["address"])}</h2><div style="text-align:{align};margin-bottom:0.6em">{details}</div>'
+    details = address_block(address, t["address"], locale)
     reference = f"{company} · {identifier(view['quote_id'], locale)} · {t['valid_until']} {identifier(view['valid_until'], locale)}"
     return page(t["quote"], reference, [t["sku"], t["quantity"], t["net_unit_price"], t["amount"]],
                 rows, details, locale=locale)

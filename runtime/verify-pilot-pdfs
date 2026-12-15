@@ -5,6 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 import re
 import subprocess
+from xml.etree import ElementTree
 
 LANGUAGES = ("ar", "en", "de")
 KINDS = {"stocked": ("pick", "delivery", "invoice"), "assembled": ("parts", "delivery", "invoice")}
@@ -45,6 +46,45 @@ def _summary_amounts(layout_text: str) -> tuple[Decimal, ...]:
                  for line in layout_text.splitlines() for match in _MONEY_ROW.finditer(line))
 
 
+def _address_edges(text: str, language: str) -> tuple[float, float]:
+    """Compare visual edges, not extracted order within a mixed-direction line."""
+    root = ElementTree.fromstring(text)
+    edge = "xMax" if language == "ar" else "xMin"
+    extremum = max if language == "ar" else min
+    anchors = ("PILOT-ARABIC-LINE", "PILOT-LATIN-LINE")
+    edges = []
+    for page in root.findall(".//{*}page"):
+        words = page.findall(".//{*}word")
+        if not any(_contains((word.text or "").translate(DIRECTION_MARKS), anchor) for word in words for anchor in anchors):
+            continue
+        if edges:
+            raise ValueError("synthetic address anchors occur on more than one page")
+        for anchor in anchors:
+            matches = [word for word in words if _contains((word.text or "").translate(DIRECTION_MARKS), anchor)]
+            if len(matches) != 1:
+                raise ValueError("a synthetic address anchor is missing or repeated")
+            reference = matches[0]
+            top, bottom = (float(reference.attrib[k]) for k in ("yMin", "yMax"))
+            midpoint = (top + bottom) / 2
+            # Font runs in one visual row can have slightly different ascenders.
+            row = [word for word in words if
+                   abs((float(word.attrib["yMin"]) + float(word.attrib["yMax"])) / 2 - midpoint) <= (bottom - top) * 0.55]
+            edges.append(extremum(float(word.attrib[edge]) for word in row))
+    if len(edges) != 2:
+        raise ValueError("synthetic address anchors are missing")
+    return tuple(edges)
+
+
+def _verify_address(path: Path, language: str) -> None:
+    result = subprocess.run(
+        ["pdftotext", "-bbox", "-enc", "UTF-8", str(path), "-"],
+        check=True, capture_output=True, timeout=12,
+    )
+    a, b = _address_edges(result.stdout.decode("utf-8"), language)
+    if abs(a - b) > 3:
+        raise ValueError("the two synthetic address lines do not share the document margin")
+
+
 def verify(directory: Path) -> int:
     expected = {f"{flow}-{language}-{kind}.pdf": (flow, kind)
                 for flow, kinds in KINDS.items() for language in LANGUAGES for kind in kinds}
@@ -68,6 +108,13 @@ def verify(directory: Path) -> int:
             raise ValueError(f"{name}: a customer PDF exposed an internal shelf code")
         if kind == "invoice" and _summary_amounts(layout_text) != INVOICE_SUMMARIES[flow]:
             raise ValueError(f"{name}: net, tax and total EUR rows differ from the synthetic postings")
+        if kind == "delivery":
+            language = name.split("-")[1]
+            try:
+                _verify_address(path, language)
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
+            print(f"PASS {name}: mixed address lines share the document margin")
         checked = "identifiers and invoice amounts" if kind == "invoice" else "identifiers"
         print(f"PASS {name}: synthetic {checked} verified")
     return len(expected)

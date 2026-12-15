@@ -46,6 +46,22 @@ class TestPilotPDFEvidence(unittest.TestCase):
                     text += f"\n{net}  EUR\n{vat}  EUR\n{total}  EUR"
                 return text
 
-            with patch.dict(verify.__globals__, {"_extract": extract}), redirect_stdout(StringIO()):
+            with patch.dict(verify.__globals__, {"_extract": extract, "_verify_address": lambda *_: None}), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(ValueError, "assembled-ar-invoice.pdf: net, tax and total"):
                     verify(path)
+
+    def test_address_margin_uses_visual_edges_even_with_mixed_font_boxes(self):
+        edges = VERIFIER["_address_edges"]
+        base = """<html xmlns="http://www.w3.org/1999/xhtml"><body><page>
+          <word xMin="12" yMin="15" xMax="95" yMax="25">PILOT-ARABIC-LINE</word>
+          <word xMin="98" yMin="16" xMax="130" yMax="24">شارع</word>
+          <word xMin="12" yMin="30" xMax="130" yMax="40">PILOT-LATIN-LINE</word>
+          <word xMin="12" yMin="46" xMax="300" yMax="56">not-the-address</word>
+        </page></body></html>"""
+        self.assertEqual(edges(base, "ar"), (130, 130))
+        self.assertEqual(edges(base, "en"), (12, 12))
+        split = base.replace('xMin="12" yMin="30" xMax="130"', 'xMin="20" yMin="30" xMax="90"')
+        self.assertEqual(edges(split, "ar"), (130, 90))
+        self.assertEqual(edges(split, "de"), (12, 20))
+        with self.assertRaisesRegex(ValueError, "anchor is missing"):
+            edges(base.replace("PILOT-LATIN-LINE", "missing"), "ar")
