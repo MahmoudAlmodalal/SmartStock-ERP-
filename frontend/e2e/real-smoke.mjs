@@ -1986,7 +1986,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const staleIntake = panel.locator('[data-test="repair-history-stale"]');
     await staleIntake.waitFor();
     const confirmation = panel.locator('[data-test="repair-intake-confirmed"]');
-    assert((await confirmation.innerText()).includes(ticket.repair_id));
+    assert((await confirmation.innerText()).includes(ticket.display_code));
     assert.equal(await detail.count(), 0);
     await panel.locator('[data-test="repair-history-retry"]').click();
     await detail.getByRole("button", { name: "Start repair", exact: true }).waitFor();
@@ -2000,7 +2000,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (!response.ok) throw new Error("Repair intake lookup failed: " + response.status);
       return (await response.json()).message;
     }, { company_id: intake.company_id, operation_reference: reference });
-    assert.deepEqual(await byReference(intake.operation_reference), { repair_id: ticket.repair_id });
+    assert.deepEqual(await byReference(intake.operation_reference), { repair_id: ticket.repair_id, display_code: ticket.display_code });
     assert.deepEqual(await byReference(randomUUID()), { repair_id: null });
     check("real: the exact intake reference resolves only its repair ID, and an unused reference resolves nothing", true);
     await detail.getByRole("button", { name: "Start repair", exact: true }).click();
@@ -2592,7 +2592,7 @@ function setCompanyBFixtureMembership(enabled) {
     await parts.getByText("No serial or batch recorded.", { exact: true }).waitFor();
     assert.match(await parts.innerText(), /SS-BROWSER-TRACKED-PART\s*×\s*2/);
     const visits = catalogTrace.locator('[data-test="trace-device-repairs"]');
-    await visits.getByText(visit.data.repair_id, { exact: true }).waitFor();
+    await visits.getByText(visit.data.display_code, { exact: true }).waitFor();
     assert.equal(await visits.locator('[data-test="trace-device-repair"]').count(), 1);
     const visitText = await visits.innerText();
     assert.match(visitText, /They do not confirm which parts were installed/);

@@ -1664,12 +1664,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await split.locator('[data-test="order-more"]').click();
   await split.locator('[data-test="shipment-actions"]:visible').first().getByRole("button", { name: "Issue invoice", exact: true }).click();
   const invoicePanel = split.locator('[data-test="invoice-panel"]');
-  await invoicePanel.getByText(/10\.00 EUR/).waitFor();
+  await invoicePanel.locator('p:has([data-test="invoice-number"])').getByText(/10\.00 EUR/).waitFor();
   const firstInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   await split.locator('[data-test="shipment-dispatch-remaining"]').click();
   await split.locator('[data-test="order-status"][data-status="dispatched"]').waitFor();
   await split.locator('[data-test="shipment-invoice"]').click();
-  await invoicePanel.getByText(/20\.00 EUR/).waitFor();
+  await invoicePanel.locator('p:has([data-test="invoice-number"])').getByText(/20\.00 EUR/).waitFor();
   const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   check("two shipments list separate invoices for their shipped quantities", secondInvoice !== firstInvoice);
   const refreshInvoice = "**/api/method/smartstock.api.v1.get_invoice?*";
@@ -1884,8 +1884,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       JSON.stringify(retry.body) === JSON.stringify(submitted) && retry.data.quote_id === lostQuote.data.quote_id
         && (await quotation.count()) === 1);
     await admin.getByRole("button", { name: "Trade prices", exact: true }).click();
-    check("a two-unit quote uses the searched SKU's negotiated price",
-      (await quotation.innerText()).includes("RAM-001 × 2 · 15.50 EUR") && (await quotation.innerText()).includes("31.00 EUR"));
+    check("a two-unit quote converts the negotiated ILS price at 4 ILS per EUR",
+      (await quotation.innerText()).includes("RAM-001 × 2 · 3.88 EUR") && (await quotation.innerText()).includes("7.76 EUR"));
     await findQuoteSku("quote-price-sku-search");
     await pricePicker.selectOption(quotedProduct);
     await admin.fill('[data-test="quote-price-value"]', "28.00");
@@ -1893,7 +1893,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await saveTradePrices();
     await admin.reload();
     check("changing the negotiated price leaves the saved quote unchanged",
-      (await quotation.innerText()).includes("31.00 EUR"));
+      (await quotation.innerText()).includes("7.76 EUR"));
   } finally {
     await admin.unroute(quoteCatalog);
   }
@@ -1921,7 +1921,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await quotation.waitFor();
     check("exact reference lookup returns the original quote and its saved price",
       (await quotation.locator('[data-test="quote-reference"]').innerText()) === quoteReference
-        && (await quotation.innerText()).includes("31.00 EUR"));
+        && (await quotation.innerText()).includes("7.76 EUR"));
     await quotation.locator('[data-test="quote-convert"]').click();
     convertedCode = await quotation.locator('[data-test="quote-converted"] bdi').innerText();
     assert.match(convertedCode, /^SO-\d{4}-\d{4,}$/);
@@ -1938,7 +1938,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await quoteOrder.waitFor();
   check("reloading a linked warehouse order keeps its exact reference filter", await onlyQuoteOrder());
   const linkedOrderLookup = url => url.pathname.endsWith(".list_orders")
-    && url.searchParams.get("order_reference") === quoteReference;
+    && url.searchParams.get("search") === convertedCode;
   await admin.route(linkedOrderLookup, route => route.fulfill({
     status: 503, json: { error: { code: "network" } },
   }), { times: 1 });
@@ -2045,7 +2045,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await stale.waitFor();
     const confirmation = await repairsPanel.locator('[data-test="repair-intake-confirmed"]').innerText();
     check("the received device keeps its serial and exact repair ID when repair detail fails",
-      confirmation.includes("TERMINAL-001") && confirmation.includes(received.data.repair_id)
+      confirmation.includes("TERMINAL-001") && confirmation.includes(received.data.display_code)
         && (await repair.count()) === 0 && await receiveDevice.isDisabled()
         && (await repairsPanel.getByLabel("Serial number", { exact: true }).inputValue()) === "");
     await repairsPanel.locator('[data-test="repair-history-retry"]').click();
@@ -2250,7 +2250,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await repair.getByRole("heading", { name: /INTAKE-ACK-LOST/ }).waitFor();
     await repairsPanel.locator('[data-test="repair-intake-storage-error"]').waitFor();
     check("reloading and checking the original intake restores its exact ID with no second write",
-      intakePosts.length === 1 && (await intakeSaved.innerText()).includes(lost.data.repair_id)
+      intakePosts.length === 1 && (await intakeSaved.innerText()).includes(lost.data.display_code)
         && (await intakeSaved.innerText()).includes("INTAKE-ACK-LOST") && await intakeSubmit.isDisabled());
     await admin.evaluate(() => window.restoreIntakeRemove());
     await intakeCheck.click();
@@ -2270,7 +2270,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await repair.getByRole("heading", { name: /INTAKE-REQUEST-LOST/ }).waitFor();
     check("explicit intake retry after a missing result reuses the exact original request",
       intakePosts.length === 3 && JSON.stringify(intakePosts[1]) === JSON.stringify(sent.body)
-        && (await intakeSaved.innerText()).includes(sent.data.repair_id));
+        && (await intakeSaved.innerText()).includes(sent.data.display_code));
   } finally { admin.off("request", trackIntake); }
 
   const repairList = url => url.pathname.endsWith(".list_repairs");
@@ -2383,7 +2383,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await summary.getByText(lost.data.approval_id, { exact: true }).waitFor();
       await partPicker.selectOption(ramId);
       check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
-        (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
+        (await summary.innerText()).includes("96.00 ILS") && (await summary.innerText()).includes("RAM-001 × 1")
           && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
       const remaining = summary.locator('[data-test="repair-approval-remaining"]');
       const qty = repair.locator('[data-test="repair-part-quantity"]');
@@ -2583,7 +2583,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await route.fulfill({ response, json: { message: {
       ...message,
       movements: message.movements.map(row => ({ ...row, posting_date: "2026-12-14", posting_datetime: "2026-12-14T00:05:07" })),
-      repair_history: { has_more: true, visits: [{ repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
+      repair_history: { has_more: true, visits: [{ display_code: "MNT-0042", repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
       latest_component_check: { component_check_id: "FIXTURE-SLOT-CHECK", repair_id: "FIXTURE-REPAIR-001",
         checked_at: "2026-12-14 08:12:00", observed_slots: [{ slot: "MEMORY-2", product_id: "FIXTURE-MEMORY",
           sku: "FIXTURE-MEMORY", part_serial: "FIXTURE-OBSERVED-PART-2" }] },
@@ -2611,7 +2611,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       "These may differ from the parts currently installed."].every(value => projected.includes(value)));
 
   const visitPanel = trace.locator('[data-test="trace-device-repairs"]');
-  await visitPanel.getByText("FIXTURE-REPAIR-001", { exact: true }).waitFor();
+  await visitPanel.getByText("MNT-0042", { exact: true }).waitFor();
   check("the original serial has a capped custody history which does not claim a part was installed",
     (await visitPanel.innerText()).includes("They do not confirm which parts were installed.")
       && (await visitPanel.innerText()).includes("Older visits are available in Repairs."));
