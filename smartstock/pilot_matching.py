@@ -118,5 +118,6 @@ def match_registers(baseline_rows, pilot_rows, baseline_weeks, pilot_weeks, *, c
         "baseline": {"registered": _counts(baseline), "matched": _counts(selected_baseline),
                      "missing_weeks": _coverage(baseline, baseline_weeks), "excluded": baseline_excluded},
         "pilot": {"registered": _counts(pilot), "matched": _counts(selected_pilot),
-                  "missing_weeks": _coverage(selected_pilot, pilot_weeks), "excluded": pilot_excluded},
+                  "missing_weeks": _coverage(selected_pilot, pilot_weeks),
+                  "missing_registered_weeks": _coverage(pilot, pilot_weeks), "excluded": pilot_excluded},
     }

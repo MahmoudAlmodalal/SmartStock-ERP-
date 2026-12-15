@@ -86,6 +86,25 @@ class TestPilotJobMatching(unittest.TestCase):
             self.assertIn("matched_job_coverage", result["missing_evidence"])
             self.assertIn(1, result["job_matching"][key]["missing_weeks"]["build"])
 
+    def test_unmatched_jobs_cannot_fill_a_week_in_the_comparison(self):
+        data = self.passing_register()
+        self.assertEqual(evaluate(data)["recommendation"], "eligible")
+        rows = data["pilot"]["register"]
+        unmatched = []
+        for row in rows:
+            if row["week"] == 4:
+                unmatched.append({**row, "ref": "unmatched-" + row["ref"], "shift_type": "unmatched shift"})
+                row["week"] = 3
+                row["started_at"] = (datetime.fromisoformat(row["started_at"]) - timedelta(days=7)).isoformat()
+        rows.extend(unmatched)
+        result = evaluate(data)
+        self.assertEqual(result["pilot"]["orders"], {"stocked": 100, "build": 10, "all": 110})
+        self.assertEqual(result["job_matching"]["pilot"]["missing_registered_weeks"], {"stocked": [], "build": []})
+        self.assertEqual(result["job_matching"]["pilot"]["missing_weeks"], {"stocked": [4], "build": [4]})
+        self.assertIn("matched_job_coverage", result["missing_evidence"])
+        self.assertEqual(result["recommendation"], "collect_evidence")
+        self.assertNotIn("unmatched shift", str(result))
+
     def test_missing_timing_does_not_erase_independently_confirmed_errors(self):
         data = self.passing_register()
         build = next(row for row in data["pilot"]["register"] if row["workflow"] == "build")
