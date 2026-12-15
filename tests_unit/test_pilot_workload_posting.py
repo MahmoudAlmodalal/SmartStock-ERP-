@@ -1,10 +1,11 @@
 from collections import Counter
 from decimal import Decimal
 from types import SimpleNamespace as NS
+import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from smartstock.pilot_workload_posting import RECEIPT, TRANSFER, _guard, _native_lines, _select, _verify
+from smartstock.pilot_workload_posting import PLAN_KEY, RECEIPT, TRANSFER, _guard, _native_lines, _seal_plan, _select, _verify
 
 
 DAY = "2026-12-15"
@@ -52,3 +53,40 @@ class TestPilotWorkloadPosting(unittest.TestCase):
             _verify(fake, "ENTRY", "Fixture Company A", batch, RECEIPT, expected)
         with self.assertRaisesRegex(ValueError, "does not match"):
             _verify(fake, "ENTRY", "Fixture Company A", batch, TRANSFER, expected)
+
+    def test_plan_seal_reuses_exact_manifest_and_refuses_width_day_or_site_changes(self):
+        db = Mock()
+        db.get_value.return_value = None
+        db.exists.return_value = False
+        fake = NS(local=NS(site=SITE), db=db)
+        _seal_plan(fake, "Fixture Company A", DAY, 2)
+        key, manifest = db.set_default.call_args.args
+        self.assertEqual(key, PLAN_KEY)
+        self.assertEqual(json.loads(manifest)["stock_batch_size"], 2)
+        self.assertEqual(len(json.loads(manifest)["digest"]), 64)
+        db.get_value.return_value = manifest
+        db.set_default.reset_mock()
+        _seal_plan(fake, "Fixture Company A", DAY, 2)
+        for site, day, width in ((SITE, DAY, 1), (SITE, "2026-12-16", 2),
+                                 ("fixture-perf-other-a.smartstock.localhost", DAY, 2)):
+            fake.local.site = site
+            with self.assertRaisesRegex(ValueError, "differs from the pinned manifest"):
+                _seal_plan(fake, "Fixture Company A", day, width)
+        db.set_default.assert_not_called()
+
+    def test_plan_seal_cannot_adopt_existing_unsealed_stock_or_a_changed_plan(self):
+        db = Mock()
+        db.get_value.return_value = None
+        db.exists.return_value = True
+        fake = NS(local=NS(site=SITE), db=db)
+        with self.assertRaisesRegex(ValueError, "no pinned plan"):
+            _seal_plan(fake, "Fixture Company A", DAY, 100)
+        db.set_default.assert_not_called()
+        db.exists.return_value = False
+        _seal_plan(fake, "Fixture Company A", DAY, 100)
+        db.get_value.return_value = db.set_default.call_args.args[1]
+        db.set_default.reset_mock()
+        with patch("smartstock.pilot_workload_posting.order_rows", return_value=[["changed"]]):
+            with self.assertRaisesRegex(ValueError, "differs from the pinned manifest"):
+                _seal_plan(fake, "Fixture Company A", DAY, 100)
+        db.set_default.assert_not_called()

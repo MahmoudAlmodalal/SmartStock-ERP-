@@ -40,11 +40,23 @@ def verify():
     order_day = (getdate() + timedelta(days=1)).isoformat()
     _expect(seed_catalog(0, 2), {"created": 2, "reused": 0}, "Expected a fresh two-SKU fixture catalog.")
     _expect(seed_catalog(0, 2), {"created": 0, "reused": 2}, "Catalog replay did not reuse the exact products.")
+    def reject_changed_plan(changed_day, changed_width):
+        try:
+            post_batch(changed_day, 0, batch_size=changed_width)
+        except ValueError as exc:
+            if "pinned manifest" not in str(exc):
+                raise
+        else:
+            raise ValueError("The restarted fixture accepted a different plan.")
+
     for index, rows in ((0, 2), (SKU_COUNT // 2, 4)):
         _expect(post_batch(order_day, index, batch_size=2), {"batch_index": index, "ledger_rows": rows, "replayed": False},
                 "The planned stock batch did not post the expected native rows.")
         _expect(post_batch(order_day, index, batch_size=2), {"batch_index": index, "ledger_rows": rows, "replayed": True},
                 "The planned stock batch was not safely reused.")
+        if index == 0:
+            reject_changed_plan(order_day, 1)
+            reject_changed_plan((getdate() + timedelta(days=2)).isoformat(), 2)
     _expect(tuple(end - start for start, end in zip(before, counts())), (2, 2, 6),
             "The dedicated probe added unexpected products, vouchers or ledger rows.")
 
@@ -54,3 +66,4 @@ def verify():
             quantity = db.get_value("Bin", {"item_code": item, "warehouse": leaf}, "actual_qty")
             _expect(Decimal(str(quantity or 0)), Decimal(expected), "The final fixture shelf balance differs.")
     print("PASS dedicated pilot fixture: 2 SKUs, 2 vouchers, 6 native ledger rows, no duplicate on replay")
+    print("PASS pinned native seed: changed width and date rejected with unchanged shelf balances")
