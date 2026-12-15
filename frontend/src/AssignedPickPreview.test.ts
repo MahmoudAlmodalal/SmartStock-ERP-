@@ -85,6 +85,33 @@ describe("assigned pick preview", () => {
     expect(host.querySelector<HTMLInputElement>('[data-test="assigned-pick-reference"]')?.value).toBe("");
   });
 
+  it("accepts a supervisor's short reference without sending an internal order ID", async () => {
+    const lookup = vi.spyOn(api, "assignedPickByReference").mockResolvedValue({
+      reference: "F3NW-T76A-JK2M-Q", lines: [{ sku: "RAM-001", shelf: "B-03", quantity: 1 }],
+    });
+    const uuidLookup = vi.spyOn(api, "assignedPickPreview");
+    mount();
+    type("f3nw-t76a-jk2m-q");
+    open();
+    await settle();
+    expect(lookup).toHaveBeenCalledWith(company, "F3NWT76AJK2MQ");
+    expect(uuidLookup).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-test="assigned-pick-line"]')?.textContent).toContain("B-03");
+    expect(host.textContent).not.toContain(first);
+  });
+
+  it("does not display a response for a different short reference", async () => {
+    vi.spyOn(api, "assignedPickByReference").mockResolvedValue({
+      reference: "A3NW-T76A-JK2M-Q", lines: [{ sku: "WRONG", shelf: "B-03", quantity: 1 }],
+    });
+    mount();
+    type("F3NWT76AJK2MQ");
+    open();
+    await settle();
+    expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
+    expect(host.querySelector('[data-test="assigned-pick-error"]')).not.toBeNull();
+  });
+
   it("asks the parent to clear the session when the scoped read is unauthenticated", async () => {
     const auth = new ApiError("authentication_required", 401, "Fixture session ended.");
     vi.spyOn(api, "assignedPickPreview").mockRejectedValue(auth);

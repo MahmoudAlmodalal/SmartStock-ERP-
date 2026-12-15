@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
-import { api, ApiError, type AssignedPickPreview } from "./api";
+import { api, ApiError, type AssignedPickLine } from "./api";
 import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; login: string }>();
 const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const order = ref("");
-const result = ref<AssignedPickPreview | null>(null);
+const result = ref<{ lines: AssignedPickLine[] } | null>(null);
 const error = ref<"invalid" | "unavailable" | "failed" | "">("");
 const busy = ref(false);
 let request = 0;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function shortReference(value: string) {
+  if (!/^[A-Z2-7-]{13,16}$/i.test(value)) return null;
+  const compact = value.replace(/-/g, "").toUpperCase();
+  return compact.length === 13 ? compact : null;
+}
 
 function reset() {
   ++request;
@@ -28,21 +34,33 @@ onBeforeUnmount(reset);
 async function lookup() {
   if (busy.value) return;
   reset();
-  const id = order.value.trim().toLowerCase();
-  if (!uuid.test(id)) {
+  const raw = order.value.trim();
+  const id = uuid.test(raw) ? raw.toLowerCase() : null;
+  const reference = shortReference(raw);
+  if (!id && !reference) {
     error.value = "invalid";
     return;
   }
   const current = request;
   busy.value = true;
   try {
-    const next = await api.assignedPickPreview(props.companyId, id);
-    if (current !== request) return;
-    if (next.order_id !== id) {
-      error.value = "failed";
-      return;
+    if (id) {
+      const next = await api.assignedPickPreview(props.companyId, id);
+      if (current !== request) return;
+      if (next.order_id !== id) {
+        error.value = "failed";
+        return;
+      }
+      result.value = { lines: next.lines };
+    } else if (reference) {
+      const next = await api.assignedPickByReference(props.companyId, reference);
+      if (current !== request) return;
+      if (shortReference(next.reference) !== reference) {
+        error.value = "failed";
+        return;
+      }
+      result.value = { lines: next.lines };
     }
-    result.value = next;
   } catch (e) {
     if (current !== request) return;
     error.value = e instanceof ApiError && [403, 404].includes(e.status) ? "unavailable" : "failed";
