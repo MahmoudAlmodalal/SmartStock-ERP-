@@ -8,6 +8,15 @@ For each session capture at least 20 attempts per action, including both warm an
 
 In a fixture-only Playwright harness, call `createLatencySession()` from `frontend/e2e/pilot-latency-capture.mjs` once per independently created browser session. Wrap each input and matching visible confirmation using `measure(action, start, trigger, confirmVisible)`; the confirmation callback must return `true` only after verifying the exact current result. Set a bounded Playwright timeout so failed confirmations are retained. Export each finished `snapshot()` into the capture's sessions. This helper measures attempts; it does not populate the workload, create independent sessions, or run an operational benchmark.
 
+Before the measured run, check the seeded workload on a disposable fixture A site with tests enabled:
+
+```sh
+runtime/compose exec -T backend bench --site fixture-RUN-a.smartstock.localhost execute \
+  smartstock.pilot_workload_fixture.snapshot --kwargs '{"order_day":"2026-12-15"}'
+```
+
+Substitute the fixture's actual run label and synthetic order day. The result contains only aggregate active SKUs and warehouses for fixture company A, non-cancelled orders whose original purchase string starts with that fixture day, earlier non-cancelled native ledger rows, and both active synthetic companies. Seed order timestamps with one agreed site-local day; this check does not convert mixed source timezones. Do not claim that the declared dataset minimums were met when `below_minimum` is nonempty. Retain the aggregate output privately. Fixture activity still requires the browser evidence; this command never reads operator accounts or generates orders or stock movements.
+
 The UTF-8 JSON capture has:
 
 - `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.
