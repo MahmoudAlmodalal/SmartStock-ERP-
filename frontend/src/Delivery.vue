@@ -201,14 +201,15 @@ async function confirmMine() {
   } finally { busy.value = false; }
 }
 let queue = Promise.resolve();
-function scan(code: string) {
+function scan(code: string, stillActive?: () => boolean) {
   const active = scope.value;
+  const current = () => !!active && active === scope.value && (stillActive?.() ?? true);
   queue = queue.then(async () => {
-    if (!active || active !== scope.value || busy.value) return;
+    if (!active || !current() || busy.value) return;
     error.value = "";
     const local=items.value.filter(p=>p.sku===code.toUpperCase() || p.barcode===code);
     const matches = navigator.onLine ? await api.products(props.company,code,true) : {total:local.length,products:local};
-    if (active !== scope.value) return;
+    if (!current()) return;
     const shelves = props.locations.filter(l=>l.active && l.warehouse_id===active.warehouse && l.location_code===code);
     if (matches.total + shelves.length !== 1) {
       for(const hit of matches.products) if(!items.value.some(p=>p.product_id===hit.product_id)) extra.value.push(hit);
@@ -223,12 +224,12 @@ function scan(code: string) {
     if (product.value && product.value !== p.product_id) {
       if (edit.value || (!navigator.onLine && !vault)) { error.value = t("addDelivery"); return; }
       await save();
-      if (product.value || active!==scope.value) return;
+      if (product.value || !current()) return;
     }
     if (product.value === p.product_id) quantity.value++;
     else { product.value = p.product_id; quantity.value = 1; }
     navigator.vibrate?.(40);
-  }).catch(e=>{error.value=message(e);});
+  }).catch(e=>{if (current()) error.value=message(e);});
 }
 </script>
 <template>

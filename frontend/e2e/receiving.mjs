@@ -2840,6 +2840,67 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.close();
 }
 {
+  await scenario({ reset: true, user: "single" });
+  const page = await browser.newPage({ locale: "en" });
+  page.setDefaultTimeout(6500);
+  await page.addInitScript(() => {
+    window.fixtureCameraStarts = 0;
+    window.fixtureCameraTrack = null;
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia: async () => {
+        window.fixtureCameraStarts++;
+        const canvas = document.createElement("canvas");
+        const stream = canvas.captureStream(1);
+        window.fixtureCameraTrack = stream.getVideoTracks()[0];
+        return stream;
+      },
+    } });
+    HTMLMediaElement.prototype.play = async () => {};
+    window.BarcodeDetector = class {
+      async detect() { return [{ rawValue: "RAM-001" }]; }
+    };
+  });
+  await page.goto(BASE);
+  await page.locator('[data-test="nav-receiving"]').click();
+  const panel = page.locator(".delivery");
+  await panel.locator("summary").click();
+  const key = page.waitForResponse(r => r.url().includes("receiving_draft_key"));
+  await panel.locator("select").first().selectOption({ index: 1 });
+  await key;
+  await panel.locator("button").first().click();
+
+  const isExactProductLookup = url => url.pathname.endsWith(".list_products") &&
+    url.searchParams.get("search") === "RAM-001" && url.searchParams.get("exact") === "1";
+  let openLookup;
+  const gate = new Promise(resolve => { openLookup = resolve; });
+  await page.route(isExactProductLookup, async route => {
+    await gate;
+    await route.continue();
+  }, { times: 1 });
+  const started = page.waitForRequest(r => isExactProductLookup(new URL(r.url())));
+  await panel.locator('[data-test="scanner-camera"]').click();
+  await started;
+  const reply = page.waitForResponse(r => isExactProductLookup(new URL(r.url())));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  openLookup();
+  await reply;
+  const input = panel.locator('[data-test="scan"]');
+  const manual = page.waitForResponse(r => isExactProductLookup(new URL(r.url())));
+  await input.fill("RAM-001");
+  await input.press("Enter");
+  await manual;
+  const result = panel.locator('form input[type="number"]');
+  await panel.locator("form .primary:enabled").waitFor();
+  check("leaving receiving releases the camera and a late lookup does not join a later keyboard scan",
+    (await result.inputValue()) === "1" && await page.evaluate(() =>
+      window.fixtureCameraStarts === 1 && window.fixtureCameraTrack?.readyState === "ended") &&
+      (await scenario({})).receipts === 0);
+  await page.close();
+}
+{
   await scenario({reset:true,user:"admin",largeCatalog:true});
   const page=await open("admin","en",false);
   page.setDefaultTimeout(6500);
