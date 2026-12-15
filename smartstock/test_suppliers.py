@@ -725,6 +725,46 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(0), Decimal(7)))
         self.assertEqual(counts(), (before[0] + 2, before[1] + 5, before[2]))
 
+        # A submitted mismatch is different from an idle lease: it still
+        # blocks the affected shelf after the lease expires, not the other shelf.
+        from smartstock.blind_count_attempts import submit_first_count
+        from smartstock.test_blind_count_attempts import attempt_request
+
+        with _as_erpnext():
+            third = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                    "currency": currency, "conversion_rate": 1,
+                                    "items": [{"item_code": item, "qty": 2, "received_qty": 2, "rate": 10,
+                                               "warehouse": hold.name, "uom": uom, "stock_uom": uom,
+                                               "conversion_factor": 1}]})
+            third.flags.ignore_permissions = True
+            third.insert()
+            third.submit()
+        alternate = frappe.db.get_value("SmartStock Location", LOCATION_A1_B03, "erpnext_warehouse")
+        pending_ref, alternate_ref = str(uuid4()), str(uuid4())
+
+        def submit_third(ref, location):
+            return post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, product, location, ref,
+                                          receipt=third.name, receipt_detail=third.items[0].name,
+                                          supplier=supplier.name, accepted_quantity=2, unit_rate=Decimal(10), quantity=1)
+
+        next_day = start + timedelta(days=1)
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, counted_scope):
+            baseline = open_quantity_baseline(baseline_request(product_id=product))["baseline_id"]
+            with patch(clock, return_value=next_day):
+                refresh_quantity_count_lease(COMPANY_A, baseline)
+                submit_first_count(attempt_request(baseline, 6))
+            with patch(clock, return_value=next_day + timedelta(minutes=20)):
+                self.assertEqual(code(self, lambda: submit_third(pending_ref, LOCATION_A1_A01)),
+                                 "count_discrepancy_pending")
+                self.assertEqual(submit_another(counted_ref, 1), released)
+                self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": operation_key(COMPANY_A, pending_ref)}))
+                self.assertEqual(counts(), (before[0] + 3, before[1] + 5, before[2]))
+                moved_elsewhere = submit_third(alternate_ref, LOCATION_A1_B03)
+                self.assertEqual(submit_third(alternate_ref, LOCATION_A1_B03), moved_elsewhere)
+        self.assertEqual((on_hand(hold.name), on_hand(shelf), on_hand(alternate)),
+                         (Decimal(1), Decimal(7), Decimal(1)))
+        self.assertEqual(counts(), (before[0] + 3, before[1] + 6, before[2]))
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 
