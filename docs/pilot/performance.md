@@ -21,6 +21,8 @@ The deterministic `smartstock.pilot_workload_plan` module prepares synthetic ide
 
 A separate opt-in smoke step (`[pilot-native-ci]` on the development branch) checks two synthetic products, one opening receipt, one transfer, and replay on a fresh dedicated fixture. It verifies six native ledger rows and exact ending shelf quantities. This does not create the large performance dataset or measure application latency.
 
+For a timed stock submission, reserve a previously unused receipt reference or an order whose specific stage has not been completed. Capture the before-state outside the timer. After the visible confirmation, use the recorder's optional fifth callback to check the exact new persisted receipt, picked transition, or delivery (and relevant stock effect). Return `true` only for a first post. A fast correct replay is useful reliability evidence but does not qualify as a first-post timing. Store only the boolean `first_post`, never the order, receipt, shipment or item IDs; the assessor holds representative acceptance on missing or false submission evidence. Failed attempts stay in diagnostics. Keep a disjoint stock pool for background activity.
+
 The UTF-8 JSON capture has:
 
 - `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.

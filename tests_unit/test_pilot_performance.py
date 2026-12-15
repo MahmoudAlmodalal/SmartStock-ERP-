@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from smartstock.pilot_performance import BUDGET_MS, WORKLOAD, InvalidCapture, assess
+from smartstock.pilot_performance import BUDGET_MS, FIRST_POST_ACTIONS, WORKLOAD, InvalidCapture, assess
 
 COMMIT = "a" * 40
 IMAGE = "sha256:" + "b" * 64
@@ -18,7 +18,8 @@ def fixture():
         "sessions": [
             {"session_id": f"fixture-{i}", "attempts": [
                 {"action": action, "start": "cold" if j < 5 else "warm", "elapsed_us": budget * 1000,
-                 "started_us": j * 1000, "ok": True}
+                 "started_us": j * 1000, "ok": True,
+                 **({"first_post": True} if action in FIRST_POST_ACTIONS else {})}
                 for action, budget in BUDGET_MS.items() for j in range(20)
             ]} for i in range(3)
         ],
@@ -68,7 +69,7 @@ class PilotPerformanceTest(unittest.TestCase):
                 elif sample["action"] in {"receipt_submit", "pick_confirm"}:
                     sample["elapsed_us"] = 400_000
             session["attempts"].extend([
-                {"action": "receipt_submit", "start": "warm", "elapsed_us": 400_000, "started_us": 0, "ok": True}
+                {"action": "receipt_submit", "start": "warm", "elapsed_us": 400_000, "started_us": 0, "ok": True, "first_post": True}
             ] * 400)
         result = assess(capture, COMMIT, IMAGE)
         self.assertEqual(result["status"], "targets_missed")
@@ -117,6 +118,29 @@ class PilotPerformanceTest(unittest.TestCase):
         window["actors"][-1] = window["actors"][0]
         with self.assertRaises(InvalidCapture):
             assess(capture, COMMIT, IMAGE)
+
+    def test_fast_replays_and_success_without_posting_evidence_cannot_qualify(self):
+        capture = fixture()
+        rows = capture["sessions"][0]["attempts"]
+        pick = next(row for row in rows if row["action"] == "pick_confirm")
+        pick["first_post"] = False
+        pick["elapsed_us"] = 1
+        shipment = next(row for row in rows if row["action"] == "shipment_submit")
+        del shipment["first_post"]
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "unverified")
+        self.assertIn("unverified_first_post_attempts", result["gaps"])
+        self.assertEqual(result["unverified_first_post_attempts"], 2)
+        self.assertEqual(result["sessions"][0]["pick_confirm"]["attempts"], 19)
+
+    def test_unverified_failed_write_still_appears_in_diagnostics(self):
+        capture = fixture()
+        receipt = next(row for row in capture["sessions"][0]["attempts"] if row["action"] == "receipt_submit")
+        receipt.update({"first_post": False, "ok": False})
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["sessions"][0]["receipt_submit"]["failures"], 1)
+        self.assertEqual(result["sessions"][0]["receipt_submit"]["attempts"], 20)
 
     def test_wrong_candidate_small_fixture_and_missing_session_cannot_pass(self):
         capture = fixture()

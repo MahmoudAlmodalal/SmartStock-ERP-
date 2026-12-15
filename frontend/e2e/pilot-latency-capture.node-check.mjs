@@ -123,8 +123,9 @@ test("recorder and observer feed the Python gate, and quiet evidence stays unver
     const recorder = createLatencySession(() => now, origin);
     for (const action of actions) {
       for (let attempt = 0; attempt < 20; attempt++) {
+        const submission = ["receipt_submit", "pick_confirm", "shipment_submit"].includes(action);
         assert.equal(await recorder.measure(action, attempt < 4 ? "cold" : "warm",
-          () => { now += 1_100n; }, () => true), true);
+          () => { now += 1_100n; }, () => true, submission ? () => true : undefined), true);
       }
     }
     sessions.push(recorder.snapshot());
@@ -164,4 +165,16 @@ test("recorder and observer feed the Python gate, and quiet evidence stays unver
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("first-post checks happen after the stop timestamp and replay success stays distinguishable", async () => {
+  let now = 0n;
+  const session = createLatencySession(() => now);
+  const run = result => session.measure("shipment_submit", "warm", () => { now += 5000n; },
+    () => { now += 3000n; return true; }, () => { now += 1000000n; return result; });
+  assert.equal(await run(true), true);
+  assert.equal(await run(false), true);
+  assert.deepEqual(session.snapshot().attempts.map(r => [r.elapsed_us, r.ok, r.first_post]), [
+    [8, true, true], [8, true, false],
+  ]);
 });

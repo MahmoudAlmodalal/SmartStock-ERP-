@@ -5,6 +5,7 @@ const actions = new Set([
   "barcode", "search", "availability", "screen", "receipt_submit", "pick_confirm", "shipment_submit", "report",
 ]);
 const maxAttempts = 10000;
+const firstPostActions = new Set(["receipt_submit", "pick_confirm", "shipment_submit"]);
 
 /** Create one recorder per independently created fixture browser session. */
 export function createLatencySession(now = process.hrtime.bigint, originNs = undefined) {
@@ -15,10 +16,13 @@ export function createLatencySession(now = process.hrtime.bigint, originNs = und
   const attempts = [];
   let active = false;
 
-  async function measure(action, start, trigger, confirmVisible) {
+  async function measure(action, start, trigger, confirmVisible, verifyFirstPost = undefined) {
     if (!actions.has(action) || !["warm", "cold"].includes(start)
         || typeof trigger !== "function" || typeof confirmVisible !== "function") {
       throw new TypeError("Expected a known operation, cache state and two callbacks.");
+    }
+    if (verifyFirstPost !== undefined && (!firstPostActions.has(action) || typeof verifyFirstPost !== "function")) {
+      throw new TypeError("First-post verification is only for stock submission operations.");
     }
     if (active || attempts.length >= maxAttempts) throw new Error("Session cannot start another attempt.");
     const then = now();
@@ -37,7 +41,17 @@ export function createLatencySession(now = process.hrtime.bigint, originNs = und
       const end = (finished - floorOrigin + 999n) / 1000n;
       const elapsed_us = Math.max(1, Number(end - begin));
       const timing = originNs === undefined ? {} : { started_us: Number(begin) };
-      attempts.push({ action, start, elapsed_us, ok, ...timing });
+      // Cross-check persisted state after stopping the clock. Store only the verdict.
+      let firstPost = {};
+      if (verifyFirstPost !== undefined) {
+        firstPost = { first_post: false };
+        try {
+          firstPost.first_post = ok && (await verifyFirstPost()) === true;
+        } catch {
+          // An unavailable verification must not establish a first post.
+        }
+      }
+      attempts.push({ action, start, elapsed_us, ok, ...timing, ...firstPost });
       active = false;
     }
     return ok;

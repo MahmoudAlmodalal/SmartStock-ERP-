@@ -10,6 +10,7 @@ BUDGET_MS = {
     "barcode": 300, "search": 500, "availability": 500, "screen": 2000,
     "receipt_submit": 3000, "pick_confirm": 3000, "shipment_submit": 3000, "report": 5000,
 }
+FIRST_POST_ACTIONS = {"receipt_submit", "pick_confirm", "shipment_submit"}
 WORKLOAD = {
     "skus": 5000, "orders_per_day": 100, "active_users": 10,
     "historical_movements": 50000, "warehouses": 1, "companies": 2,
@@ -110,6 +111,7 @@ def assess(capture, commit, image):
     session_ids = set()
     unclassified_writes = 0
     attempts_without_load = 0
+    unverified_first_posts = 0
     for session in sessions:
         _fields(session, ("session_id", "attempts"))
         key, attempts = session["session_id"], session["attempts"]
@@ -121,14 +123,15 @@ def assess(capture, commit, image):
         samples = {name: {"warm": [], "cold": [], "failures": 0} for name in BUDGET_MS}
         for attempt in attempts:
             attempt_fields = ("action", "start", "elapsed_us", "ok")
-            if isinstance(attempt, dict) and "started_us" in attempt:
-                _fields(attempt, (*attempt_fields, "started_us"))
-                started = attempt["started_us"]
-                if type(started) is not int or started < 0:
-                    raise InvalidCapture
-            else:
-                _fields(attempt, attempt_fields)
-                started = None
+            extras = tuple(key for key in ("started_us", "first_post") if isinstance(attempt, dict) and key in attempt)
+            _fields(attempt, (*attempt_fields, *extras))
+            started = attempt.get("started_us")
+            if "started_us" in extras and (type(started) is not int or started < 0):
+                raise InvalidCapture
+            if "first_post" in extras and (not isinstance(attempt["action"], str)
+                                                 or attempt["action"] not in FIRST_POST_ACTIONS
+                                                 or type(attempt["first_post"]) is not bool):
+                raise InvalidCapture
             action, start, elapsed, ok = (attempt[k] for k in ("action", "start", "elapsed_us", "ok"))
             if not isinstance(action, str) or (action != "write" and action not in BUDGET_MS) or start not in ("warm", "cold"):
                 raise InvalidCapture
@@ -140,6 +143,11 @@ def assess(capture, commit, image):
             interval = bisect_right(activity_from, started) - 1 if started is not None else -1
             if interval < 0 or started + elapsed > activity_to[interval]:
                 attempts_without_load += 1
+            if action in FIRST_POST_ACTIONS and attempt.get("first_post") is not True:
+                unverified_first_posts += 1
+                # Keep failed attempts in the diagnostics; never pool a successful replay into first-post p95.
+                if ok:
+                    continue
             samples[action][start].append(elapsed)
             samples[action]["failures"] += not ok
 
@@ -161,6 +169,8 @@ def assess(capture, commit, image):
         summaries.append(summary)
     if unclassified_writes:
         gaps.append("unclassified_write_attempts")
+    if unverified_first_posts:
+        gaps.append("unverified_first_post_attempts")
     if not activity_from or attempts_without_load:
         gaps.append("unverified_concurrent_load")
     measured_failure = any(
@@ -169,7 +179,8 @@ def assess(capture, commit, image):
     )
     status = "unverified" if gaps else "targets_missed" if measured_failure else "targets_met"
     return {"status": status, "gaps": gaps, "sessions": summaries,
-            "unclassified_write_attempts": unclassified_writes, "attempts_without_load": attempts_without_load}
+            "unclassified_write_attempts": unclassified_writes, "attempts_without_load": attempts_without_load,
+            "unverified_first_post_attempts": unverified_first_posts}
 
 
 def main():
