@@ -26,6 +26,12 @@ On the development branch, [the latest verified synthetic build](acceptance-evid
 
 Use review severity independently of implementation status. P0 or missing critical evidence cannot be waived. A noncritical P1 may only support a conditional pilot with a named owner, approved workaround, risk, expiry and verification plan. No conditional paid release. Do not create follow-up defect issues until the review is approved; the checklist itself does not authorize a workaround.
 
+### Assigned staff picking: separate from the timing smoke
+
+The [warehouse decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/16#issuecomment-7673361324) requires staff to pick on a phone within their assigned warehouse. The ten-account stock-search smoke proves read access; the pick/dispatch overlap smoke uses two explicitly authorized Administrators. Neither is floor-role sign-off. Do not promote warehouse staff to Administrator as a workaround.
+
+Confirm with the warehouse lead which role may pick, who may dispatch, and which warehouses each may work in. Test an ordinary assigned picker on a phone: show only the needed pick data, complete a permitted pick through staging, verify the exact native movement and actor record, and verify that retry does not repeat it. Test a different warehouse, a mixed-scope order, a revoked assignment and an unrelated tenant: no out-of-scope quantities, shelf identifiers, print data or new stock movement may be exposed. Confirm that the picker cannot dispatch merely because they can pick, and cannot manage invoices, catalog entries or membership. Exercise a separately authorized dispatch role if the duties differ. Keep this gate pending until those outcomes are independently verified; do not infer approval from the administrator timing run.
+
 ## Later decisions, kept separate
 
 1. **Pilot business outcome:** two baseline and four comparable evaluation weeks, at least 100 stocked orders and 10 builds. Both reference orders through Finance. Median physical picking at least 30% faster without worse corrected-line rate or same-rate absolute count variance; monthly savings at least 3× subscription including seats. Record setup payback and year-one hardware costs. Apply only the explicitly defined extension rules.
