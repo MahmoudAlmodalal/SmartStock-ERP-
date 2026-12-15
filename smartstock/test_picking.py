@@ -105,6 +105,7 @@ class TestPicking(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, LOCATION_A1_A01)), "permission_denied")
 
     def test_assigned_employee_fixture_preview_is_read_only_and_rechecks_assignment(self):
+        from smartstock.access import get_context
         from smartstock.assigned_pick_preview import FLAG, preview
         from smartstock.test_invitations import acting_as
 
@@ -113,9 +114,11 @@ class TestPicking(IntegrationTestCase):
             before = (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"))
             request = {"company_id": COMPANY_A, "order_id": order}
             with acting_as(SINGLE_RECEIVER):
+                self.assertNotIn("assigned_pick_preview", get_context(COMPANY_A))
                 self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "permission_denied")
             with patch.dict(frappe.conf, {FLAG: 1}):
                 with acting_as(SINGLE_RECEIVER):
+                    self.assertTrue(get_context(COMPANY_A)["assigned_pick_preview"])
                     self.assertEqual(preview(COMPANY_A, order), {"order_id": order, "lines": [
                         {"sku": "RAM-001", "shelf": "A-01", "quantity": 1},
                     ]})
@@ -125,6 +128,7 @@ class TestPicking(IntegrationTestCase):
                     self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
                     frappe.db.set_value("SmartStock Order", order, "marketplace_hold", "")
                 with acting_as(VIEWER):
+                    self.assertNotIn("assigned_pick_preview", get_context(COMPANY_A))
                     self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "permission_denied")
                 membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
                                                                                  "user": SINGLE_RECEIVER}, "name")

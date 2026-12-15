@@ -65,6 +65,7 @@ class CompanyContext(TypedDict):
     sales_billing_required: NotRequired[bool]
     blind_count_workspace: NotRequired[bool]
     blind_count_review: NotRequired[bool]
+    assigned_pick_preview: NotRequired[bool]
     supplier_price_review: NotRequired[bool]
 
 
@@ -185,6 +186,9 @@ def get_context(company_id: str | None) -> CompanyContext:
         context["company_id"] = selection.company_id
         context["capabilities"] = selection.capabilities
         role = next((c["role"] for c in context["companies"] if c["company_id"] == selection.company_id), "")
+        from smartstock.assigned_pick_preview import enabled as assigned_pick_preview_enabled
+        if assigned_pick_preview_enabled(selection.company_id, role):
+            context["assigned_pick_preview"] = True
         context["blind_count_workspace"] = workspace_enabled(selection.company_id, role)
         context["blind_count_review"] = context["blind_count_workspace"] and role in REVIEWER_ROLES
         if "review_supplier_price_proposals" in selection.capabilities:

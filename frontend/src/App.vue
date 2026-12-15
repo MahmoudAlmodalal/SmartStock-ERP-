@@ -6,6 +6,7 @@ import {
 } from "./api";
 import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
 import Delivery from "./Delivery.vue";
+import AssignedPickPreview from "./AssignedPickPreview.vue";
 import Inbox from "./Inbox.vue";
 import Palette from "./Palette.vue";
 import RecordTable from "./RecordTable.vue";
@@ -765,6 +766,8 @@ const movementColumns=computed(()=>[
 
         <Delivery v-if="view === 'receiving' && canReceive" :key="companyId+query.toString()" :delivery="query.get('delivery') ?? ''" :initial-shelf="query.get('shelf') ?? ''" :company="companyId" :login="ctx.user.login"
           :products="products" :locations="locations" :blocked="!!pending || expired || busy" @posted="refresh" />
+        <AssignedPickPreview v-if="view === 'stock' && ctx.assigned_pick_preview === true && !expired"
+          :key="companyId + ctx.user.login" :company-id="companyId" :login="ctx.user.login" @session-changed="noteSession" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
           <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>

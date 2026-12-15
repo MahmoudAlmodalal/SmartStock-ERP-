@@ -14,6 +14,15 @@ def _eligible_site(site, allow_tests, enabled):
             and enabled in (1, True))
 
 
+
+def enabled(company_id, role):
+    """Advertise the prototype only to the opted-in fixture's warehouse employees."""
+    import frappe
+
+    return (company_id == COMPANY_A and role == "Warehouse Employee"
+            and _eligible_site(frappe.local.site, frappe.conf.get("allow_tests"), frappe.conf.get(FLAG)))
+
+
 def _project(sources, locations, products):
     """Reject the entire preview if any line is outside scope or not supported."""
     if not sources or len(sources) > 100:

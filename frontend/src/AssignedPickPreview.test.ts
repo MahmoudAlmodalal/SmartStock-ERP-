@@ -1,0 +1,99 @@
+import { createApp, h, nextTick, ref, type App } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import AssignedPickPreview from "./AssignedPickPreview.vue";
+import { api, ApiError, type AssignedPickPreview as PickResult } from "./api";
+
+const company = "a0000000-0000-4000-8000-000000000001";
+const first = "a0000000-0000-4000-8000-000000000011";
+const second = "a0000000-0000-4000-8000-000000000012";
+let app: App | undefined;
+let host: HTMLElement;
+const login = ref("fixture-worker");
+
+function mount(onSessionChanged = vi.fn()) {
+  host = document.createElement("div");
+  document.body.append(host);
+  app = createApp({ render: () => h(AssignedPickPreview, { companyId: company, login: login.value, onSessionChanged }) });
+  app.mount(host);
+}
+
+function type(value: string) {
+  const input = host.querySelector<HTMLInputElement>('[data-test="assigned-pick-reference"]')!;
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+}
+
+function open() {
+  host.querySelector<HTMLButtonElement>('[data-test="assigned-pick-open"]')!.click();
+}
+
+async function settle() {
+  for (let i = 0; i < 5; i++) await nextTick();
+}
+
+const fixture = (order_id: string, sku: string): PickResult => ({ order_id, lines: [{ sku, shelf: "A-01", quantity: 2 }] });
+
+afterEach(() => {
+  app?.unmount();
+  host?.remove();
+  login.value = "fixture-worker";
+  vi.restoreAllMocks();
+});
+
+describe("assigned pick preview", () => {
+  it("validates the reference and displays a read-only scoped result", async () => {
+    const lookup = vi.spyOn(api, "assignedPickPreview").mockResolvedValue(fixture(first, "RAM-001"));
+    const write = vi.spyOn(api, "confirmPick");
+    mount();
+    type("not-an-id");
+    open();
+    await settle();
+    expect(lookup).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-test="assigned-pick-error"]')).not.toBeNull();
+    type(first);
+    open();
+    await settle();
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(lookup).toHaveBeenCalledWith(company, first);
+    const line = host.querySelector('[data-test="assigned-pick-line"]');
+    expect(line?.textContent).toContain("RAM-001");
+    expect(line?.textContent).toContain("A-01");
+    expect(write).not.toHaveBeenCalled();
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+  });
+
+  it("ignores late responses after the reference or signed-in actor changes", async () => {
+    let finish!: (result: PickResult) => void;
+    vi.spyOn(api, "assignedPickPreview")
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(fixture(second, "GPU-001"));
+    mount();
+    type(first);
+    open();
+    await settle();
+    type(second);
+    await settle();
+    open();
+    await settle();
+    finish(fixture(first, "OLD-ONLY"));
+    await settle();
+    expect(host.textContent).toContain("GPU-001");
+    expect(host.textContent).not.toContain("OLD-ONLY");
+    login.value = "different-fixture-worker";
+    await settle();
+    expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('[data-test="assigned-pick-reference"]')?.value).toBe("");
+  });
+
+  it("asks the parent to clear the session when the scoped read is unauthenticated", async () => {
+    const auth = new ApiError("authentication_required", 401, "Fixture session ended.");
+    vi.spyOn(api, "assignedPickPreview").mockRejectedValue(auth);
+    const expired = vi.fn();
+    mount(expired);
+    type(first);
+    open();
+    await settle();
+    expect(expired).toHaveBeenCalledWith(auth);
+    expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
+  });
+});

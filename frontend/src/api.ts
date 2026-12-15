@@ -251,8 +251,10 @@ export interface Context {
   sales_billing_required?: boolean;
   blind_count_workspace?: boolean;
   blind_count_review?: boolean;
+  assigned_pick_preview?: boolean;
   supplier_price_review?: boolean;
 }
+export interface AssignedPickPreview { order_id: string; lines: { sku: string; shelf: string; quantity: number }[] }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
@@ -794,6 +796,8 @@ export const api = {
     call<{ order_id: string; status: string }>("POST", "confirm_order", body).then((r) => r.data),
   cancelOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string }>("POST", "cancel_order", body).then((r) => r.data),
+  assignedPickPreview: (company_id: string, order_id: string) =>
+    call<AssignedPickPreview>("GET", "assigned_pick_preview", { company_id, order_id }, "no-store").then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
     call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
   printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
