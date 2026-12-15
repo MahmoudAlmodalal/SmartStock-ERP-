@@ -16,6 +16,8 @@ export type PutawaySnapshot = PutawayScope & {
   sku: string;
   shelfCode: string;
 };
+export const PREVIEW_TIMEOUT_MS = 8_000;
+
 type ReadPreview = (scope: PutawayScope, signal: AbortSignal) => Promise<PutawaySnapshot>;
 
 const scopeKeys: (keyof PutawaySelection)[] = [
@@ -33,8 +35,15 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
   const loading = ref(false);
   const unavailable = ref(false);
   let pending: AbortController | null = null;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+
+  function stopDeadline() {
+    if (deadline !== undefined) clearTimeout(deadline);
+    deadline = undefined;
+  }
 
   function clear() {
+    stopDeadline();
     pending?.abort();
     pending = null;
     snapshot.value = scope.value = null;
@@ -47,11 +56,27 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
     clear();
     const selected = selection.value;
     if (!selected || !scopeKeys.every(key => typeof selected[key] === "string" && selected[key].trim())) return;
-    const current = { ...selected, reviewKey: crypto.randomUUID() };
+    let reviewKey: string;
+    try {
+      reviewKey = crypto.randomUUID();
+    } catch {
+      unavailable.value = true;
+      return;
+    }
+    const current = { ...selected, reviewKey };
     const request = new AbortController();
     pending = request;
     scope.value = current;
     loading.value = true;
+    deadline = setTimeout(() => {
+      if (pending !== request) return;
+      pending = null;
+      deadline = undefined;
+      request.abort();
+      scope.value = null;
+      unavailable.value = true;
+      loading.value = false;
+    }, PREVIEW_TIMEOUT_MS);
     try {
       const result = await read(current, request.signal);
       if (pending !== request || request.signal.aborted) return;
@@ -61,6 +86,7 @@ export function usePutawayPreview(selection: Ref<PutawaySelection | null>, read:
       if (pending === request && !request.signal.aborted) unavailable.value = true;
     } finally {
       if (pending === request) {
+        stopDeadline();
         pending = null;
         loading.value = false;
       }

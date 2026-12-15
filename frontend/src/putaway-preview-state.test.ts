@@ -1,6 +1,6 @@
 import { effectScope, ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import { usePutawayPreview, type PutawayScope, type PutawaySelection, type PutawaySnapshot } from "./putaway-preview-state";
+import { PREVIEW_TIMEOUT_MS, usePutawayPreview, type PutawayScope, type PutawaySelection, type PutawaySnapshot } from "./putaway-preview-state";
 
 const selection: PutawaySelection = {
   companyId: "company-a", warehouseId: "warehouse", locationId: "shelf", productId: "product",
@@ -61,6 +61,46 @@ describe("put-away preview refresh", () => {
       expect(state.loading.value).toBe(false);
       expect(state.unavailable.value).toBe(false);
     } finally { owner.stop(); }
+  });
+
+  it("lets an operator retry a stuck preview and rejects the late result", async () => {
+    vi.useFakeTimers();
+    const slow = deferred();
+    const reader = vi.fn(async (scope: PutawayScope, _signal: AbortSignal) => response(scope))
+      .mockReturnValueOnce(slow.promise);
+    const owner = effectScope();
+    const state = owner.run(() => usePutawayPreview(ref({ ...selection }), reader))!;
+    try {
+      const stuck = state.refresh();
+      const [old, signal] = reader.mock.calls[0];
+      await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
+      expect(signal.aborted).toBe(true);
+      expect(state.loading.value).toBe(false);
+      expect(state.unavailable.value).toBe(true);
+      expect(state.scope.value).toBeNull();
+      await state.refresh();
+      const [newer] = reader.mock.calls[1];
+      expect(newer.reviewKey).not.toBe(old.reviewKey);
+      slow.finish(response(old));
+      await stuck;
+      expect(state.snapshot.value).toEqual(response(newer));
+      expect(state.unavailable.value).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { owner.stop(); vi.useRealTimers(); }
+  });
+
+  it("does not read a preview when the browser cannot generate a review key", async () => {
+    vi.stubGlobal("crypto", {});
+    const reader = vi.fn(async (scope: PutawayScope, _signal: AbortSignal) => response(scope));
+    const owner = effectScope();
+    const state = owner.run(() => usePutawayPreview(ref({ ...selection }), reader))!;
+    try {
+      await state.refresh();
+      expect(reader).not.toHaveBeenCalled();
+      expect(state.scope.value).toBeNull();
+      expect(state.unavailable.value).toBe(true);
+      expect(state.loading.value).toBe(false);
+    } finally { owner.stop(); vi.unstubAllGlobals(); }
   });
 
   it("does not accept a mismatched receipt and cancels on disposal", async () => {
