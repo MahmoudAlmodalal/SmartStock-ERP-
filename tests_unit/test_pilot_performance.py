@@ -1,0 +1,91 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from smartstock.pilot_performance import BUDGET_MS, WORKLOAD, InvalidCapture, assess
+
+COMMIT = "a" * 40
+IMAGE = "sha256:" + "b" * 64
+
+
+def fixture():
+    return {
+        "commit": COMMIT, "image": IMAGE, "workload": WORKLOAD.copy(),
+        "sessions": [
+            {"session_id": f"fixture-{i}", "attempts": [
+                {"action": action, "start": "cold" if j < 5 else "warm", "elapsed_us": budget * 1000, "ok": True}
+                for action, budget in BUDGET_MS.items() for j in range(20)
+            ]} for i in range(3)
+        ],
+    }
+
+
+class PilotPerformanceTest(unittest.TestCase):
+    def test_exact_limits_and_nearest_rank(self):
+        capture = fixture()
+        attempts = capture["sessions"][0]["attempts"]
+        attempts[0]["elapsed_us"] += 1
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "targets_met")
+        self.assertEqual(result["sessions"][0]["barcode"]["p95_us"], 300000)
+        attempts[1]["elapsed_us"] += 1
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "targets_missed")
+        self.assertEqual(result["sessions"][0]["barcode"]["p95_us"], 300001)
+
+    def test_does_not_pool_one_slow_session_or_drop_failed_attempts(self):
+        capture = fixture()
+        capture["sessions"][1]["attempts"][10]["ok"] = False
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "targets_missed")
+        self.assertEqual(result["sessions"][1]["barcode"]["failures"], 1)
+        self.assertEqual(result["sessions"][1]["barcode"]["attempts"], 20)
+
+    def test_wrong_candidate_small_fixture_and_missing_session_cannot_pass(self):
+        capture = fixture()
+        capture["workload"]["skus"] -= 1
+        capture["sessions"].pop()
+        self.assertEqual(assess(capture, "d" * 40, IMAGE)["gaps"], [
+            "candidate_mismatch", "insufficient_workload", "insufficient_independent_sessions",
+        ])
+
+    def test_each_category_needs_enough_attempts_and_both_starts(self):
+        capture = fixture()
+        attempts = capture["sessions"][2]["attempts"]
+        attempts.pop(0)
+        for sample in attempts:
+            if sample["action"] == "report":
+                sample["start"] = "warm"
+        self.assertEqual(assess(capture, COMMIT, IMAGE)["status"], "unverified")
+
+    def test_repeated_session_and_boolean_duration_are_invalid(self):
+        capture = fixture()
+        capture["sessions"][1]["session_id"] = capture["sessions"][0]["session_id"]
+        with self.assertRaises(InvalidCapture):
+            assess(capture, COMMIT, IMAGE)
+        capture = fixture()
+        capture["sessions"][0]["attempts"][0]["elapsed_us"] = True
+        with self.assertRaises(InvalidCapture):
+            assess(capture, COMMIT, IMAGE)
+
+    def test_cli_does_not_repeat_paths_labels_or_repeated_json_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "private-evidence-name.json")
+            command = [sys.executable, "-m", "smartstock.pilot_performance", str(path), "--commit", COMMIT, "--image", IMAGE]
+            path.write_text(json.dumps(fixture()), encoding="utf-8")
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["status"], "targets_met")
+            self.assertNotIn("fixture-0", result.stdout)
+            self.assertNotIn(str(path), result.stdout)
+            path.write_text('{"private-label":1,"private-label":2}', encoding="utf-8")
+            failure = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(failure.returncode, 2)
+            self.assertEqual(json.loads(failure.stdout), {"status": "invalid_capture"})
+            self.assertEqual(failure.stderr, "")
+            path.write_text(json.dumps(fixture()).replace("300000", "NaN", 1), encoding="utf-8")
+            nonfinite = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertEqual(nonfinite.returncode, 2)
+            self.assertEqual(json.loads(nonfinite.stdout), {"status": "invalid_capture"})

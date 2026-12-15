@@ -1,0 +1,138 @@
+"""Summarize an offline synthetic SmartStock pilot latency capture."""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+BUDGET_MS = {"barcode": 300, "search": 500, "availability": 500, "screen": 2000, "write": 3000, "report": 5000}
+WORKLOAD = {
+    "skus": 5000, "orders_per_day": 100, "active_users": 10,
+    "historical_movements": 50000, "warehouses": 1, "companies": 2,
+}
+MIN_SAMPLES = 20
+MAX_BYTES = 5 * 1024 * 1024
+MAX_ATTEMPTS = 10000
+
+
+class InvalidCapture(ValueError):
+    pass
+
+
+def _fields(value, fields):
+    if not isinstance(value, dict) or value.keys() != set(fields):
+        raise InvalidCapture
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise InvalidCapture
+        result[key] = value
+    return result
+
+
+def _invalid_number(_value):
+    raise InvalidCapture
+
+
+def _candidate_format(commit, image):
+    return (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+            and isinstance(image, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", image))
+
+
+def _p95(values):
+    if not values:
+        return None
+    return sorted(values)[(95 * len(values) + 99) // 100 - 1]
+
+
+def assess(capture, commit, image):
+    if not _candidate_format(commit, image):
+        raise InvalidCapture
+    _fields(capture, ("commit", "image", "workload", "sessions"))
+    if not _candidate_format(capture["commit"], capture["image"]):
+        raise InvalidCapture
+    _fields(capture["workload"], WORKLOAD)
+    if any(type(value) is not int or value < 0 for value in capture["workload"].values()):
+        raise InvalidCapture
+    sessions = capture["sessions"]
+    if not isinstance(sessions, list) or not 0 < len(sessions) <= 10:
+        raise InvalidCapture
+
+    gaps = []
+    if capture["commit"] != commit or capture["image"] != image:
+        gaps.append("candidate_mismatch")
+    if any(capture["workload"][key] < minimum for key, minimum in WORKLOAD.items()):
+        gaps.append("insufficient_workload")
+    if len(sessions) < 3:
+        gaps.append("insufficient_independent_sessions")
+
+    summaries = []
+    session_ids = set()
+    for session in sessions:
+        _fields(session, ("session_id", "attempts"))
+        key, attempts = session["session_id"], session["attempts"]
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or key in session_ids:
+            raise InvalidCapture
+        if not isinstance(attempts, list) or len(attempts) > MAX_ATTEMPTS:
+            raise InvalidCapture
+        session_ids.add(key)
+        samples = {name: {"warm": [], "cold": [], "failures": 0} for name in BUDGET_MS}
+        for attempt in attempts:
+            _fields(attempt, ("action", "start", "elapsed_us", "ok"))
+            action, start, elapsed, ok = (attempt[k] for k in ("action", "start", "elapsed_us", "ok"))
+            if not isinstance(action, str) or action not in BUDGET_MS or start not in ("warm", "cold"):
+                raise InvalidCapture
+            if type(elapsed) is not int or elapsed < 1 or type(ok) is not bool:
+                raise InvalidCapture
+            samples[action][start].append(elapsed)
+            samples[action]["failures"] += not ok
+
+        summary = {}
+        for action, budget in BUDGET_MS.items():
+            group = samples[action]
+            cold, warm = group["cold"], group["warm"]
+            observed = cold + warm
+            p95 = _p95(observed)
+            enough = len(observed) >= MIN_SAMPLES and bool(cold and warm)
+            if not enough:
+                if "insufficient_samples_or_start_mix" not in gaps:
+                    gaps.append("insufficient_samples_or_start_mix")
+            summary[action] = {
+                "budget_ms": budget, "attempts": len(observed), "failures": group["failures"],
+                "cold_attempts": len(cold), "warm_attempts": len(warm),
+                "p95_us": p95, "over_budget": p95 is not None and p95 > budget * 1000,
+            }
+        summaries.append(summary)
+    measured_failure = any(
+        action["over_budget"] or action["failures"]
+        for summary in summaries for action in summary.values()
+    )
+    status = "unverified" if gaps else "targets_missed" if measured_failure else "targets_met"
+    return {"status": status, "gaps": gaps, "sessions": summaries}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("capture", type=Path)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--image", required=True)
+    args = parser.parse_args()
+    try:
+        with args.capture.open("rb") as source:
+            raw = source.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise InvalidCapture
+        capture = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs, parse_constant=_invalid_number)
+        result = assess(capture, args.commit, args.image)
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        print(json.dumps({"status": "invalid_capture"}))
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0 if result["status"] == "targets_met" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

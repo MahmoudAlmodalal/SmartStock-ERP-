@@ -1,0 +1,19 @@
+# Synthetic pilot latency evidence
+
+Run the performance gate on the exact candidate commit and immutable image digest. Use a disposable, isolated fixture. This checks latency against the [engineering review budgets](review-e5bcb36.md#tenant-boundaries-recovery-and-performance-evidence); it does not approve pilot writes or measure physical picking speed.
+
+Capture at least three independent browser sessions. In the private evidence notes, record browser/device, network, database and index size, request concurrency and how each cold/warm start was produced. Verify the declared fixture counts from the seeded application and keep the measurement method and raw capture with the run. Do not use production customer data. A distinct session identifier is only a deduplication check; it does not prove independent collection.
+
+For each session capture at least 20 attempts per action, including both warm and cold starts. The 20-attempt floor is the local evaluator rule, not a new acceptance decision. Measure from user input to the visible result or confirmed completion, not just server response. Record attempts that error or time out with their elapsed duration and `ok: false`. Keep `search` and `availability` separate. Use integer microseconds and do not include URLs, scanned strings, row contents, operator names or account identifiers.
+
+The UTF-8 JSON capture has:
+
+- `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.
+- `workload`: `skus`, `orders_per_day`, `active_users`, `historical_movements`, `warehouses`, `companies` (integers, minimums 5000, 100, 10, 50000, 1, 2 respectively).
+- `sessions`: one object per actual session, each with an anonymous `session_id` and `attempts`. Example attempt: `{"action":"barcode","start":"cold","elapsed_us":161400,"ok":true}`. Valid actions are `barcode`, `search`, `availability`, `screen`, `write`, and `report`.
+
+```sh
+python3 -m smartstock.pilot_performance capture.json --commit "$CANDIDATE_SHA" --image "$CANDIDATE_DIGEST"
+```
+
+The command reports nearest-rank p95 and error counts for each action in each session, without pooling sessions or rounding against budgets. Review warm/cold counts alongside the underlying capture. Exit 0 means recorded targets met; 1 means incomplete evidence or a recorded miss; 2 means invalid capture. Until a representative run is captured, performance is **unverified**, not passed or failed.
