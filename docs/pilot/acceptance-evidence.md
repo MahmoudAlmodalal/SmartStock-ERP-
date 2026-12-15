@@ -4,9 +4,11 @@
 
 ## Latest verified development build
 
-[`b67e9a0` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49384202892) passed 331 Frappe tests, 193 of 193 browser checks against ERPNext and a restore onto a second disposable site on December 14, 2026. The restore also preserved two exact receipt-line links on one native supplier invoice and one price-proposal record. It did not post a supplier payment or contact a live Finance system.
+[`c07193a` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) passed 336 Frappe tests, 193 of 193 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. The restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.
 
-The run verified identifiers in 18 synthetic ERPNext PDFs across Arabic, English and German, and verified the amounts in all six invoices. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+The same run matched serial receipt, dispatch and return posting times to ERPNext's ledger, and verified 18 synthetic ERPNext PDFs across Arabic, English and German. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+
+The browser smoke run does not satisfy [latency acceptance under a representative workload](performance.md). The offline checker is ready to evaluate a capture, but no retailer-sized run or pilot result is recorded here.
 
 ### Supplier purchasing and freight
 
