@@ -16,6 +16,7 @@ from smartstock.stock_count import count_stock
 from smartstock.stock_reads import list_balances
 from smartstock.stock_report import _cell, stock_report
 from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A2_A01, PRODUCT_A
+from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_receiving import signed_in_as
 
@@ -81,10 +82,11 @@ class TestStockReport(IntegrationTestCase):
             current = reported(stock_report(COMPANY_A), "on_hand")
             self.assertEqual(current, {("North Receiving", "A-01"): Decimal(6), ("South Receiving", "A-01"): Decimal(4)})
             self.assertEqual(reported(stock_ageing(COMPANY_A, day), "quantity"), current)
-        with signed_in_as(OWNER):
-            own = reported(stock_report(COMPANY_A), "on_hand")
-            self.assertEqual(own, {("North Receiving", "A-01"): Decimal(6)})
-            self.assertEqual(reported(stock_ageing(COMPANY_A, day), "quantity"), own)
+            # signed_in_as rolls back the seeded stock when its context exits.
+            with acting_as(OWNER):
+                own = reported(stock_report(COMPANY_A), "on_hand")
+                self.assertEqual(own, {("North Receiving", "A-01"): Decimal(6)})
+                self.assertEqual(reported(stock_ageing(COMPANY_A, day), "quantity"), own)
 
     def test_a_viewer_or_a_member_of_another_company_gets_only_what_is_assigned(self):
         with signed_in_as(ADMINISTRATOR):
