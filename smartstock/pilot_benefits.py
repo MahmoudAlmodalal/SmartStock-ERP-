@@ -70,10 +70,15 @@ def _weights(evidence, missing):
     return weights
 
 
-def derive_benefits(evidence, baseline, pilot, *, matched_evidence_ready):
+def derive_benefits(evidence, baseline, pilot, *, matched_evidence_ready, cutover_problem=None):
     """Use exact rational cents; missing evidence never earns benefit credit."""
     if not isinstance(evidence, dict):
         raise ValueError("Benefit evidence must be a map")
+    if cutover_problem:
+        return {"by_workflow": {kind: dict.fromkeys(("monthly_jobs", "monthly_confirmed_lines",
+                                                    "time_value_cents", "avoided_correction_cents"))
+                                for kind in WORKFLOWS},
+                "monthly_savings_cents": None, "missing_fields": [cutover_problem]}
     missing = []
     weights = _weights(evidence, missing)
     rates = _mapping(evidence.get("rates"), "Benefit rates")

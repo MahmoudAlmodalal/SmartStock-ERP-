@@ -10,7 +10,7 @@ from statistics import median
 
 from smartstock.pilot_benefits import derive_benefits
 from smartstock.pilot_counts import compare_count_cycles
-from smartstock.pilot_matching import WORKFLOWS, match_registers
+from smartstock.pilot_matching import WORKFLOWS, benefit_cutover_problem, match_registers
 
 CHECKS = ("inventory_integrity", "finance_reconciled", "one_day_migration", "training_passed")
 
@@ -273,9 +273,15 @@ def evaluate(data):
     timing_sample = all(baseline["orders"][k] >= n and pilot["orders"][k] >= 2 * n
                         for k, n in (("stocked", 50), ("build", 5)))
     measurements_ready = timing_period and timing_sample and comparable and matches_complete
-    benefits = (derive_benefits(data["benefit_evidence"], baseline, pilot,
-                                matched_evidence_ready=measurements_ready and matching is not None)
-                if "benefit_evidence" in data else None)
+    benefits = None
+    if "benefit_evidence" in data:
+        evidence = data["benefit_evidence"]
+        cutover_problem = (benefit_cutover_problem(data.get("operational_cutover"), evidence.get("switch_date"),
+                                                  data["baseline"], data["pilot"], extension=extension)
+                           if data["source"] == "observed" and isinstance(evidence, dict) else None)
+        benefits = derive_benefits(evidence, baseline, pilot,
+                                   matched_evidence_ready=measurements_ready and matching is not None,
+                                   cutover_problem=cutover_problem)
     money = financials(data.get("costs", {}), synthetic=data["source"] == "synthetic", derived_benefits=benefits)
     if not timing_period:
         missing.append("observation_period")

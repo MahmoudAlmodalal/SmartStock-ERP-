@@ -83,3 +83,58 @@ class PilotBenefitTests(unittest.TestCase):
         result = evaluate(data)
         self.assertIsNone(result["financials"]["monthly_savings_cents"])
         self.assertIn("benefit_matched_workload", result["financials"]["missing_fields"])
+
+    def observed_benefit_data(self):
+        data = example_with_rounds()
+        data["source"] = "observed"
+        data["benefit_evidence"] = evidence()
+        del data["costs"]["labor_saved_cents"], data["costs"]["errors_saved_cents"]
+        return data
+
+    def test_observed_history_cannot_use_a_different_switch_month(self):
+        data = self.observed_benefit_data()
+        data["operational_cutover"] = {"at": "2026-06-15T00:30:00+03:00", "verified": True}
+        benefit = data["benefit_evidence"]
+        benefit["switch_date"] = "2026-07-15"
+        for row, month in zip(benefit["history"], ("2026-04", "2026-05", "2026-06")):
+            row["month"] = month
+        result = evaluate(data)
+        self.assertIsNone(result["financials"]["monthly_savings_cents"])
+        self.assertIn("benefit_cutover_conflict", result["financials"]["missing_fields"])
+        self.assertNotIn("2026-07-15", str(result))
+        self.assertNotIn(data["operational_cutover"]["at"], str(result))
+
+    def test_observed_cutover_uses_the_warehouse_date_and_allows_a_logging_gap(self):
+        data = self.observed_benefit_data()
+        self.assertIn("benefit_cutover_unverified", evaluate(data)["financials"]["missing_fields"])
+        data["operational_cutover"] = {"at": "2026-06-15T00:30:00+03:00", "verified": False}
+        self.assertIsNone(evaluate(data)["financials"]["monthly_savings_cents"])
+        data["operational_cutover"]["verified"] = True
+        result = evaluate(data)
+        self.assertIsNotNone(result["financials"]["monthly_savings_cents"])
+        data["operational_cutover"]["at"] = "2026-06-15T08:00:00+03:00"
+        self.assertIn("benefit_cutover_conflict", evaluate(data)["financials"]["missing_fields"])
+
+    def test_cutover_precedes_baseline_end_but_does_not_block_reviewed_aggregates(self):
+        data = self.observed_benefit_data()
+        data["benefit_evidence"]["switch_date"] = "2026-06-05"
+        data["operational_cutover"] = {"at": "2026-06-05T08:00:00+03:00", "verified": True}
+        self.assertIn("benefit_cutover_conflict", evaluate(data)["financials"]["missing_fields"])
+        del data["benefit_evidence"], data["operational_cutover"]
+        data["costs"].update(labor_saved_cents=12000, errors_saved_cents=2700)
+        self.assertEqual(evaluate(data)["financials"]["monthly_savings_cents"], 14700)
+
+    def test_fresh_corrective_weeks_keep_the_original_benefit_cutover(self):
+        from datetime import datetime, timedelta, timezone
+
+        data = self.observed_benefit_data()
+        data["operational_cutover"] = {"at": "2026-06-15T00:30:00+03:00", "verified": True}
+        data["extension_used"] = True
+        cutoff = datetime(2026, 7, 13, tzinfo=timezone.utc)
+        data["pilot"].update(weeks=6, comparison_weeks=2, comparison_started_at=cutoff.isoformat())
+        for index, row in enumerate(data["pilot"]["register"]):
+            row["week"] = 1 + index % 2
+            row["started_at"] = (cutoff + timedelta(weeks=row["week"] - 1, minutes=index)).isoformat()
+        self.assertIsNotNone(evaluate(data)["financials"]["monthly_savings_cents"])
+        data["benefit_evidence"]["switch_date"] = "2026-07-13"
+        self.assertIn("benefit_cutover_conflict", evaluate(data)["financials"]["missing_fields"])

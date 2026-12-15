@@ -5,7 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from smartstock.pilot import MAX_EVIDENCE_BYTES, example
+from smartstock.pilot import MAX_EVIDENCE_BYTES, example, example_with_rounds
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,3 +59,42 @@ class PilotEvidenceCliTests(unittest.TestCase):
         self.assertIn("Duplicate order or unknown workflow", result.stderr)
         self.assertNotIn("PRIVATE-", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_read_result_holds_conflicting_cutover_without_echoing_dates_or_labels(self):
+        data = example_with_rounds()
+        data["source"] = "observed"
+        data["operational_cutover"] = {"at": "2026-06-15T00:30:00+03:00", "verified": True}
+        data["benefit_evidence"] = {
+            "switch_date": "2026-07-15",
+            "history": [{"month": month, "stocked": {"jobs": 600, "confirmed_lines": 3000},
+                         "build": {"jobs": 60, "confirmed_lines": 480}}
+                        for month in ("2026-04", "2026-05", "2026-06")],
+            "rates": {kind: {"loaded_hourly_cents": 2400, "correction_cost_per_line_cents": 200}
+                      for kind in ("stocked", "build")},
+        }
+        del data["costs"]["labor_saved_cents"], data["costs"]["errors_saved_cents"]
+        for group in (data["baseline"]["register"], data["pilot"]["register"]):
+            for row in group:
+                row["picker_or_team"] = "PRIVATE-TEST-TEAM"
+                if row["workflow"] == "build" and group is data["pilot"]["register"]:
+                    row["seconds"] = 588
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "PRIVATE-TEST-PILOT.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            failed = self.run_cli(path)
+            data["benefit_evidence"]["switch_date"] = "2026-06-15"
+            for row, month in zip(data["benefit_evidence"]["history"], ("2026-03", "2026-04", "2026-05")):
+                row["month"] = month
+            path.write_text(json.dumps(data), encoding="utf-8")
+            corrected = self.run_cli(path)
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        report = json.loads(failed.stdout)
+        self.assertEqual(report["recommendation"], "collect_evidence")
+        self.assertIsNone(report["financials"]["monthly_savings_cents"])
+        self.assertIn("benefit_cutover_conflict", report["financials"]["missing_fields"])
+        self.assertEqual(corrected.returncode, 0, corrected.stderr)
+        self.assertIsNotNone(json.loads(corrected.stdout)["financials"]["monthly_savings_cents"])
+        for result in (failed, corrected):
+            text = result.stdout + result.stderr
+            for private in ("2026-07-15", "2026-06-15", "PRIVATE-TEST"):
+                self.assertNotIn(private, text)

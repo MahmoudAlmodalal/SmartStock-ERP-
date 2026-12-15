@@ -85,6 +85,27 @@ def _coverage(jobs, weeks):
     return {kind: [week for week in range(1, weeks + 1) if (week, kind) not in seen] for kind in WORKFLOWS}
 
 
+def benefit_cutover_problem(cutover, benefit_switch_date, baseline, evaluation, *, extension):
+    """Validate the recorded warehouse switch without inferring it from the registers."""
+    if not isinstance(cutover, dict) or cutover.get("verified") is not True or not cutover.get("at"):
+        return "benefit_cutover_unverified"
+    try:
+        switch = _timestamp(cutover["at"])
+        if switch.date().isoformat() != benefit_switch_date:
+            return "benefit_cutover_conflict"
+        if extension and _timestamp(evaluation.get("comparison_started_at")) <= switch:
+            return "benefit_cutover_conflict"
+        for period, before in ((baseline, True), (evaluation, False)):
+            for row in period.get("register", []):
+                if row.get("exclusion") is None:
+                    recorded = _timestamp(row["started_at"])
+                    if (recorded < switch) != before:
+                        return "benefit_cutover_conflict"
+    except (KeyError, ValueError, TypeError):
+        return "benefit_cutover_conflict"
+    return None
+
+
 def match_registers(baseline_rows, pilot_rows, baseline_weeks, pilot_weeks, *, correction_started_at=None):
     """Match every qualifying baseline job to its next two unused evaluation jobs.
 
