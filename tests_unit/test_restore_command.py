@@ -25,14 +25,19 @@ exec "$@"
             bench = fake / "bench"
             bench.write_text('''#!/usr/bin/env bash
 set -euo pipefail
-if [[ $1 == --site ]]; then shift 2; fi
+site=
+if [[ $1 == --site ]]; then site=$2; shift 2; fi
 case "$1" in
     execute)
         if [[ $2 == smartstock.restore_putaway_fixture.seed_putaway ]]; then
             touch putaway-seeded
+        elif [[ $2 == smartstock.restore_tracked_fixture.seed_tracked ]]; then
+            touch tracked-seeded
         elif [[ $2 == smartstock.restore_fixture.snapshot ]]; then
-            [[ -f putaway-seeded ]]
-            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1}},"putaway_evidence":{"count":%s}}\n' "${PUTAWAY_ROWS:-1}"
+            [[ -f putaway-seeded && -f tracked-seeded ]]
+            linked_hash=original-links
+            if [[ $site == restore-* ]]; then linked_hash=${RESTORED_LINKS_HASH:-$linked_hash}; fi
+            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}}\n' "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash"
         fi
         ;;
     backup)
@@ -63,3 +68,15 @@ esac
             self.assertNotEqual(empty.returncode, 0)
             self.assertIn("Missing populated put-away evidence", empty.stderr)
             self.assertNotIn("PASS put-away evidence snapshot", empty.stdout)
+
+            self.assertIn("PASS tracked evidence snapshot: 2 native serial–lot links verified", completed.stdout)
+            for overrides, reason in (
+                ({"TRACKED_ROWS": "0"}, "Missing restored native serial–lot links"),
+                ({"RESTORED_LINKS_HASH": "different-links"}, "different-links"),
+            ):
+                with self.subTest(overrides=overrides):
+                    failed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True,
+                                            text=True, timeout=15, env={**os.environ, **overrides})
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn(reason, failed.stderr + failed.stdout)
+                    self.assertNotIn("PASS tracked evidence snapshot", failed.stdout)

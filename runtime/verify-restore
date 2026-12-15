@@ -31,6 +31,7 @@ snapshot() {
 [[ ! -e "sites/$dst" ]]
 bench --site "$src" execute smartstock.restore_fixture.seed
 bench --site "$src" execute smartstock.restore_putaway_fixture.seed_putaway
+bench --site "$src" execute smartstock.restore_tracked_fixture.seed_tracked
 db="$scratch/database.sql.gz"
 pub="$scratch/public.tar"
 priv="$scratch/private.tar"
@@ -64,6 +65,9 @@ print(f"PASS supplier evidence snapshot: {actual['native_bill_lots']['count']} i
 putaway = restored["putaway_evidence"]
 assert putaway["count"] == 1, "Missing populated put-away evidence"
 print("PASS put-away evidence snapshot: 1 register record and original transfer verified")
+tracked = restored["tracked_evidence"]
+assert tracked["count"] == 2, "Missing restored native serial–lot links"
+print("PASS tracked evidence snapshot: 2 native serial–lot links verified")
 PROCUREMENT
 echo "PASS restored site has an empty background queue"
 echo "Restore and verification took $((SECONDS - seconds_before)) seconds"
