@@ -32,9 +32,9 @@ from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
 
 
-def put_stock(quantity: int) -> None:
+def put_stock(quantity: int, location_id=LOCATION_A1_A01) -> None:
     """Put stock on the fixture shelf with a Material Receipt, inside the test transaction."""
-    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+    shelf = frappe.db.get_value("SmartStock Location", location_id, "erpnext_warehouse")
     item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
     company = frappe.db.get_value("Warehouse", shelf, "company")
     entry = frappe.get_doc(
@@ -51,8 +51,8 @@ def put_stock(quantity: int) -> None:
     entry.submit()
 
 
-def balance():
-    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+def balance(location_id=LOCATION_A1_A01):
+    shelf = frappe.db.get_value("SmartStock Location", location_id, "erpnext_warehouse")
     item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
     bin_ = frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True)
     on_hand, reserved = int(bin_.actual_qty), int(bin_.reserved_stock or 0)

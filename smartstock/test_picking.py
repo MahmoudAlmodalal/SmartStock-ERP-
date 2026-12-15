@@ -7,12 +7,17 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import (
     ADMINISTRATOR,
+    BOTH_RECEIVER,
     COMPANY_A,
     LOCATION_A1_A01,
+    LOCATION_A1_B03,
+    LOCATION_A2_A01,
     OWNER,
     PRODUCT_A,
     SINGLE_RECEIVER,
     VIEWER,
+    WAREHOUSE_A1,
+    WAREHOUSE_A2,
 )
 from smartstock.orders import cancel_order, confirm_order, import_orders, list_orders
 from smartstock.picking import (
@@ -167,6 +172,67 @@ class TestPicking(IntegrationTestCase):
                 with acting_as(SINGLE_RECEIVER):
                     self.assertEqual(code(self, lambda: read(COMPANY_A, reference)), "not_found")
                 self.assertEqual(before, (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note")))
+            finally:
+                frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
+
+    def test_fixture_phone_preview_accepts_two_shelves_in_one_warehouse(self):
+        from smartstock.assigned_pick_preview import FLAG, preview
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            put_stock(1, LOCATION_A1_B03)
+            run("FLOOR-SAME-PARENT\ti1\t2026-12-01\tRAM-001\t2")
+            order = next(row["order_id"] for row in list_orders(COMPANY_A)["orders"]
+                         if row["external_order_id"] == "FLOOR-SAME-PARENT")
+            self.assertEqual(confirm_order({"company_id": COMPANY_A, "order_id": order})["status"], "confirmed")
+            with acting_as(SINGLE_RECEIVER):
+                expected = [{"sku": "RAM-001", "shelf": shelf, "quantity": 1} for shelf in ("A-01", "B-03")]
+                received = preview(COMPANY_A, order)
+                self.assertEqual(received["order_id"], order)
+                self.assertCountEqual(received["lines"], expected)
+
+    def test_fixture_phone_preview_does_not_mix_parent_warehouses(self):
+        from smartstock.assigned_pick_preview import FLAG, preview
+        from smartstock.assigned_pick_reference import _key, _normalize, issue, read
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            put_stock(1, LOCATION_A2_A01)
+            run("FLOOR-MIXED-PARENT\ti1\t2026-12-01\tRAM-001\t2")
+            order = next(row["order_id"] for row in list_orders(COMPANY_A)["orders"]
+                         if row["external_order_id"] == "FLOOR-MIXED-PARENT")
+            base = {"company_id": COMPANY_A, "order_id": order}
+            self.assertEqual(confirm_order(base)["status"], "confirmed")
+            lines = get_pick_list(COMPANY_A, order)["lines"]
+            expected = {(LOCATION_A1_A01, "A-01", "RAM-001", 1), (LOCATION_A2_A01, "A-01", "RAM-001", 1)}
+
+            def allocations():
+                return {(line["location_id"], line["location_code"], line["sku"], line["quantity"])
+                        for line in get_pick_list(COMPANY_A, order)["lines"]}
+
+            def balances_and_documents():
+                return (balance(), balance(LOCATION_A2_A01), staging_bin(),
+                        *(frappe.db.count(dt) for dt in ("Stock Entry", "Delivery Note", "Stock Reservation Entry")))
+
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(allocations(), expected)
+            membership = frappe.db.get_value("SmartStock Company Membership",
+                                             {"company": COMPANY_A, "user": BOTH_RECEIVER, "active": 1}, "name")
+            assigned = set(frappe.get_all("SmartStock Warehouse Assignment", {"membership": membership}, pluck="warehouse"))
+            self.assertTrue({WAREHOUSE_A1, WAREHOUSE_A2} <= assigned)
+            before = balances_and_documents()
+            reference = issue(base)["reference"]
+            try:
+                with acting_as(BOTH_RECEIVER):
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
+                    self.assertEqual(code(self, lambda: read(COMPANY_A, reference)), "not_found")
+                self.assertEqual(balances_and_documents(), before)
+                self.assertEqual(allocations(), expected)
+                self.assertEqual(frappe.db.get_value("SmartStock Order", order, "status"), "confirmed")
             finally:
                 frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
 

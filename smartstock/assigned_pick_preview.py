@@ -27,7 +27,7 @@ def _project(sources, locations, products):
     """Reject the entire preview if any line is outside scope or not supported."""
     if not sources or len(sources) > 100:
         raise ValueError("Unexpected reserved line count.")
-    visible = []
+    visible, parents = [], set()
     for source in sources:
         location = locations.get(source.warehouse)
         product = products.get(source.item_code)
@@ -35,9 +35,13 @@ def _project(sources, locations, products):
             qty = Decimal(str(source.reserved_qty))
         except InvalidOperation:
             raise ValueError("Unexpected native reserved quantity.") from None
-        if (not location or not product or not qty.is_finite()
+        if (not location or not location.warehouse or not product or not qty.is_finite()
                 or qty <= 0 or qty != qty.to_integral_value()):
             raise ValueError("Unexpected reserved line.")
+        parents.add(location.warehouse)
+        # The phone shows shelf codes only; the same code may exist in a different warehouse.
+        if len(parents) != 1:
+            raise ValueError("The phone preview requires one parent warehouse.")
         visible.append({"sku": product.sku, "shelf": location.location_code, "quantity": int(qty)})
     return visible
 
