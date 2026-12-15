@@ -795,6 +795,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   });
   try {
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     const links = admin.locator('[data-test="supplier-invoice-lot-open"]');
     await links.waitFor();
     admin.on("request", captureBillPosts);
@@ -811,6 +812,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.unroute(billList);
     await admin.unroute(billEvidence);
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.locator('[data-test="order-invoice"]').waitFor();
   }
   check("an invoiced order has a return button but no cancel", (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-return"]').count()) === 1 && (await admin.locator('[data-test="supplier-order"]').first().locator('[data-test="order-cancel"]').count()) === 0);

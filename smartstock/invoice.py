@@ -190,6 +190,8 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
         apply_rate(invoice, order)
         apply_billing(invoice, billing)
         invoice.update_stock = 0
+        # A customer can have other orders and unallocated receipts.
+        invoice.only_include_allocated_payments = 1
         invoice.remarks = f"SmartStock invoice of order {order.external_order_id} [{ref}] by {access.actor}"
         for row in invoice.items:
             row.rate = rates[row.item_code]
@@ -204,7 +206,6 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
         if frappe.db.get_value("Sales Order", order.sales_order, "advance_paid"):
             if {item.sales_order for item in invoice.items} != {order.sales_order}:
                 raise AccessError("order_state", 409, "Check the order linked to the shipment.")
-            invoice.only_include_allocated_payments = 1
             invoice.set_advances()
         invoice.submit()
         invoice.reload()

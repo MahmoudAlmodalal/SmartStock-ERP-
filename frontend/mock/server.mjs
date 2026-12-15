@@ -3,6 +3,38 @@
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 
+function paymentView(order, target = order) {
+  if (!order || !order.sales_order || (!order.currency && !target.sales_invoice)) return {};
+  const cents = doc => doc.lines.reduce((sum, line) => {
+    const price = order.lines.find(l => l.seller_sku === line.seller_sku) ?? line;
+    return sum + line.quantity * Math.round((price.unit_price ?? 10) * (100 - (price.discount_percent ?? 0)));
+  }, 0);
+  const total = cents(target);
+  let available = order.receivedCents ?? 0;
+  if (target !== order) {
+    for (const part of order.shipments) {
+      if (part === target) break;
+      if (part.sales_invoice) available -= cents(part);
+    }
+  }
+  const paid = Math.min(total, Math.max(0, available));
+  return { total_amount: (total / 100).toFixed(2), paid_amount: (paid / 100).toFixed(2),
+    outstanding_amount: ((total - paid) / 100).toFixed(2), currency: order.currency || "EUR",
+    payment_status: paid === total ? "paid" : paid ? "partial" : "unpaid" };
+}
+
+function printBalance(query, balance, wholeOrder = false) {
+  if (!balance.payment_status) return "";
+  const lang = query.get("locale") || "de";
+  const [paid, partial, unpaid, due, totalDue] = {
+    ar: ["مدفوع بالكامل", "مدفوع جزئياً / عربون", "غير مدفوع", "المتبقي (ذمة)", "المتبقي على كامل الطلب"],
+    de: ["Bezahlt", "Teilzahlung / Anzahlung", "Unbezahlt", "Offen", "Offener Gesamtauftrag"],
+    en: ["Fully paid", "Partially paid / deposit", "Unpaid", "Outstanding", "Balance for the entire order"],
+  }[lang];
+  const label = { paid, partial, unpaid }[balance.payment_status];
+  return ` · ${label} · ${wholeOrder ? totalDue : due} ${balance.outstanding_amount} ${balance.currency}`;
+}
+
 function printPage(query, titles, text) {
   const locale = query.get("locale") || "de";
   const direction = locale === "ar" ? "rtl" : "ltr";
@@ -368,6 +400,30 @@ createServer(async (req, res) => {
       const order={display_code:nextReference(companyId),company_id:companyId,order_id:randomUUID(),external_order_id:"SO-"+body.operation_reference,source_ref:body.operation_reference,channel:"direct",seller_account:"SmartStock",marketplace:"DIRECT",order_source:body.source,customer_id:customer.customer_id,recipient_name:customer.display_name,customer_phone:customer.phone,notes:body.notes,currency:body.currency,rate:fx,lines,shortages,status:shortages.length?"shortage":"confirmed",sales_order:shortages.length?null:"SAL-ORD-"+randomUUID()};
       state.orders.unshift(order);return reply(order);
     }
+    case "record_customer_payment": {
+      if (company(companyId) !== true) return;
+      if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Finance access required.");
+      const order = state.orders.find(o => o.order_id === body.order_id && o.company_id === companyId);
+      if (!order) return fail(res, 404, "order_not_found", "Not found.");
+      const key = companyId + body.operation_reference;
+      const payments = state.customerPayments ??= new Map();
+      const previous = payments.get(key);
+      if (previous && previous !== JSON.stringify(body)) return fail(res, 409, "idempotency_conflict", "Reference reused.");
+      const view = paymentView(order);
+      const amount = Math.round(Number(body.amount) * 100);
+      if (!previous) {
+        if (!view.payment_status || ["returned", "cancelled", "return_pending", "return_inspection"].includes(order.status))
+          return fail(res, 409, "order_state", "Order unavailable.");
+        if (!(amount > 0 && amount <= Math.round(Number(view.outstanding_amount) * 100)) ||
+          !["cash", "bank_transfer", "check"].includes(body.payment_method) ||
+          (body.payment_method !== "cash" && !body.reference_number) ||
+          (body.payment_method === "check" && !body.reference_date))
+          return fail(res, 400, "validation_error", "Invalid payment.");
+        payments.set(key, JSON.stringify(body));
+        order.receivedCents = (order.receivedCents ?? 0) + amount;
+      }
+      return send(res, 200, { message: { ...paymentView(order), payment_entry: "MOCK-" + key } });
+    }
     case "list_orders": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
@@ -388,7 +444,7 @@ createServer(async (req, res) => {
         (!stage || (stage === "waiting" ? waiting.includes(o.status) : o.status === stage)) &&
         [o.display_code,o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
       return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size).map(o => ({
-        ...o, customer_phone: o.customer_phone || state.sales.customers.find(c => c.customer_id === o.customer_id)?.phone,
+        ...o, ...paymentView(o), customer_phone: o.customer_phone || state.sales.customers.find(c => c.customer_id === o.customer_id)?.phone,
         ready_for_pickup: o.status === "picked" && o.build?.status === "completed" && !o.marketplace_hold,
         sale: {currency: o.currency || baseCurrency, total: (o.lines.reduce((sum, l) =>
           sum + Math.round(Number(l.unit_price ?? 10) * (100 - (l.discount_percent ?? 0))) * l.quantity, 0) / 100).toFixed(2)},
@@ -788,6 +844,7 @@ createServer(async (req, res) => {
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
       const o = state.orders.find((x) => x.order_id === body.order_id);
       if (!o) return fail(res, 404, "order_not_found", "Not found.");
+      if (m[1] === "cancel_order" && o.receivedCents) return fail(res, 409, "advance_active", "Reverse the advance.");
       if (m[1] === "cancel_order") { if (["dispatched"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state."); o.status = ["picked", "picking"].includes(o.status) ? "return_pending" : "cancelled"; o.shortages = []; return send(res, 200, { message: { order_id: o.order_id, status: o.status } }); }
       if (o.status === "cancelled" || o.status === "confirmed") return fail(res, 409, "order_state", "Not allowed in this state.");
       const reserved = state.orders.filter((x) => x.status === "confirmed").reduce((n, x) => n + x.lines.reduce((m, l) => m + l.quantity, 0), 0);
@@ -1118,7 +1175,7 @@ createServer(async (req, res) => {
           amount: (line.quantity * cents / 100).toFixed(2) };
       });
       const amount = invoiceLines.reduce((total, line) => total + Number(line.amount), 0);
-      const inv = () => ({ order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: order.currency||"EUR", total: amount.toFixed(2),base_currency:order.rate?baseCurrency:"EUR",base_total:(amount*Number(order.rate||1)).toFixed(2),exchange_rate:order.rate, synchronization: { status: o.sync ?? "pending", last_failure_code: o.failure, destination: "default", external_reference: o.sync_ref ?? null }, lines: invoiceLines });
+      const inv = () => ({ ...paymentView(order, o), order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: order.currency||"EUR", total: amount.toFixed(2),base_currency:order.rate?baseCurrency:"EUR",base_total:(amount*Number(order.rate||1)).toFixed(2),exchange_rate:order.rate, synchronization: { status: o.sync ?? "pending", last_failure_code: o.failure, destination: "default", external_reference: o.sync_ref ?? null }, lines: invoiceLines });
       if (m[1] === "issue_invoice") {
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
         const suffix = shipmentId ? "-" + (order.shipments.indexOf(o) + 1) : "";
@@ -1160,7 +1217,10 @@ createServer(async (req, res) => {
         return send(res, 200, { message: { status: o.status, credit_note: o.credit_note } });
       }
       if (!o.sales_invoice) return fail(res, 404, "invoice_not_found", "No invoice.");
-      if (m[1] === "print_invoice") return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, order.custom ? `${o.sales_invoice} ${invoiceLines[0].item_code} ${inv().total} ${order.currency}` : o.sales_invoice) } });
+      if (m[1] === "print_invoice") {
+        const title = order.custom ? `${o.sales_invoice} ${invoiceLines[0].item_code} ${inv().total} ${order.currency}` : o.sales_invoice;
+        return send(res, 200, { message: { document: "invoice", html: printPage(q, { de: "Rechnung", en: "Invoice", ar: "فاتورة" }, title + printBalance(q, inv())) } });
+      }
       return send(res, 200, { message: inv() });
     }
     case "get_pick_list": {
@@ -1180,7 +1240,8 @@ createServer(async (req, res) => {
     case "print_delivery_note": {
       if (company(companyId) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Order changes are not allowed.");
-      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001") : printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001") } });
+      const order = state.orders.find(x => x.company_id === companyId && x.order_id === q.get("order_id"));
+      return send(res, 200, { message: { document: m[1], html: m[1] === "print_pick_list" ? printPage(q, { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" }, "A-01 RAM-001") : printPage(q, { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" }, "RAM-001" + printBalance(q, paymentView(order), true)) } });
     }
     case "shipment_options": {
       if (company(companyId) !== true) return;

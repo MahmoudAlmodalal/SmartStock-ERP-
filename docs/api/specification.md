@@ -10,6 +10,32 @@ All calls below take `company_id`. Run the Frappe site migration before deployin
 
 Choose the company base currency in ERPNext Company setup before posting stock or accounting transactions. For a Palestinian company choose ILS and enable **Allow Multi Currency Invoices Against Single Party Account** in ERPNext Accounts Settings when using shared receivable accounts. Create Currency Exchange entries from each transaction currency to base, with the correct buying or selling flag. Configure a company Sales Taxes and Charges Template with all taxes included in the price. In Finance apply the Palestine defaults, select the approved template and save. The preset enables ILS, USD and EUR, with ILS sales and USD purchases. Applying the preset does not convert existing books or assign a tax percentage.
 
+### Customer payments, deposits and balances
+
+Run the site migration to install SmartStock Customer Payment. Configure `smartstock_receivables` in the site's private configuration. Replace the sample company ID, account names and modes with approved ERPNext values. Repeat the currency block for USD and each other accepted selling currency.
+
+```json
+{
+  "smartstock_receivables": {
+    "<company_id>": {
+      "ILS": {
+        "cash": {"mode": "Cash", "account": "Cash ILS - CO"},
+        "bank_transfer": {"mode": "Bank Transfer", "account": "Bank ILS - CO"},
+        "check": {"mode": "Cheque", "account": "Checks received ILS - CO"}
+      }
+    }
+  }
+}
+```
+
+Use active, non-group accounts belonging to the mapped ERPNext company in the selected currency. The mode and account types must both be Cash for cash and Bank for transfers and checks. Missing mappings block posting. Checks reduce the balance immediately upon receipt.
+
+`POST record_customer_payment` requires `manage_invoices`. Send `company_id`, `order_id`, a fresh UUID `operation_reference`, a positive decimal string `amount` with at most two decimal places in order currency, and `payment_method` from the keys above. Send `reference_number` for transfers and checks and `reference_date` (YYYY-MM-DD) for checks. Retry uncertain submissions with the same body and operation reference. Reusing that reference for different details returns 409.
+
+Receipts settle open invoices oldest first. Any remainder becomes an advance for that order. Shipment invoices apply linked advances as they are issued. Reverse active advances in ERPNext before cancelling an order. Overpayments are rejected.
+
+The response includes `payment_entry` and the same balance fields as `list_orders`, `issue_invoice` and `get_invoice`. Amounts are decimal strings in `currency`. The fields are `total_amount`, `paid_amount`, `outstanding_amount` and `payment_status` (unpaid, partial, paid). They are null for orders with no reliable total. Applied credits reduce outstanding debt without counting as cash received. Each Delivery Note shows the entire order balance. Invoice views show only the individual invoice balance.
+
 ### Order and maintenance numbers
 
 Order and repair listings, portal records, direct sales, converted quotes and repair intake responses expose `display_code`. Display this value and use it for search and notification links. An order number such as `SO-2026-0104` is scoped to the company and site-local creation year. A maintenance number such as `MNT-0042` continues across years within a company. Both expand past four digits. The post-model-sync patch backfills existing records using their creation timestamps.

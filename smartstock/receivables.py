@@ -310,6 +310,13 @@ def _post(company_id, so, docs, method, amount, number, day):
     entry.insert(ignore_permissions=True)
     if (
         money(entry.received_amount) != amount
+        or entry.paid_to != account
+        or money(entry.paid_amount) != party
+        or [
+            (r.reference_doctype, r.reference_name, money(r.allocated_amount))
+            for r in entry.references
+        ]
+        != allocations
         or money(entry.unallocated_amount)
         or money(entry.difference_amount)
     ):
@@ -393,6 +400,17 @@ def record_customer_payment(payload):
             number,
             day or frappe.utils.nowdate(),
         )
+    current = balance(company, order, parts)
+    if (
+        Decimal(current["paid_amount"]) != Decimal(view["paid_amount"]) + amount
+        or Decimal(current["outstanding_amount"])
+        != Decimal(view["outstanding_amount"]) - amount
+    ):
+        raise AccessError(
+            "receivables_configuration",
+            409,
+            "The allocated amount differs from the receipt.",
+        )
     frappe.get_doc(
         {
             "doctype": RECORD,
@@ -421,4 +439,4 @@ def record_customer_payment(payload):
             "method": method,
         },
     )
-    return dict(balance(company, order, parts), payment_entry=entry)
+    return dict(current, payment_entry=entry)
