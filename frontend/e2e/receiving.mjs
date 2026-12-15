@@ -2085,6 +2085,105 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     serviceCopy.suggestedFilename() === repairInvoiceId + ".pdf" &&
     new URL(serviceRequest.url()).searchParams.get("locale") === "ar");
   await portalContext.close();
+
+  // Exercise the normal account selector and sign-out with two synthetic access grants.
+  const switchingPortal = await browser.newContext({ locale: "en" });
+  const switchPage = await switchingPortal.newPage();
+  const grants = ["fixture-account-one", "fixture-account-two"];
+  const invoiceName = id => id === grants[0] ? "FIXTURE-ACCOUNT-ONE-INVOICE" : "FIXTURE-ACCOUNT-TWO-INVOICE";
+  const orderRef = id => id === grants[0] ? "FIXTURE-ACCOUNT-ONE-ORDER" : "FIXTURE-ACCOUNT-TWO-ORDER";
+  let signedOut = false;
+  let releaseSwitchPdf, releaseLogoutPdf, releaseLogout;
+  const switchPdfGate = new Promise(resolve => { releaseSwitchPdf = resolve; });
+  const logoutPdfGate = new Promise(resolve => { releaseLogoutPdf = resolve; });
+  const logoutGate = new Promise(resolve => { releaseLogout = resolve; });
+  const isLogout = url => url.pathname === "/api/method/logout";
+  const isAccounts = url => url.pathname.endsWith(".portal_accounts");
+  await switchPage.route(isAccounts, route => signedOut ? route.fulfill({ status: 401, json: {} })
+    : route.fulfill({ json: { message: { accounts: grants.map((account_id, index) => ({
+      account_id, company: "Synthetic branch " + index, customer: "Fixture customer " + index,
+    })) } } }));
+  await switchPage.route(url => url.pathname.endsWith(".portal_orders"), route => {
+    const id = new URL(route.request().url()).searchParams.get("account_id");
+    assert(grants.includes(id));
+    return route.fulfill({ json: { message: { orders: [{
+      order_id: id + "-order", reference: orderRef(id), status: "dispatched", lines: [{ sku: "RAM-001", quantity: 1 }],
+      shipments: [{ shipment_id: id + "-shipment", delivery_note: id + "-delivery", invoice: invoiceName(id), status: "dispatched" }],
+      return_requests: [],
+    }], page: 1, has_more: false } } });
+  });
+  await switchPage.route(url => url.pathname.endsWith(".portal_repairs"), route => route.fulfill({
+    json: { message: { repairs: [], page: 1, has_more: false } },
+  }));
+  let secondReads = 0;
+  await switchPage.route(portalPdf, async route => {
+    const id = new URL(route.request().url()).searchParams.get("account_id");
+    if (id === grants[0]) await switchPdfGate;
+    if (id === grants[1] && ++secondReads === 2) await logoutPdfGate;
+    await route.fulfill({ json: { message: { pdf_base64: Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64") } } });
+  });
+  await switchPage.route(isLogout, async route => {
+    assert.equal(route.request().method(), "POST");
+    await logoutGate;
+    signedOut = true;
+    await route.fulfill({ json: { message: "Logged out" } });
+  });
+  await switchPage.addInitScript(() => {
+    window.fixtureAccountPdfClicks = 0;
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.download.endsWith(".pdf")) window.fixtureAccountPdfClicks++;
+      return click.call(this);
+    };
+  });
+  const readCount = () => switchPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(
+    () => resolve(window.fixtureAccountPdfClicks)))));
+  const waitForPdfRequest = id => switchPage.waitForRequest(request => {
+    const url = new URL(request.url());
+    return portalPdf(url) && url.searchParams.get("account_id") === id;
+  });
+  const waitForPdfResponse = id => switchPage.waitForResponse(response => {
+    const url = new URL(response.url());
+    return portalPdf(url) && url.searchParams.get("account_id") === id;
+  });
+  const invoiceButton = switchPage.getByRole("button", { name: "Download invoice", exact: true });
+  try {
+    await switchPage.goto(BASE + "#/customer-portal");
+    await switchPage.getByText(orderRef(grants[0]), { exact: true }).waitFor();
+    await Promise.all([waitForPdfRequest(grants[0]), invoiceButton.click()]);
+    await switchPage.getByRole("combobox", { name: /Customer account/ }).selectOption(grants[1]);
+    await switchPage.getByText(orderRef(grants[1]), { exact: true }).waitFor();
+    const firstResponse = waitForPdfResponse(grants[0]);
+    releaseSwitchPdf();
+    await (await firstResponse).finished();
+    check("changing customer accounts discards a late invoice from the previous account",
+      await readCount() === 0 && await switchPage.getByText(orderRef(grants[0]), { exact: true }).count() === 0);
+    const [currentDownload, currentRequest] = await Promise.all([
+      switchPage.waitForEvent("download"), waitForPdfRequest(grants[1]), invoiceButton.click(),
+    ]);
+    check("the invoice for the newly selected account downloads with its own document reference",
+      currentDownload.suggestedFilename() === invoiceName(grants[1]) + ".pdf" &&
+      new URL(currentRequest.url()).searchParams.get("order_id") === grants[1] + "-order");
+    await Promise.all([waitForPdfRequest(grants[1]), invoiceButton.click()]);
+    await Promise.all([
+      switchPage.waitForRequest(request => isLogout(new URL(request.url()))),
+      switchPage.getByRole("button", { name: "Sign out", exact: true }).click(),
+    ]);
+    const signingOutResponse = waitForPdfResponse(grants[1]);
+    releaseLogoutPdf();
+    await (await signingOutResponse).finished();
+    check("signing out suppresses a late invoice even before the logout response returns", await readCount() === 1);
+    const loggedOut = switchPage.waitForResponse(response => isAccounts(new URL(response.url())) && response.status() === 401);
+    releaseLogout();
+    await loggedOut;
+    await switchPage.locator('[data-test="signin-submit"]').waitFor();
+    check("signing out clears the customer account and its orders", await switchPage.locator('[data-test="portal-order"]').count() === 0);
+  } finally {
+    releaseSwitchPdf();
+    releaseLogoutPdf();
+    releaseLogout();
+    await switchingPortal.close();
+  }
   await scenario({ user: "admin" });
   const repairProducts = url => url.pathname.endsWith(".list_products") && !url.searchParams.get("search");
   await admin.route(repairProducts, async route => {
