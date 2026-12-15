@@ -25,3 +25,5 @@ On 7 December 2026 the owner directed removal of the Django and Next.js source, 
 ### Serial-only opening reconciliation (offline rehearsal)
 
 The ordinary opening-stock importer still refuses tracked balances. The offline serial rehearsal compares an approved expected manifest with readback from an isolated fixture, one row per physical serialized unit. Company, product, shelf, exact serial spelling, currency and per-unit valuation must all agree. Equal counts or total value do not pass if a serial is missing, replaced or on the wrong shelf. The comparison reports counts by failure type, not serial numbers. It does not import a file, move stock, verify batches, authorize cutover, or replace warehouse and Finance sign-off.
+
+The separate batch-only rehearsal allows one lot to span shelves, but requires the quantity on each exact shelf, expiry and per-unit value to match independently. Equal totals do not pass if quantities are exchanged between shelves. A missing expiry is never substituted for a recorded expiry. This comparison also reports counts only and leaves the tracked opening import disabled.
