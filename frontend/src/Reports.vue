@@ -34,10 +34,19 @@ async function run(action: () => Promise<void>) {
 }
 const history = ref<Awaited<ReturnType<typeof api.backlog>>>();
 const historyError = ref(false);
-onMounted(async()=>{
-  try { history.value = await api.backlog(props.companyId); }
-  catch { historyError.value = true; }
-});
+const historyBusy = ref(false);
+async function loadHistory() {
+  if (historyBusy.value) return;
+  historyBusy.value = true;
+  historyError.value = false;
+  try {
+    history.value = await api.backlog(props.companyId);
+  } catch {
+    historyError.value = true;
+  } finally {
+    historyBusy.value = false;
+  }
+}
 const previous = ref<OperationsSummary>();
 const previousRange = ref("");
 const comparison = computed(() => {
@@ -100,6 +109,7 @@ const loadInitialSummary = () => run(async () => {
 onMounted(() => {
   void loadInitialSummary();
   void loadAudit(1);
+  void loadHistory();
 });
 </script>
 
@@ -111,12 +121,16 @@ onMounted(() => {
       <button v-if="!summary" type="button" :class="button" :disabled="busy"
         data-test="reports-summary-retry" @click="loadInitialSummary">{{ t("retry") }}</button>
     </div>
-    <details class="panel">
+    <details class="panel" data-test="reports-backlog-history" :aria-busy="historyBusy">
       <summary class="cursor-pointer">{{ t("backlog") }}</summary>
-      <p v-if="historyError" role="alert">{{ t("loadFailed") }}</p>
-      <p v-else-if="!history">{{ t("loading") }}</p>
-      <p v-else-if="!history.length">{{ t("noHistory") }}</p>
-      <table v-else class="w-full text-start">
+      <div v-if="historyError" class="space-y-2">
+        <p role="alert">{{ t("loadFailed") }}</p>
+        <button type="button" :class="button" :disabled="historyBusy" data-test="reports-backlog-retry"
+          @click="loadHistory">{{ t("retry") }}</button>
+      </div>
+      <p v-if="!history && historyBusy" role="status">{{ t("loading") }}</p>
+      <p v-else-if="history && !history.length">{{ t("noHistory") }}</p>
+      <table v-else-if="history" class="w-full text-start">
         <thead><tr><th>{{ t("backlog") }}</th><th>{{ t("reportOpenOrders") }}</th><th>{{ t("reportOpenPurchases") }}</th></tr></thead>
         <tbody><template v-for="(row,i) in history" :key="row.day">
           <tr v-if="i && Date.parse(history[i-1].day)-Date.parse(row.day)>86400000"><td colspan="3">{{ t("noHistory") }}</td></tr>

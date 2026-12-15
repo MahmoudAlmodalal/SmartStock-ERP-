@@ -1731,6 +1731,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const reports = admin.locator('[data-test="reports"]');
   const reportSummaryButton = reports.locator('[data-test="reports-summary-period"]').getByRole("button", { name: "Apply period", exact: true });
   await admin.route(operationsAudit, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const reportBacklog = url => url.pathname.endsWith(".backlog_history");
+  let backlogReads = 0;
+  await admin.route(reportBacklog, route => {
+    backlogReads++;
+    if (backlogReads === 1) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: { message: { days: [
+      { day: "2026-12-14", orders: 12, purchases: 4, captured: "2026-12-14 10:15:00" },
+    ] } } });
+  }, { times: 2 });
   await admin.click('[data-test="nav-reports"]');
   const retryAudit = reports.locator('[data-test="reports-audit-retry"]');
   await retryAudit.waitFor();
@@ -1738,6 +1747,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the stock ageing and summary controls work when audit history fails to load",
     await reportSummaryButton.isEnabled() &&
     await reports.getByRole("button", { name: "Download stock ageing at period end", exact: true }).isEnabled());
+  const backlogPanel = reports.locator('[data-test="reports-backlog-history"]');
+  const retryBacklog = backlogPanel.locator('[data-test="reports-backlog-retry"]');
+  await backlogPanel.locator("summary").click();
+  await retryBacklog.waitFor();
+  const [backlogReply] = await Promise.all([
+    admin.waitForResponse(r => reportBacklog(new URL(r.url())) && r.ok()), retryBacklog.click(),
+  ]);
+  const backlogLine = backlogPanel.getByRole("row").filter({ hasText: "2026-12-14" });
+  await backlogLine.waitFor();
+  check("the daily backlog reloads independently and preserves the working summary and audit error",
+    backlogReads === 2 && backlogReply.request().method() === "GET" &&
+    await retryBacklog.count() === 0 && await retryAudit.isVisible() &&
+    await reportSummaryButton.isEnabled() && (await backlogLine.innerText()).includes("12"));
   await Promise.all([admin.waitForResponse(r => operationsAudit(new URL(r.url())) && r.ok()), retryAudit.click()]);
   await reports.getByText("Audit history", { exact: true }).waitFor();
   await retryAudit.waitFor({ state: "detached" });
