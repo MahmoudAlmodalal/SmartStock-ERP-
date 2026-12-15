@@ -392,6 +392,7 @@ const ar: typeof en = {
   trackingSkuSearch: "ابحث عن صنف متتبّع برمز المنتج (SKU)",
   trackingSkuSearchFailed: "تعذّر البحث عن الأصناف المتتبّعة.",
   trackingLabelFormat: "ابدأ بحرف إنجليزي أو رقم من 0 إلى 9. استخدم حتى 80 رمزًا من الأحرف الإنجليزية والأرقام والرموز . _ / -",
+  trackingMovementPage: "صفحة الحركات {page}",
   trackingFind: "بحث في الحركات",
   trackingWarranty: "انتهاء الضمان",
   trackingEmpty: "لا توجد حركات مطابقة.",

@@ -2580,12 +2580,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const retryPage = trace.locator('[data-test="trace-retry-page"]');
     await retryPage.waitFor();
     check("a failed inventory history page preserves the last confirmed movement",
-      (await trace.getByText(/MOCK-SLE-/).count()) === 1);
+      (await trace.getByText(/MOCK-SLE-/).count()) === 1
+        && (await trace.locator('[data-test="trace-confirmed-page"]').textContent()).trim() === "Movement page 1");
     await retryPage.click();
     await trace.getByText("FIXTURE-OLDER-TRACE-001", { exact: true }).waitFor();
     check("inventory history retry reads the same page and same identity",
       tracePages.length === 3 && tracePages.map(row => row[0]).join(",") === "1,2,2"
-        && tracePages.every(row => row[1] === tracePages[0][1] && row[2] === "serial") && (await retryPage.count()) === 0);
+        && tracePages.every(row => row[1] === tracePages[0][1] && row[2] === "serial") && (await retryPage.count()) === 0
+        && (await trace.locator('[data-test="trace-confirmed-page"]').textContent()).trim() === "Movement page 2");
     await trace.locator('[data-test="trace-kind"]').selectOption("batch");
     check("switching to batch lookup clears the serial and loaded movement page",
       (await trace.locator('[data-test="trace-identifier"]').inputValue()) === ""

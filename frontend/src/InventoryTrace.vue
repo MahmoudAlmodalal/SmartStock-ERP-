@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { api, type ApiError, type InventoryTrace, type Product } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
-import { t } from "./i18n";
+import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; products: Product[]; input: string; button: string }>();
 const selected = shallowRef<SkuSelection | null>(null);
@@ -90,6 +90,9 @@ async function search(page?: number) {
       <button v-if="failedPage !== null" type="button" :class="button" data-test="trace-retry-page"
         @click="search(failedPage)">{{ t("retry") }}</button>
     </div>
+    <p role="status" aria-atomic="true" data-test="trace-confirmed-page" :class="result ? 'text-sm font-medium' : 'sr-only'">
+      {{ result ? t("trackingMovementPage", { page: numberFormat.format(result.page) }) : "" }}
+    </p>
     <template v-if="result">
       <p class="font-medium code" data-test="trace-result">{{ result.sku }} · {{ result.identifier }}</p>
       <p v-if="result.warranty_expiry">{{ t("trackingWarranty") }} {{ result.warranty_expiry }}</p>

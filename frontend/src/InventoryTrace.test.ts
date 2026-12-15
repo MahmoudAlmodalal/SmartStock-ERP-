@@ -209,6 +209,7 @@ describe("inventory trace search", () => {
   });
 
   it("retries the failed movement page without losing the last confirmed results", async () => {
+    locale.value = "en";
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("TRACE-SERIAL", 1, true))
       .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
       .mockResolvedValueOnce(trace("TRACE-SERIAL", 2));
@@ -218,10 +219,18 @@ describe("inventory trace search", () => {
     root.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
     await flush();
     expect(result()).toContain("TRACE-SERIAL");
+    const pageStatus = root.querySelector('[data-test="trace-confirmed-page"]')!;
+    expect(pageStatus.getAttribute("role")).toBe("status");
+    expect(pageStatus.getAttribute("aria-atomic")).toBe("true");
+    expect(pageStatus.textContent).toBe("Movement page 1");
     expect(root.querySelector('[role="alert"]')).not.toBeNull();
     root.querySelector<HTMLButtonElement>('[data-test="trace-retry-page"]')!.click();
     await flush();
     expect(search.mock.calls).toEqual([1, 2, 2].map(page => ["company", "product", "serial", "TRACE-SERIAL", page]));
+    expect(pageStatus.textContent).toBe("Movement page 2");
+    locale.value = "ar";
+    await flush();
+    expect(pageStatus.textContent).toBe(`صفحة الحركات ${new Intl.NumberFormat("ar").format(2)}`);
     expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
@@ -238,6 +247,9 @@ describe("inventory trace search", () => {
     expect(search).toHaveBeenLastCalledWith("company", "product", "serial", "FIRST", 2);
     await edit("NEXT");
     expect(result()).toBeUndefined();
+    const pageStatus = root.querySelector('[data-test="trace-confirmed-page"]')!;
+    expect(pageStatus.textContent).toBe("");
+    expect(pageStatus.classList.contains("sr-only")).toBe(true);
     page.reject(new ApiError("network", 0, "offline"));
     await flush();
     expect(root.querySelector('[role="alert"]')).toBeNull();

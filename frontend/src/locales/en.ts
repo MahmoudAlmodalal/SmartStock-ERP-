@@ -390,6 +390,7 @@ export default {
   trackingSkuSearch: "Find a tracked product by SKU",
   trackingSkuSearchFailed: "Could not search tracked products.",
   trackingLabelFormat: "Start with an English letter or digit. Use up to 80 letters, digits, dots, underscores, slashes or hyphens.",
+  trackingMovementPage: "Movement page {page}",
   trackingFind: "Find movements",
   trackingWarranty: "Warranty expiry",
   trackingEmpty: "No matching movements.",
