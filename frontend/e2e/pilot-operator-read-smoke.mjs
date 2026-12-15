@@ -25,7 +25,8 @@ export function roster(seed) {
 export function confirmedOperator(message, operator) {
   if (message?.user?.login !== operator.login || message.company_id !== COMPANY_A
       || message.companies?.length !== 1 || message.companies[0].company_id !== COMPANY_A
-      || message.companies[0].role !== operator.role || !Array.isArray(message.capabilities)) return false;
+      || message.companies[0].role !== operator.role || !Array.isArray(message.capabilities)
+      || !message.capabilities.includes("view_stock")) return false;
   return message.capabilities.includes("manage_orders") === (operator.role === "Administrator");
 }
 
@@ -49,13 +50,13 @@ async function openOperator(browser, url, operator) {
   await page.locator('[data-test="usr"]').fill(operator.login);
   await page.locator('[data-test="pwd"]').fill(operator.password);
   await page.locator('[data-test="signin-submit"]').click();
-  await page.locator('[data-test="nav-catalog"]').click();
+  await page.locator('[data-test="nav-stock"]').click();
   const info = await page.evaluate(async company => {
     const response = await fetch(`/api/method/smartstock.api.v1.context?company_id=${company}`);
     return response.ok ? (await response.json()).message : null;
   }, COMPANY_A);
   if (loginPosts !== 1 || !confirmedOperator(info, operator)) throw new Error("Unexpected fixture operator context.");
-  const products = page.locator('[data-test="product"]');
+  const products = page.locator('[data-test="balance"]');
   await products.filter({ hasText: SKUS[1] }).waitFor();
   return { page, login: operator.login };
 }
@@ -63,15 +64,19 @@ async function openOperator(browser, url, operator) {
 async function visibleSearch(page, url, sku) {
   const reply = page.waitForResponse(response => {
     const target = new URL(response.url());
-    return target.origin === url.origin && target.pathname.endsWith(".list_products") && target.searchParams.get("search") === sku;
+    return target.origin === url.origin && target.pathname.endsWith(".list_balances") && target.searchParams.get("search") === sku;
   }).catch(() => null);
-  await page.locator('[data-test="catalog-search"]').fill(sku);
+  await page.locator('[data-test="stock-filter"]').fill(sku);
   if (!(await reply)?.ok()) throw new Error("Expected a successful fixture search response.");
   await page.waitForFunction(expected => {
-    const rows = document.querySelectorAll('[data-test="product"]');
+    const rows = document.querySelectorAll('[data-test="balance"]');
     return rows.length === 1 && rows[0].textContent.includes(expected);
   }, sku);
 }
+
+let progress = "configuration";
+let openedCount = 0;
+let visibleCount = 0;
 
 async function run() {
   const { PILOT_FIXTURE_SITE: host, PILOT_FIXTURE_PORT: port, PILOT_OPERATOR_SEED_FILE: path,
@@ -83,28 +88,33 @@ async function run() {
   const people = roster(readFileSync(path, "utf8").trim());
   const url = new URL(`https://${host}:${port}/smartstock?company=${COMPANY_A}`);
   const { chromium } = await import("playwright-core");
+  progress = "browser_start";
   const browser = await chromium.launch({
     executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
     args: ["--no-sandbox", `--host-resolver-rules=MAP ${host} 127.0.0.1`],
   });
   try {
     const ready = [];
-    for (const person of people) ready.push(await openOperator(browser, url, person));
+    progress = "fixture_login_and_stock_page";
+    for (const person of people) {
+      ready.push(await openOperator(browser, url, person));
+      openedCount++;
+    }
     if (new Set(ready.map(({ login }) => login)).size !== 10) throw new Error("Expected ten distinct authenticated accounts.");
     const observer = createPilotActivityObserver(process.hrtime.bigint());
     const observe = ready.map(({ login }) => observer.register(login));
-    let reads = 0;
+    progress = "confirmed_stock_searches";
     for (const sku of SKUS) {
       await Promise.all(ready.map(async ({ page }, index) => {
         await visibleSearch(page, url, sku);
         observe[index]("search", true);
-        reads++;
+        visibleCount++;
       }));
     }
     await delay(5100);
     const peak = Math.max(0, ...observer.snapshot().map(window => window.actors.length));
     writeFileSync(output, JSON.stringify({
-      mode: "operator_read_smoke_only", authenticated_operators: ready.length, confirmed_searches: reads,
+      mode: "operator_read_smoke_only", authenticated_operators: ready.length, confirmed_searches: visibleCount,
       peak_inspected_5s_window: peak,
     }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     console.log("PASS disposable pilot operator browser smoke: ten authenticated accounts, 20 confirmed searches, no business writes");
@@ -116,7 +126,7 @@ async function run() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run().catch(() => {
     // Never report account names, credentials, page data, cookies, or network errors.
-    console.error("Dedicated pilot operator browser smoke failed.");
+    console.error(`Dedicated pilot operator browser smoke failed at ${progress} (authenticated=${openedCount}, confirmed=${visibleCount}).`);
     process.exitCode = 1;
   });
 }
