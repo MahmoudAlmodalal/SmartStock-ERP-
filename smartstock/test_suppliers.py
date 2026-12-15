@@ -696,6 +696,35 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual((updated["heldQuantity"], updated["receiptRemaining"], updated["shelfAvailable"]), (1, 1, 6))
         self.assertEqual(counts(), (before[0] + 2, before[1] + 4, before[2]))
 
+        # The optional blind-count gate must refuse a fresh movement to the
+        # active count shelf without making delivery recovery unsafe.
+        from datetime import datetime, timedelta
+
+        from smartstock.blind_count_baseline import open_quantity_baseline
+        from smartstock.blind_count_capture import REHEARSAL_PROFILE
+        from smartstock.blind_count_lease import refresh_quantity_count_lease
+        from smartstock.putaway_rehearsal import PUTAWAY_COUNT_GUARD_PROFILE
+        from smartstock.test_blind_count_baseline import baseline_request
+
+        counted_scope = {**config, REHEARSAL_PROFILE: {COMPANY_A: True}, PUTAWAY_COUNT_GUARD_PROFILE: {COMPANY_A: True}}
+        clock = "smartstock.blind_count_lease._utc_now"
+        start = datetime(2026, 12, 14, 8, 0)
+        counted_ref = str(uuid4())
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, counted_scope):
+            baseline = open_quantity_baseline(baseline_request(product_id=product))["baseline_id"]
+            with patch(clock, return_value=start):
+                refresh_quantity_count_lease(COMPANY_A, baseline)
+                self.assertEqual(code(self, lambda: submit_another(counted_ref, 1)), "count_lease_busy")
+                self.assertEqual(submit_another(blocked_ref, 1), recovered)
+                self.assertFalse(frappe.db.exists(DOCTYPE, {"operation_key": operation_key(COMPANY_A, counted_ref)}))
+                self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(1), Decimal(6)))
+                self.assertEqual(counts(), (before[0] + 2, before[1] + 4, before[2]))
+            with patch(clock, return_value=start + timedelta(minutes=15)):
+                released = submit_another(counted_ref, 1)
+                self.assertEqual(submit_another(counted_ref, 1), released)
+        self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(0), Decimal(7)))
+        self.assertEqual(counts(), (before[0] + 2, before[1] + 5, before[2]))
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 

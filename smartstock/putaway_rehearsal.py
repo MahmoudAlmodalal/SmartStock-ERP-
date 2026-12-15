@@ -10,11 +10,15 @@ from uuid import uuid4
 import frappe
 
 from smartstock.access import AccessError, public_uuid
+from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.orders import _as_erpnext
 from smartstock.putaway_movement import verified_putaway_movement
 from smartstock.putaway_register import DOCTYPE, operation_key, recover_registered_putaway
 from smartstock.putaway_route import resolve_putaway_route
 from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine, verified_native_receipt_lines
+
+
+PUTAWAY_COUNT_GUARD_PROFILE = "smartstock_blind_count_putaway_guard"
 
 
 def _fixture_only():
@@ -50,6 +54,11 @@ def post_putaway_rehearsal(company_id, warehouse_id, product_id, location_id, re
     existing = recover_registered_putaway(route, reference, receipt, receipt_detail, quantity, for_update=True)
     if existing:
         return existing
+
+    if rehearsal_movement_guard_enabled(company_id, PUTAWAY_COUNT_GUARD_PROFILE):
+        from smartstock.blind_count_receipt_guard import require_stock_scope_clear
+
+        require_stock_scope_clear(company_id, route.location_id, route.access.product.product_id)
 
     source_qty = source[0].quantity
     # Locking reads see the last committed register even if the request began before the company lock.
