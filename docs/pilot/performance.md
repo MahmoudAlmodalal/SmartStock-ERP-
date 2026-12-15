@@ -26,6 +26,8 @@ For a timed stock submission, reserve a previously unused receipt reference or a
 On a fresh dedicated fixture, pin the intended order day in `smartstock_perf_order_day`. Preview the complete plan with `python3 -m smartstock.pilot_workload_driver --site SITE --order-day YYYY-MM-DD --offset 0 --limit 10`; add `--apply` only on that disposable site. Proceed from the returned `next_offset`. After an interrupted call, retry the same offset rather than advancing past an unconfirmed write. The fixture database pins the site, date, fixed batch width and digest of the ordered stock and order data before writes. Restart on a new disposable fixture if those inputs change or if earlier seed data has no manifest. The native writer verifies a replay against the original voucher and exact ledger lines. The two-SKU CI check is not the complete workload or a latency measurement.
 
 
+The separate `[pilot-browser-ci]` opt-in runs a read-only browser smoke on the dedicated two-SKU fixture. It verifies visible search results through the real backend with three fresh browser contexts and returns six timing attempts with `mode: smoke_only`. It restricts traffic to the local fixture and allows only the initial login write per browser context. Do not feed this artifact to the representative evaluator or treat the first search in a fresh browser as evidence of a cold database cache.
+
 The UTF-8 JSON capture has:
 
 - `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.

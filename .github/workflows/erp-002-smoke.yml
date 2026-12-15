@@ -153,6 +153,23 @@ jobs:
         run: |
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_first_sale_fixture.verify
+      - name: Capture read-only search timings on the dedicated pilot fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
+        timeout-minutes: 4
+        working-directory: frontend
+        env:
+          PILOT_FIXTURE_SITE: fixture-perf-ci-a.smartstock.localhost
+          PILOT_FIXTURE_PASSWORD_FILE: ../runtime/.local/tenant-fixtures/perf-ci/password
+          PILOT_READ_CAPTURE: ${{ runner.temp }}/pilot-read-smoke.json
+        run: |
+          export PILOT_FIXTURE_PORT=$(../runtime/compose port gateway 443 | sed 's/.*://')
+          node e2e/pilot-fixture-read-probe.mjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-browser-ci]') }}
+        with:
+          name: pilot-read-timing-smoke-only
+          path: ${{ runner.temp }}/pilot-read-smoke.json
+          if-no-files-found: error
       - name: Collect logs on failure
         if: failure()
         run: |
