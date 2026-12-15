@@ -9,9 +9,9 @@ import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
 import AssignedPickHandoff from "./AssignedPickHandoff.vue";
 import BuildExceptions from "./BuildExceptions.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
-import { numberFormat, t } from "./i18n";
+import { locale, numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; assignedReferenceIssuance?: boolean }>();
+const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; assignedReferenceIssuance?: boolean; printingAllowed?: boolean }>();
 const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const orders = ref<Order[]>([]);
 const inspectionTarget = ref("");
@@ -78,7 +78,10 @@ let reviewRevision = 0;
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const loadingPickOrder = ref("");
 let pickListRevision = 0;
-onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; });
+let printRevision = 0;
+watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, locale],
+  () => { ++printRevision; }, { flush: "sync" });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; });
 const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
@@ -435,14 +438,25 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
   if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
   if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
 });
-async function printInvoice(o: Order, shipmentId?: string) {
+async function openPrint(fetchHtml: () => Promise<string>) {
+  if (props.printingAllowed === false) return;
+  const revision = ++printRevision;
   error.value = null;
   try {
-    window.open(URL.createObjectURL(new Blob([await api.printInvoice(props.companyId, o.order_id, shipmentId)], { type: "text/html" })), "_blank");
+    const html = await fetchHtml();
+    if (revision !== printRevision) return;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    try {
+      window.open(url, "_blank", "noopener");
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
   } catch (e) {
-    error.value = e as ApiError;
+    if (revision === printRevision) error.value = e as ApiError;
   }
 }
+const printInvoice = (o: Order, shipmentId?: string) =>
+  openPrint(() => api.printInvoice(props.companyId, o.order_id, shipmentId));
 const buildShort = ref<Record<string, { item_code: string; missing: number }[]>>({});
 const assemble = (o: Order) =>
   run(async () => {
@@ -587,24 +601,9 @@ const pickCollected = (o: Order) =>
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
     picklist.value = null;
   });
-async function printParts(o: Order) {
-  error.value = null;
-  try {
-    const html = await api.printBuildPickList(props.companyId, o.work_order ?? "");
-    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
-  } catch (e) {
-    error.value = e as ApiError;
-  }
-}
-async function print(o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) {
-  error.value = null;
-  try {
-    const html = await api.printDocument(props.companyId, o.order_id, document, shipmentId);
-    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
-  } catch (e) {
-    error.value = e as ApiError;
-  }
-}
+const printParts = (o: Order) => openPrint(() => api.printBuildPickList(props.companyId, o.work_order ?? ""));
+const print = (o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) =>
+  openPrint(() => api.printDocument(props.companyId, o.order_id, document, shipmentId));
 type ShipmentLine = { item_code: string; quantity: number };
 type DispatchAttempt = {
   request: { company_id: string; order_id: string; operation_reference: string; lines: ShipmentLine[] };

@@ -1647,7 +1647,41 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await carrier.getByRole("button", { name: "Buy label at this price" }).click();
   await carrier.getByText("TEST-TRACK-1", { exact: true }).waitFor();
   check("a split delivery can quote and buy its own carrier label with tracking", (await carrier.getByText("Shippo test mode").count()) === 1);
-  await admin.click('[data-test="nav-finance"]');
+  const orderPrintEndpoint = url => url.pathname.endsWith(".print_invoice");
+  let releaseOrderPrint;
+  const heldOrderPrint = new Promise(resolve => { releaseOrderPrint = resolve; });
+  await admin.evaluate(() => {
+    const retained = window.open;
+    window.lateOrderPrints = 0;
+    window.restoreOrderOpen = () => { window.open = retained; };
+    window.open = (...args) => {
+      if (String(args[0]).startsWith("blob:")) { window.lateOrderPrints++; return null; }
+      return retained.apply(window, args);
+    };
+  });
+  await admin.route(orderPrintEndpoint, async route => {
+    await heldOrderPrint;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    const started = admin.waitForRequest(request => orderPrintEndpoint(new URL(request.url())));
+    await sold.locator('[data-test="invoice-print"]').click();
+    await started;
+    await admin.click('[data-test="nav-finance"]');
+    await admin.locator('[data-test="datev-start"]').waitFor();
+    const reply = admin.waitForResponse(response => orderPrintEndpoint(new URL(response.url())));
+    releaseOrderPrint();
+    const result = await reply;
+    assert.ok(result.ok(), "the held invoice must return a usable response");
+    await result.finished();
+    await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("leaving Orders prevents a delayed invoice from opening a print tab",
+      await admin.evaluate(() => window.lateOrderPrints) === 0);
+  } finally {
+    releaseOrderPrint();
+    await admin.unroute(orderPrintEndpoint);
+    await admin.evaluate(() => window.restoreOrderOpen());
+  }
   await admin.fill('[data-test="datev-start"]', "2026-12-01");
   await admin.fill('[data-test="datev-end"]', "2026-12-31");
   await admin.click('[data-test="datev-create"]');
