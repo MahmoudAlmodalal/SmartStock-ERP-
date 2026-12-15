@@ -180,6 +180,7 @@ The [sample](opening-stock-sample.json) is fictional. The checker requires the m
 | Warehouse operator and Finance reviewer | Pending |
 | Ready-made order reference and build-to-order reference | Pending |
 | Baseline measurements | Pending |
+| [Warehouse/Finance operational switch verification](runbook.md#record-the-operational-switch-once), for observed derived savings | Pending |
 
 | Acceptance check | Evidence required for a pass | Result |
 |---|---|---|

@@ -60,6 +60,19 @@ Before running these exercises, record the fixed pilot threshold in company curr
 | Backup and recovery schedule, recovery point and time | Mahmoud / operator | open |
 | Operator check of the printouts (pick list, delivery note, invoice, build parts list) | Warehouse operator | open |
 
+## Record the operational switch once
+
+For observed results with derived savings, Warehouse and Finance confirm the same actual warehouse switch before using the [offline assessment](assessment.md#collect-observations). Put its date, time and warehouse UTC offset in the private run record. Keep the signed evidence with the approved inputs, not in this repository or a public issue.
+
+| Check | Who verifies | Record privately |
+|---|---|---|
+| The last baseline job preceded the operational switch; the first SmartStock job was at or after it | Warehouse lead | Switch record and two anonymized observations |
+| Finance froze the three complete warehouse-local calendar months before that same switch | Finance reviewer | Source register, exact three months and approved rates |
+| If the ordinary history window was replaced, Finance and the buyer agreed before reviewing results | Finance reviewer and buyer | Approved alternative and independently verified aggregate savings |
+| Corrective retest start and subscription conversion, if applicable, remain separate | Warehouse lead and Finance reviewer | Each event's own evidence and verification |
+
+A gap before the first logged job does not move the switch. If Warehouse and Finance disagree, leave derived savings pending and reconcile the underlying records; do not change a date just to make the assessment pass. Resolving the date does not authorize live writes or commercial release.
+
 ## Baseline (record before the pilot, same measures after)
 
 | Measure | Baseline | Pilot | Who records |
