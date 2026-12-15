@@ -2255,6 +2255,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await returnButton.click();
     const preservedReason = "Synthetic reason still in the return form";
     const reason = switchPage.getByLabel("Reason for return", { exact: true });
+    check("a new return reason has no stale recovery instruction", await reason.getAttribute("aria-describedby") === null);
     await reason.fill(preservedReason);
     await switchPage.locator('[data-test="portal-order"] form').getByRole("button", { name: "Request a return", exact: true }).click();
     await uncertain.waitFor();
@@ -2262,8 +2263,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await uncertain.getByRole("status").locator("bdi").textContent() === draftShipment.delivery_note && await receipt.count() === 0);
     await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
     await reason.waitFor();
-    check("keyboard focus returns to the saved reason after the status check",
-      await reason.evaluate(node => node === document.activeElement));
+    check("keyboard focus returns to the saved reason with its recovery instruction attached",
+      await reason.evaluate(node => {
+        const hint = document.getElementById(node.getAttribute("aria-describedby") || "");
+        return node === document.activeElement && hint?.getAttribute("role") === "status" &&
+          hint?.textContent?.includes("did not find a saved request");
+      }));
     const restored = switchPage.locator('[data-test="portal-return-draft-restored"]');
     check("when the status check finds no saved return it restores the draft and explains why without posting",
       await reason.inputValue() === preservedReason && returnPosts === 3 && recoveredReturnReads === 3 &&

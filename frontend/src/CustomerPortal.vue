@@ -262,8 +262,13 @@ function selectLanguage(event: Event) {
                   <p v-for="row in devices.rows" :key="row.serial"><span class="code">{{ row.serial }}</span> · {{ row.warranty_expiry || t("portalWarrantyMissing") }}</p>
                 </div>
                 <form v-if="returned?.shipment.delivery_note === shipment.delivery_note" class="mt-2 space-y-2" @submit.prevent="requestReturn">
-                  <p v-if="returned.checkedMissing" role="status" data-test="portal-return-draft-restored">{{ t("portalReturnDraftRestored") }}</p>
-                  <label>{{ t("portalReturnReason") }}<textarea v-model="returned.reason" data-test="portal-return-reason" :class="input" maxlength="500" required></textarea></label>
+                  <p v-if="returned.checkedMissing" id="portal-return-draft-help" role="status" data-test="portal-return-draft-restored">
+                    {{ t("portalReturnDraftRestored") }}
+                  </p>
+                  <label>{{ t("portalReturnReason") }}
+                    <textarea v-model="returned.reason" data-test="portal-return-reason" :class="input" maxlength="500" required
+                      :aria-describedby="returned.checkedMissing ? 'portal-return-draft-help' : undefined"></textarea>
+                  </label>
                   <button :class="button" :disabled="busy">{{ t("portalRequestReturn") }}</button>
                 </form>
                 <p v-for="entry in order.return_requests.filter((request) => request.delivery_note === shipment.delivery_note)" :key="entry.request_id" class="mt-2 text-sm">
