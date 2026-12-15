@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
 import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
 import SectionLinks from "./SectionLinks.vue";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import SignIn from "./SignIn.vue";
 
+const portalRoot = ref<HTMLElement | null>(null);
 const accounts = ref<PortalAccount[] | null>(null);
 const search = ref("");
 const applied = ref("");
@@ -166,6 +167,8 @@ const checkReturn = () => run(async () => {
     acknowledgedReturn.value = { page: attempt.page, delivery: attempt.delivery };
   } else if (["dispatched", "partially_returned"].includes(shipment.status) && !activeRequest(order, shipment)) {
     returned.value = { order, shipment, reason: attempt.reason, checkedMissing: true };
+    await nextTick();
+    portalRoot.value?.querySelector<HTMLTextAreaElement>('[data-test="portal-return-reason"]')?.focus();
   }
   uncertainReturn.value = null;
 });
@@ -189,7 +192,7 @@ function selectLanguage(event: Event) {
 
 <template>
   <div class="portal min-h-screen">
-    <main class="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
+    <main ref="portalRoot" class="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
       <header class="flex flex-wrap items-center justify-between gap-2">
         <h1 class="text-2xl font-semibold">{{ t("portalTitle") }}</h1>
         <div class="flex gap-2">
@@ -206,13 +209,17 @@ function selectLanguage(event: Event) {
       <SignIn v-if="signIn" />
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
       <div v-if="uncertainReturn" :class="[card, 'space-y-2']" data-test="portal-return-uncertain">
-        <p role="status">{{ t("portalReturnUncertain") }}</p>
-        <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ uncertainReturn.delivery }}</bdi></p>
+        <div role="status">
+          <p>{{ t("portalReturnUncertain") }}</p>
+          <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ uncertainReturn.delivery }}</bdi></p>
+        </div>
         <button type="button" :class="button" :disabled="busy" @click="checkReturn">{{ t("portalReturnRefresh") }}</button>
       </div>
       <div v-if="acknowledgedReturn" :class="[card, 'space-y-2']" data-test="portal-return-confirmed">
-        <p role="status">{{ t("portalReturnAcknowledged") }}</p>
-        <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ acknowledgedReturn.delivery }}</bdi></p>
+        <div role="status">
+          <p>{{ t("portalReturnAcknowledged") }}</p>
+          <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ acknowledgedReturn.delivery }}</bdi></p>
+        </div>
         <button type="button" :class="button" :disabled="busy" data-test="portal-return-refresh"
           @click="run(() => load(acknowledgedReturn?.page ?? 1))">{{ t("portalReturnRefresh") }}</button>
       </div>
@@ -256,7 +263,7 @@ function selectLanguage(event: Event) {
                 </div>
                 <form v-if="returned?.shipment.delivery_note === shipment.delivery_note" class="mt-2 space-y-2" @submit.prevent="requestReturn">
                   <p v-if="returned.checkedMissing" role="status" data-test="portal-return-draft-restored">{{ t("portalReturnDraftRestored") }}</p>
-                  <label>{{ t("portalReturnReason") }}<textarea v-model="returned.reason" :class="input" maxlength="500" required></textarea></label>
+                  <label>{{ t("portalReturnReason") }}<textarea v-model="returned.reason" data-test="portal-return-reason" :class="input" maxlength="500" required></textarea></label>
                   <button :class="button" :disabled="busy">{{ t("portalRequestReturn") }}</button>
                 </form>
                 <p v-for="entry in order.return_requests.filter((request) => request.delivery_note === shipment.delivery_note)" :key="entry.request_id" class="mt-2 text-sm">
