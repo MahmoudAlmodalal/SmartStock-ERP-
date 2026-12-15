@@ -183,6 +183,38 @@ class TestInventoryTrace(IntegrationTestCase):
             self.assertEqual(result["issues"]["assigned_batch_changed"], 2)
             self.assertEqual(frappe.db.count("Stock Ledger Entry"), baseline)
 
+    def test_trace_same_printed_lot_on_two_products_keeps_native_movements_separate(self):
+        from smartstock.receipt_rules import batch_name
+
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            lot = "COMMON-FIXTURE-LOT"
+            receipts = []
+            for suffix in ("A", "B"):
+                serial = f"TRACE-SAME-LOT-{suffix}"
+                product_id = create_product({"company_id": COMPANY_A, "sku": f"TRACE-SAME-LOT-{suffix}",
+                                             "name": "Synthetic reused supplier lot label", "tracking": "serial_batch",
+                                             "unit_code": "pcs", "approved_rate": "10.00"})["product_id"]
+                with acting_as(BOTH_RECEIVER):
+                    status, receipt = post_receipt({
+                        "company_id": COMPANY_A, "product_id": product_id, "warehouse_id": WAREHOUSE_A1,
+                        "location_id": LOCATION_A1_A01, "operation_ref": str(uuid4()), "quantity": "1",
+                        "expected_unit_code": "pcs", "serial_numbers": [serial], "batch_number": lot,
+                    })
+                self.assertEqual(status, 201)
+                item = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+                receipts.append((product_id, serial, batch_name(item, lot), receipt["movement_id"]))
+            self.assertNotEqual(receipts[0][2], receipts[1][2])
+            baseline = frappe.db.count("Stock Ledger Entry")
+            for own, other in (receipts, receipts[::-1]):
+                product_id, serial, native_batch, movement = own
+                for kind, identity in (("serial", serial), ("batch", lot), ("batch", native_batch)):
+                    result = trace(COMPANY_A, product_id, kind, identity)
+                    self.assertEqual([(row["movement_id"], row["quantity"]) for row in result["movements"]], [(movement, "1")])
+                self.assertEqual(trace(COMPANY_A, product_id, "serial", other[1])["movements"], [])
+                self.assertEqual(trace(COMPANY_A, product_id, "batch", other[2])["movements"], [])
+            self.assertEqual(frappe.db.count("Stock Ledger Entry"), baseline)
+
     def test_receive_serials_and_batch_and_trace_them_in_the_same_company(self):
         with signed_in_as(ADMINISTRATOR):
             frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)

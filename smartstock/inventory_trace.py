@@ -20,7 +20,8 @@ def delivery_identities(company, delivery_note):
         frappe.qb.from_(ledger).join(entry).on(entry.parent == ledger.serial_and_batch_bundle)
         .select(ledger.voucher_detail_no, ledger.item_code, entry.serial_no, entry.batch_no)
         .where((ledger.company == company) & (ledger.voucher_type == "Delivery Note")
-               & (ledger.voucher_no == delivery_note) & (ledger.is_cancelled == 0))
+               & (ledger.voucher_no == delivery_note) & (ledger.is_cancelled == 0)
+               & (entry.parenttype == "Serial and Batch Bundle"))
         .run(as_dict=True)
     )
     collected = defaultdict(lambda: {"serial_numbers": set(), "batch_numbers": set()})
@@ -49,7 +50,7 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
     query = (
         frappe.qb.from_(ledger).join(entry).on(entry.parent == ledger.serial_and_batch_bundle)
         .where((ledger.company == access.erpnext_company) & (ledger.item_code == product.item)
-               & (ledger.is_cancelled == 0) & condition)
+               & (ledger.is_cancelled == 0) & (entry.parenttype == "Serial and Batch Bundle") & condition)
     )
     movement_fields = (ledger.name, ledger.posting_date, ledger.posting_datetime, ledger.creation, ledger.warehouse,
                        ledger.voucher_type, ledger.voucher_no, ledger.voucher_detail_no)
@@ -128,8 +129,8 @@ def _original_assembly(access, finished_item, serial):
     identities = defaultdict(list)
     if bundles:
         for row in frappe.get_all("Serial and Batch Entry",
-                                  {"parent": ["in", sorted(bundles)], "parenttype": "Serial and Batch Bundle", "qty": ["<", 0]},
-                                  ["parent", "serial_no", "batch_no"]):
+                                  filters={"parent": ["in", sorted(bundles)], "parenttype": "Serial and Batch Bundle", "qty": ["<", 0]},
+                                  fields=["parent", "serial_no", "batch_no"]):
             identities[row.parent].append(row)
     return {
         "work_order": match.work_order, "stock_entry": match.stock_entry,
@@ -171,5 +172,6 @@ def _work_orders(company, movements):
     if not vouchers:
         return {}
     return {row.name: row.work_order for row in frappe.get_all(
-        "Stock Entry", {"name": ["in", list(vouchers)], "company": company, "docstatus": 1}, ["name", "work_order"],
+        "Stock Entry", filters={"name": ["in", sorted(vouchers)], "company": company, "docstatus": 1},
+        fields=["name", "work_order"],
     )}
