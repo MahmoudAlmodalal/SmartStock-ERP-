@@ -16,7 +16,7 @@ from smartstock.shipment_returns import credit_notes
 from smartstock.shipments import financial_rows
 from smartstock.repairs import financial_rows as repair_financial_rows
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE, _assigned_warehouses
-from smartstock.stock_report import _cell, stock_report
+from smartstock.stock_report import _cell, _warehouse_names, stock_report
 from smartstock.suppliers import SUPPLIER_ORDER
 
 
@@ -84,10 +84,13 @@ def stock_ageing(company_id, as_of):
         frappe.get_all(WAREHOUSE, {"company": access.company_id}, pluck="name")
         if "manage_catalog" in access.capabilities else list(_assigned_warehouses(access))
     )
+    labels = _warehouse_names(warehouses)
     shelves = {
-        row.erpnext_warehouse: row.location_code
-        for row in frappe.get_all(LOCATION, {"warehouse": ["in", warehouses]}, ["erpnext_warehouse", "location_code"])
-    } if warehouses else {}
+        row.erpnext_warehouse: (labels[row.warehouse], row.location_code)
+        for row in frappe.get_all(
+            LOCATION, {"warehouse": ["in", list(labels)]}, ["erpnext_warehouse", "warehouse", "location_code"],
+        )
+    } if labels else {}
     skus = {
         row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": access.company_id}, ["item", "sku"])
     }
@@ -107,6 +110,6 @@ def stock_ageing(company_id, as_of):
             data = dict(zip(names, row))
             warehouse, sku = data.get("warehouse"), skus.get(data.get("item_code"))
             if warehouse in shelves and sku:
-                label = frappe.get_cached_value("Warehouse", warehouse, "parent_warehouse") or warehouse
-                writer.writerow([_cell(sku), _cell(label), _cell(shelves[warehouse]), *(data[field] for field in fields)])
+                label, shelf = shelves[warehouse]
+                writer.writerow([_cell(sku), _cell(label), _cell(shelf), *(data[field] for field in fields)])
     return {"filename": f"stock-ageing-{cutoff}.csv", "csv": output.getvalue()}

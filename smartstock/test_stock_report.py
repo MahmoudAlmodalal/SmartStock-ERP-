@@ -3,6 +3,7 @@
 import csv
 import io
 from datetime import date
+from decimal import Decimal
 from unittest.mock import patch
 
 import frappe
@@ -14,7 +15,7 @@ from smartstock.operations_report import stock_ageing, summary
 from smartstock.stock_count import count_stock
 from smartstock.stock_reads import list_balances
 from smartstock.stock_report import _cell, stock_report
-from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
+from smartstock.fixture_data import LOCATION_A1_A01, LOCATION_A2_A01, PRODUCT_A
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_receiving import signed_in_as
 
@@ -66,6 +67,24 @@ class TestStockReport(IntegrationTestCase):
             count_stock({"company_id": COMPANY_A, "location_id": LOCATION_A1_A01, "product_id": PRODUCT_A, "counted_quantity": 9, "operation_reference": "rep-1"})
             line = next(r for r in rows(stock_report(COMPANY_A)) if r["shelf"] == "A-01" and r["warehouse"] == "North Receiving")
             self.assertEqual(line["on_hand"], "9")
+
+    def test_ageing_export_uses_the_same_shelf_labels_and_authorized_warehouse_scope_as_stock(self):
+        def reported(report, field):
+            return {(row["warehouse"], row["shelf"]): Decimal(row[field])
+                    for row in rows(report) if row["sku"] == "RAM-001"}
+
+        day = frappe.utils.nowdate()
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(6)
+            with patch("smartstock.test_orders.LOCATION_A1_A01", LOCATION_A2_A01):
+                put_stock(4)
+            current = reported(stock_report(COMPANY_A), "on_hand")
+            self.assertEqual(current, {("North Receiving", "A-01"): Decimal(6), ("South Receiving", "A-01"): Decimal(4)})
+            self.assertEqual(reported(stock_ageing(COMPANY_A, day), "quantity"), current)
+        with signed_in_as(OWNER):
+            own = reported(stock_report(COMPANY_A), "on_hand")
+            self.assertEqual(own, {("North Receiving", "A-01"): Decimal(6)})
+            self.assertEqual(reported(stock_ageing(COMPANY_A, day), "quantity"), own)
 
     def test_a_viewer_or_a_member_of_another_company_gets_only_what_is_assigned(self):
         with signed_in_as(ADMINISTRATOR):

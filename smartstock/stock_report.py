@@ -20,6 +20,12 @@ def _cell(value: Any) -> str:
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
+def _warehouse_names(scope) -> dict[str, str]:
+    """Public display labels for the already authorized SmartStock warehouses."""
+    rows = frappe.get_all(WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"])
+    return {row.name: frappe.db.get_value("Warehouse", row.warehouse, "warehouse_name") for row in rows}
+
+
 def stock_report(company_id: str) -> dict[str, Any]:
     company = _require(public_uuid(company_id, "company_id"), "view_stock")
     can_view_value = "manage_catalog" in company.capabilities or "manage_memberships" in company.capabilities
@@ -29,7 +35,7 @@ def stock_report(company_id: str) -> dict[str, Any]:
         scope = frappe.get_all(WAREHOUSE, {"company": company.company_id}, pluck="name")
     else:
         scope = list(assigned)
-    names = {w.name: frappe.db.get_value("Warehouse", w.warehouse, "warehouse_name") for w in frappe.get_all(WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"])}
+    names = _warehouse_names(scope)
     shelves = {s.erpnext_warehouse: s for s in frappe.get_all(LOCATION, {"warehouse": ["in", scope or [""]]}, ["name", "warehouse", "location_code", "erpnext_warehouse"])}
     products = {p.item: p for p in frappe.get_all(PRODUCT, {"company": company.company_id}, ["name", "sku", "item", "unit_code"])}
     bins = frappe.get_all("Bin", {"warehouse": ["in", list(shelves) or [""]], "item_code": ["in", list(products) or [""]]}, ["item_code", "warehouse", "actual_qty", "reserved_stock", "stock_value"]) if shelves and products else []
