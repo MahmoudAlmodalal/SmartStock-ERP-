@@ -45,3 +45,46 @@ class TestPilotSeedCampaign(unittest.TestCase):
                 require_complete(DAY)
         with patch("smartstock.pilot_workload_fixture.snapshot", return_value={"below_minimum": []}):
             self.assertEqual(require_complete(DAY), {"below_minimum": []})
+
+    def test_phase_stop_truncates_a_segment_and_does_not_claim_full_seed(self):
+        execute = Mock()
+        result = campaign(SITE, DAY, 48, 60, stop_offset=50, apply=True, now=lambda: 0, run=execute)
+        self.assertEqual(result["mode"], "synthetic_seed_phase_completed")
+        self.assertEqual(result["next_offset"], 50)
+        self.assertEqual(result["total_steps"], 328)
+        self.assertEqual(execute.call_count, 3)
+        methods = [call.args[0][-3] for call in execute.call_args_list]
+        self.assertEqual(methods[-2:], ["smartstock.pilot_workload_catalog.seed_catalog"] * 2)
+        for stop in (0, 48, 329, False):
+            with self.assertRaisesRegex(ValueError, "stop offset"):
+                campaign(SITE, DAY, 48, 60, stop_offset=stop)
+
+    def test_visible_ci_phase_boundaries_follow_the_canonical_manifest(self):
+        from smartstock.pilot_workload_driver import _steps
+
+        methods = [step.method for step in _steps(DAY)]
+        self.assertEqual(methods[:50], ["smartstock.pilot_workload_catalog.seed_catalog"] * 50)
+        self.assertEqual(methods[50:325], ["smartstock.pilot_workload_posting.post_batch"] * 275)
+        self.assertEqual(methods[325:], ["smartstock.pilot_workload_orders.seed_orders",
+                                        "smartstock.pilot_workload_reconcile.reconcile",
+                                        "smartstock.pilot_workload_fixture.require_complete"])
+
+    def test_read_smoke_postcheck_rejects_changed_aggregate_even_when_minimum_met(self):
+        import sys
+        from unittest.mock import patch
+        from smartstock.pilot_seed_campaign import verify_after_reads
+
+        fake = Mock()
+        expected = {"skus": 5001, "orders_per_day": 100, "historical_movements": 50_000,
+                    "warehouses": 2, "companies": 2}
+        with (patch.dict(sys.modules, {"frappe": fake}),
+              patch("smartstock.pilot_workload_reconcile.reconcile") as reconcile,
+              patch("smartstock.pilot_workload_orders._verify_seeded_orders") as verify_orders,
+              patch("smartstock.pilot_workload_fixture.require_complete",
+                    return_value={"workload_counts": {**expected, "historical_movements": 50_001}})):
+            with self.assertRaisesRegex(ValueError, "totals changed"):
+                verify_after_reads(DAY)
+        reconcile.assert_called_once_with(DAY)
+        verify_orders.assert_called_once()
+        fake.db.rollback.assert_called_once()
+        fake.db.commit.assert_not_called()

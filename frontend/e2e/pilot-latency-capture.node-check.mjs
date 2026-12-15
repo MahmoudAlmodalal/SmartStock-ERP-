@@ -211,3 +211,23 @@ test("fixture overlap requires genuinely intersecting browser-request intervals"
   assert.equal(intervalsOverlap(a, { started_us: 150, finished_us: 150 }), false);
   assert.equal(intervalsOverlap(a, { started_us: 150 }), false);
 });
+
+test("full-fixture browser smoke selects distinct seeded stock beyond the first 100", async () => {
+  const { searchSkus } = await import("./pilot-operator-read-smoke.mjs");
+  const full = searchSkus("full");
+  assert.equal(new Set(full).size, 2);
+  assert.ok(full.every(sku => /^BENCH-PILOT-[0-9]{5}$/.test(sku) && Number(sku.slice(-5)) > 100 && Number(sku.slice(-5)) <= 5000));
+  assert.ok(searchSkus("small").every(sku => Number(sku.slice(-5)) <= 2));
+  assert.throws(() => searchSkus("production"));
+});
+
+test("full-fixture stock results must match the exact SKU and intended warehouse shelf", async () => {
+  const { matchesSeededWarehouse } = await import("./pilot-operator-read-smoke.mjs");
+  const sku = "BENCH-PILOT-05000";
+  const warehouse_id = "a0000000-0000-4000-8001-000000000001";
+  const row = { sku, total_quantity: "1", locations: [{ warehouse_id, location_code: "A-01", quantity: "1" }] };
+  assert.equal(matchesSeededWarehouse({ balances: [row] }, sku), true);
+  assert.equal(matchesSeededWarehouse({ balances: [row] }, "BENCH-PILOT-0500"), false);
+  assert.equal(matchesSeededWarehouse({ balances: [row, row] }, sku), false);
+  assert.equal(matchesSeededWarehouse({ balances: [{ ...row, locations: [{ ...row.locations[0], warehouse_id: "other" }] }] }, sku), false);
+});

@@ -138,16 +138,67 @@ jobs:
           name: synthetic-pilot-pdfs
           path: ${{ runner.temp }}/smartstock-pilot-pdfs/*.pdf
           if-no-files-found: ignore
-      - name: Run the complete synthetic seed within a bounded budget
+      - name: Prepare the disposable site for the complete synthetic seed
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
-        timeout-minutes: 48
+        timeout-minutes: 8
         run: |
           site=fixture-perf-ci-a.smartstock.localhost
           order_day=$(date -u +%F)
           runtime/setup-tenant-fixtures perf-ci
           runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_fixture 1
           runtime/compose exec -T backend bench --site "$site" set-config smartstock_perf_order_day "$order_day"
-          python3 -m smartstock.pilot_seed_campaign --site "$site" --order-day "$order_day" --seconds 2400 --apply
+          {
+            printf 'PILOT_SEED_SITE=%s\n' "$site"
+            printf 'PILOT_SEED_DAY=%s\n' "$order_day"
+            printf 'PILOT_SEED_DEADLINE=%s\n' "$(( $(date +%s) + 2400 ))"
+          } >> "$GITHUB_ENV"
+      - name: Load all 5,000 synthetic catalog products
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        run: |
+          budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
+          python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
+            --offset 0 --stop-offset 50 --seconds "$budget" --apply
+      - name: Post the 275 synthetic stock vouchers
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        run: |
+          budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
+          python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
+            --offset 50 --stop-offset 325 --seconds "$budget" --apply
+      - name: Load 100 orders and reconcile the exact complete seed
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        run: |
+          budget=$(( PILOT_SEED_DEADLINE - $(date +%s) ))
+          python3 -m smartstock.pilot_seed_campaign --site "$PILOT_SEED_SITE" --order-day "$PILOT_SEED_DAY" \
+            --offset 325 --seconds "$budget" --apply
+      - name: Exercise off-page stock searches after the complete native seed
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && contains(github.event.head_commit.message, '[pilot-complete-reads-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        timeout-minutes: 7
+        run: |
+          umask 077
+          site=fixture-perf-ci-a.smartstock.localhost
+          seed_file=$(mktemp "$RUNNER_TEMP/smartstock-operator-seed.XXXXXX")
+          trap 'rm -f -- "$seed_file"' EXIT
+          python3 -c 'import secrets; print(secrets.token_hex(32))' > "$seed_file"
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
+          runtime/compose exec -T backend bash -ec '
+            IFS= read -r SMARTSTOCK_PILOT_OPERATOR_SEED
+            export SMARTSTOCK_PILOT_OPERATOR_SEED
+            bench --site "$1" execute smartstock.pilot_fixture_operators.verify_seed
+          ' fixture-operator-seed "$site" < "$seed_file"
+          export PILOT_FIXTURE_SITE="$site"
+          export PILOT_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PILOT_OPERATOR_SEED_FILE="$seed_file"
+          export PILOT_OPERATOR_STOCK_PROFILE=full
+          export PILOT_OPERATOR_RESULT="$RUNNER_TEMP/pilot-full-fixture-reads.json"
+          node frontend/e2e/pilot-operator-read-smoke.mjs
+          payload=$(python3 -c 'import json,sys; print(json.dumps({"order_day":sys.argv[1]}))' "$PILOT_SEED_DAY")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.pilot_seed_campaign.verify_after_reads --kwargs "$payload"
+      - uses: actions/upload-artifact@v4
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-complete-seed-ci]') && contains(github.event.head_commit.message, '[pilot-complete-reads-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') && !contains(github.event.head_commit.message, '[pilot-width-ci]') }}
+        with:
+          name: pilot-full-fixture-reads-smoke-only
+          path: ${{ runner.temp }}/pilot-full-fixture-reads.json
+          if-no-files-found: error
       - name: Run and replay a full-width batch on a dedicated fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-width-ci]') && !contains(github.event.head_commit.message, '[pilot-native-ci]') }}
         timeout-minutes: 18
