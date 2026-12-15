@@ -38,7 +38,7 @@ jobs:
           npm ci
           npm run typecheck
           npm test
-          node --test e2e/pilot-latency-capture.test.mjs
+          node --test e2e/pilot-latency-capture.node-check.mjs
           npm run build
           node e2e/verify-production-preview.mjs
       - name: Python unit tests (mocked ERPNext)
