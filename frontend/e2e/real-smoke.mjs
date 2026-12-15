@@ -1361,7 +1361,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="nav-reports"]');
     const reports = admin.locator('[data-test="reports"]');
     await reports.getByText("Audit history").waitFor({ timeout: 30000 });
-    await reports.getByText("Orders awaiting work").waitFor({ timeout: 30000 });
+    // The backlog history table can repeat this label after the day's snapshot.
+    await reports.getByRole("term").filter({ hasText: /^Orders awaiting work$/ }).waitFor({ timeout: 30000 });
     check("real: reports show the open-work and stock figures from ERPNext", true);
     const rows = await reports.locator("ul li").count();
     check("real: the audit history lists the actions earlier flows recorded", rows >= 1);
