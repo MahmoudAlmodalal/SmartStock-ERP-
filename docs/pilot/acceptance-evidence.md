@@ -2,11 +2,11 @@
 
 **Status: inputs pending.** No operator pilot, live accounting check, or production cutover is recorded here. Use the [pilot runbook](runbook.md) for the sequence and pause rules. Fill a copy of this record for each candidate build.
 
-## Latest verified development build
+## Recent verified development builds
 
-[`c07193a` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) passed 336 Frappe tests, 193 of 193 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. The restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.
+[`cbfcd74` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49637436524) passed 342 Frappe tests, 194 of 194 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. It verified 20 synthetic PDFs, including Arabic and English invoices that retained the original serial, quantity and agreed amount after a catalog price change. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
 
-The same run matched serial receipt, dispatch and return posting times to ERPNext's ledger, and verified 18 synthetic ERPNext PDFs across Arabic, English and German. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+The earlier [`c07193a` fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) matched serial receipt, dispatch and return timestamps to the ERPNext ledger. Its restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.
 
 The browser smoke run does not satisfy [latency acceptance under a representative workload](performance.md). The offline checker is ready to evaluate a capture, but no retailer-sized run or pilot result is recorded here.
 
