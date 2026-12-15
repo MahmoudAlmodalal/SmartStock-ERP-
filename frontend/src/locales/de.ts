@@ -394,6 +394,8 @@ const de: typeof en = {
   trackingLabelFormat: "Beginne mit einem lateinischen Buchstaben oder einer Ziffer von 0 bis 9. Erlaubt sind bis zu 80 Zeichen: A–Z, a–z, 0–9 sowie . _ / -.",
   trackingMovementPage: "Bewegungsseite {page}",
   trackingSiteTime: "Buchungszeiten in der Zeitzone der ERPNext-Instanz.",
+  trackingBoundaryChanged: "Der Bewegungsverlauf hat sich geändert. Beginne wieder auf Seite 1.",
+  trackingRestart: "Zurück zu Seite 1",
   trackingFind: "Bewegungen suchen",
   trackingWarranty: "Garantie bis",
   trackingEmpty: "Keine passenden Bewegungen.",

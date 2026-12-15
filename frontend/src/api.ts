@@ -287,6 +287,7 @@ export interface InventoryTrace {
   repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
   installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; recorded_date: string })[];
     has_more: boolean } | null;
+  next_after_movement?: string | null;
   movements: { movement_id: string; posting_date: string; posting_datetime?: string | null; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
 }
 export interface PortalAccount { account_id: string; company: string; customer: string }
@@ -632,8 +633,8 @@ export const api = {
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
-  traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number) =>
-    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page }).then((r) => r.data),
+  traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number, after_movement?: string) =>
+    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }).then((r) => r.data),
   product: (company_id: string, product_id: string) =>
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
   exportProducts: (company_id:string,product_ids:string[],locale:string)=>

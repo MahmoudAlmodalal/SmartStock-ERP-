@@ -394,6 +394,8 @@ const ar: typeof en = {
   trackingLabelFormat: "ابدأ بحرف إنجليزي أو رقم من 0 إلى 9. استخدم حتى 80 رمزًا من الأحرف الإنجليزية والأرقام والرموز . _ / -",
   trackingMovementPage: "صفحة الحركات {page}",
   trackingSiteTime: "أوقات تسجيل الحركات بتوقيت موقع ERPNext.",
+  trackingBoundaryChanged: "تغيّر سجل الحركات. ارجع للصفحة الأولى لمتابعة البحث.",
+  trackingRestart: "ارجع للصفحة الأولى",
   trackingFind: "بحث في الحركات",
   trackingWarranty: "انتهاء الضمان",
   trackingEmpty: "لا توجد حركات مطابقة.",

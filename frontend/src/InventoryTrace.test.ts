@@ -255,6 +255,51 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("uses saved boundaries for next, retry and previous, and drops them on a fresh first page", async () => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "A" })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline"))
+      .mockResolvedValueOnce({ ...trace("PART", 2, true), next_after_movement: "B" })
+      .mockResolvedValueOnce({ ...trace("PART", 3), next_after_movement: null })
+      .mockResolvedValueOnce({ ...trace("PART", 2, true), next_after_movement: "B" })
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "NEW" })
+      .mockResolvedValueOnce({ ...trace("PART", 2), next_after_movement: null });
+    await setup();
+    await edit("PART");
+    await submit();
+    const click = async (selector: string, index = 0) => {
+      root.querySelectorAll<HTMLButtonElement>(selector)[index].click();
+      await flush();
+    };
+    await click('button[type="button"]');
+    await click('[data-test="trace-retry-page"]');
+    await click('button[type="button"]', 1);
+    await click('button[type="button"]');
+    await click('button[type="button"]');
+    await click('button[type="button"]');
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "A"], [2, "A"], [3, "B"], [2, "A"], [1], [2, "NEW"]]);
+  });
+
+  it("returns to page one instead of silently shifting when the server rejects a boundary", async () => {
+    locale.value = "en";
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "OLD" })
+      .mockRejectedValueOnce(new ApiError("validation_error", 400, "Invalid", { after_movement: "Restart" }))
+      .mockResolvedValueOnce({ ...trace("PART", 1), next_after_movement: null });
+    await setup();
+    await edit("PART");
+    await submit();
+    root.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
+    await flush();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("Movement history changed.");
+    expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent).toBe("Movement page 1");
+    root.querySelector<HTMLButtonElement>('[data-test="trace-restart"]')!.click();
+    await flush();
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "OLD"], [1]]);
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("clears a completed lookup when edited and keeps page reads scoped to the submitted criteria", async () => {
     const page = pending();
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("FIRST", 1, true)).mockReturnValueOnce(page.promise);

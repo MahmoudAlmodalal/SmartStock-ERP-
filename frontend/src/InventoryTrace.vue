@@ -13,6 +13,8 @@ const result = ref<InventoryTrace | null>(null);
 const query = ref<{ productId: string; kind: string; identity: string } | null>(null);
 const error = ref<ApiError | null>(null);
 const failedPage = ref<number | null>(null);
+const restartRequired = ref(false);
+const anchors = new Map<number, string>();
 const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
 const validIdentifier = (value: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(value);
@@ -29,6 +31,8 @@ function clearSearch() {
   busy.value = false;
   error.value = null;
   failedPage.value = null;
+  restartRequired.value = false;
+  anchors.clear();
   result.value = null;
   query.value = null;
 }
@@ -43,19 +47,28 @@ async function search(page?: number) {
   if (page === undefined) {
     result.value = null;
     query.value = null;
+    anchors.clear();
   }
+  const target = page ?? 1;
+  const anchor = anchors.get(target);
   busy.value = true;
   error.value = null;
   failedPage.value = null;
+  restartRequired.value = false;
   try {
-    const response = await api.traceInventory(props.companyId, criteria.productId, criteria.kind, criteria.identity, page ?? 1);
+    const args = [props.companyId, criteria.productId, criteria.kind, criteria.identity, target] as const;
+    const response = await (anchor ? api.traceInventory(...args, anchor) : api.traceInventory(...args));
     if (revision !== searchRevision) return;
+    for (const cachedPage of anchors.keys()) if (cachedPage > target) anchors.delete(cachedPage);
+    if (response.next_after_movement) anchors.set(target + 1, response.next_after_movement);
     result.value = response;
     query.value = criteria;
   } catch (e) {
     if (revision === searchRevision) {
       error.value = e as ApiError;
-      if (page !== undefined && result.value) failedPage.value = page;
+      if (anchor && error.value.code === "validation_error" && error.value.fields?.after_movement) {
+        restartRequired.value = true;
+      } else if (page !== undefined && result.value) failedPage.value = page;
     }
   } finally {
     if (revision === searchRevision) busy.value = false;
@@ -86,8 +99,10 @@ async function search(page?: number) {
     </form>
     <p v-if="busy" role="status">{{ t("loading") }}</p>
     <div v-if="error" class="space-y-2">
-      <p role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
-      <button v-if="failedPage !== null" type="button" :class="button" data-test="trace-retry-page"
+      <p role="alert" class="text-red-800 dark:text-red-300">{{ t(restartRequired ? "trackingBoundaryChanged" : "errors." + error.code) }}</p>
+      <button v-if="restartRequired" type="button" :class="button" data-test="trace-restart"
+        @click="search()">{{ t("trackingRestart") }}</button>
+      <button v-else-if="failedPage !== null" type="button" :class="button" data-test="trace-retry-page"
         @click="search(failedPage)">{{ t("retry") }}</button>
     </div>
     <p role="status" aria-atomic="true" data-test="trace-confirmed-page" :class="result ? 'text-sm font-medium' : 'sr-only'">
@@ -177,9 +192,9 @@ async function search(page?: number) {
           <p v-if="move.work_order">{{ t("trackingWorkOrder") }} <span class="code">{{ move.work_order }}</span></p>
         </li>
       </ul>
-      <div class="flex flex-wrap gap-2">
+      <div v-if="!restartRequired" class="flex flex-wrap gap-2">
         <button v-if="result.page > 1" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="search(result.page - 1)">{{ t("reportPrevious") }}</button>
-        <button v-if="result.has_more" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="search(result.page + 1)">{{ t("reportNext") }}</button>
+        <button v-if="result.has_more && result.next_after_movement !== null" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="search(result.page + 1)">{{ t("reportNext") }}</button>
       </div>
     </template>
   </section>

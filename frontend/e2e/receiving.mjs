@@ -2562,17 +2562,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   let traceFirstPage;
   await admin.route(traceRequest, async intercepted => {
     const params = new URL(intercepted.request().url()).searchParams;
-    tracePages.push([params.get("page"), params.get("product_id"), params.get("kind")]);
+    tracePages.push([params.get("page"), params.get("product_id"), params.get("kind"), params.get("after_movement")]);
     if (params.get("page") === "1") {
       const reply = await intercepted.fetch();
       const { message } = await reply.json();
       traceFirstPage = message;
-      await intercepted.fulfill({ response: reply, json: { message: { ...message, has_more: true } } });
+      await intercepted.fulfill({ response: reply, json: { message: { ...message, has_more: true,
+        next_after_movement: message.movements.at(-1).movement_id,
+      } } });
     } else if (tracePages.length === 2) {
       await intercepted.abort("failed");
     } else {
       await intercepted.fulfill({ status: 200, json: { message: {
-        ...traceFirstPage, page: 2, has_more: false, movements: traceFirstPage.movements.map(row => ({
+        ...traceFirstPage, page: 2, has_more: false, next_after_movement: null, movements: traceFirstPage.movements.map(row => ({
           ...row, movement_id: "FIXTURE-OLDER-SLE", voucher_no: "FIXTURE-OLDER-TRACE-001",
         })),
       } } });
@@ -2591,6 +2593,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("inventory history retry reads the same page and same identity",
       tracePages.length === 3 && tracePages.map(row => row[0]).join(",") === "1,2,2"
         && tracePages.every(row => row[1] === tracePages[0][1] && row[2] === "serial") && (await retryPage.count()) === 0
+        && tracePages[0][3] === null && tracePages.slice(1).every(row => row[3] === traceFirstPage.movements.at(-1).movement_id)
         && (await trace.locator('[data-test="trace-confirmed-page"]').textContent()).trim() === "Movement page 2");
     await trace.locator('[data-test="trace-kind"]').selectOption("batch");
     check("switching to batch lookup clears the serial and loaded movement page",
