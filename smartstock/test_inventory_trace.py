@@ -270,14 +270,18 @@ class TestInventoryTrace(IntegrationTestCase):
                        if row["voucher_type"] == "Delivery Note"]
             self.assertEqual([(row["voucher_no"], row["quantity"], row["invoices"]) for row in shipped], [(delivery, "-1", [invoice])])
             self.assertEqual(returnable_items(**shipment)["lines"][0]["serial_numbers"], ["TEST-SERIAL-B"])
+            before_return = trace(COMPANY_A, product["product_id"], "serial", serial_number)["movements"]
+            self.assertGreaterEqual(len(before_return), 2)
             first_before_return = trace(COMPANY_A, product["product_id"], "serial", serial_number, page=1, page_size=1)
             boundary = first_before_return["next_after_movement"]
             self.assertEqual(first_before_return["movements"][0]["voucher_no"], delivery)
             self.assertEqual(boundary, first_before_return["movements"][0]["movement_id"])
             continuation = trace(COMPANY_A, product["product_id"], "serial", serial_number,
                                  page=2, page_size=1, after_movement=boundary)
-            self.assertEqual([row["quantity"] for row in continuation["movements"]], ["1"])
-            self.assertIsNone(continuation["next_after_movement"])
+            self.assertEqual(continuation["movements"], before_return[1:2])
+            self.assertEqual(continuation["has_more"], len(before_return) > 2)
+            self.assertEqual(continuation["next_after_movement"],
+                             before_return[1]["movement_id"] if len(before_return) > 2 else None)
             self.assertEqual(code(self, lambda: trace(COMPANY_A, product["product_id"], "serial", "TEST-SERIAL-A",
                                                      page=2, page_size=1, after_movement=boundary)), "validation_error")
             return_shipment({**shipment, "operation_reference": "tracked-return"})
