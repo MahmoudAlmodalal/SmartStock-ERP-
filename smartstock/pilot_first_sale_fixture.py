@@ -37,7 +37,7 @@ def verify():
         raise ValueError("Run the dedicated two-SKU stock seed before the sale proof.")
 
     def ledger():
-        rows = frappe.get_all("Stock Ledger Entry", {"company": company, "item_code": item, "is_cancelled": 0},
+        rows = frappe.get_all("Stock Ledger Entry", filters={"company": company, "item_code": item, "is_cancelled": 0},
                               fields=["name", "voucher_type", "voucher_no", "warehouse", "actual_qty"])
         return {r.name: (r.voucher_type, r.voucher_no, r.warehouse, Decimal(str(r.actual_qty))) for r in rows}
 
