@@ -6,7 +6,8 @@ from decimal import Decimal
 from smartstock.fixture_data import COMPANY_A, WAREHOUSE_A1
 from smartstock.pilot_workload_catalog import seed_catalog
 from smartstock.pilot_workload_plan import OPENING_SHELF, OTHER_SHELF, SKU_COUNT, catalog_skus
-from smartstock.pilot_workload_posting import _guard, _shelf, post_batch
+from smartstock.pilot_workload_posting import REMARK_PREFIX, _guard, _select, _shelf, post_batch
+from smartstock.pilot_workload_reconcile import _expect_shelf_balances, _match_vouchers
 
 
 def _expect(value, expected, reason):
@@ -60,10 +61,21 @@ def verify():
     _expect(tuple(end - start for start, end in zip(before, counts())), (2, 2, 6),
             "The dedicated probe added unexpected products, vouchers or ledger rows.")
 
+    vouchers = frappe.get_all("Stock Entry", {
+        "company": company, "remarks": ["like", REMARK_PREFIX + "%"],
+    }, ["name", "remarks", "docstatus"])
+    _match_vouchers((_select(order_day, index, 2) for index in (0, SKU_COUNT // 2)), vouchers)
+    items = []
     for sku in catalog_skus()[:2]:
         item = db.get_value("SmartStock Company Product", {"company": COMPANY_A, "sku": sku}, "item")
+        items.append(item)
         for leaf, expected in ((source, 0), (target, 1)):
             quantity = db.get_value("Bin", {"item_code": item, "warehouse": leaf}, "actual_qty")
             _expect(Decimal(str(quantity or 0)), Decimal(expected), "The final fixture shelf balance differs.")
+    balances = frappe.get_all("Bin", {
+        "item_code": ["in", items], "warehouse": ["in", [source, target]],
+    }, ["item_code", "warehouse", "actual_qty"])
+    _expect_shelf_balances(items, balances, source, target, threshold=2)
+    print("PASS dedicated pilot stock reconciliation: exact voucher and ending shelf matches")
     print("PASS dedicated pilot fixture: 2 SKUs, 2 vouchers, 6 native ledger rows, no duplicate on replay")
     print("PASS pinned native seed: changed width and date rejected with unchanged shelf balances")

@@ -15,15 +15,16 @@ class TestPilotWorkloadDriver(unittest.TestCase):
         run = Mock()
         first = run_segment(SITE, DAY, 0, 2, run=run)
         self.assertEqual(first["steps"], ["smartstock.pilot_workload_catalog.seed_catalog"] * 2)
-        self.assertEqual(first["total_steps"], 327)
+        self.assertEqual(first["total_steps"], 328)
         edge = run_segment(SITE, DAY, 49, 2, run=run)
         self.assertEqual(edge["steps"], ["smartstock.pilot_workload_catalog.seed_catalog",
                                          "smartstock.pilot_workload_posting.post_batch"])
         final = run_segment(SITE, DAY, 324, 10, run=run)
         self.assertEqual(final["steps"], ["smartstock.pilot_workload_posting.post_batch",
                                           "smartstock.pilot_workload_orders.seed_orders",
+                                          "smartstock.pilot_workload_reconcile.reconcile",
                                           "smartstock.pilot_workload_fixture.snapshot"])
-        self.assertEqual(final["next_offset"], 327)
+        self.assertEqual(final["next_offset"], 328)
         run.assert_not_called()
 
     def test_guard_is_always_first_and_exact_next_batch_is_explicit(self):

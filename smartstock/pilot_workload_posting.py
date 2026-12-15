@@ -25,7 +25,7 @@ def _guard(site, allow_tests, enabled):
 
 
 
-def _seal_plan(frappe, company, order_day, batch_size):
+def _seal_plan(frappe, company, order_day, batch_size, *, require_existing=False):
     """Persist one stock/order manifest per disposable site while the company is locked."""
     if not isinstance(order_day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", order_day):
         raise ValueError("Provide the ISO fixture order day.")
@@ -46,6 +46,8 @@ def _seal_plan(frappe, company, order_day, batch_size):
     existing = db.get_value("DefaultValue", {"parent": "__default", "defkey": PLAN_KEY},
                             "defvalue", cache=False, for_update=True)
     if existing is None:
+        if require_existing:
+            raise ValueError("The synthetic seed manifest is missing.")
         # Never silently adopt a fixture touched by an earlier, unsealed seeder.
         if db.exists("Stock Entry", {"company": company, "remarks": ["like", REMARK_PREFIX + "%"]}):
             raise ValueError("Existing synthetic stock has no pinned plan; use a fresh fixture.")
