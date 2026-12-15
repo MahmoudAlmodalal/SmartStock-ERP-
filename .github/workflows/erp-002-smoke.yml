@@ -147,6 +147,12 @@ jobs:
             set-config -p smartstock_perf_fixture 1
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_native_fixture_check.verify
+      - name: Verify real first pick and dispatch versus replay on the dedicated fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
+        timeout-minutes: 5
+        run: |
+          runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
+            execute smartstock.pilot_first_sale_fixture.verify
       - name: Collect logs on failure
         if: failure()
         run: |
