@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, type ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
+import { api, ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
 import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
 import SectionLinks from "./SectionLinks.vue";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
@@ -18,6 +18,7 @@ const error = ref<ApiError | null>(null);
 const signIn = ref(false);
 const busy = ref(false);
 const documentBusy = ref(false);
+const acknowledgedReturnPage = ref<number | null>(null);
 let documentRevision = 0;
 const button = "action";
 const input = "field";
@@ -46,6 +47,7 @@ function handleError(e: unknown) {
     view.value = null;
     repairs.value = null;
     returned.value = devices.value = null;
+    acknowledgedReturnPage.value = null;
     signIn.value = true;
   } else error.value = failure;
 }
@@ -70,6 +72,7 @@ async function load(page: number) {
 
 async function loadRecords() {
   invalidateDocument();
+  acknowledgedReturnPage.value = null;
   view.value = repairs.value = null;
   returned.value = devices.value = null;
   if (!accountId.value) return;
@@ -127,8 +130,14 @@ const warranty = (order: PortalOrder, shipment: PortalShipment) => run(async () 
 const requestReturn = () => run(async () => {
   if (!returned.value) return;
   const { order, shipment, reason } = returned.value;
-  await api.requestPortalReturn({ ...scope(order, shipment), reason });
-  await load(view.value?.page ?? 1);
+  const receipt = await api.requestPortalReturn({ ...scope(order, shipment), reason });
+  if (!receipt?.request_id || !["requested", "authorized"].includes(receipt.status)) {
+    throw new ApiError("server", 502, "Missing return request confirmation.");
+  }
+  const request = { request_id: receipt.request_id, delivery_note: shipment.delivery_note, status: receipt.status };
+  order.return_requests = [...order.return_requests.filter(row => row.request_id !== request.request_id), request];
+  returned.value = null;
+  acknowledgedReturnPage.value = view.value?.page ?? 1;
 });
 const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.return_requests
   .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
@@ -168,6 +177,11 @@ function selectLanguage(event: Event) {
       </header>
       <SignIn v-if="signIn" />
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
+      <div v-if="acknowledgedReturnPage !== null" :class="[card, 'space-y-2']" data-test="portal-return-confirmed">
+        <p role="status">{{ t("portalReturnAcknowledged") }}</p>
+        <button type="button" :class="button" :disabled="busy" data-test="portal-return-refresh"
+          @click="run(() => load(acknowledgedReturnPage ?? 1))">{{ t("portalReturnRefresh") }}</button>
+      </div>
       <template v-if="accounts">
         <p v-if="!accounts.length" :class="card">{{ t("portalNoAccess") }}</p>
         <label v-else>{{ t("portalAccount") }}

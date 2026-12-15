@@ -2120,7 +2120,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       order_id: id + "-order", reference: orderRef(id), status: "dispatched", lines: [{ sku: "RAM-001", quantity: 1 }],
       shipments: [{ shipment_id: id + "-shipment", delivery_note: id + "-delivery", invoice: invoiceName(id), status: "dispatched" }],
       return_requests: [],
-    }], page: 1, has_more: false } } });
+    }], page: 1, has_more: id === grants[1] } } });
   });
   await switchPage.route(url => url.pathname.endsWith(".portal_repairs"), route => route.fulfill({
     json: { message: { repairs: [], page: 1, has_more: false } },
@@ -2174,6 +2174,47 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("the invoice for the newly selected account downloads with its own document reference",
       currentDownload.suggestedFilename() === invoiceName(grants[1]) + ".pdf" &&
       new URL(currentRequest.url()).searchParams.get("order_id") === grants[1] + "-order");
+    let returnPosts = 0;
+    let refreshedReturns = 0;
+    const returnEndpoint = url => url.pathname.endsWith(".request_portal_return");
+    await switchPage.route(returnEndpoint, route => {
+      returnPosts++;
+      assert.equal(route.request().postDataJSON()?.account_id, grants[1]);
+      return route.fulfill({ json: { message: { request_id: "fixture-return-request", status: "requested" } } });
+    });
+    await switchPage.route(url => url.pathname.endsWith(".portal_orders"), async route => {
+      const page = new URL(route.request().url()).searchParams.get("page");
+      if (page === "2") return route.fulfill({ json: { message: { orders: [], page: 2, has_more: false } } });
+      assert.equal(page, "1");
+      refreshedReturns++;
+      if (refreshedReturns === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { message: { orders: [{
+        order_id: grants[1] + "-order", reference: orderRef(grants[1]), status: "dispatched", lines: [{ sku: "RAM-001", quantity: 1 }],
+        shipments: [{ shipment_id: grants[1] + "-shipment", delivery_note: grants[1] + "-delivery",
+          invoice: invoiceName(grants[1]), status: "dispatched" }],
+        return_requests: [{ request_id: "fixture-return-request", delivery_note: grants[1] + "-delivery", status: "authorized" }],
+      }], page: 1, has_more: false } } });
+    });
+    const returnButton = switchPage.getByRole("button", { name: "Request a return", exact: true });
+    await returnButton.click();
+    await switchPage.getByLabel("Reason for return", { exact: true }).fill("Synthetic return request");
+    await switchPage.locator('[data-test="portal-order"] form').getByRole("button", { name: "Request a return", exact: true }).click();
+    const receipt = switchPage.locator('[data-test="portal-return-confirmed"]');
+    await receipt.getByText("Return request received.", { exact: true }).waitFor();
+    check("an acknowledged customer return is recorded immediately and cannot be sent twice",
+      returnPosts === 1 && refreshedReturns === 0 && await returnButton.count() === 0);
+    await switchPage.getByRole("button", { name: "Next", exact: true }).click();
+    await switchPage.getByText(orderRef(grants[1]), { exact: true }).waitFor({ state: "detached" });
+    const refreshReturn = receipt.getByRole("button", { name: "Refresh return status", exact: true });
+    await refreshReturn.click();
+    await switchPage.getByRole("alert").waitFor();
+    check("a return status read failure keeps the acknowledgement without another write",
+      returnPosts === 1 && refreshedReturns === 1 && await receipt.isVisible() && await returnButton.count() === 0);
+    await refreshReturn.click();
+    await switchPage.getByText("Request a return · Authorized", { exact: true }).waitFor();
+    check("refreshing an acknowledged return returns to its page and uses only reads",
+      returnPosts === 1 && refreshedReturns === 2);
+
     await Promise.all([waitForPdfRequest(grants[1]), invoiceButton.click()]);
     await Promise.all([
       switchPage.waitForRequest(request => isLogout(new URL(request.url()))),
