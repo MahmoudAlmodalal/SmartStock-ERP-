@@ -224,6 +224,17 @@ jobs:
             set-config -p smartstock_perf_fixture 1
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_native_fixture_check.verify
+      - name: Verify assigned employee preview on an Arabic phone viewport
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-assigned-mobile-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') && !contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') }}
+        timeout-minutes: 4
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_assigned_pick_preview 1
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.assigned_pick_mobile_fixture.prepare
+          export PILOT_FIXTURE_SITE="$site"
+          export PILOT_FIXTURE_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PILOT_FIXTURE_PASSWORD_FILE="runtime/.local/tenant-fixtures/perf-ci/password"
+          node frontend/e2e/assigned-pick-mobile-smoke.mjs
       - name: Prepare independent native orders for a later write overlap probe
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-overlap-prep-ci]') && !contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
         timeout-minutes: 5
