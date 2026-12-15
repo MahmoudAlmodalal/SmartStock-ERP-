@@ -19,6 +19,15 @@ function shortReference(value: string) {
   return compact.length === 13 ? compact : null;
 }
 
+function typedReference(value: string) {
+  // Arabic keyboards may enter either digit set. The request and server echo
+  // still use the same ASCII Base32 code and the same existing access checks.
+  return shortReference(value.replace(/[٠-٩۰-۹]/g, digit => {
+    const codePoint = digit.charCodeAt(0);
+    return String(codePoint - (codePoint < 0x06f0 ? 0x0660 : 0x06f0));
+  }));
+}
+
 function reset() {
   ++request;
   result.value = null;
@@ -74,7 +83,7 @@ async function lookup() {
   reset();
   const raw = order.value.trim();
   const id = uuid.test(raw) ? raw.toLowerCase() : null;
-  const reference = shortReference(raw);
+  const reference = typedReference(raw);
   if (!id && !reference) {
     error.value = "invalid";
     return;

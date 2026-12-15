@@ -101,6 +101,24 @@ describe("assigned pick preview", () => {
     expect(host.textContent).not.toContain(first);
   });
 
+  it("reads Arabic and Eastern Arabic digits in typed pick codes without weakening the Base32 alphabet", async () => {
+    const lookup = vi.spyOn(api, "assignedPickByReference").mockResolvedValue({
+      reference: "F3NW-T76A-JK2M-Q", lines: [{ sku: "RAM-001", shelf: "B-03", quantity: 1 }],
+    });
+    mount();
+    type("f٣nw-t۷٦a-jk٢m-q");
+    open();
+    await settle();
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(company, "F3NWT76AJK2MQ");
+    expect(host.querySelector('[data-test="assigned-pick-line"]')?.textContent).toContain("B-03");
+    type("f٠nw-t۷٦a-jk٢m-q");
+    open();
+    await settle();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-test="assigned-pick-error"]')).not.toBeNull();
+    expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
+  });
+
   it("does not display a response for a different short reference", async () => {
     vi.spyOn(api, "assignedPickByReference").mockResolvedValue({
       reference: "A3NW-T76A-JK2M-Q", lines: [{ sku: "WRONG", shelf: "B-03", quantity: 1 }],
