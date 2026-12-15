@@ -1,10 +1,12 @@
+from dataclasses import replace
+from decimal import Decimal
 from uuid import uuid4
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.catalog import create_product
-from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, PRODUCT_B, WAREHOUSE_A1
+from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_B, WAREHOUSE_A1
 from smartstock.inventory_trace import trace
 from smartstock.invoice import inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
 from smartstock.orders import confirm_order, list_orders
@@ -17,6 +19,53 @@ from smartstock.test_receiving import signed_in_as
 
 
 class TestInventoryTrace(IntegrationTestCase):
+    def test_serial_opening_reconciliation_reads_exact_synthetic_ledger_evidence(self):
+        from smartstock.serialized_opening_rehearsal import SerialOpeningRow, compare_serial_opening
+
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            product_id = create_product({"company_id": COMPANY_A, "sku": "OPENING-SERIAL-FIXTURE",
+                                         "name": "Opening reconciliation test item", "tracking": "serial",
+                                         "unit_code": "pcs", "approved_rate": "10.00"})["product_id"]
+            manifest = [
+                SerialOpeningRow(COMPANY_A, product_id, LOCATION_A1_A01, "OPENING-FIXTURE-01", "EUR", Decimal("10")),
+                SerialOpeningRow(COMPANY_A, product_id, LOCATION_A1_B03, "OPENING-FIXTURE-02", "EUR", Decimal("10")),
+            ]
+            observed = []
+            with acting_as(BOTH_RECEIVER):
+                for row in manifest:
+                    status, receipt = post_receipt({
+                        "company_id": COMPANY_A, "product_id": product_id, "warehouse_id": WAREHOUSE_A1,
+                        "location_id": row.location_id, "operation_ref": str(uuid4()), "quantity": "1",
+                        "expected_unit_code": "pcs", "serial_numbers": [row.serial],
+                    })
+                    self.assertEqual(status, 201)
+                    ledger = frappe.db.get_value("Stock Ledger Entry", receipt["movement_id"],
+                                                 ["company", "item_code", "warehouse", "serial_and_batch_bundle",
+                                                  "actual_qty", "stock_value_difference", "is_cancelled"], as_dict=True)
+                    self.assertEqual((ledger.actual_qty, ledger.is_cancelled), (1, 0))
+                    self.assertTrue(ledger.serial_and_batch_bundle)
+                    identity, = frappe.get_all("Serial and Batch Entry", filters={"parent": ledger.serial_and_batch_bundle,
+                                                                                "parenttype": "Serial and Batch Bundle"},
+                                               fields=["serial_no", "qty", "batch_no"])
+                    self.assertEqual((identity.qty, bool(identity.batch_no)), (1, False))
+                    company_id = frappe.db.get_value("SmartStock Company", {"company": ledger.company}, "name")
+                    product_key = frappe.db.get_value("SmartStock Company Product",
+                                                      {"company": company_id, "item": ledger.item_code}, "name")
+                    location_id = frappe.db.get_value("SmartStock Location",
+                                                       {"warehouse": WAREHOUSE_A1, "erpnext_warehouse": ledger.warehouse}, "name")
+                    currency = frappe.db.get_value("Company", ledger.company, "default_currency")
+                    observed.append(SerialOpeningRow(company_id, product_key, location_id, identity.serial_no, currency,
+                                                      Decimal(str(ledger.stock_value_difference))))
+            baseline = frappe.db.count("Stock Ledger Entry")
+            self.assertTrue(compare_serial_opening(manifest, observed)["match"])
+            first, second = observed
+            swapped = [replace(first, location_id=second.location_id), replace(second, location_id=first.location_id)]
+            result = compare_serial_opening(manifest, swapped)
+            self.assertFalse(result["match"])
+            self.assertEqual(result["issues"]["shelf_changed"], 2)
+            self.assertEqual(frappe.db.count("Stock Ledger Entry"), baseline)
+
     def test_receive_serials_and_batch_and_trace_them_in_the_same_company(self):
         with signed_in_as(ADMINISTRATOR):
             frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
