@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import unittest
 
 from smartstock.pilot import evaluate, example_with_rounds
-from smartstock.pilot_matching import match_registers
+from smartstock.pilot_matching import MAX_OBSERVATION_WEEKS, match_registers
 
 
 def job(ref, timestamp, **fields):
@@ -33,6 +33,14 @@ class TestPilotJobMatching(unittest.TestCase):
         self.assertEqual(report["pilot"]["matched"], {"stocked": 2, "build": 0})
         self.assertEqual(report["pilot"]["excluded"]["training"], 1)
         self.assertNotIn("Secret team", str(report))
+
+    def test_coverage_register_length_is_bounded_before_loading_rows(self):
+        _, _, report = match_registers([], [], 1, MAX_OBSERVATION_WEEKS)
+        self.assertEqual(report["pilot"]["missing_weeks"]["stocked"][-1], MAX_OBSERVATION_WEEKS)
+        for baseline, evaluation in ((MAX_OBSERVATION_WEEKS + 1, 4), (2, MAX_OBSERVATION_WEEKS + 1)):
+            with self.subTest(baseline=baseline, evaluation=evaluation):
+                with self.assertRaisesRegex(ValueError, "at most 52 observation weeks"):
+                    match_registers(None, None, baseline, evaluation)
 
     def test_unmatched_job_remains_pending_and_records_are_not_reused(self):
         baseline = [job("B1", "2026-06-01T12:00:00Z"), job("B2", "2026-06-01T12:00:00Z")]

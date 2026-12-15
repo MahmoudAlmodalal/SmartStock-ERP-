@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 WORKFLOWS = ("stocked", "build")
 EXCLUSIONS = {"training", "rehearsal", "reference"}
 GROUP_FIELDS = ("picker_or_team", "shift_type", "workload_band", "subtype")
+MAX_OBSERVATION_WEEKS = 52
 
 
 def _label(value):
@@ -92,6 +93,8 @@ def match_registers(baseline_rows, pilot_rows, baseline_weeks, pilot_weeks, *, c
     """
     baseline_weeks = _whole(baseline_weeks, 1, "Baseline weeks")
     pilot_weeks = _whole(pilot_weeks, 1, "Evaluation weeks")
+    if max(baseline_weeks, pilot_weeks) > MAX_OBSERVATION_WEEKS:
+        raise ValueError(f"A pilot register can cover at most {MAX_OBSERVATION_WEEKS} observation weeks.")
     ids = set()
     baseline, baseline_excluded = _register(baseline_rows, baseline_weeks, ids)
     pilot, pilot_excluded = _register(pilot_rows, pilot_weeks, ids)
