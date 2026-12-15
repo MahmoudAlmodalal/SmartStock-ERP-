@@ -632,6 +632,45 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual((on_hand(hold.name), on_hand(shelf)), (Decimal(0), Decimal(4)))
         self.assertEqual(frappe.db.count(DOCTYPE, {"operation_key": second_key}), 1)
 
+        # A different receipt of the same SKU adds physical stock to the same bench,
+        # but cannot reopen the consumed source line or steal its operation reference.
+        with _as_erpnext():
+            another = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": currency, "conversion_rate": 1,
+                                      "items": [{"item_code": item, "qty": 3, "received_qty": 3, "rate": 10,
+                                                 "warehouse": hold.name, "uom": uom, "stock_uom": uom,
+                                                 "conversion_factor": 1}]})
+            another.flags.ignore_permissions = True
+            another.insert()
+            another.submit()
+        another_key = str(uuid4())
+        config[SOURCE_PROFILE][COMPANY_A][WAREHOUSE_A1][another_key] = {
+            "product": product, "receipt": another.name, "detail": another.items[0].name,
+            "supplier": supplier.name, "accepted_quantity": 3, "unit_rate": "10.00",
+        }
+
+        def submit_another(ref, qty):
+            return post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, product, LOCATION_A1_A01, ref,
+                                          receipt=another.name, receipt_detail=another.items[0].name,
+                                          supplier=supplier.name, accepted_quantity=3, unit_rate=Decimal(10), quantity=qty)
+
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            old, new = read_preview(), read_preview(another_key)
+            self.assertEqual((old["heldQuantity"], old["receiptRemaining"]), (3, 0))
+            self.assertEqual((new["heldQuantity"], new["receiptRemaining"]), (3, 3))
+            self.assertEqual(code(self, lambda: submit_again(str(uuid4()), 1)), "putaway_quantity_unavailable")
+            self.assertEqual(code(self, lambda: submit_another(second_ref, 2)), "idempotency_conflict")
+            self.assertEqual(counts(), (before[0] + 2, before[1] + 2, before[2]))
+            distinct_ref = str(uuid4())
+            another_move = submit_another(distinct_ref, 1)
+            self.assertEqual(submit_another(distinct_ref, 1), another_move)
+            self.assertEqual(submit_again(), second)
+            self.assertNotEqual(another_move.voucher, second.voucher)
+            old, new = read_preview(), read_preview(another_key)
+            self.assertEqual((old["heldQuantity"], old["receiptRemaining"], old["shelfAvailable"]), (2, 0, 5))
+            self.assertEqual((new["heldQuantity"], new["receiptRemaining"], new["shelfAvailable"]), (2, 2, 5))
+        self.assertEqual(counts(), (before[0] + 2, before[1] + 3, before[2]))
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 
