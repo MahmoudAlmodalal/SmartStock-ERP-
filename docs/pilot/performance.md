@@ -28,6 +28,8 @@ On a fresh dedicated fixture, pin the intended order day in `smartstock_perf_ord
 
 The separate `[pilot-browser-ci]` opt-in runs a read-only browser smoke on the dedicated two-SKU fixture. It verifies visible search results through the real backend with three fresh browser contexts and returns six timing attempts with `mode: smoke_only`. It restricts traffic to the local fixture and allows only the initial login write per browser context. Do not feed this artifact to the representative evaluator or treat the first search in a fresh browser as evidence of a cold database cache.
 
+The separate `[pilot-operators-ci]` test creates ten distinct website-user accounts on the explicitly opted-in disposable fixture, without sending invitations. Three have SmartStock order-management access for timed submissions; seven have warehouse-employee access for background activity. All ten are limited to fixture Company A and its first warehouse assignment for receiving. The runner supplies a fresh random secret over standard input, never in arguments, logs, or artifacts. The fixture verifies an exact replay and refuses a changed seed or inconsistent memberships. This checks only provisioning, not sign-in or concurrent activity.
+
 The UTF-8 JSON capture has:
 
 - `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.

@@ -163,6 +163,18 @@ jobs:
             set-config -p smartstock_perf_fixture 1
           runtime/compose exec -T backend bench --site fixture-perf-ci-a.smartstock.localhost \
             execute smartstock.pilot_native_fixture_check.verify
+      - name: Verify the synthetic pilot operator roster on the disposable fixture
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-operators-ci]') }}
+        timeout-minutes: 5
+        run: |
+          site=fixture-perf-ci-a.smartstock.localhost
+          runtime/compose exec -T backend bench --site "$site" set-config -p smartstock_perf_operator_setup 1
+          python3 -c 'import secrets; print(secrets.token_hex(32))' |
+            runtime/compose exec -T backend bash -ec '
+              IFS= read -r SMARTSTOCK_PILOT_OPERATOR_SEED
+              export SMARTSTOCK_PILOT_OPERATOR_SEED
+              bench --site "$1" execute smartstock.pilot_fixture_operators.verify_seed
+            ' fixture-operator-seed "$site"
       - name: Verify real first pick and dispatch versus replay on the dedicated fixture
         if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[pilot-native-ci]') && contains(github.event.head_commit.message, '[pilot-sale-ci]') }}
         timeout-minutes: 5
