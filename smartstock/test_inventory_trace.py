@@ -296,8 +296,12 @@ class TestInventoryTrace(IntegrationTestCase):
                             page=2, page_size=1, after_movement=boundary)
             self.assertEqual(retried["movements"], continuation["movements"])
             self.assertEqual(retried["has_more"], continuation["has_more"])
-            self.assertEqual(trace(COMPANY_A, product["product_id"], "serial", serial_number,
-                                   page=2, page_size=1)["movements"][0]["movement_id"], boundary)
+            # ERPNext can create multiple native rows during the return. Compare the
+            # ordinary offset against the actual refreshed ledger, not a guessed row count.
+            refreshed_offset = trace(COMPANY_A, product["product_id"], "serial", serial_number,
+                                     page=2, page_size=1)["movements"]
+            self.assertEqual(refreshed_offset, movements[1:2])
+            self.assertNotEqual(refreshed_offset, retried["movements"])
 
             # Exercise paging with native receipt, dispatch and return movements,
             # not just page-shaped mock results. Retrying a read must be stable.
