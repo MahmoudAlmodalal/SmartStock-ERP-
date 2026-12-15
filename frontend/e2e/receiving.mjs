@@ -2343,7 +2343,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally { admin.off("request", observeRepairInvoices); }
   const repairPrintButton = repair.locator('[data-test="repair-invoice-print"]');
   const staffRepairPrint = url => url.pathname.endsWith(".print_repair_invoice");
-  async function assertAbandonedRepairPrint(label, leave) {
+  async function assertAbandonedRepairPrint(label, leave, expectedTabs = 0) {
     let releaseStaffRepairPrint;
     const heldStaffRepairPrint = new Promise(resolve => { releaseStaffRepairPrint = resolve; });
     await admin.route(staffRepairPrint, async route => {
@@ -2369,14 +2369,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await (await late).finished();
       await admin.waitForFunction(() => !document.querySelector('[data-test="repair-invoice-print"]')?.disabled);
       await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      check(label, await admin.evaluate(() => window.fixtureLateRepairPrint) === 0);
+      check(label, await admin.evaluate(() => window.fixtureLateRepairPrint) === expectedTabs);
     } finally {
       releaseStaffRepairPrint();
       await admin.evaluate(() => window.restoreRepairPrint());
     }
   }
-  await assertAbandonedRepairPrint("a delayed service invoice does not open after a language change",
-    () => admin.selectOption('[data-test="locale"]', "ar"));
+  await assertAbandonedRepairPrint("after a language change only the fresh service invoice opens", async () => {
+    await admin.selectOption('[data-test="locale"]', "ar");
+    const [fresh, request] = await Promise.all([
+      admin.context().waitForEvent("page"),
+      admin.waitForRequest(req => staffRepairPrint(new URL(req.url()))),
+      repairPrintButton.click(),
+    ]);
+    await fresh.getByRole("heading", { name: "فاتورة", exact: true }).waitFor();
+    check("a fresh Arabic service invoice opens before the old response and without blocking the repair form",
+      new URL(request.url()).searchParams.get("locale") === "ar" &&
+      await fresh.locator("html").getAttribute("dir") === "rtl" &&
+      await repairsPanel.locator('[data-test="repair-intake-submit"]').isEnabled());
+    await fresh.close();
+  }, 1);
   await assertAbandonedRepairPrint("leaving Repairs discards a delayed service invoice without opening a tab", async () => {
     await admin.click('[data-test="nav-stock"]');
     await repairsPanel.waitFor({ state: "detached" });

@@ -19,8 +19,9 @@ const canPostRepair = computed(() => rows.value?.diagnosis_only === false);
 const serialSearch = ref("");
 const appliedSerial = ref("");
 const detail = ref<RepairDetail | null>(null);
+const printing = ref(false);
 let printRevision = 0;
-function invalidatePrint() { ++printRevision; }
+function invalidatePrint() { ++printRevision; printing.value = false; }
 watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, () => detail.value?.repair_id, locale],
   invalidatePrint, { flush: "sync" });
 onMounted(() => window.addEventListener("pagehide", invalidatePrint));
@@ -33,6 +34,7 @@ const products = ref<Product[]>([]);
 const shelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"]>([]);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
+watch(busy, (active) => { if (active) invalidatePrint(); }, { flush: "sync" });
 const confirmedIntake = ref<{ repairId: string; serial: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
 const part = ref({ location_id: "", quantity: 1 });
@@ -628,23 +630,25 @@ function invoice() {
     await refreshActivityHistory(repair.repair_id);
   });
 }
-function print(repairId: string) {
-  if (busy.value || props.printingAllowed === false || detail.value?.repair_id !== repairId) return;
+async function print(repairId: string) {
+  if (busy.value || printing.value || props.printingAllowed === false || detail.value?.repair_id !== repairId) return;
   const revision = ++printRevision;
-  return run(async () => {
+  printing.value = true;
+  error.value = null;
+  try {
+    const html = await api.printRepairInvoice(props.companyId, repairId);
+    if (revision !== printRevision) return;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     try {
-      const html = await api.printRepairInvoice(props.companyId, repairId);
-      if (revision !== printRevision) return;
-      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-      try {
-        window.open(url, "_blank", "noopener,noreferrer");
-      } finally {
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      }
-    } catch (e) {
-      if (revision === printRevision) throw e;
+      window.open(url, "_blank", "noopener,noreferrer");
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
-  });
+  } catch (e) {
+    if (revision === printRevision) error.value = e as ApiError;
+  } finally {
+    if (revision === printRevision) printing.value = false;
+  }
 }
 const page = (number: number) => run(async () => {
   rows.value = await loadRepairs(number);
@@ -945,7 +949,7 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
       <button v-if="detail.status === 'ready'" type="button" :class="button"
         :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id"
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
-      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy || printingAllowed === false" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
+      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy || printing || printingAllowed === false" :aria-busy="printing" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
       <form v-else-if="canIssueInvoice && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
         <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
         <template v-if="billingRequired">
