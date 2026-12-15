@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createLatencySession } from "./pilot-latency-capture.mjs";
 
 test("measures from input through the confirmed visible result, without recording application data", async () => {
@@ -101,4 +106,62 @@ test("activity windows never join across an idle interval", async () => {
   assert.deepEqual(observer.snapshot().map(w => [w.from_us, w.to_us]), [[0, 5_000_000], [10_000_000, 15_000_000]]);
   now = 0n;
   assert.throws(() => observer.snapshot(), /moved backwards/);
+});
+
+test("recorder and observer feed the Python gate, and quiet evidence stays unverified", async () => {
+  // Deterministic protocol test only. No workflow, browser load, or production data.
+  const { createPilotActivityObserver } = await import("./pilot-activity-observer.mjs");
+  const actions = ["barcode", "search", "availability", "screen", "receipt_submit", "pick_confirm", "shipment_submit", "report"];
+  const commit = "a".repeat(40), image = "sha256:" + "b".repeat(64);
+  const origin = 1_000n;
+  let now = origin;
+  const observer = createPilotActivityObserver(origin, () => now);
+  const fixtures = Array.from({ length: 10 }, (_, n) => observer.register(`fixture-worker-not-for-export-${n}`));
+  fixtures.slice(0, 9).forEach(complete => complete("search", true));
+  const sessions = [];
+  for (let session = 0; session < 3; session++) {
+    const recorder = createLatencySession(() => now, origin);
+    for (const action of actions) {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        assert.equal(await recorder.measure(action, attempt < 4 ? "cold" : "warm",
+          () => { now += 1_100n; }, () => true), true);
+      }
+    }
+    sessions.push(recorder.snapshot());
+  }
+  const data = { commit, image, workload: {
+    skus: 5000, orders_per_day: 100, active_users: 10, historical_movements: 50000, warehouses: 1, companies: 2,
+  }, sessions, activity_windows: [] };
+  const directory = mkdtempSync(join(tmpdir(), "smartstock-pilot-contract-"));
+  try {
+    const file = join(directory, "capture.json");
+    const evaluate = () => {
+      const raw = JSON.stringify(data);
+      assert.ok(!raw.includes("fixture-worker-not-for-export"));
+      writeFileSync(file, raw, { mode: 0o600 });
+      const result = spawnSync("python3", ["-m", "smartstock.pilot_performance", file, "--commit", commit, "--image", image], {
+        cwd: fileURLToPath(new URL("../..", import.meta.url)), encoding: "utf8", timeout: 10000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.stderr, "");
+      return { exitCode: result.status, evidence: JSON.parse(result.stdout) };
+    };
+    // Before exporting the first complete window, capture its tenth actor separately.
+    // The quiet control removes one anonymous participant from that window.
+    fixtures[9]("availability", true);
+    now = origin + 5_000_000_000n;
+    data.activity_windows = observer.snapshot();
+    const underLoad = evaluate();
+    assert.equal(underLoad.exitCode, 0);
+    assert.equal(underLoad.evidence.status, "targets_met");
+    assert.equal(underLoad.evidence.attempts_without_load, 0);
+    data.activity_windows[0].actors.pop();
+    const quiet = evaluate();
+    assert.equal(quiet.exitCode, 1);
+    assert.equal(quiet.evidence.status, "unverified");
+    assert.deepEqual(quiet.evidence.gaps, ["unverified_concurrent_load"]);
+    assert.equal(quiet.evidence.attempts_without_load, 480);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
