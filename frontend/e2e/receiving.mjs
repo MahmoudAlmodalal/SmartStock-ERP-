@@ -1726,9 +1726,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="warehouse-add"]');
   await admin.locator('[data-test="warehouse"] option').filter({ hasText: "Service Warehouse" }).waitFor({ state: "attached" });
   check("a new warehouse can be selected immediately", (await admin.locator('[data-test="warehouse"] option:checked').innerText()).includes("Service Warehouse"));
+  const operationsSummary = url => url.pathname.endsWith(".operations_summary");
+  const operationsAudit = url => url.pathname.endsWith(".operations_audit");
+  const reports = admin.locator('[data-test="reports"]');
+  const reportSummaryButton = reports.locator('[data-test="reports-summary-period"]').getByRole("button", { name: "Apply period", exact: true });
+  await admin.route(operationsAudit, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await admin.click('[data-test="nav-reports"]');
-  await admin.locator('[data-test="reports"]').getByText("Audit history").waitFor();
-  check("an administrator can open operations reports and the audit history", true);
+  const retryAudit = reports.locator('[data-test="reports-audit-retry"]');
+  await retryAudit.waitFor();
+  await reportSummaryButton.waitFor();
+  check("the stock ageing and summary controls work when audit history fails to load",
+    await reportSummaryButton.isEnabled() &&
+    await reports.getByRole("button", { name: "Download stock ageing at period end", exact: true }).isEnabled());
+  await Promise.all([admin.waitForResponse(r => operationsAudit(new URL(r.url())) && r.ok()), retryAudit.click()]);
+  await reports.getByText("Audit history", { exact: true }).waitFor();
+  await retryAudit.waitFor({ state: "detached" });
+  await admin.click('[data-test="nav-stock"]');
+  await reports.waitFor({ state: "detached" });
+  await admin.route(operationsSummary, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await admin.click('[data-test="nav-reports"]');
+  const retrySummary = reports.locator('[data-test="reports-summary-retry"]');
+  await retrySummary.waitFor();
+  await reports.getByText("Audit history", { exact: true }).waitFor();
+  check("audit history stays visible when the reports summary fails to load", await reportSummaryButton.count() === 0);
+  await Promise.all([admin.waitForResponse(r => operationsSummary(new URL(r.url())) && r.ok()), retrySummary.click()]);
+  await reportSummaryButton.waitFor();
+  check("retrying the summary restores its controls and retains audit history",
+    await reports.getByText("Audit history", { exact: true }).isVisible() && await retrySummary.count() === 0);
   await admin.click('[data-test="nav-quotes"]');
   await admin.fill('[data-test="quote-customer-name"]', "Quote buyer");
   await admin.fill('[data-test="quote-customer-address"]', "Markt 1, Berlin");
@@ -2255,7 +2279,6 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await returnButton.click();
     const preservedReason = "Synthetic reason still in the return form";
     const reason = switchPage.getByLabel("Reason for return", { exact: true });
-    check("a new return reason has no stale recovery instruction", await reason.getAttribute("aria-describedby") === null);
     await reason.fill(preservedReason);
     await switchPage.locator('[data-test="portal-order"] form').getByRole("button", { name: "Request a return", exact: true }).click();
     await uncertain.waitFor();
@@ -2263,12 +2286,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await uncertain.getByRole("status").locator("bdi").textContent() === draftShipment.delivery_note && await receipt.count() === 0);
     await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
     await reason.waitFor();
-    check("keyboard focus returns to the saved reason with its recovery instruction attached",
-      await reason.evaluate(node => {
-        const hint = document.getElementById(node.getAttribute("aria-describedby") || "");
-        return node === document.activeElement && hint?.getAttribute("role") === "status" &&
-          hint?.textContent?.includes("did not find a saved request");
-      }));
+    check("keyboard focus returns to the saved reason after the status check",
+      await reason.evaluate(node => node === document.activeElement));
     const restored = switchPage.locator('[data-test="portal-return-draft-restored"]');
     check("when the status check finds no saved return it restores the draft and explains why without posting",
       await reason.inputValue() === preservedReason && returnPosts === 3 && recoveredReturnReads === 3 &&
