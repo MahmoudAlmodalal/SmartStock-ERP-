@@ -92,11 +92,20 @@ def read(company_id, reference):
                                                                   "user": access.actor, "active": 1}, "role")
     if role != "Warehouse Employee":
         raise AccessError("permission_denied", 403, "Assigned pick preview is not enabled.")
+
+    def unavailable():
+        return AccessError("not_found", 404, "No fresh assigned pick was found.")
+
     token = _normalize(reference)
     if not token:
-        raise AccessError("not_found", 404, "No fresh assigned pick was found.")
+        raise unavailable()
     cached = frappe.cache.get_value(_key(company_id, token))
     if not _available_record(cached, company_id, int(time.time())):
-        raise AccessError("not_found", 404, "No fresh assigned pick was found.")
-    data = preview(company_id, cached["order_id"])
+        raise unavailable()
+    try:
+        data = preview(company_id, cached["order_id"])
+    except AccessError as error:
+        if error.status == 404 and error.code == "not_found":
+            raise unavailable() from None
+        raise
     return {"reference": _display(token), "lines": data["lines"]}

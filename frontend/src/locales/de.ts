@@ -77,7 +77,7 @@ const de: typeof en = {
   assignedPickOrder: "Kommissioniercode oder interne Bestellreferenz",
   assignedPickOpen: "Zugewiesene Kommissionierung anzeigen",
   assignedPickInvalid: "Geben Sie den Kommissioniercode oder die interne Bestellreferenz ein.",
-  assignedPickUnavailable: "Für diesen Auftrag ist keine neue zugewiesene Kommissionierung verfügbar.",
+  assignedPickUnavailable: "Keine zugewiesene Kommissionierung verfügbar. Prüfen Sie die Referenz oder bitten Sie Ihre Schichtleitung um einen neuen Code.",
   assignedPickFailed: "Die Kommissionierung konnte nicht angezeigt werden. Versuchen Sie es erneut.",
   assignedPickHandoffTitle: "Code zur Kommissionier-Vorschau weitergeben",
   assignedPickHandoffScope: "Nur auf der Test-Site. Geben Sie den Code an zugewiesene Lagermitarbeiter weiter. Er erteilt keine Berechtigung und bucht keine Kommissionierung.",

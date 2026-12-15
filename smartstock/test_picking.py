@@ -170,6 +170,62 @@ class TestPicking(IntegrationTestCase):
             finally:
                 frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
 
+    def test_fixture_expired_pick_code_requires_a_fresh_scoped_reference(self):
+        from smartstock.access import AccessError
+        from smartstock.assigned_pick_preview import FLAG
+        from smartstock.assigned_pick_reference import TTL_SECONDS, _key, _normalize, issue, read
+        from smartstock.test_invitations import acting_as
+
+        def rejected(action):
+            with self.assertRaises(AccessError) as denied:
+                action()
+            error = denied.exception
+            return error.code, error.status, str(error)
+
+        with (
+            signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}),
+            patch("smartstock.assigned_pick_reference.time") as clock,
+        ):
+            (order,) = reserved_orders("FLOOR-EXPIRED\ti1\t2026-12-01\tRAM-001\t1")
+            run("FLOOR-NOT-RESERVED\ti1\t2026-12-01\tRAM-001\t1")
+            draft = next(o["order_id"] for o in list_orders(COMPANY_A)["orders"]
+                         if o["external_order_id"] == "FLOOR-NOT-RESERVED")
+            body = {"company_id": COMPANY_A, "order_id": order}
+
+            def snapshot():
+                return (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"),
+                        frappe.db.get_value("SmartStock Order", order, "status"))
+
+            before = snapshot()
+            clock.time.return_value = 1000
+            issued = issue(body)
+            old, replacement = issued["reference"], None
+            try:
+                self.assertEqual(issued["expires_in"], TTL_SECONDS)
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(read(COMPANY_A, old)["lines"], [{"sku": "RAM-001", "shelf": "A-01", "quantity": 1}])
+                    clock.time.return_value += TTL_SECONDS
+                    expired = rejected(lambda: read(COMPANY_A, old))
+                    self.assertEqual(expired[:2], ("not_found", 404))
+                    unissued = ("B" if old[0] == "A" else "A") + old[1:]
+                    self.assertEqual(expired, rejected(lambda: read(COMPANY_A, unissued)))
+                self.assertEqual(rejected(lambda: issue({**body, "order_id": draft}))[:2], ("not_found", 404))
+                replacement = issue(body)["reference"]
+                self.assertNotEqual(replacement, old)
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(expired, rejected(lambda: read(COMPANY_A, old)))
+                    self.assertEqual(read(COMPANY_A, replacement), {"reference": replacement,
+                        "lines": [{"sku": "RAM-001", "shelf": "A-01", "quantity": 1}]})
+                membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
+                                                                                   "user": SINGLE_RECEIVER}, "name")
+                frappe.db.delete("SmartStock Warehouse Assignment", {"membership": membership})
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(expired, rejected(lambda: read(COMPANY_A, replacement)))
+                self.assertEqual(before, snapshot())
+            finally:
+                for reference in filter(None, (old, replacement)):
+                    frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
+
     def test_dispatch_takes_the_staged_piece_out_and_a_repeat_changes_nothing(self):
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):
             (order,) = reserved_orders("D-1\ti1\t2026-12-01\tRAM-001\t1")

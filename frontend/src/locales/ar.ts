@@ -77,7 +77,7 @@ const ar: typeof en = {
   assignedPickOrder: "رمز التجهيز أو مرجع الطلب الداخلي",
   assignedPickOpen: "اعرض قائمة التجهيز",
   assignedPickInvalid: "أدخل رمز التجهيز أو مرجع الطلب الداخلي.",
-  assignedPickUnavailable: "لا توجد قائمة تجهيز معيّنة متاحة لهذا الطلب.",
+  assignedPickUnavailable: "قائمة التجهيز غير متاحة. تأكّد من المرجع أو اطلب رمزًا جديدًا من المشرف.",
   assignedPickFailed: "تعذّر عرض قائمة التجهيز. حاول مرة أخرى.",
   assignedPickHandoffTitle: "مشاركة رمز معاينة التجهيز",
   assignedPickHandoffScope: "في بيئة الاختبار فقط. شارك الرمز مع موظف المخزن المعيّن. الرمز لا يمنح صلاحية ولا يسجّل التجهيز.",

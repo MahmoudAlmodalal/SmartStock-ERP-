@@ -2,6 +2,7 @@ import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AssignedPickPreview from "./AssignedPickPreview.vue";
 import { api, ApiError, type AssignedPickPreview as PickResult } from "./api";
+import { t } from "./i18n";
 
 const company = "a0000000-0000-4000-8000-000000000001";
 const first = "a0000000-0000-4000-8000-000000000011";
@@ -124,11 +125,12 @@ describe("assigned pick preview", () => {
     expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
   });
 
-  it("hides stale shelves while away and rechecks a retained code once on return", async () => {
-    const revoked = new ApiError("unknown", 404, "No fresh assigned pick was found.");
+  it("hides stale shelves while away and accepts a new code after the retained code expires", async () => {
+    const unavailable = new ApiError("unknown", 404, "No fresh assigned pick was found.");
     const lookup = vi.spyOn(api, "assignedPickByReference")
       .mockResolvedValueOnce({ reference: "F3NW-T76A-JK2M-Q", lines: [{ sku: "RAM-001", shelf: "B-03", quantity: 1 }] })
-      .mockRejectedValueOnce(revoked);
+      .mockRejectedValueOnce(unavailable)
+      .mockResolvedValueOnce({ reference: "A3NW-T76A-JK2M-Q", lines: [{ sku: "RAM-001", shelf: "B-03", quantity: 1 }] });
     let visibility: DocumentVisibilityState = "visible";
     vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     mount();
@@ -148,8 +150,14 @@ describe("assigned pick preview", () => {
     await settle();
     expect(lookup).toHaveBeenCalledTimes(2);
     expect(lookup).toHaveBeenLastCalledWith(company, "F3NWT76AJK2MQ");
-    expect(host.querySelector('[data-test="assigned-pick-error"]')).not.toBeNull();
+    expect(host.querySelector('[data-test="assigned-pick-error"]')?.textContent?.trim()).toBe(t("assignedPickUnavailable"));
     expect(host.textContent).not.toContain("B-03");
+    type("A3NW-T76A-JK2M-Q");
+    open();
+    await settle();
+    expect(lookup).toHaveBeenLastCalledWith(company, "A3NWT76AJK2MQ");
+    expect(host.querySelector('[data-test="assigned-pick-error"]')).toBeNull();
+    expect(host.textContent).toContain("B-03");
   });
 
   it("does not render a response that arrives while hidden or recheck for a different actor", async () => {
