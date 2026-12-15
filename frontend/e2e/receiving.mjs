@@ -1995,6 +1995,40 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a granted customer sees their direct order in the portal", (await portalOrder.count()) === 1);
   await portalPage.setViewportSize({ width: 320, height: 740 });
   check("customer portal fits a small phone", await portalPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const portalSearch = portalPage.getByRole("searchbox");
+  const portalSearchButton = portalPage.getByRole("button", { name: "Search", exact: true });
+  const searchedRepairs = url => url.pathname.endsWith(".portal_repairs") && url.searchParams.get("search") === "portal-fixture";
+  const searchedOrders = url => url.pathname.endsWith(".portal_orders") && url.searchParams.get("search") === "portal-fixture";
+  let releasePortalRepairs;
+  const heldPortalRepairs = new Promise(resolve => { releasePortalRepairs = resolve; });
+  await portalPage.route(searchedRepairs, async route => {
+    await heldPortalRepairs;
+    await route.fulfill({ json: { message: { repairs: [{ repair_id: "fixture-portal-repair",
+      device: "Portal fixture device", serial_number: "PORTAL-FIXTURE-001", status: "ready", invoice: null }],
+      page: 1, has_more: false } } });
+  }, { times: 1 });
+  await portalPage.route(searchedOrders, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const incompleteDevice = portalPage.getByText(/Portal fixture device/);
+  try {
+    await portalSearch.fill("portal-fixture");
+    const bothRequested = portalPage.waitForRequest(req => searchedRepairs(new URL(req.url())));
+    await portalSearchButton.click();
+    await bothRequested;
+    await portalPage.getByRole("alert").waitFor();
+    const delayedRepairs = portalPage.waitForResponse(response => searchedRepairs(new URL(response.url())));
+    releasePortalRepairs();
+    await (await delayedRepairs).finished();
+    await portalPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("a failed portal search does not display just the late repairs from that search",
+      await incompleteDevice.count() === 0 && await portalOrder.count() === 0);
+    await portalSearch.fill("");
+    await portalSearchButton.click();
+    await portalOrder.getByText(/RAM-001 × 2/).waitFor();
+    check("a fresh portal search clears the error and renders the original order", await portalPage.getByRole("alert").count() === 0);
+  } finally {
+    releasePortalRepairs();
+  }
+
   const portalPdf = url => url.pathname.endsWith(".portal_document");
   let releasePortalPdf;
   const heldPortalPdf = new Promise(resolve => { releasePortalPdf = resolve; });

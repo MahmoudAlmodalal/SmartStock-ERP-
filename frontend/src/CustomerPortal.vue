@@ -45,6 +45,7 @@ function handleError(e: unknown) {
     accountId.value = "";
     view.value = null;
     repairs.value = null;
+    returned.value = devices.value = null;
     signIn.value = true;
   } else error.value = failure;
 }
@@ -61,16 +62,30 @@ async function run(action: () => Promise<void>) {
   }
 }
 
-async function load(page = 1) {
+async function load(page: number) {
   invalidateDocument();
   view.value = await api.portalOrders(accountId.value, page, applied.value);
   returned.value = devices.value = null;
 }
 
+async function loadRecords() {
+  invalidateDocument();
+  view.value = repairs.value = null;
+  returned.value = devices.value = null;
+  if (!accountId.value) return;
+  // Replace both panels together; a late part of a failed search is not a result.
+  const [nextOrders, nextRepairs] = await Promise.all([
+    api.portalOrders(accountId.value, 1, applied.value),
+    api.portalRepairs(accountId.value, 1, applied.value),
+  ]);
+  view.value = nextOrders;
+  repairs.value = nextRepairs;
+}
+
 onMounted(() => run(async () => {
   accounts.value = (await api.portalAccounts()).accounts;
   accountId.value = accounts.value[0]?.account_id ?? "";
-  if (accountId.value) await Promise.all([load(), loadRepairs(1)]);
+  await loadRecords();
 }));
 
 function savePdf(base64: string, name: string) {
@@ -120,11 +135,7 @@ const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.re
 const switchAccount = () => { search.value = ""; return searchRecords(); };
 const searchRecords = () => run(async () => {
   applied.value = search.value.trim();
-  view.value = null;
-  returned.value = null;
-  devices.value = null;
-  repairs.value = null;
-  await Promise.all([load(), loadRepairs(1)]);
+  await loadRecords();
 });
 const signOut = () => run(async () => {
   invalidateDocument();
