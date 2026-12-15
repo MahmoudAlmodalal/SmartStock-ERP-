@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import frappe
 from frappe.query_builder.functions import Sum
+from frappe.utils import get_datetime
 from pypika.enums import Order
 
 from smartstock.access import public_uuid
@@ -81,6 +82,8 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None):
         "original_assembly": original_assembly, "repair_history": repair_history, "installation_history": installation_history, "latest_component_check": component_check,
         "movements": [{
             "movement_id": row.name, "posting_date": str(row.posting_date), "warehouse": row.warehouse,
+            "posting_datetime": get_datetime(row.posting_datetime).strftime("%Y-%m-%dT%H:%M:%S")
+            if row.posting_datetime else None,
             "voucher_type": row.voucher_type, "voucher_no": row.voucher_no, "quantity": format_quantity(Decimal(str(row.quantity))),
             "invoices": invoices.get(row.voucher_detail_no, []), "work_order": works.get(row.voucher_no),
         } for row in movements],

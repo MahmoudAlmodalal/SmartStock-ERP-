@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import get_datetime
 
 from smartstock.catalog import create_product
 from smartstock.fixture_data import ADMINISTRATOR, BOTH_RECEIVER, COMPANY_A, LOCATION_A1_A01, LOCATION_A1_B03, PRODUCT_B, WAREHOUSE_A1
@@ -293,6 +294,9 @@ class TestInventoryTrace(IntegrationTestCase):
                     self.assertEqual(trace(COMPANY_A, product["product_id"], "serial", serial_number,
                                            page=index, page_size=1), page)
             self.assertEqual(paged, movements)
+            for movement in paged:
+                native_time = frappe.db.get_value("Stock Ledger Entry", movement["movement_id"], "posting_datetime")
+                self.assertEqual(movement["posting_datetime"], get_datetime(native_time).strftime("%Y-%m-%dT%H:%M:%S"))
             self.assertEqual(len({row["movement_id"] for row in paged}), len(movements))
             past_end = trace(COMPANY_A, product["product_id"], "serial", serial_number,
                              page=len(movements) + 1, page_size=1)

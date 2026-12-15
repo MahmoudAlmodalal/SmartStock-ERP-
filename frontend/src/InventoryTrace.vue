@@ -166,9 +166,12 @@ async function search(page?: number) {
         <p v-if="result.installation_history.has_more" class="text-sm">{{ t("trackingRepairHistoryMore") }}</p>
       </section>
       <p v-if="!result.movements.length">{{ t("trackingEmpty") }}</p>
+      <p v-if="result.movements.some(move => !!move.posting_datetime)" class="text-sm">{{ t("trackingSiteTime") }}</p>
       <ul class="space-y-2">
         <li v-for="move in result.movements" :key="move.movement_id" class="rounded border border-slate-300 p-2 text-sm dark:border-slate-600">
-          <p>{{ move.posting_date }} · {{ move.warehouse }} · {{ move.quantity }}</p>
+          <p><bdi><time :datetime="move.posting_datetime ?? move.posting_date">{{
+            move.posting_datetime?.replace("T", " ") ?? move.posting_date
+          }}</time></bdi> · <bdi>{{ move.warehouse }}</bdi> · <bdi>{{ move.quantity }}</bdi></p>
           <p>{{ t("trackingMovement." + move.voucher_type) === "trackingMovement." + move.voucher_type ? move.voucher_type : t("trackingMovement." + move.voucher_type) }} <span class="code">{{ move.voucher_no }}</span></p>
           <p v-if="move.invoices.length">{{ t("trackingInvoices") }} <span class="code">{{ move.invoices.join(", ") }}</span></p>
           <p v-if="move.work_order">{{ t("trackingWorkOrder") }} <span class="code">{{ move.work_order }}</span></p>

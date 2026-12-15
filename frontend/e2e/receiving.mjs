@@ -2502,6 +2502,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const { message } = await response.json();
     await route.fulfill({ response, json: { message: {
       ...message,
+      movements: message.movements.map(row => ({ ...row, posting_date: "2026-12-14", posting_datetime: "2026-12-14T00:05:07" })),
       repair_history: { has_more: true, visits: [{ repair_id: "FIXTURE-REPAIR-001", received_date: "2026-12-14", status: "received" }] },
       latest_component_check: { component_check_id: "FIXTURE-SLOT-CHECK", repair_id: "FIXTURE-REPAIR-001",
         checked_at: "2026-12-14 08:12:00", observed_slots: [{ slot: "MEMORY-2", product_id: "FIXTURE-MEMORY",
@@ -2518,7 +2519,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await trace.locator('[data-test="trace-identifier"]').fill("TEST-B");
   await trace.getByRole("button", { name: "Find movements" }).click();
   await trace.getByText(/MOCK-SLE-/).waitFor();
-  check("serials and batch are captured on a receipt and traced in Catalog", true);
+  const postingTime = trace.locator('time[datetime="2026-12-14T00:05:07"]');
+  check("serial and batch trace shows the receipt with its exact ERPNext posting time",
+    (await postingTime.textContent()).trim() === "2026-12-14 00:05:07"
+      && (await trace.getByText("Movement posting times use the ERPNext site time zone.", { exact: true }).count()) === 1);
   const originalPanel = trace.locator('[data-test="trace-original-assembly"]');
   await originalPanel.getByRole("heading", { name: "Original assembly", exact: true }).waitFor();
   const projected = await originalPanel.innerText();

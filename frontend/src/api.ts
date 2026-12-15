@@ -287,7 +287,7 @@ export interface InventoryTrace {
   repair_history?: { visits: { repair_id: string; received_date: string; status: Repair["status"] }[]; has_more: boolean } | null;
   installation_history?: { checks: (Pick<RepairInstallation, "installation_id" | "part_serial" | "stock_entry" | "stock_issue_state"> & { repair_id: string; recorded_date: string })[];
     has_more: boolean } | null;
-  movements: { movement_id: string; posting_date: string; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
+  movements: { movement_id: string; posting_date: string; posting_datetime?: string | null; warehouse: string; voucher_type: string; voucher_no: string; quantity: string; invoices: string[]; work_order: string | null }[];
 }
 export interface PortalAccount { account_id: string; company: string; customer: string }
 export interface PortalShipment { shipment_id: string | null; delivery_note: string; invoice: string | null; status: string }

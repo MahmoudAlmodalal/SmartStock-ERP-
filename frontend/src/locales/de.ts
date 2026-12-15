@@ -393,6 +393,7 @@ const de: typeof en = {
   trackingSkuSearchFailed: "Verfolgte Artikel konnten nicht gesucht werden.",
   trackingLabelFormat: "Beginne mit einem lateinischen Buchstaben oder einer Ziffer von 0 bis 9. Erlaubt sind bis zu 80 Zeichen: A–Z, a–z, 0–9 sowie . _ / -.",
   trackingMovementPage: "Bewegungsseite {page}",
+  trackingSiteTime: "Buchungszeiten in der Zeitzone der ERPNext-Instanz.",
   trackingFind: "Bewegungen suchen",
   trackingWarranty: "Garantie bis",
   trackingEmpty: "Keine passenden Bewegungen.",

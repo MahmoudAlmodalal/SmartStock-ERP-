@@ -391,6 +391,7 @@ export default {
   trackingSkuSearchFailed: "Could not search tracked products.",
   trackingLabelFormat: "Start with an English letter or digit. Use up to 80 letters, digits, dots, underscores, slashes or hyphens.",
   trackingMovementPage: "Movement page {page}",
+  trackingSiteTime: "Movement posting times use the ERPNext site time zone.",
   trackingFind: "Find movements",
   trackingWarranty: "Warranty expiry",
   trackingEmpty: "No matching movements.",

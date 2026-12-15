@@ -208,6 +208,26 @@ describe("inventory trace search", () => {
     expect(search).toHaveBeenCalledExactlyOnceWith("company", "product", "serial", "Device/SL-123.4_A", 1);
   });
 
+  it("shows the exact ERPNext posting time and preserves a date-only older result", async () => {
+    locale.value = "en";
+    const base = { posting_date: "2026-12-15", warehouse: "Test shelf", voucher_type: "Stock Entry",
+      quantity: "1", invoices: [], work_order: null };
+    vi.spyOn(api, "traceInventory").mockResolvedValue({
+      ...trace("TIMED"), movements: [
+        { ...base, movement_id: "new", voucher_no: "NEW", posting_datetime: "2026-12-15T00:05:07" },
+        { ...base, movement_id: "old", voucher_no: "OLD" },
+      ],
+    });
+    await setup();
+    await edit("TIMED");
+    await submit();
+    const times = [...root.querySelectorAll("time")];
+    expect(times.map(time => [time.dateTime, time.textContent])).toEqual([
+      ["2026-12-15T00:05:07", "2026-12-15 00:05:07"], ["2026-12-15", "2026-12-15"],
+    ]);
+    expect(root.textContent).toContain("Movement posting times use the ERPNext site time zone.");
+  });
+
   it("retries the failed movement page without losing the last confirmed results", async () => {
     locale.value = "en";
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("TRACE-SERIAL", 1, true))
