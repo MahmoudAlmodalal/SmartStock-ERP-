@@ -5,7 +5,10 @@ import json
 import re
 from pathlib import Path
 
-BUDGET_MS = {"barcode": 300, "search": 500, "availability": 500, "screen": 2000, "write": 3000, "report": 5000}
+BUDGET_MS = {
+    "barcode": 300, "search": 500, "availability": 500, "screen": 2000,
+    "receipt_submit": 3000, "pick_confirm": 3000, "shipment_submit": 3000, "report": 5000,
+}
 WORKLOAD = {
     "skus": 5000, "orders_per_day": 100, "active_users": 10,
     "historical_movements": 50000, "warehouses": 1, "companies": 2,
@@ -71,6 +74,7 @@ def assess(capture, commit, image):
 
     summaries = []
     session_ids = set()
+    unclassified_writes = 0
     for session in sessions:
         _fields(session, ("session_id", "attempts"))
         key, attempts = session["session_id"], session["attempts"]
@@ -83,10 +87,13 @@ def assess(capture, commit, image):
         for attempt in attempts:
             _fields(attempt, ("action", "start", "elapsed_us", "ok"))
             action, start, elapsed, ok = (attempt[k] for k in ("action", "start", "elapsed_us", "ok"))
-            if not isinstance(action, str) or action not in BUDGET_MS or start not in ("warm", "cold"):
+            if not isinstance(action, str) or (action != "write" and action not in BUDGET_MS) or start not in ("warm", "cold"):
                 raise InvalidCapture
             if type(elapsed) is not int or elapsed < 1 or type(ok) is not bool:
                 raise InvalidCapture
+            if action == "write":
+                unclassified_writes += 1
+                continue
             samples[action][start].append(elapsed)
             samples[action]["failures"] += not ok
 
@@ -106,12 +113,14 @@ def assess(capture, commit, image):
                 "p95_us": p95, "over_budget": p95 is not None and p95 > budget * 1000,
             }
         summaries.append(summary)
+    if unclassified_writes:
+        gaps.append("unclassified_write_attempts")
     measured_failure = any(
         action["over_budget"] or action["failures"]
         for summary in summaries for action in summary.values()
     )
     status = "unverified" if gaps else "targets_missed" if measured_failure else "targets_met"
-    return {"status": status, "gaps": gaps, "sessions": summaries}
+    return {"status": status, "gaps": gaps, "sessions": summaries, "unclassified_write_attempts": unclassified_writes}
 
 
 def main():

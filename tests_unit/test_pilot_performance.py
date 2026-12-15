@@ -44,6 +44,46 @@ class PilotPerformanceTest(unittest.TestCase):
         self.assertEqual(result["sessions"][1]["barcode"]["failures"], 1)
         self.assertEqual(result["sessions"][1]["barcode"]["attempts"], 20)
 
+    def test_receipt_only_capture_cannot_cover_picking_or_shipping(self):
+        capture = fixture()
+        for session in capture["sessions"]:
+            session["attempts"] = [
+                sample for sample in session["attempts"] if sample["action"] not in {"pick_confirm", "shipment_submit"}
+            ]
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "unverified")
+        for summary in result["sessions"]:
+            self.assertEqual(summary["receipt_submit"]["attempts"], 20)
+            self.assertEqual(summary["pick_confirm"]["attempts"], 0)
+            self.assertIsNone(summary["shipment_submit"]["p95_us"])
+
+    def test_shipments_have_their_own_budget_even_with_many_fast_receipts(self):
+        capture = fixture()
+        for session in capture["sessions"]:
+            for sample in session["attempts"]:
+                if sample["action"] == "shipment_submit":
+                    sample["elapsed_us"] = 4_800_000
+                elif sample["action"] in {"receipt_submit", "pick_confirm"}:
+                    sample["elapsed_us"] = 400_000
+            session["attempts"].extend([
+                {"action": "receipt_submit", "start": "warm", "elapsed_us": 400_000, "ok": True}
+            ] * 400)
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "targets_missed")
+        for summary in result["sessions"]:
+            self.assertFalse(summary["receipt_submit"]["over_budget"])
+            self.assertEqual(summary["shipment_submit"]["p95_us"], 4_800_000)
+            self.assertTrue(summary["shipment_submit"]["over_budget"])
+
+    def test_generic_legacy_write_is_counted_but_does_not_qualify(self):
+        capture = fixture()
+        capture["sessions"][0]["attempts"].append({"action": "write", "start": "warm", "elapsed_us": 400_000, "ok": True})
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["gaps"], ["unclassified_write_attempts"])
+        self.assertEqual(result["unclassified_write_attempts"], 1)
+        self.assertNotIn("write", result["sessions"][0])
+
     def test_wrong_candidate_small_fixture_and_missing_session_cannot_pass(self):
         capture = fixture()
         capture["workload"]["skus"] -= 1
