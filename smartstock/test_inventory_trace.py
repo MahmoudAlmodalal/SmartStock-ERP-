@@ -278,6 +278,28 @@ class TestInventoryTrace(IntegrationTestCase):
             self.assertEqual(sum(int(m["quantity"]) for m in movements), 1)
             self.assertEqual(movements[0]["voucher_no"], returned["stock_entry"])
 
+            # Exercise paging with native receipt, dispatch and return movements,
+            # not just page-shaped mock results. Retrying a read must be stable.
+            self.assertGreaterEqual(len(movements), 3)
+            ledger_count = frappe.db.count("Stock Ledger Entry")
+            paged = []
+            for index in range(1, len(movements) + 1):
+                page = trace(COMPANY_A, product["product_id"], "serial", serial_number, page=index, page_size=1)
+                self.assertEqual(page["page"], index)
+                self.assertEqual(page["has_more"], index < len(movements))
+                self.assertEqual(len(page["movements"]), 1)
+                paged.extend(page["movements"])
+                if index == 2:
+                    self.assertEqual(trace(COMPANY_A, product["product_id"], "serial", serial_number,
+                                           page=index, page_size=1), page)
+            self.assertEqual(paged, movements)
+            self.assertEqual(len({row["movement_id"] for row in paged}), len(movements))
+            past_end = trace(COMPANY_A, product["product_id"], "serial", serial_number,
+                             page=len(movements) + 1, page_size=1)
+            self.assertEqual(past_end["movements"], [])
+            self.assertFalse(past_end["has_more"])
+            self.assertEqual(frappe.db.count("Stock Ledger Entry"), ledger_count)
+
             # Catalog history stays reachable even after the company product is archived.
             frappe.db.set_value("SmartStock Company Product", product["product_id"], "active", 0)
             try:
