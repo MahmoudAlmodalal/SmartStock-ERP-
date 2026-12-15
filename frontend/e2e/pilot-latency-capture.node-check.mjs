@@ -40,3 +40,16 @@ test("rejects unsupported actions, overlapping attempts and mid-attempt snapshot
   assert.equal(await active, true);
   assert.equal(session.snapshot().attempts.length, 1);
 });
+
+test("optional offsets align distinct fixture sessions to one monotonic origin", async () => {
+  let current = 1_200_100n;
+  const origin = 1_000_000n;
+  const first = createLatencySession(() => current, origin);
+  const second = createLatencySession(() => current, origin);
+  await first.measure("search", "warm", () => { current += 5_600n; }, () => true);
+  await second.measure("screen", "cold", () => { current += 8_900n; }, () => true);
+  assert.deepEqual([first.snapshot(), second.snapshot()].map(s => s.attempts[0].started_us), [200, 205]);
+  const invalid = createLatencySession(() => 99n, origin);
+  await assert.rejects(invalid.measure("screen", "cold", () => {}, () => true), /predates/);
+  assert.deepEqual(invalid.snapshot().attempts, []);
+});

@@ -14,9 +14,11 @@ IMAGE = "sha256:" + "b" * 64
 def fixture():
     return {
         "commit": COMMIT, "image": IMAGE, "workload": WORKLOAD.copy(),
+        "activity_windows": [{"from_us": 0, "to_us": 100_000_000, "actors": [f"{i:032x}" for i in range(10)]}],
         "sessions": [
             {"session_id": f"fixture-{i}", "attempts": [
-                {"action": action, "start": "cold" if j < 5 else "warm", "elapsed_us": budget * 1000, "ok": True}
+                {"action": action, "start": "cold" if j < 5 else "warm", "elapsed_us": budget * 1000,
+                 "started_us": j * 1000, "ok": True}
                 for action, budget in BUDGET_MS.items() for j in range(20)
             ]} for i in range(3)
         ],
@@ -66,7 +68,7 @@ class PilotPerformanceTest(unittest.TestCase):
                 elif sample["action"] in {"receipt_submit", "pick_confirm"}:
                     sample["elapsed_us"] = 400_000
             session["attempts"].extend([
-                {"action": "receipt_submit", "start": "warm", "elapsed_us": 400_000, "ok": True}
+                {"action": "receipt_submit", "start": "warm", "elapsed_us": 400_000, "started_us": 0, "ok": True}
             ] * 400)
         result = assess(capture, COMMIT, IMAGE)
         self.assertEqual(result["status"], "targets_missed")
@@ -83,6 +85,38 @@ class PilotPerformanceTest(unittest.TestCase):
         self.assertEqual(result["gaps"], ["unclassified_write_attempts"])
         self.assertEqual(result["unclassified_write_attempts"], 1)
         self.assertNotIn("write", result["sessions"][0])
+
+    def test_quiet_capture_is_not_verified_even_when_declared_users_and_fast_samples_match(self):
+        capture = fixture()
+        capture["activity_windows"][0]["actors"].pop()
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(result["gaps"], ["unverified_concurrent_load"])
+        self.assertEqual(result["attempts_without_load"], 480)
+        del capture["activity_windows"]
+        self.assertEqual(assess(capture, COMMIT, IMAGE)["status"], "unverified")
+
+    def test_attempt_must_finish_under_load_and_have_a_relative_start(self):
+        capture = fixture()
+        row = capture["sessions"][0]["attempts"][0]
+        row["started_us"] = 99_999_998
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["attempts_without_load"], 1)
+        del row["started_us"]
+        self.assertEqual(assess(capture, COMMIT, IMAGE)["attempts_without_load"], 1)
+
+    def test_adjacent_covered_windows_join_but_duplicates_and_overlaps_are_invalid(self):
+        capture = fixture()
+        window = capture["activity_windows"][0]
+        capture["activity_windows"] = [dict(window, to_us=200_000), dict(window, from_us=200_000)]
+        self.assertEqual(assess(capture, COMMIT, IMAGE)["status"], "targets_met")
+        capture["activity_windows"][1]["from_us"] -= 1
+        with self.assertRaises(InvalidCapture):
+            assess(capture, COMMIT, IMAGE)
+        capture["activity_windows"][1]["from_us"] += 1
+        window["actors"][-1] = window["actors"][0]
+        with self.assertRaises(InvalidCapture):
+            assess(capture, COMMIT, IMAGE)
 
     def test_wrong_candidate_small_fixture_and_missing_session_cannot_pass(self):
         capture = fixture()

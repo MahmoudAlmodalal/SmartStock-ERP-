@@ -12,10 +12,14 @@ The UTF-8 JSON capture has:
 
 - `commit`: full 40-character Git commit; `image`: immutable `sha256:` digest.
 - `workload`: `skus`, `orders_per_day`, `active_users`, `historical_movements`, `warehouses`, `companies` (integers, minimums 5000, 100, 10, 50000, 1, 2 respectively).
-- `sessions`: one object per actual session, each with an anonymous `session_id` and `attempts`. Example attempt: `{"action":"barcode","start":"cold","elapsed_us":161400,"ok":true}`. Valid actions are `barcode`, `search`, `availability`, `screen`, `receipt_submit`, `pick_confirm`, `shipment_submit`, and `report`.
+- `sessions`: one object per actual session, each with an anonymous `session_id` and `attempts`. Example attempt: `{"action":"barcode","start":"cold","elapsed_us":161400,"started_us":1000000,"ok":true}`. Valid actions are `barcode`, `search`, `availability`, `screen`, `receipt_submit`, `pick_confirm`, `shipment_submit`, and `report`.
 
 ```sh
 python3 -m smartstock.pilot_performance capture.json --commit "$CANDIDATE_SHA" --image "$CANDIDATE_DIGEST"
 ```
+
+For representative evidence, each attempt also needs `started_us`, and the capture needs sorted, non-overlapping `activity_windows` entries with `from_us`, `to_us`, and `actors` (unique random 32-character lowercase hexadecimal fixture aliases). Use the same monotonic, capture-relative microsecond timeline for windows and attempts. In a single Node harness, take one `process.hrtime.bigint()` origin and pass it to every recorder as `createLatencySession(undefined, sharedOrigin)`. The observer must use that same origin. Do not combine different process clocks without verifying their alignment. Populate the windows only from observed fixture operation activity, not account setup, open sessions or the workload declaration. Keep the raw confirmation and activity log privately with the exact candidate. Cover the entire interval of each attempt with windows showing at least ten distinct active pilot users. Adjacent qualifying windows may join. Commercial capacity needs its own 30-user measurement and is not certified by this pilot check.
+
+A smoke capture can omit activity windows and start offsets; the evaluator still returns diagnostics without calling the result verified. An observer must validate the activity source and database counts independently; this tool can only check evidence submitted to it.
 
 The command reports nearest-rank p95 and error counts for each action in each session, without pooling sessions or rounding against budgets. Review warm/cold counts alongside the underlying capture. Exit 0 means recorded targets met; 1 means incomplete evidence or a recorded miss; 2 means invalid capture. Until a representative run is captured, performance is **unverified**, not passed or failed.

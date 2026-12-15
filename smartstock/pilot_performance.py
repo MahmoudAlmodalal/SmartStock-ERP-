@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+from bisect import bisect_right
 from pathlib import Path
 
 BUDGET_MS = {
@@ -51,10 +52,43 @@ def _p95(values):
     return sorted(values)[(95 * len(values) + 99) // 100 - 1]
 
 
+def _activity_ranges(windows):
+    """Join adjacent windows with sufficient observed fixture activity."""
+    if not isinstance(windows, list) or len(windows) > 10000:
+        raise InvalidCapture
+    distinct_minimum = WORKLOAD["active_users"]
+    prior_end = 0
+    ranges = []
+    for window in windows:
+        _fields(window, ("from_us", "to_us", "actors"))
+        start, stop, actors = window["from_us"], window["to_us"], window["actors"]
+        if type(start) is not int or type(stop) is not int or not prior_end <= start < stop:
+            raise InvalidCapture
+        if not isinstance(actors, list) or len(actors) > 100 or any(
+            not isinstance(actor, str) or not re.fullmatch(r"[0-9a-f]{32}", actor) for actor in actors
+        ):
+            raise InvalidCapture
+        if len(set(actors)) != len(actors):
+            raise InvalidCapture
+        prior_end = stop
+        if len(actors) < distinct_minimum:
+            continue
+        if ranges and ranges[-1][1] == start:
+            ranges[-1] = (ranges[-1][0], stop)
+        else:
+            ranges.append((start, stop))
+    return [item[0] for item in ranges], [item[1] for item in ranges]
+
+
 def assess(capture, commit, image):
     if not _candidate_format(commit, image):
         raise InvalidCapture
-    _fields(capture, ("commit", "image", "workload", "sessions"))
+    core_fields = ("commit", "image", "workload", "sessions")
+    if isinstance(capture, dict) and "activity_windows" in capture:
+        _fields(capture, (*core_fields, "activity_windows"))
+    else:
+        _fields(capture, core_fields)
+    activity_from, activity_to = _activity_ranges(capture.get("activity_windows", []))
     if not _candidate_format(capture["commit"], capture["image"]):
         raise InvalidCapture
     _fields(capture["workload"], WORKLOAD)
@@ -75,6 +109,7 @@ def assess(capture, commit, image):
     summaries = []
     session_ids = set()
     unclassified_writes = 0
+    attempts_without_load = 0
     for session in sessions:
         _fields(session, ("session_id", "attempts"))
         key, attempts = session["session_id"], session["attempts"]
@@ -85,7 +120,15 @@ def assess(capture, commit, image):
         session_ids.add(key)
         samples = {name: {"warm": [], "cold": [], "failures": 0} for name in BUDGET_MS}
         for attempt in attempts:
-            _fields(attempt, ("action", "start", "elapsed_us", "ok"))
+            attempt_fields = ("action", "start", "elapsed_us", "ok")
+            if isinstance(attempt, dict) and "started_us" in attempt:
+                _fields(attempt, (*attempt_fields, "started_us"))
+                started = attempt["started_us"]
+                if type(started) is not int or started < 0:
+                    raise InvalidCapture
+            else:
+                _fields(attempt, attempt_fields)
+                started = None
             action, start, elapsed, ok = (attempt[k] for k in ("action", "start", "elapsed_us", "ok"))
             if not isinstance(action, str) or (action != "write" and action not in BUDGET_MS) or start not in ("warm", "cold"):
                 raise InvalidCapture
@@ -94,6 +137,9 @@ def assess(capture, commit, image):
             if action == "write":
                 unclassified_writes += 1
                 continue
+            interval = bisect_right(activity_from, started) - 1 if started is not None else -1
+            if interval < 0 or started + elapsed > activity_to[interval]:
+                attempts_without_load += 1
             samples[action][start].append(elapsed)
             samples[action]["failures"] += not ok
 
@@ -115,12 +161,15 @@ def assess(capture, commit, image):
         summaries.append(summary)
     if unclassified_writes:
         gaps.append("unclassified_write_attempts")
+    if not activity_from or attempts_without_load:
+        gaps.append("unverified_concurrent_load")
     measured_failure = any(
         action["over_budget"] or action["failures"]
         for summary in summaries for action in summary.values()
     )
     status = "unverified" if gaps else "targets_missed" if measured_failure else "targets_met"
-    return {"status": status, "gaps": gaps, "sessions": summaries, "unclassified_write_attempts": unclassified_writes}
+    return {"status": status, "gaps": gaps, "sessions": summaries,
+            "unclassified_write_attempts": unclassified_writes, "attempts_without_load": attempts_without_load}
 
 
 def main():
