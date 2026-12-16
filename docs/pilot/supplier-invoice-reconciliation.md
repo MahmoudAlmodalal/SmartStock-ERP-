@@ -12,6 +12,8 @@ Finance can ask for the linked receipts of **one saved native invoice** in Catal
 
 Before billing, the opted-in Finance preview can show the whole receipt or only selected whole units from its exact receipt lines. The latter rejects a quantity above that line before sending a request, and the server still validates the requested lot and amount. It shows only the original-rate subtotal before charges or taxes. Neither choice submits a bill, changes a receipt or matches an externally posted invoice.
 
+If the preview cannot verify a rate, currency, quantity or subtotal against the chosen receipt lines, it hides the figures. Reopen the same lot and compare the original receipt evidence before relying on the new result. The subtotal is rounded from the sum of the original line extensions, not from the already-rounded displayed lines. A missing or inconsistent preview is not permission to record a bill or retry a receipt. The [disposable ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49801695449) checked a one-cent mismatch, followed by a fresh preview of the same lot without filing a bill.
+
 The disposable backup/restore snapshot compares both counts and order-independent fingerprints of the exact lot links and price-review records. This detects changed receipt references or authorizations even when record counts match. The synthetic test report prints counts, not invoice identifiers or review reasons. The final browser exercise leaves a dedicated synthetic native bill with two receipt links and no payment in the source; a zero count still does not demonstrate restoration of populated records if that browser step did not pass.
 
 ### Late supplier freight: native receipt constraint

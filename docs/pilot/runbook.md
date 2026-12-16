@@ -105,6 +105,18 @@ For each order record:
 
 Exceptions (short pick, return, unclear transfer) are recorded with the decision owner, what was observed, and what was done.
 
+## Manufacturing plan after a confirmed release
+
+On a disposable site, release one fixture work order and interrupt the first plan read after the release is confirmed. Record the work order reference shown by the application. Choose **Reload the plan** to read the same period and reopen that order; do not choose **Release work order** again. Verify that the same work order is visible and remains unstarted and unproduced. This is different from a missing release acknowledgement, which uses the original retry reference.
+
+The [isolated ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49795118762) confirmed one release request and one returned work order after retrying the read.
+
+## Recover an unconfirmed customer return receipt
+
+Use the same signed-in company and browser tab. If the receipt response is lost, keep the tab open and choose **Retry this return receipt**, even after refreshing the page. Do not start another return or change the serials, lots or quantities. The retry keeps the original reference and selection. Record the exact quarantine voucher shown under **Return received into quarantine** and compare it with the shipment's return history.
+
+In rehearsal, interrupt the receipt response on a disposable site, reload the tab, and check that inspection remains unavailable until the receipt is recovered. After retry, verify one quarantine receipt, the original tracked identifiers where applicable, and no restock, scrap or credit at this step. Receiving into quarantine does not approve an inspection. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49810034789) recovered the original quarantine voucher after reload without posting another receipt. If the receipt remains unconfirmed or the tab is gone, have the lead reconcile the original shipment's return history before another receipt is attempted.
+
 ## Shared receiving draft rehearsal
 
 Use a disposable site, two shelves in one warehouse and a synthetic tracked SKU. Have an assigned receiver enter the identifiers required for the SKU: its batch, one unique serial per unit, or both. Change the product or shelf, then enter the identifiers for the final selection. Restoring an earlier selection must not restore its tracking details.
