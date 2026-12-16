@@ -3245,6 +3245,72 @@ try {
   }
 }
 
+// The manufacturing fixture releases one work order without starting or completing production.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const command = ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+      "smartstock.fixtures.seed_browser_assembly", "--args", '["planning"]'];
+    const raw = execFileSync("../runtime/compose", command, { timeout: 60000, encoding: "utf8", stdio: "pipe" });
+    const bom = raw.trim().split(/\r?\n/).at(-1)?.replace(/^"|"$/g, "");
+    assert.match(bom ?? "", /^BOM-SS-BROWSER-PLAN-DEVICE-\d+$/);
+    const company = receiptScope.company_id;
+    await admin.goto(`${BASE}/smartstock/#/${company}/reports`);
+    await admin.fill('[data-test="usr"]', "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-reports"]');
+    const plan = admin.locator('[data-test="manufacturing-plan"]');
+    const dates = plan.locator('[data-test="planning-period-end"]');
+    await dates.waitFor();
+    await admin.waitForFunction(() => Boolean(document.querySelector('[data-test="planning-period-end"]')?.value));
+    const siteDay = await dates.inputValue();
+    const future = new Date(Date.parse(siteDay) + 86400000).toISOString().slice(0, 10);
+    await plan.locator('[data-test="planning-schedule-open"]').click();
+    await plan.locator('[data-test="planning-bom"]').selectOption(bom);
+    const planned = future + "T09:00";
+    await plan.locator('[data-test="planning-time"]').fill(planned);
+    const overview = url => url.pathname.endsWith(".manufacturing_overview");
+    let releases = 0;
+    const countRelease = request => { if (isFixturePost(request, "schedule_build")) releases++; };
+    admin.on("request", countRelease);
+    try {
+      const released = await fixturePostReply(admin, "schedule_build",
+        () => plan.getByRole("button", { name: "Release work order", exact: true }).click(),
+        { failNextRead: "manufacturing_overview" });
+      assert.equal(released.data.status, "released");
+      assert.equal(released.body.bom, bom);
+      assert.equal(released.body.planned_start, planned);
+      const id = released.data.work_order;
+      assert.ok(id);
+      const retry = plan.locator('[data-test="planning-reload-released"]');
+      await retry.waitFor();
+      await plan.getByText(id, { exact: true }).waitFor();
+      assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
+      const [recovered] = await Promise.all([
+        admin.waitForResponse(response => response.ok() && response.request().method() === "GET"
+          && overview(new URL(response.url()))),
+        retry.click(),
+      ]);
+      const query = new URL(recovered.url()).searchParams;
+      assert.equal(query.get("period_start"), future);
+      assert.equal(query.get("period_end"), future);
+      const { message } = await recovered.json();
+      const rows = message.work_orders.filter(row => row.sku === "SMOKE-PLAN-DEVICE");
+      assert.deepEqual(rows.map(row => [row.work_order, row.produced_quantity]), [[id, "0"]]);
+      await retry.waitFor({ state: "detached" });
+      await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
+      assert.equal(releases, 1);
+      check("real: a released work order survives a failed planning read and reopens without another release", true);
+    } finally { admin.off("request", countRelease); }
+  } catch (error) {
+    console.log("real manufacturing plan readback failed:", String(error).slice(0, 450));
+    check("real: a released work order survives a failed planning read and reopens without another release", false);
+  } finally { await ctx.close(); }
+}
+
 // Leave real, linked invoice evidence in the disposable source before backup.
 // The earlier purchasing tests deliberately used reference-only invoices.
 if (results.every(([, ok]) => ok)) {
