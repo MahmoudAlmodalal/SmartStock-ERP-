@@ -1309,6 +1309,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
     // Use a dedicated order in the disposable fixture. Confirming its return restores the starting stock.
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    // The split-shipment recovery reload cleared the import form.
+    await admin.fill('[data-test="import-seller"]', returnSeller);
+    await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const cancellationRef = "SMOKE-CANCEL-READBACK-1";
     await admin.fill('[data-test="import-file"]', [H, `${cancellationRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
     const cancellationImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
