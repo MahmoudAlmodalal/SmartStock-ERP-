@@ -2438,6 +2438,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }, { company_id: receiptScope.company_id, product_id: trackedProduct, kind: "serial", identifier });
     const outbound = rows => rows.filter(row => Number(row.quantity) < 0);
     const issued = outbound(await tracePart(stockSerial));
+    // ERPNext may rename the Stock Ledger Entry after the first read. The exact
+    // serial's posted voucher, shelf, timestamp and quantity are the movement proof.
+    const movementFacts = rows => rows.map(({ movement_id, ...facts }) => facts);
+    const assertOriginalIssue = rows => assert.deepEqual(movementFacts(outbound(rows)), movementFacts(issued));
     const other = outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A"));
     assert.equal(issued.length, 1);
     assert.equal(issued[0].voucher_no, replayedScan.data.stock_entry);
@@ -2484,7 +2488,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const list = detail.locator('[data-test="repair-installations"]');
     await list.getByText("FIXTURE-PHYSICAL-CHECK", { exact: true }).waitFor();
     assert.equal(await list.locator("li").count(), 1);
-    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assertOriginalIssue(await tracePart(stockSerial));
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
     check("real: installation attestation survives a reload without moving either part again", true);
 
@@ -2548,7 +2552,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.ok(shownProof.includes(beforeSlots.data.component_check_id) && shownProof.includes(savedSlots.data.component_check_id));
     assert.ok(!shownProof.includes("Removed serial"));
     assert.equal(await detail.locator('[data-test="repair-replacement-row"]').count(), 0);
-    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assertOriginalIssue(await tracePart(stockSerial));
     check("real: repair preview shows the exact paired observations without saving a replacement or moving stock", true);
 
     await previewResult.locator('[data-test="repair-replacement-select"]').click();
@@ -2620,7 +2624,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(await replacementRow.count(), 1);
       assert.equal(await preview.count(), 0, "Once recorded, the installation is no longer eligible");
       assert.equal(replacementPosts, 2);
-      assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+      assertOriginalIssue(await tracePart(stockSerial));
       check("real: physical replacement requires the matching rescan and retries as one record without moving stock", true);
       check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === 2);
     } finally { admin.off("request", observeReplacement); }
@@ -2639,7 +2643,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const original = catalogTrace.locator('[data-test="trace-original-assembly"]');
     assert.ok((await original.innerText()).includes(hostBuild.data.stock_entry));
     assert.ok(!(await original.innerText()).includes(stockSerial));
-    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assertOriginalIssue(await tracePart(stockSerial));
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
     check("real: Catalog distinguishes observed slots from original assembly and checking parts does not move stock", true);
   } catch (error) {
