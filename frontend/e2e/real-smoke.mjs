@@ -1333,6 +1333,41 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await cancellationOrder.locator('[data-test="order-pick"]').click();
     await cancellationOrder.locator('[data-status="picked"]').waitFor({ timeout: 60000 });
     assert.equal(await stagingQuantity(), stagedBefore + 1);
+    // An isolated tab interrupts the request before transport; one read cannot authorize a retry.
+    const unconfirmedCancelTab = await adminCtx.newPage();
+    try {
+      await unconfirmedCancelTab.goto(admin.url());
+      const held = unconfirmedCancelTab.locator('[data-test="order"]').filter({
+        has: unconfirmedCancelTab.getByText(cancellationRef, { exact: true }),
+      });
+      await held.locator('[data-status="picked"]').waitFor({ timeout: 60000 });
+      let cancellationsSent = 0;
+      unconfirmedCancelTab.on("request", request => { if (isFixturePost(request, "cancel_order")) ++cancellationsSent; });
+      await unconfirmedCancelTab.evaluate(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".cancel_order")) {
+            window.fetch = originalFetch;
+            return Promise.reject(new TypeError("Fixture cancellation interrupted before transport"));
+          }
+          return originalFetch(url, options);
+        };
+      });
+      await held.locator('[data-test="order-cancel"]').click();
+      const pending = unconfirmedCancelTab.locator('[data-test="order-cancel-pending"]');
+      await pending.getByText(cancellationRef, { exact: true }).waitFor();
+      await unconfirmedCancelTab.reload();
+      await pending.getByText(cancellationRef, { exact: true }).waitFor();
+      await pending.locator('[data-test="order-cancel-check"]').click();
+      await pending.getByText("The status check did not confirm cancellation", { exact: false }).waitFor();
+      assert.equal(cancellationsSent, 0);
+      assert(await held.locator('[data-test="order-dispatch"]').isDisabled());
+      assert.equal(await held.locator('[data-test="order-return"]').count(), 0);
+      assert.equal(await stagingQuantity(), stagedBefore + 1);
+      check("real: cancellation lost before transport stays unresolved after reload and leaves staging untouched", true);
+    } finally {
+      await unconfirmedCancelTab.close();
+    }
     let cancellationPosts = 0;
     const watchCancellation = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
     admin.on("request", watchCancellation);
