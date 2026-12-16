@@ -22,8 +22,6 @@ const links = computed(() => {
   };
   return groups[job.value].filter(has);
 });
-const today = new Date().toISOString().slice(0,10);
-const start = today.slice(0,8) + "01";
 const summary = ref<OperationsSummary>();
 const stock = ref<ShelfTotals & { shelves: number }>();
 const rules = ref<ReorderRule[]>();
@@ -32,7 +30,7 @@ async function load(key: string) {
   failed.value.delete(key);
   try {
     if (key === "stock") stock.value = (await api.shelfContents(props.companyId)).totals;
-    if (key === "summary") summary.value = await api.operationsSummary(props.companyId, start, today);
+    if (key === "summary") summary.value = await api.operationsSummary(props.companyId);
     if (key === "rules") rules.value = (await api.reorderRules(props.companyId)).rules.filter(r => r.suggested > 0);
   } catch { failed.value.add(key); }
 }
@@ -195,7 +193,7 @@ async function persist(shared=false) {
       </section>
       <section v-if="financial && summary" class="panel">
         <h3><Receipt :size="19"/>{{ t("navReports") }}</h3>
-        <p class="subtle" dir="ltr">{{ start }} – {{ today }}</p>
+        <p class="subtle" dir="ltr" data-test="dashboard-report-period">{{ summary.period_start }} – {{ summary.period_end }}</p>
         <dl v-for="(rows, name) in postings" :key="name" class="dash-row">
           <dt>{{ t(name) }}</dt><dd v-if="!rows.length" class="subtle">{{ t("reportNoPostings") }}</dd>
           <dd v-for="r in rows" :key="r.currency" class="num">{{ num(r.total) }} {{ r.currency }}</dd>

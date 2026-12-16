@@ -3131,13 +3131,30 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.unroute(traceProductList);
   }
 
-  await admin.route(url => url.pathname.endsWith(".operations_summary"), async route => {
+  const siteSummary = url => url.pathname.endsWith(".operations_summary");
+  const siteJanuary = async route => {
     const response = await route.fetch();
     const payload = await response.json();
     await route.fulfill({ response, json: { ...payload, message: {
       ...payload.message, business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
     } } });
-  }, { times: 1 });
+  };
+
+  await admin.clock.setFixedTime(new Date("2026-12-31T22:30:00Z"));
+  await admin.route(siteSummary, siteJanuary, { times: 1 });
+  const [dashboardSummary] = await Promise.all([
+    admin.waitForResponse(response => siteSummary(new URL(response.url())) && response.ok()),
+    admin.click('[data-test="nav-home"]'),
+  ]);
+  const requestPeriod = new URL(dashboardSummary.url()).searchParams;
+  const dashboardPeriod = admin.locator('[data-test="dashboard-report-period"]');
+  await dashboardPeriod.waitFor();
+  check("dashboard totals use the ERPNext month when the browser is still in December",
+    !requestPeriod.has("period_start") && !requestPeriod.has("period_end") &&
+    (await dashboardPeriod.innerText()) === "2027-01-01 – 2027-01-01");
+  await admin.clock.setFixedTime(new Date());
+
+  await admin.route(siteSummary, siteJanuary, { times: 1 });
   await admin.click('[data-test="nav-reports"]');
   const planning = admin.locator('[data-test="manufacturing-plan"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="planning-period-start"]')?.value === "2027-01-01");
