@@ -1540,6 +1540,53 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.off("request", recordDashboardRead);
     }
     await stage("real-dashboard-waiting-retry");
+
+    const bell = admin.getByRole("button", { name: /^Notifications [0-9]+$/ });
+    const inbox = admin.getByRole("dialog", { name: "Notifications", exact: true });
+    const inboxRead = url => url.pathname.endsWith(".inbox");
+    const alertSettings = url => url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "alerts";
+    const [inboxResponse] = await Promise.all([
+      admin.waitForResponse(response => inboxRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      bell.click(),
+    ]);
+    const { events } = (await inboxResponse.json()).message;
+    const sample = events.find(event => event.view === "orders");
+    assert.ok(sample, "The disposable site should have an outstanding order alert");
+    const alert = inbox.getByText(sample.label, { exact: true }).first();
+    await alert.waitFor({ timeout: 30000 });
+    await inbox.locator("header button").click();
+    await inbox.waitFor({ state: "hidden" });
+
+    await admin.route(inboxRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await bell.click();
+    const retryInbox = inbox.locator('[data-test="inbox-retry"]');
+    await retryInbox.waitFor({ timeout: 30000 });
+    const markAll = inbox.locator('[data-test="inbox-mark-all"]');
+    check("real: a transient inbox failure preserves ERPNext alerts but disables marking them read",
+      (await alert.isVisible()) && (await markAll.isDisabled()));
+
+    // Inject an authorization response without changing the signed-in fixture's real membership.
+    await admin.route(alertSettings, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Access changed for this test" } },
+    }), { times: 1 });
+    await Promise.all([
+      admin.waitForResponse(response => alertSettings(new URL(response.url())) && response.status() === 403, { timeout: 30000 }),
+      retryInbox.click(),
+    ]);
+    await alert.waitFor({ state: "hidden", timeout: 30000 });
+    check("real: an inbox permission refusal clears the previously verified alerts",
+      (await markAll.count()) === 0 && (await retryInbox.isVisible()) &&
+      (await admin.locator('[aria-label="Notifications 0"]').isVisible()));
+
+    await Promise.all([
+      admin.waitForResponse(response => inboxRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      retryInbox.click(),
+    ]);
+    await alert.waitFor({ timeout: 30000 });
+    check("real: inbox alerts reappear only after authorized reads succeed",
+      (await retryInbox.count()) === 0 && (await alert.isVisible()));
+    await stage("real-inbox-recovery");
+    await inbox.locator("header button").click();
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
