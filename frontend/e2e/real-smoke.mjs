@@ -1091,6 +1091,69 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a return receipt survives reload and recovers one original quarantine voucher", true);
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
     check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
+
+    // Separate tab, so a local unresolved hold never gets cleared to resume or replay an approval.
+    // The committed-response-loss scenario below remains an independent operation in the original tab.
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    assert.equal(await ord.locator('[data-test="credit-note"]').count(), 0);
+    const creditSource = recoveredReturn.data.invoice;
+    assert.ok(creditSource);
+    function inspectionArtifacts() {
+      const rows = (doctype, filters) => {
+        const out = execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE,
+          "execute", "frappe.get_all", "--args", JSON.stringify([doctype]), "--kwargs",
+          JSON.stringify({ filters, pluck: "name" })],
+        { timeout: 30000, encoding: "utf8", stdio: "pipe" });
+        const items = JSON.parse(out.trim().split(/\r?\n/).at(-1));
+        assert(Array.isArray(items));
+        return items.sort();
+      };
+      return [
+        rows("Stock Entry", { remarks: ["like", "SmartStock inspection of return " + voucher + " [%"] }),
+        rows("Sales Invoice", { is_return: 1, return_against: creditSource }),
+        rows("SmartStock Membership Audit", { company: initialReturn.body.company_id,
+          membership: initialReturn.body.order_id, action: "shipment_return_inspected" }),
+      ];
+    }
+    const heldBefore = inspectionArtifacts();
+    assert.deepEqual(heldBefore, [[], [], []]);
+    const holdTab = await adminCtx.newPage();
+    try {
+      await holdTab.goto(admin.url());
+      const held = holdTab.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
+      await held.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
+      let sent = 0;
+      holdTab.on("request", request => { if (isFixturePost(request, "inspect_return")) ++sent; });
+      await holdTab.evaluate(() => {
+        const realFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".inspect_return")) {
+            window.fetch = realFetch;
+            return Promise.reject(new TypeError("Fixture interruption before transport"));
+          }
+          return realFetch(url, options);
+        };
+      });
+      await held.locator('[data-test="return-scrap"]').click();
+      const hold = holdTab.locator('[data-test="return-inspection-pending"]');
+      await hold.getByText(voucher, { exact: true }).waitFor();
+      await holdTab.reload();
+      await hold.getByText(voucher, { exact: true }).waitFor();
+      for (let i = 0; i < 2; ++i) {
+        const read = holdTab.waitForResponse(response => new URL(response.url()).pathname.endsWith(".return_history"), { timeout: 45000 });
+        await hold.locator('[data-test="return-inspection-recheck"]').click();
+        assert((await read).ok());
+        await hold.getByText("The return is still shown in quarantine.", { exact: false }).waitFor();
+      }
+      assert(await held.locator('[data-test="return-restock"]').isDisabled());
+      assert(await held.locator('[data-test="return-scrap"]').isDisabled());
+      assert.equal(await holdTab.locator('[data-test="return-inspection-recorded"]').count(), 0);
+      assert.equal(sent, 0);
+      assert.deepEqual(inspectionArtifacts(), heldBefore);
+      check("real: an inspection interrupted before transport stays held after reload without stock, credit or audit writes", true);
+    } finally {
+      await holdTab.close();
+    }
     await ord.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
     let inspectionWrites = 0;
     const watchApproval = request => { if (isFixturePost(request, "inspect_return")) ++inspectionWrites; };
@@ -1100,6 +1163,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const pendingInspection = admin.locator('[data-test="return-inspection-pending"]');
     await pendingInspection.getByText(voucher, { exact: true }).waitFor();
     assert(await ord.locator('[data-test="return-restock"]').isDisabled());
+    await admin.reload();
+    await pendingInspection.getByText(voucher, { exact: true }).waitFor();
     await pendingInspection.locator('[data-test="return-inspection-recheck"]').click();
     const recorded = admin.locator('[data-test="return-inspection-recorded"]');
     await recorded.getByText(voucher, { exact: true }).waitFor();
@@ -1118,6 +1183,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }, initialReturn.body);
     assert.deepEqual(completedHistory.map(row => [row.delivery_return, row.disposition, row.stock_entry, row.credit_note]),
       [[voucher, "restock", inspection.data.stock_entry, inspection.data.credit_note]]);
+    const committedArtifacts = inspectionArtifacts();
+    assert.deepEqual(committedArtifacts[0], [inspection.data.stock_entry]);
+    assert.deepEqual(committedArtifacts[1], [inspection.data.credit_note]);
+    assert.equal(committedArtifacts[2].length, 1);
     check("real: inspection readback shows the original stock and credit vouchers without another approval", true);
     await ord.locator('[data-status="returned"]').waitFor({ timeout: 60000 });
     check("real: approving the inspected return shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
