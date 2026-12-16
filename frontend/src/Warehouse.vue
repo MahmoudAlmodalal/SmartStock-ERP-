@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
 
@@ -9,22 +9,32 @@ const data = ref<ShelfContents | null>(null);
 const search = ref(props.initial ?? "");
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
+const canRetry = computed(() => {
+  const failure = error.value;
+  return !!failure && (failure.code === "network" || failure.status === 429 || failure.status >= 500);
+});
+let requestedPage = 1;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let revision = 0;
 
 async function load(page=1) {
   const request = ++revision;
+  requestedPage = page;
+  loaded.value = false;
   error.value = null;
   try {
     const result = await api.shelfContents(props.companyId, search.value.trim() || undefined, page,props.warehouse);
     if (request === revision) data.value = result;
   } catch (e) {
-    if (request === revision) error.value = e as ApiError;
+    if (request === revision) error.value = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
   } finally {
     if (request === revision) loaded.value = true;
   }
 }
-onMounted(()=>load());
+function retry() {
+  if (canRetry.value) void load(requestedPage);
+}
+onMounted(() => load());
 onBeforeUnmount(() => {
   revision++;
   clearTimeout(timer);
@@ -54,9 +64,10 @@ const input = "field";
         <input v-model="search" :class="input" type="search" data-test="warehouse-search" />
       </label>
 
-      <p v-if="error" role="alert" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="warehouse-denied">
-        ✕ {{ t("errors." + error.code) }}
-      </p>
+      <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
+        <p role="alert" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>
+        <button v-if="canRetry" type="button" class="action mt-2" data-test="warehouse-retry" @click="retry">{{ t("retry") }}</button>
+      </div>
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
         <Pager :total="data.total" :page="data.page" @change="load"/>

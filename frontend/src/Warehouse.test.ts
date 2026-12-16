@@ -27,9 +27,9 @@ function shelf(code: string): ShelfContents {
 
 let root: HTMLDivElement;
 let app: App | undefined;
-function mount() {
+function mount(warehouse?: string) {
   root = document.createElement("div");
-  app = createApp(Warehouse, { companyId: "company" });
+  app = createApp(Warehouse, { companyId: "company", warehouse });
   app.mount(root);
 }
 function search(text: string) {
@@ -82,6 +82,45 @@ describe("warehouse shelf search", () => {
     expect(root.querySelector('[role="status"]')).not.toBeNull();
     await vi.advanceTimersByTimeAsync(250);
     expect(shownShelf()).toBe("A-01");
+  });
+
+  it("retries the same warehouse search and failed page without showing the previous page", async () => {
+    const retryReply = pending();
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("INITIAL"))
+      .mockResolvedValueOnce({ ...shelf("FIRST"), total: 101 })
+      .mockRejectedValueOnce(new ApiError("unknown", 503, "temporarily unavailable"))
+      .mockReturnValueOnce(retryReply.promise);
+    mount("WH-A");
+    await finish();
+    search(" RAM ");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(shownShelf()).toBe("FIRST");
+    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    await finish();
+    expect(shownShelf()).toBeUndefined();
+    const retry = root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!;
+    retry.click();
+    retry.click();
+    await finish();
+    expect(shownShelf()).toBeUndefined();
+    expect(fetch.mock.calls.slice(-2)).toEqual([["company", "RAM", 2, "WH-A"], ["company", "RAM", 2, "WH-A"]]);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    retryReply.resolve({ ...shelf("SECOND"), page: 2, total: 101 });
+    await finish();
+    expect(shownShelf()).toBe("SECOND");
+  });
+
+  it("does not offer a retry or expose earlier warehouse data after permission is denied", async () => {
+    vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("FIRST"))
+      .mockRejectedValueOnce(new ApiError("permission_denied", 403, "not assigned"));
+    mount("WH-A");
+    await finish();
+    expect(shownShelf()).toBe("FIRST");
+    search("A-01");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(shownShelf()).toBeUndefined();
+    expect(root.querySelector('[data-test="warehouse-denied"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="warehouse-retry"]')).toBeNull();
   });
 
   it("shows the current error and cancels queued searches when leaving the warehouse", async () => {
