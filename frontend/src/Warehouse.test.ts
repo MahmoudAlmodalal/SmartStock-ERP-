@@ -130,6 +130,43 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBe("STILL-SECOND");
   });
 
+  it("ignores the late correction for a warehouse search that has changed", async () => {
+    const correction = pending();
+    const fetch = vi.spyOn(api, "shelfContents")
+      .mockResolvedValueOnce({ ...shelf("FIRST"), total: 101 })
+      .mockResolvedValueOnce({ ...shelf("GONE"), shelves: [], page: 2, total: 3 })
+      .mockReturnValueOnce(correction.promise)
+      .mockResolvedValueOnce(shelf("NEW"));
+    mount("WH-A");
+    await finish();
+    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    await finish();
+    expect(fetch.mock.calls.slice(-2)).toEqual([["company", undefined, 2, "WH-A"], ["company", undefined, 1, "WH-A"]]);
+    search(" NEW ");
+    await vi.advanceTimersByTimeAsync(250);
+    correction.resolve(shelf("OLD"));
+    await finish();
+    expect(shownShelf()).toBe("NEW");
+  });
+
+  it("retries the corrected page after a failed read instead of reopening the missing page", async () => {
+    const fetch = vi.spyOn(api, "shelfContents")
+      .mockResolvedValueOnce({ ...shelf("FIRST"), total: 101 })
+      .mockResolvedValueOnce({ ...shelf("GONE"), shelves: [], page: 2, total: 3 })
+      .mockRejectedValueOnce(new ApiError("network", 0, "interrupted correction"))
+      .mockResolvedValueOnce(shelf("RECOVERED"));
+    mount("WH-A");
+    await finish();
+    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    await finish();
+    await finish();
+    expect(shownShelf()).toBeUndefined();
+    root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!.click();
+    await finish();
+    expect(fetch.mock.calls.map(call => call[2])).toEqual([1, 2, 1, 1]);
+    expect(shownShelf()).toBe("RECOVERED");
+  });
+
   it("does not offer a retry or expose earlier warehouse data after permission is denied", async () => {
     vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("FIRST"))
       .mockRejectedValueOnce(new ApiError("permission_denied", 403, "not assigned"));
