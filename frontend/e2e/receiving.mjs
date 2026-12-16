@@ -1323,11 +1323,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await pendingConfirm.getByText("100-1", { exact: true }).waitFor();
   assert(await first.locator('[data-test="order-confirm"]').isDisabled());
   assert(await second.locator('[data-test="order-confirm"]').isEnabled());
+  const storedConfirmation = await admin.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-order-confirmations:"));
+    return key ? JSON.parse(sessionStorage.getItem(key)) : [];
+  });
+  assert.equal(storedConfirmation.length, 1);
+  assert.deepEqual(Object.keys(storedConfirmation[0]).sort(), ["companyId", "orderId", "orderReference"]);
+  await admin.reload();
+  await pendingConfirm.getByText("100-1", { exact: true }).waitFor();
+  await first.locator('[data-test="order-pick"]').waitFor();
+  assert(await first.locator('[data-test="order-pick"]').isDisabled());
+  assert(await second.locator('[data-test="order-confirm"]').isEnabled());
   await pendingConfirm.locator('[data-test="order-confirm-check"]').click();
   const confirmation = admin.locator('[data-test="order-confirm-readback"]');
   await confirmation.getByText("100-1", { exact: true }).waitFor();
   await admin.waitForSelector('[data-status="confirmed"]');
-  check("lost order confirmation reads its sales order without a second confirmation", confirms === 1
+  assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-confirmations:"))));
+  check("lost order confirmation survives refresh and reads its sales order without a second confirmation", confirms === 1
     && (await confirmation.innerText()).includes("SAL-ORD-MOCK-1"));
   admin.off("request", countConfirm);
   await second.locator('[data-test="order-confirm"]').click();

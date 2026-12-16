@@ -724,16 +724,37 @@ const confirmBuildSerial = (o: Order) => run(async () => {
   pendingTrackedCompletion.value = attempt;
   await sendTrackedCompletion(attempt);
 });
-const confirmationHolds = ref(new Map<string, { target: CancellationTarget; shortage: boolean }>());
+const confirmationStorageIssue = ref(false);
+const confirmationKey = "smartstock:pending-order-confirmations:" + JSON.stringify([props.companyId, props.userLogin]);
+function recoverConfirmations() {
+  try {
+    return new Map(readCancellationHolds(sessionStorage, confirmationKey, props.companyId)
+      .map(target => [target.orderId, { target, shortage: false }]));
+  } catch {
+    confirmationStorageIssue.value = true;
+    return new Map<string, { target: CancellationTarget; shortage: boolean }>();
+  }
+}
+const confirmationHolds = ref(recoverConfirmations());
+function releaseConfirmation(target: CancellationTarget) {
+  try {
+    clearCancellationHold(sessionStorage, confirmationKey, target);
+    confirmationHolds.value.delete(target.orderId);
+    confirmationStorageIssue.value = false;
+  } catch { confirmationStorageIssue.value = true; }
+}
 const pendingConfirmations = computed(() => [...confirmationHolds.value.values()]);
 const confirmationEvidence = ref<{ target: CancellationTarget; salesOrder: string } | null>(null);
 let confirmationReadRevision = 0;
 
 const confirm = (o: Order) => run(async () => {
-  if (confirmationHolds.value.has(o.order_id) || heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
+  if (confirmationStorageIssue.value || confirmationHolds.value.has(o.order_id) || heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
   const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
   const revision = ++confirmationReadRevision;
   confirmationEvidence.value = null;
+  try { rememberCancellationHold(sessionStorage, confirmationKey, target); }
+  catch { confirmationStorageIssue.value = true; return READ_ONLY_ORDER_ACTION; }
+  confirmationHolds.value.set(target.orderId, { target, shortage: false });
   try {
     const reply = await api.confirmOrder({ company_id: target.companyId, order_id: target.orderId });
     if (reply?.order_id !== target.orderId || !["confirmed", "shortage"].includes(reply.status)) {
@@ -741,10 +762,11 @@ const confirm = (o: Order) => run(async () => {
     }
   } catch (failure) {
     if (revision !== confirmationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
-    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) throw failure;
-    confirmationHolds.value.set(target.orderId, { target, shortage: false });
-    return READ_ONLY_ORDER_ACTION;
+    if (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) return READ_ONLY_ORDER_ACTION;
+    releaseConfirmation(target);
+    throw failure;
   }
+  if (revision === confirmationReadRevision && props.companyId === target.companyId) releaseConfirmation(target);
 });
 
 const checkConfirmation = (target: CancellationTarget) => run(async () => {
@@ -756,7 +778,7 @@ const checkConfirmation = (target: CancellationTarget) => run(async () => {
     confirmationHolds.value.set(target.orderId, { target, shortage: recorded.status === "shortage" });
     return READ_ONLY_ORDER_ACTION;
   }
-  confirmationHolds.value.delete(target.orderId);
+  releaseConfirmation(target);
   confirmationEvidence.value = { target, salesOrder: recorded.salesOrder };
 });
 const cancellationKey = cancellationHoldKey(props.companyId, props.userLogin);
@@ -1139,6 +1161,7 @@ onMounted(() => {
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
             @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
         </div>
+        <p v-if="confirmationStorageIssue" role="alert" data-test="order-confirm-storage">{{ t("orderConfirmStorage") }}</p>
         <div v-for="hold in pendingConfirmations" :key="hold.target.orderId" data-test="order-confirm-pending" class="my-2 space-y-2">
           <p role="status">{{ t(hold.shortage ? "orderConfirmShortageRead" : "orderConfirmUnconfirmed") }} <bdi>{{ hold.target.orderReference }}</bdi></p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
@@ -1167,7 +1190,7 @@ onMounted(() => {
               <span>{{ o.seller_account }} · {{ o.marketplace }}</span>
               <span class="font-medium" :data-status="o.status" data-test="order-status">{{ MARK[o.status] }}{{ t(STATUS[o.status] ?? "statusImported") }}</span>
               <span class="ms-auto flex flex-wrap gap-y-1">
-                <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
+                <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || confirmationStorageIssue" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
                 <button v-if="['imported', 'shortage'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-assemble" @click="assemble(o)">{{ t("orderAssemble") }}</button>
                 <button v-if="o.status === 'assembling'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                 <button v-if="o.status === 'assembling' && o.build?.status === 'picked'" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingTrackedCompletion || buildSerialForm?.orderId === o.order_id" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>

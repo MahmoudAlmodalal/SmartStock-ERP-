@@ -382,6 +382,7 @@ const de: typeof en = {
   statusCancelled: "Storniert",
   orderConfirmUnconfirmed: "Die Bestätigung wurde nicht quittiert. Prüfe zuerst den gespeicherten Auftragsstatus.",
   orderConfirmShortageRead: "Der gespeicherte Status zeigt einen Fehlbestand. Behandle ihn nicht als Reservierung und lass den Vorgang vor einem weiteren Versuch abgleichen.",
+  orderConfirmStorage: "Der Tab konnte die Bestätigungsmarke nicht prüfen. Kläre den Auftrag mit der Betriebsleitung, bevor du erneut bestätigst.",
   orderConfirmCheck: "Bestätigungsstatus prüfen",
   orderConfirmRecorded: "Gespeicherter Verkaufsauftrag:",
   orderConfirm: "Bestand reservieren",

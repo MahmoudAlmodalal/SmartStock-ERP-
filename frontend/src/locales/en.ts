@@ -380,6 +380,7 @@ export default {
   statusCancelled: "Cancelled",
   orderConfirmUnconfirmed: "Confirmation was not acknowledged. Check this order’s recorded status before continuing.",
   orderConfirmShortageRead: "The recorded status shows a shortage. Do not treat it as a reservation; ask Operations to reconcile before trying again.",
+  orderConfirmStorage: "The tab couldn’t verify the confirmation marker. Ask Operations to check before sending another confirmation.",
   orderConfirmCheck: "Check confirmation status",
   orderConfirmRecorded: "Recorded sales order:",
   orderConfirm: "Reserve stock",

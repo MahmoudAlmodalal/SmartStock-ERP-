@@ -382,6 +382,7 @@ const ar: typeof en = {
   statusCancelled: "ملغى",
   orderConfirmUnconfirmed: "ما وصل تأكيد للطلب. تحقّق من حالته المسجّلة قبل المتابعة.",
   orderConfirmShortageRead: "الحالة المسجّلة بتبيّن نقص بالكمية. هاد مش حجز؛ خلي مسؤول العمليات يراجع الطلب قبل أي محاولة ثانية.",
+  orderConfirmStorage: "التبويب ما قدر يتحقّق من مرجع التأكيد. راجع مسؤول العمليات قبل ما تبعت تأكيد ثاني.",
   orderConfirmCheck: "تحقّق من حالة تأكيد الطلب",
   orderConfirmRecorded: "أمر البيع المسجّل:",
   orderConfirm: "حجز المخزون",
