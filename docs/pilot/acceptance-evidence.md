@@ -44,6 +44,13 @@ These checks do not approve the real seller export. Use a redacted sample to con
 
 Use the [offline checks below](#check-the-seller-sample-locally) to validate the seller-file shape and opening-stock export before loading anything. Keep the migration rehearsal target isolated. Run Finance transfer acceptance separately, using only the approved test destination, rather than enabling delivery on the rehearsal target.
 
+### Recovering the in-app notification inbox
+
+- [Refresh and access checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49720704333): a simulated temporary failure kept the last confirmed alerts for the same company and blocked marking them as read. A simulated permission refusal cleared the alerts and badge even when a parallel feed responded; a later authorized refresh restored the list. No real membership was changed.
+- [Mute save and retry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49724004195): a simulated failed save left the checkbox and order alerts unchanged. A successful ERPNext save then hid the order alerts, and the test restored the fixture user's original preference. The disposable run passed 206 browser checks and restored the backup on a second site.
+
+This verifies in-app behavior with synthetic orders. It does not verify external delivery, change live notification preferences, or replace an operator walkthrough.
+
 ### Direct sales quotes and order handoff
 
 | What to exercise | Verified using synthetic data |
