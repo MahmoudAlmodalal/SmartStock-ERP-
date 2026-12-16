@@ -56,19 +56,23 @@ function destination(name: string): View {
   if (name.startsWith("stat")) return "warehouse";
   return "reports";
 }
-async function preview(name: string) {
+async function loadWaitingPreview() {
   const version = ++previewVersion;
+  previewFailed.value = false;
+  waiting.value = undefined;
+  try {
+    const result = await api.orders(props.companyId, 1, "", "", "", "waiting");
+    if (version === previewVersion) waiting.value = result;
+  } catch {
+    if (version === previewVersion) previewFailed.value = true;
+  }
+}
+function preview(name: string) {
+  ++previewVersion;
   detail.value = detail.value === name ? "" : name;
   previewFailed.value = false;
   waiting.value = undefined;
-  if (detail.value && destination(name) === "orders") {
-    try {
-      const result = await api.orders(props.companyId, 1, "", "", "", "waiting");
-      if (version === previewVersion) waiting.value = result;
-    } catch {
-      if (version === previewVersion) previewFailed.value = true;
-    }
-  }
+  if (detail.value && destination(name) === "orders") void loadWaitingPreview();
 }
 const available = computed(() => {
   const s = stock.value, o = summary.value;
@@ -178,8 +182,11 @@ async function persist(shared=false) {
         <a :href="formatRoute({companyId,view:destination(detail)}) + (destination(detail) === 'orders' ? '?stage=waiting' : '')">{{ t("viewAll") }} · {{ label(destination(detail)) }}</a>
       </div>
       <template v-if="destination(detail) === 'orders'">
-        <p v-if="previewFailed" role="alert">{{ t("loadFailed") }}</p>
-        <p v-else-if="!waiting">{{ t("loading") }}</p>
+        <div v-if="previewFailed" class="space-y-2">
+          <p role="alert">{{ t("loadFailed") }}</p>
+          <button type="button" class="action" data-test="waiting-preview-retry" @click="previewFailed && loadWaitingPreview()">{{ t("retry") }}</button>
+        </div>
+        <p v-else-if="!waiting" role="status">{{ t("loading") }}</p>
         <p v-else-if="!waiting.total">{{ t("ordersEmpty") }}</p>
         <a v-for="row in waiting?.orders.slice(0,5)" :key="row.order_id" class="dash-row"
           :href="formatRoute({companyId,view:'orders'}) + '?q=' + encodeURIComponent(row.external_order_id)">

@@ -23,6 +23,38 @@ const rows = (reference: string): Waiting => ({
 describe("waiting order preview", () => {
   afterEach(() => { app?.unmount(); app = undefined; vi.restoreAllMocks(); });
 
+  it("retries the waiting list alone without closing the panel", async () => {
+    const again = pending();
+    const orders = vi.spyOn(api, "orders").mockRejectedValueOnce(new Error("Interrupted")).mockReturnValueOnce(again.promise);
+    const summary = vi.spyOn(api, "operationsSummary").mockResolvedValue({
+      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
+      stock: { on_hand: "0", reserved: "0", unavailable: "0", value: null, currency: "" },
+    });
+    const stock = vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not relevant to this preview"));
+    vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+    const root = document.createElement("div");
+    app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["orders", "reports"],
+      selected: "overview", movements: [], stockFailed: false, saving: false, saveFailed: false });
+    app.mount(root);
+    await flush();
+    [...root.querySelectorAll("button")].find(button => button.textContent?.trim() === t("reportOpenOrders"))!.click();
+    await flush();
+    const panel = root.querySelector('[data-test="metric-preview"]')!;
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(t("loadFailed"));
+    panel.querySelector<HTMLButtonElement>('[data-test="waiting-preview-retry"]')!.click();
+    await flush();
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe(t("loading"));
+    expect(panel.querySelector('[data-test="waiting-preview-retry"]')).toBeNull();
+    again.resolve(rows("RECOVERED-ORDER"));
+    await flush();
+    expect(panel.textContent).toContain("RECOVERED-ORDER");
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting"]));
+    expect(summary).toHaveBeenCalledTimes(1);
+    expect(stock).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["failure", "success"])("ignores a late %s from a closed waiting-order preview", async outcome => {
     const old = pending(), current = pending();
     const orders = vi.spyOn(api, "orders").mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
