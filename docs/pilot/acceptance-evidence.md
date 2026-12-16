@@ -133,6 +133,12 @@ The development API records a failed test or a separate retest for a staged sing
 
 All 199 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and the restore to a second disposable site passed. This confirms fixture recovery after an interrupted read; it does not establish production recovery times, customer data accuracy, or operator or Finance acceptance.
 
+## Dashboard: recover saved layout and waiting orders independently
+
+[Development-branch ERPNext run 49705345478](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49705345478) tested commit `0acd19b` on a disposable site. After a one-time failure, retrying dashboard layout read both saved layouts without saving settings or fetching the summary or stock figures again. Separately, retrying the waiting-order preview issued one read for up to five waiting orders, matched the returned references, and kept the preview open. The separate full Orders screen still uses its normal page size.
+
+All 201 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and restore to a second disposable site passed. These tests establish recovery behavior on the synthetic fixture, not production performance or operator acceptance.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |
