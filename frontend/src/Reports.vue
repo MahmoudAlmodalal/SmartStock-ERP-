@@ -119,14 +119,14 @@ onMounted(() => {
     <div v-if="error" class="space-y-2">
       <p role="alert">{{ t("errors." + error.code) }}</p>
       <button v-if="!summary" type="button" :class="button" :disabled="busy"
-        data-test="reports-summary-retry" @click="loadInitialSummary">{{ t("retry") }}</button>
+        data-test="reports-summary-retry" @click="loadInitialSummary">{{ t("reportRetrySummary") }}</button>
     </div>
     <details class="panel" data-test="reports-backlog-history" :aria-busy="historyBusy">
       <summary class="cursor-pointer">{{ t("backlog") }}</summary>
       <div v-if="historyError" class="space-y-2">
         <p role="alert">{{ t("loadFailed") }}</p>
         <button type="button" :class="button" :disabled="historyBusy" data-test="reports-backlog-retry"
-          @click="loadHistory">{{ t("retry") }}</button>
+          @click="loadHistory">{{ t("reportRetryBacklog") }}</button>
       </div>
       <p v-if="!history && historyBusy" role="status">{{ t("loading") }}</p>
       <p v-else-if="history && !history.length">{{ t("noHistory") }}</p>
@@ -186,7 +186,7 @@ onMounted(() => {
       <div v-if="auditFailedPage !== undefined" class="space-y-2">
         <p role="alert">{{ t("loadFailed") }}</p>
         <button type="button" :class="button" :disabled="auditBusy" data-test="reports-audit-retry"
-          @click="loadAudit(auditFailedPage ?? 1)">{{ t("retry") }}</button>
+          @click="loadAudit(auditFailedPage ?? 1)">{{ t("reportRetryAudit") }}</button>
       </div>
       <p v-if="audit && !audit.rows.length">{{ t("reportNoAudit") }}</p>
       <ul v-else-if="audit" class="mt-2 divide-y divide-slate-300 text-sm dark:divide-slate-700">

@@ -1741,16 +1741,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     ] } } });
   }, { times: 2 });
   await admin.click('[data-test="nav-reports"]');
-  const retryAudit = reports.locator('[data-test="reports-audit-retry"]');
+  const retryAudit = reports.getByRole("button", { name: "Reload audit history", exact: true });
   await retryAudit.waitFor();
   await reportSummaryButton.waitFor();
   check("the stock ageing and summary controls work when audit history fails to load",
     await reportSummaryButton.isEnabled() &&
     await reports.getByRole("button", { name: "Download stock ageing at period end", exact: true }).isEnabled());
   const backlogPanel = reports.locator('[data-test="reports-backlog-history"]');
-  const retryBacklog = backlogPanel.locator('[data-test="reports-backlog-retry"]');
+  const retryBacklog = backlogPanel.getByRole("button", { name: "Reload daily backlog", exact: true });
   await backlogPanel.locator("summary").click();
   await retryBacklog.waitFor();
+  check("simultaneous report failures have distinct and unambiguous reload controls",
+    await retryBacklog.isVisible() && await retryAudit.isVisible() &&
+    await reports.getByRole("button", { name: "Retry", exact: true }).count() === 0);
   const [backlogReply] = await Promise.all([
     admin.waitForResponse(r => reportBacklog(new URL(r.url())) && r.ok()), retryBacklog.click(),
   ]);
@@ -1767,7 +1770,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await reports.waitFor({ state: "detached" });
   await admin.route(operationsSummary, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await admin.click('[data-test="nav-reports"]');
-  const retrySummary = reports.locator('[data-test="reports-summary-retry"]');
+  const retrySummary = reports.getByRole("button", { name: "Reload operations summary", exact: true });
   await retrySummary.waitFor();
   await reports.getByText("Audit history", { exact: true }).waitFor();
   check("audit history stays visible when the reports summary fails to load", await reportSummaryButton.count() === 0);
