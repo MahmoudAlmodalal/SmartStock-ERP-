@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type SupplierPriceReview } from "./api";
+import { api, ApiError, type SupplierPriceReview } from "./api";
 import Review from "./SupplierPriceReview.vue";
 
 const proposal = "11111111-1111-4111-8111-111111111111";
@@ -44,6 +44,44 @@ describe("Independent supplier price review", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith({ company_id: "scope-a", proposal_id: proposal, review_reason: "Independently checked" });
     expect(receive).not.toHaveBeenCalled();
     expect(host.querySelector('[data-test="supplier-review-approved"]')).not.toBeNull();
+  });
+
+  it("requires an explicit status read after an unclear approval and never submits it again automatically", async () => {
+    const read = vi.spyOn(api, "reviewSupplierPriceProposal").mockResolvedValueOnce(evidence)
+      .mockResolvedValueOnce({ ...evidence, state: "approved" });
+    const save = vi.spyOn(api, "approveSupplierPriceProposal")
+      .mockRejectedValueOnce(new ApiError("network", 0, "The reply was lost"));
+    fill("supplier-review-reference", proposal);
+    await flush();
+    button("supplier-review-load").click();
+    await flush();
+    fill("supplier-review-reason", "Independently checked");
+    await flush();
+    button("supplier-review-approve").click();
+    await flush();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(button("supplier-review-approve")).toBeNull();
+    expect(host.querySelector('[data-test="supplier-review-approved"]')).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+    button("supplier-review-load").click();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-test="supplier-review-approved"]')).not.toBeNull();
+    expect(button("supplier-review-approve")).toBeNull();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER])("refuses approval when revision %s cannot be verified", async price_revision => {
+    vi.spyOn(api, "reviewSupplierPriceProposal").mockResolvedValue({ ...evidence, price_revision });
+    const save = vi.spyOn(api, "approveSupplierPriceProposal");
+    fill("supplier-review-reference", proposal);
+    await flush();
+    button("supplier-review-load").click();
+    await flush();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.querySelector('[data-test="supplier-review-evidence"]')).toBeNull();
+    expect(button("supplier-review-approve")).toBeNull();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("drops a late response after changing the reference and never offers approval for stale evidence", async () => {
