@@ -620,12 +620,37 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       reviewed.some(line => line.includes("A-01") && line.includes("SMOKE-2 × 3")) &&
       invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
     await two.locator('[data-test="order-return"]').click();
-    const [returnResponse] = await Promise.all([
-      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".reverse_supplier_order") && response.request().method() === "POST"),
-      review.locator('[data-test="supplier-return-confirm"]').click(),
+    const lostReturn = await fixturePostReply(admin, "reverse_supplier_order",
+      () => review.locator('[data-test="supplier-return-confirm"]').click(), { loseReply: true });
+    const postedReturn = lostReturn.data;
+    assert.equal(postedReturn.status, "returned");
+    assert.ok(postedReturn.return_stock_entry);
+    assert.ok(!postedReturn.purchase_invoice && !postedReturn.purchase_credit,
+      "This fixture must record a bill reference without a native payable");
+    const returnHold = admin.locator('[data-test="supplier-return-hold"]');
+    await returnHold.getByText(postedReturn.order_id, { exact: true }).waitFor();
+    await admin.reload();
+    await returnHold.getByText(postedReturn.order_id, { exact: true }).waitFor();
+    const [readback] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && url.pathname.endsWith(".list_supplier_orders") &&
+          url.searchParams.get("company_id") === lostReturn.body.company_id &&
+          url.searchParams.get("order_id") === postedReturn.order_id;
+      }),
+      returnHold.locator('[data-test="supplier-return-check"]').click(),
     ]);
-    assert.equal(returnResponse.status(), 200);
-    const postedReturn = (await returnResponse.json()).message;
+    assert.ok(readback.ok());
+    const recorded = (await readback.json()).message.orders;
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0].order_id, postedReturn.order_id);
+    assert.equal(recorded[0].return_stock_entry, postedReturn.return_stock_entry);
+    assert.ok(!recorded[0].purchase_credit);
+    const recovered = admin.locator('[data-test="supplier-return-recovered"]');
+    await recovered.getByText(postedReturn.return_stock_entry, { exact: true }).waitFor();
+    await recovered.getByText("supplier credit not verified", { exact: false }).waitFor();
+    await returnHold.waitFor({ state: "detached" });
+    assert.equal(returnPosts, 1);
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
     const visibleReturn = await two.locator('[data-test="supplier-return-stock-entry"] bdi').innerText();
     check("real: supplier return displays its posted inventory reference, not a receipt reference",
@@ -654,6 +679,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     if (!exactReturn) console.log("fixture return balances before/after:", JSON.stringify([beforeReturn, await readReturnBalances()]));
     check("real: confirming one supplier return removes the previewed quantity from each receipt shelf", exactReturn);
+    check("real: lost supplier return recovers its original stock voucher after reload without a second write or a credit claim",
+      exactReturn && returnPosts === 1);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
 
