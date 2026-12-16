@@ -2827,6 +2827,9 @@ function setCompanyBFixtureMembership(enabled) {
       const page = Number(url.searchParams.get("page"));
       reads.push([page, url.searchParams.get("after_movement")]);
       if (reads.length === 2) return route.abort("failed");
+      if (reads.length === 4) return route.fulfill({ status: 403, json: {
+        error: { code: "permission_denied", message: "Simulated fixture permission refusal" },
+      } });
       url.searchParams.set("page_size", "1");
       const response = await route.fetch({ url: url.href });
       if (response.ok()) {
@@ -2853,6 +2856,21 @@ function setCompanyBFixtureMembership(enabled) {
       assert.ok(resumedMovement && resumedMovement.movement_id !== firstMovement.movement_id);
       assert.equal(await catalogTrace.locator("li").getByText(resumedMovement.voucher_no, { exact: true }).count(), 1);
       check("real: inventory trace retries from the same native movement and shows the ERPNext posting time", true);
+
+      await originalPanel.waitFor();
+      await visits.waitFor();
+      await catalogTrace.getByRole("button", { name: "Previous", exact: true }).click();
+      await catalogTrace.getByRole("alert").waitFor();
+      await originalPanel.waitFor({ state: "detached" });
+      await visits.waitFor({ state: "detached" });
+      assert.equal(await catalogTrace.locator('[data-test="trace-result"]').count(), 0);
+      assert.equal(await retry.count(), 0);
+      assert.equal((await catalogTrace.locator('[data-test="trace-confirmed-page"]').textContent()).trim(), "");
+      await find.click();
+      await originalPanel.waitFor();
+      await visits.waitFor();
+      assert.deepEqual(reads.slice(3), [[1, null], [1, null]]);
+      check("real: a refused trace read clears history and requires a fresh ERPNext lookup", true);
     } finally {
       await admin.unroute(nativeTraceRequest);
     }
