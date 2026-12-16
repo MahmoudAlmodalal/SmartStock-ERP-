@@ -1420,6 +1420,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const heldConfirmation = admin.locator('[data-test="order-confirm-pending"]');
     await heldConfirmation.getByText(confirmRef, { exact: true }).waitFor();
     assert(await confirmOrder.locator('[data-test="order-confirm"]').isDisabled());
+    const confirmationMarker = await admin.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-order-confirmations:"));
+      return key ? JSON.parse(sessionStorage.getItem(key)) : [];
+    });
+    assert.deepEqual(confirmationMarker, [{ companyId: savedConfirmation.body.company_id,
+      orderId: savedConfirmation.body.order_id, orderReference: confirmRef }]);
+    await admin.reload();
+    await heldConfirmation.getByText(confirmRef, { exact: true }).waitFor();
+    await confirmOrder.locator('[data-test="order-pick"]').waitFor();
+    assert(await confirmOrder.locator('[data-test="order-pick"]').isDisabled());
     await heldConfirmation.locator('[data-test="order-confirm-check"]').click();
     const evidence = admin.locator('[data-test="order-confirm-readback"]');
     await evidence.getByText(savedConfirmation.data.sales_order, { exact: true }).waitFor();
@@ -1432,6 +1442,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(await reservedOnce.count(), 1);
     assert.equal(await reservedOnce.inputValue(), "1");
     check("real: a lost confirmation reads one original sales order and keeps exactly one reserved unit without another confirmation", true);
+    assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-confirmations:"))));
+    check("real: a held confirmation survives tab reload and recovers the exact sales order without repeating its reservation", true);
     await confirmOrder.locator('[data-test="order-cancel"]').click();
     await confirmOrder.locator('[data-status="cancelled"]').waitFor({ timeout: 60000 });
   } catch (error) {
