@@ -259,10 +259,16 @@ class TestAssemblyToOrder(IntegrationTestCase):
             })), "build_return_changed")
             self.assertEqual(frappe.db.count("Stock Entry", return_entries), before)
             self.assertEqual(shelf_and_wip(wo), (1, 1))
-            for _ in range(2):
-                self.assertEqual(confirm_build_return({
-                    **build, "inspected": True, "return_revision": current_revision,
-                })["status"], "cancelled")
+
+            with patch.dict(frappe.conf, {"smartstock_require_build_return_revision": {COMPANY_A: True}}):
+                self.assertEqual(code(self, lambda: confirm_build_return({**build, "inspected": True})),
+                                 "build_return_changed")
+                self.assertEqual(frappe.db.count("Stock Entry", return_entries), before)
+                self.assertEqual(shelf_and_wip(wo), (1, 1))
+                for _ in range(2):
+                    self.assertEqual(confirm_build_return({
+                        **build, "inspected": True, "return_revision": current_revision,
+                    })["status"], "cancelled")
             self.assertEqual(frappe.db.count("Stock Entry", return_entries), before + 1)
             self.assertEqual(balance(), ("1", "0", "1"))
             self.assertEqual(shelf_and_wip(wo), (0, 0))
