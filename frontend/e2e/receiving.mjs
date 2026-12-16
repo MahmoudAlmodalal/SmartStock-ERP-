@@ -3372,6 +3372,61 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.close();
 }
 {
+  const page = await open("single");
+  const panel = page.locator(".delivery");
+  await panel.locator("summary").click();
+  const shelf = panel.locator('[data-test="delivery-shelf"]');
+  await shelf.selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  const product = panel.locator('[data-test="delivery-product"]');
+  const save = panel.locator('[data-test="delivery-save"]');
+  for (let i = 0; i < 2; i++) {
+    await product.selectOption({ label: "RAM-001 · Fixture memory module" });
+    await save.click();
+    await panel.locator("article").nth(i).waitFor();
+  }
+  const delivery = await panel.locator("input.code").inputValue();
+  const confirm = panel.locator('[data-test="delivery-confirm-mine"]');
+  const routeMatch = url => url.pathname.endsWith(".change_delivery_line");
+  let posting = 0;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let observed;
+  const committed = new Promise(resolve => { observed = resolve; });
+  await page.route(routeMatch, async route => {
+    if (route.request().postDataJSON().action !== "confirm") { await route.continue(); return; }
+    posting++;
+    const response = await route.fetch();
+    observed(response.ok());
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    page.once("dialog", dialog => dialog.accept());
+    await confirm.click();
+    assert(await committed);
+    await panel.locator("summary").click();
+    await confirm.waitFor({ state: "detached" });
+    release();
+    const openAgain = panel.locator("button").first();
+    await panel.locator("summary").click();
+    await openAgain.waitFor();
+    await page.waitForFunction(() => !document.querySelector(".delivery button")?.disabled);
+    await panel.locator("input.code").fill(delivery);
+    const [status] = await Promise.all([
+      page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".delivery_lines")),
+      panel.locator("button").nth(1).click(),
+    ]);
+    const { message } = await status.json();
+    check("closing shared receiving mid-confirmation leaves the unsent line unposted",
+      posting === 1 && message.lines.length === 2 && message.lines.filter(line => line.result).length === 1);
+  } finally {
+    release();
+    await page.unroute(routeMatch);
+    await page.close();
+  }
+}
+{
   const page=await open("admin");
   page.setDefaultTimeout(6500);
   const layout=page.locator(".dashboard details").first();

@@ -87,7 +87,7 @@ function close() {
   failures.value = {};
 }
 async function open() {
-  if (!location.value || !draft.value.trim()) return;
+  if (busy.value || !location.value || !draft.value.trim()) return;
   close();
   scope.value = { company_id:props.company, warehouse:location.value.warehouse_id, delivery:draft.value.trim() };
   error.value = "";
@@ -202,20 +202,26 @@ async function save() {
   }
 }
 async function confirmMine() {
-  if (product.value || !navigator.onLine || busy.value || props.blocked || !scope.value || !window.confirm(t("confirmMine")+" · "+mine.value.length+"?")) return;
+  const active = scope.value;
+  const selectedLines = [...mine.value];
+  if (!active || !selectedLines.length || product.value || edit.value || pending.value.length
+    || !navigator.onLine || busy.value || props.blocked || !window.confirm(t("confirmMine")+" · "+selectedLines.length+"?")) return;
   busy.value = true;
   failures.value = {};
+  let attempted = false;
   try {
-    for (const line of mine.value) {
-      if (!scope.value) break;
-      try { await api.changeLine(scope.value,{action:"confirm",id:line.id,revision:line.revision}); }
+    for (const line of selectedLines) {
+      if (scope.value !== active || !navigator.onLine || props.blocked) break;
+      attempted = true;
+      try { await api.changeLine(active,{action:"confirm",id:line.id,revision:line.revision,expected_actor:props.login}); }
       catch (e) {
+        if (scope.value !== active) break;
         failures.value[line.id] = message(e);
-        if (!(e instanceof ApiError) || e.uncertain) break;
+        if (!(e instanceof ApiError) || e.uncertain || [401, 403].includes(e.status)) break;
       }
     }
-    await refresh();
-    emit("posted");
+    if (scope.value === active) await refresh();
+    if (attempted) emit("posted");
   } finally { busy.value = false; }
 }
 let queue = Promise.resolve();
@@ -270,8 +276,8 @@ function scan(code: string, stillActive?: () => boolean) {
     </section>
     <label>{{ t("deliveryId") }}<input v-model="draft" class="field code" :readonly="!!scope"/></label>
     <div class="flex flex-wrap gap-2">
-      <button v-if="!scope" class="action" :disabled="!location" @click="draft=createId();open()">{{ t("newDelivery") }}</button>
-      <button v-if="!scope" class="action" :disabled="!location || !draft" @click="open">{{ t("openDelivery") }}</button>
+      <button v-if="!scope" class="action" :disabled="busy || !location" @click="draft=createId();open()">{{ t("newDelivery") }}</button>
+      <button v-if="!scope" class="action" :disabled="busy || !location || !draft" @click="open">{{ t("openDelivery") }}</button>
       <button v-else class="action" :disabled="busy" @click="close">{{ t("cancel") }}</button>
     </div>
     <template v-if="scope">
@@ -309,7 +315,7 @@ function scan(code: string, stillActive?: () => boolean) {
         <label>{{ t("handReason") }}<input class="field" v-model.trim="reason" required/></label>
         <button class="action" :disabled="busy">{{ t("handOver") }}</button>
       </form>
-      <button class="action primary" :disabled="busy || !online || blocked || pending.length>0 || !mine.length || !!product || !!edit" @click="confirmMine">{{ t("confirmMine") }} ({{ mine.length }})</button>
+      <button class="action primary" :disabled="busy || !online || blocked || pending.length>0 || !mine.length || !!product || !!edit" data-test="delivery-confirm-mine" @click="confirmMine">{{ t("confirmMine") }} ({{ mine.length }})</button>
     </template>
   </details>
 </template>

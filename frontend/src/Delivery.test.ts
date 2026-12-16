@@ -76,6 +76,35 @@ describe("shared receiving draft identity", () => {
     } }));
   });
 
+  it("does not send other lines after the delivery panel closes during confirmation", async () => {
+    vi.spyOn(api, "delivery").mockResolvedValue({
+      supervisor: false, lines: [old, { ...old, id: "next-line" }],
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let release!: (line: DeliveryLine) => void;
+    const save = vi.spyOn(api, "changeLine").mockImplementationOnce(() =>
+      new Promise(resolve => { release = resolve; }));
+    app.mount(host);
+    await flush();
+    const confirm = field<HTMLButtonElement>("confirm-mine");
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(scope, {
+      action: "confirm", id: old.id, revision: old.revision, expected_actor: caller,
+    });
+    const details = host.querySelector<HTMLDetailsElement>("details.delivery")!;
+    details.open = false;
+    details.dispatchEvent(new Event("toggle"));
+    await flush();
+    expect(field("confirm-mine")).toBeNull();
+    const openButton = details.querySelector<HTMLButtonElement>("button")!;
+    expect(openButton.disabled).toBe(true);
+    release(old);
+    await flush();
+    expect(save).toHaveBeenCalledOnce();
+    expect(openButton.disabled).toBe(false);
+  });
+
   it("restores the selected row for editing and rejects duplicate or excess serials", async () => {
     vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [old] });
     const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
