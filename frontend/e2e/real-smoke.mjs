@@ -1099,24 +1099,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const creditSource = recoveredReturn.data.invoice;
     assert.ok(creditSource);
     function inspectionArtifacts() {
-      const rows = (doctype, filters) => {
-        const out = execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE,
-          "execute", "frappe.get_all", "--args", JSON.stringify([doctype]), "--kwargs",
-          JSON.stringify({ filters, pluck: "name" })],
-        { timeout: 30000, encoding: "utf8", stdio: "pipe" });
-        const items = JSON.parse(out.trim().split(/\r?\n/).at(-1));
-        assert(Array.isArray(items));
-        return items.sort();
-      };
-      return [
-        rows("Stock Entry", { remarks: ["like", "SmartStock inspection of return " + voucher + " [%"] }),
-        rows("Sales Invoice", { is_return: 1, return_against: creditSource }),
-        rows("SmartStock Membership Audit", { company: initialReturn.body.company_id,
-          membership: initialReturn.body.order_id, action: "shipment_return_inspected" }),
-      ];
+      const args = [initialReturn.body.company_id, initialReturn.body.order_id, voucher, creditSource];
+      const out = execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE,
+        "execute", "smartstock.test_invoice.fixture_inspection_artifacts", "--args", JSON.stringify(args)],
+      { timeout: 30000, encoding: "utf8", stdio: "pipe" });
+      const items = JSON.parse(out.trim().split(/\r?\n/).at(-1));
+      assert.deepEqual(Object.keys(items).sort(), ["audit", "credits", "stock"]);
+      for (const names of Object.values(items)) assert(Array.isArray(names));
+      return items;
     }
     const heldBefore = inspectionArtifacts();
-    assert.deepEqual(heldBefore, [[], [], []]);
+    assert.deepEqual(heldBefore, { stock: [], credits: [], audit: [] });
     const holdTab = await adminCtx.newPage();
     try {
       await holdTab.goto(admin.url());
@@ -1184,9 +1177,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(completedHistory.map(row => [row.delivery_return, row.disposition, row.stock_entry, row.credit_note]),
       [[voucher, "restock", inspection.data.stock_entry, inspection.data.credit_note]]);
     const committedArtifacts = inspectionArtifacts();
-    assert.deepEqual(committedArtifacts[0], [inspection.data.stock_entry]);
-    assert.deepEqual(committedArtifacts[1], [inspection.data.credit_note]);
-    assert.equal(committedArtifacts[2].length, 1);
+    assert.deepEqual(committedArtifacts.stock, [inspection.data.stock_entry]);
+    assert.deepEqual(committedArtifacts.credits, [inspection.data.credit_note]);
+    assert.equal(committedArtifacts.audit.length, 1);
     check("real: inspection readback shows the original stock and credit vouchers without another approval", true);
     await ord.locator('[data-status="returned"]').waitFor({ timeout: 60000 });
     check("real: approving the inspected return shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);

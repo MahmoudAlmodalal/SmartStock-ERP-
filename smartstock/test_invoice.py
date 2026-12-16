@@ -469,6 +469,22 @@ SENT = []
 FIXTURE_MODE_KEY = "smartstock_ci_accounting_mode"
 
 
+def fixture_inspection_artifacts(company, order, voucher, source_invoice):
+    """Return an explicit nonempty envelope even before the first inspection write."""
+    site = frappe.local.site or ""
+    if not site.startswith("fixture-") or not site.endswith("-a.smartstock.localhost"):
+        raise ValueError("Use a disposable SmartStock fixture site.")
+
+    def names(doctype, filters):
+        return sorted(frappe.get_all(doctype, filters=filters, pluck="name"))
+
+    return {
+        "stock": names("Stock Entry", {"remarks": ["like", f"SmartStock inspection of return {voucher} [%"]}),
+        "credits": names("Sales Invoice", {"is_return": 1, "return_against": source_invoice}),
+        "audit": names(AUDIT, {"company": company, "membership": order, "action": "shipment_return_inspected"}),
+    }
+
+
 def set_fixture_accounting_mode(mode: str) -> None:
     """Set the browser fixture's mode in its database, not in a worker-local config cache."""
     site = frappe.local.site or ""
