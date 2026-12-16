@@ -73,6 +73,7 @@ export type ApiErrorCode =
   | "bom_mismatch"
   | "bom_not_approved"
   | "work_order_state"
+  | "build_return_changed"
   | "build_serial_unsupported"
   | "assembly_inspection_state"
   | "assembly_inspection_serial"
@@ -151,6 +152,7 @@ const KNOWN: ApiErrorCode[] = [
   "bom_mismatch",
   "bom_not_approved",
   "work_order_state",
+  "build_return_changed",
   "build_serial_unsupported",
   "assembly_inspection_state",
   "assembly_inspection_serial",
@@ -378,6 +380,7 @@ export interface Build {
   work_order: string;
   status: "released" | "picked" | "paused" | "return_pending" | "completed" | "cancelled";
   can_cancel: boolean;
+  return_revision?: string;
   skus?: Record<string, string>;
   finished_serials?: string[];
   reserved_serials?: string[];
@@ -785,7 +788,7 @@ export const api = {
     call<Build>("POST", "replace_build_component", body).then((r) => r.data),
   cancelBuild: (body: BuildRequest) =>
     call("POST", "cancel_build", body),
-  confirmBuildReturn: (body: BuildRequest & { inspected: true }) =>
+  confirmBuildReturn: (body: BuildRequest & { inspected: true; return_revision?: string }) =>
     call("POST", "confirm_build_return", body),
   assembleOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string; work_order: string | null; skus?: Record<string, string>; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),

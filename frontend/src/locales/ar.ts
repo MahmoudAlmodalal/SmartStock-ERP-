@@ -943,6 +943,7 @@ const ar: typeof en = {
     assembly_inspection_state: "الفحص متاح لجهاز واحد اكتمل تجميعه وانجهّز للشحن.",
     assembly_inspection_serial: "استخدم نفس رقم الجهاز بالفحص الجديد.",
     build_serial_unsupported: "طريقة تتبّع الأرقام لهالتجميع مش مدعومة بهالشاشة.",
+    build_return_changed: "تغيّرت قائمة القطع المراد إرجاعها. افحص القائمة الحالية قبل إرجاع القطع.",
     work_order_state: "ما بصير التجميع ينفذ هالخطوة هلأ.",
     receipt_exceeds_order: "هذه الكمية أكبر من الكمية المتبقية في الطلب.",
     receipt_rate_missing: "المنتج بلا سعر معتمد، لذا لا يمكن تقييم الاستلام.",

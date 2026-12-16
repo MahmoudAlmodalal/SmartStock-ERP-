@@ -941,6 +941,7 @@ export default {
     assembly_inspection_state: "Only a completed, staged single-device build can be inspected.",
     assembly_inspection_serial: "Use the original device label for the retest.",
     build_serial_unsupported: "This assembly needs a serial tracking setup that this screen does not support.",
+    build_return_changed: "The return list changed. Inspect the current list before returning the parts.",
     work_order_state: "The build cannot take that step now.",
     receipt_exceeds_order: "That is more than the open quantity of the order.",
     receipt_rate_missing: "The product has no approved rate, so the receipt cannot be valued.",

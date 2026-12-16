@@ -1,6 +1,8 @@
 """Reconcile component swaps against the original ERPNext transfer and the audit trail."""
 
 from collections import defaultdict
+from hashlib import sha256
+from json import dumps
 
 import frappe
 
@@ -76,6 +78,14 @@ TRANSFER = "Material Transfer for Manufacture"
 def replacement_line(request, source, batch):
     return {"item_code": request["item_code"], "source": source, "quantity": 1, "batch": batch,
             "serials": [request["serial"]] if request["serial"] else []}
+
+
+def return_revision(work_order, lines):
+    """Identify the exact return manifest, including source shelf and tracked identity."""
+    rows = sorted(dumps([
+        line["item_code"], line["source"], line["quantity"], line["batch"], sorted(line["serials"]),
+    ], ensure_ascii=False, separators=(",", ":")) for line in lines)
+    return sha256(dumps([work_order, rows], ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
 def parts(wo, events):
@@ -184,7 +194,8 @@ def summary_view(access, wo, events, moves, codes, reserved):
         result["status"] = "paused"
         shortages.append({"item_code": failures[-1]["item_code"], "missing": 1})
     finished = finished_units(wo, moves) if result["status"] == "completed" else []
-    return {**result, "can_cancel": "manage_stock_counts" in access.capabilities,
+    revision = {"return_revision": return_revision(wo.name, lines)} if result["status"] == "return_pending" else {}
+    return {**result, **revision, "can_cancel": "manage_stock_counts" in access.capabilities,
             "skus": codes, "reserved_serials": reserved,
             "finished_serials": [serial for serial, _batch in finished],
             "components": list(summary.values()), "failures": failures, "shortages": shortages}

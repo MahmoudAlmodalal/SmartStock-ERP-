@@ -943,6 +943,7 @@ const de: typeof en = {
     assembly_inspection_state: "Nur ein fertiggestelltes und bereitgestelltes Einzelgerät kann geprüft werden.",
     assembly_inspection_serial: "Verwenden Sie für die Nachprüfung das ursprüngliche Geräteschild.",
     build_serial_unsupported: "Diese Art der Serienverfolgung wird von der Ansicht nicht unterstützt.",
+    build_return_changed: "Die Rückgabeliste wurde geändert. Prüfen Sie die aktuelle Liste vor der Rückgabe der Teile.",
     work_order_state: "Die Montage kann diesen Schritt jetzt nicht ausführen.",
     receipt_exceeds_order: "Das ist mehr als die offene Menge der Bestellung.",
     receipt_rate_missing: "Das Produkt hat keinen freigegebenen Preis, der Wareneingang kann nicht bewertet werden.",

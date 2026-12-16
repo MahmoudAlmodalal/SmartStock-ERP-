@@ -419,7 +419,7 @@ def _cancel_linked_order(access, wo):
 
 def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     """Put the components back on their shelves, then close the Work Order."""
-    access, wo = _order_lock(payload, {"inspected"})
+    access, wo = _order_lock(payload, {"inspected", "return_revision"})
     _require_supervisor(access)
     state = _state(wo)
     if state == "cancelled":
@@ -429,6 +429,8 @@ def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("inspected") is not True:
         raise _invalid("inspected", "Confirm that all returning components have passed inspection.")
     lines, _ = assembly_parts.parts(wo, assembly_parts.history(access, wo))
+    if "return_revision" in payload and payload["return_revision"] != assembly_parts.return_revision(wo.name, lines):
+        raise AccessError("build_return_changed", 409, "The return list changed. Inspect the current list before returning parts.")
     reservations = _reservations(wo)
     assembly_parts.verify_reserved(wo, lines, reservations)
     _check_component_shelves(access, ((line["source"], line["item_code"]) for line in lines))

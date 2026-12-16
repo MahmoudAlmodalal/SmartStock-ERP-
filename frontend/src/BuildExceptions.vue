@@ -20,7 +20,7 @@ const serial = ref("");
 const reason = ref("");
 const inspected = ref(false);
 const returnContents = computed(() => JSON.stringify([
-  props.companyId, props.build.work_order, props.build.status, props.build.can_cancel,
+  props.companyId, props.build.work_order, props.build.status, props.build.can_cancel, props.build.return_revision,
   props.build.components.map(part =>
     JSON.stringify([part.item_code, part.quantity, [...part.serials].sort()])).sort(),
 ]));
@@ -41,6 +41,12 @@ const replace = () => props.run(() => api.replaceBuildComponent({
   ...request(), item_code: failed.value!.item_code, serial: serial.value.trim(),
   operation_reference: crypto.randomUUID(),
 }));
+const returnParts = () => {
+  const revision = props.build.return_revision;
+  return props.run(() => api.confirmBuildReturn({
+    ...request(), inspected: true, ...(revision ? { return_revision: revision } : {}),
+  }));
+};
 const input = "block rounded border border-slate-500 px-2 min-h-11 max-w-full dark:bg-slate-800";
 const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabled:opacity-50";
 </script>
@@ -102,7 +108,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
     <div v-if="build.can_cancel && build.status === 'return_pending'" class="flex flex-wrap items-center gap-3">
       <label><input v-model="inspected" type="checkbox" data-test="build-inspect" /> {{ t("buildInspected") }}</label>
       <button type="button" :class="button" :disabled="busy || !inspected" data-test="build-return"
-        @click="run(() => api.confirmBuildReturn({ ...request(), inspected: true }))">{{ t("buildReturn") }}</button>
+        @click="returnParts">{{ t("buildReturn") }}</button>
     </div>
     <div v-else-if="build.can_cancel && ['released', 'picked', 'paused'].includes(build.status)" class="flex flex-wrap items-center gap-2">
       <button v-if="!cancelling" type="button" :class="button" :disabled="busy" data-test="build-cancel" @click="cancelling = true">{{ t("buildCancel") }}</button>
