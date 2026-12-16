@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import { api, type ApiError, type InventoryTrace, type Product } from "./api";
+import { api, ApiError, type InventoryTrace, type Product } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { numberFormat, t } from "./i18n";
 
@@ -65,8 +65,17 @@ async function search(page?: number) {
     query.value = criteria;
   } catch (e) {
     if (revision === searchRevision) {
-      error.value = e as ApiError;
-      if (anchor && error.value.code === "validation_error" && error.value.fields?.after_movement) {
+      const failure = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
+      const accessDenied = failure.status === 401 || failure.status === 403
+        || ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code);
+      if (accessDenied) {
+        // A refused page also invalidates previously visible figures and cursor history.
+        clearSearch();
+        error.value = failure;
+        return;
+      }
+      error.value = failure;
+      if (anchor && failure.code === "validation_error" && failure.fields?.after_movement) {
         restartRequired.value = true;
       } else if (page !== undefined && result.value) failedPage.value = page;
     }

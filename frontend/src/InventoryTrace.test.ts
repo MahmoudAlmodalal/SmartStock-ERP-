@@ -280,6 +280,35 @@ describe("inventory trace search", () => {
     expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "A"], [2, "A"], [3, "B"], [2, "A"], [1], [2, "NEW"]]);
   });
 
+  it.each([
+    ["authentication_required", 401],
+    ["permission_denied", 403],
+    ["company_inactive", 409],
+  ] as const)("clears visible trace evidence and cursor on %s", async (code, status) => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), original_assembly: original,
+        latest_component_check: componentCheck, next_after_movement: "EARLIER" })
+      .mockRejectedValueOnce(new ApiError(code, status, "Access is no longer available"))
+      .mockResolvedValueOnce(trace("PART"));
+    await setup();
+    await edit("PART");
+    await submit();
+    expect(originalPanel()).not.toBeNull();
+    expect(componentPanel()).not.toBeNull();
+    const next = [...root.querySelectorAll<HTMLButtonElement>('button[type="button"]')].find(b => !b.disabled)!;
+    next.click();
+    await flush();
+    expect(root.querySelector('[role="alert"]')).not.toBeNull();
+    expect(result()).toBeUndefined();
+    expect(originalPanel()).toBeNull();
+    expect(componentPanel()).toBeNull();
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent).toBe("");
+    expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
+    await submit();
+    expect(result()).toContain("PART");
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "EARLIER"], [1]]);
+  });
+
   it("returns to page one instead of silently shifting when the server rejects a boundary", async () => {
     locale.value = "en";
     const search = vi.spyOn(api, "traceInventory")
