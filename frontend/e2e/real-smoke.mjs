@@ -1402,6 +1402,38 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await cancellationOrder.locator('[data-status="cancelled"]').waitFor();
     assert.equal(await stagingQuantity(), stagedBefore);
     check("real: separately confirming the physical return releases the staged unit", true);
+
+    const confirmRef = "SMOKE-ORDER-CONFIRM-READBACK-1";
+    await admin.fill('[data-test="import-seller"]', returnSeller);
+    await admin.fill('[data-test="import-marketplace"]', returnMarket);
+    await admin.fill('[data-test="import-file"]', [H, `${confirmRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    const confirmImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(confirmImport.data.orders_new, 1);
+    const confirmOrder = admin.locator('[data-test="order"]').filter({ has: admin.getByText(confirmRef, { exact: true }) });
+    let sentConfirms = 0;
+    const observeConfirms = request => { if (isFixturePost(request, "confirm_order")) ++sentConfirms; };
+    admin.on("request", observeConfirms);
+    const savedConfirmation = await fixturePostReply(admin, "confirm_order",
+      () => confirmOrder.locator('[data-test="order-confirm"]').click(), { loseReply: true });
+    assert.equal(savedConfirmation.data.status, "confirmed");
+    assert(savedConfirmation.data.sales_order);
+    const heldConfirmation = admin.locator('[data-test="order-confirm-pending"]');
+    await heldConfirmation.getByText(confirmRef, { exact: true }).waitFor();
+    assert(await confirmOrder.locator('[data-test="order-confirm"]').isDisabled());
+    await heldConfirmation.locator('[data-test="order-confirm-check"]').click();
+    const evidence = admin.locator('[data-test="order-confirm-readback"]');
+    await evidence.getByText(savedConfirmation.data.sales_order, { exact: true }).waitFor();
+    await confirmOrder.locator('[data-status="confirmed"]').waitFor({ timeout: 60000 });
+    assert.equal(sentConfirms, 1);
+    admin.off("request", observeConfirms);
+    await confirmOrder.locator('[data-test="order-picklist"]').click();
+    const reservedOnce = confirmOrder.locator('[data-test="collect-qty"]');
+    await reservedOnce.waitFor();
+    assert.equal(await reservedOnce.count(), 1);
+    assert.equal(await reservedOnce.inputValue(), "1");
+    check("real: a lost confirmation reads one original sales order and keeps exactly one reserved unit without another confirmation", true);
+    await confirmOrder.locator('[data-test="order-cancel"]').click();
+    await confirmOrder.locator('[data-status="cancelled"]').waitFor({ timeout: 60000 });
   } catch (error) {
     console.log("orders flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
