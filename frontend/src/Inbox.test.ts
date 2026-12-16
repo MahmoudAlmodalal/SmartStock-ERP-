@@ -1,6 +1,6 @@
 import { createApp, nextTick } from "vue";
 import { expect, it, vi } from "vitest";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import Inbox from "./Inbox.vue";
 
 async function flush() {
@@ -44,3 +44,38 @@ it("keeps the last verified alerts during an interrupted refresh without writing
     vi.useRealTimers();
   }
 });
+
+it.each(["authentication_required", "permission_denied", "company_inactive"] as const)(
+  "drops cached alerts on %s even if the other refresh request fails first",
+  async code => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.spyOn(api, "inbox").mockResolvedValueOnce([{ id: "alert", view: "orders", label: "STALE-ORDER", time: "2027-01-01" }])
+      .mockRejectedValueOnce(new Error("Temporary network failure"));
+    let deny!: (error: ApiError) => void;
+    const pending = new Promise<never>((_, reject) => { deny = reject; });
+    vi.spyOn(api, "preference").mockResolvedValueOnce({ revision: 1, value: { read: [], muted: [] } })
+      .mockReturnValueOnce(pending);
+    const save = vi.spyOn(api, "savePreference");
+    const root = document.createElement("div");
+    const app = createApp(Inbox, { company: "company-a", views: ["orders"] });
+    try {
+      app.mount(root);
+      await flush();
+      expect(root.textContent).toContain("STALE-ORDER");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await flush();
+      expect(root.textContent).toContain("STALE-ORDER");
+      deny(new ApiError(code, code === "authentication_required" ? 401 : code === "permission_denied" ? 403 : 409, "Access changed"));
+      await flush();
+      expect(root.textContent).not.toContain("STALE-ORDER");
+      expect(root.querySelector('[data-test="inbox-mark-all"]')).toBeNull();
+      expect(root.querySelector<HTMLFieldSetElement>("fieldset")?.disabled).toBe(true);
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      app.unmount();
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  },
+);

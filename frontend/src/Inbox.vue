@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { Bell, X } from "@lucide/vue";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { label } from "./navigation";
 import { t } from "./i18n";
 import { formatRoute, type View } from "./route";
@@ -21,18 +21,40 @@ const enabled=computed(()=>events.value.filter(e=>props.views.includes(e.view)&&
 const unread=computed(()=>enabled.value.filter(e=>!read.value.includes(e.id)));
 let revision=0;
 let timer:ReturnType<typeof setInterval>;
+function handleFailure(failure: unknown) {
+  failed.value = true;
+  if (failure instanceof ApiError && (
+    failure.status === 401 || failure.status === 403 ||
+    ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code)
+  )) {
+    events.value = [];
+    read.value = [];
+    muted.value = [];
+    revision = 0;
+    ready.value = false;
+  }
+}
+function checkAccess<T>(request: Promise<T>): Promise<T> {
+  return request.catch(failure => {
+    handleFailure(failure);
+    throw failure;
+  });
+}
 async function load(){
   if(busy.value) return;
   busy.value=true;
   try {
-    const [data,pref]=await Promise.all([api.inbox(props.company),api.preference(props.company,"alerts")]);
-    events.value=data;
-    read.value=Array.isArray(pref.value.read)?pref.value.read:[];
-    muted.value=Array.isArray(pref.value.muted)?pref.value.muted:[];
-    revision=pref.revision;
+    const [data, pref] = await Promise.allSettled([
+      checkAccess(api.inbox(props.company)), checkAccess(api.preference(props.company, "alerts")),
+    ]);
+    if (data.status !== "fulfilled" || pref.status !== "fulfilled") return;
+    events.value = data.value;
+    read.value = Array.isArray(pref.value.value.read) ? pref.value.value.read : [];
+    muted.value = Array.isArray(pref.value.value.muted) ? pref.value.value.muted : [];
+    revision = pref.value.revision;
     ready.value=true;
     failed.value=false;
-  } catch { failed.value=true; }
+  } catch (failure) { handleFailure(failure); }
   finally {busy.value=false;}
 }
 async function save(ids:string[], mute?:string){
@@ -46,7 +68,7 @@ async function save(ids:string[], mute?:string){
     read.value=next;
     muted.value=categories;
     failed.value=false;
-  }catch{failed.value=true;}
+  }catch(failure){handleFailure(failure);}
   finally{busy.value=false;}
 }
 function follow(e:Events[number]){
