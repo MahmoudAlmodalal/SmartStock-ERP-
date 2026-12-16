@@ -440,6 +440,31 @@ class TestReturn(IntegrationTestCase):
                 self.assertEqual(posting_counts(), counts)
 
 
+    def test_datev_exact_read_reaches_a_batch_older_than_the_recent_list(self):
+        with signed_in_as(ADMINISTRATOR):
+            batch_type = "SmartStock DATEV Batch"
+            fixture_file = b"synthetic fixture only"
+            fields = {"doctype": batch_type, "company": COMPANY_A,
+                      "period_start": "2025-01-01", "period_end": "2025-01-31", "row_count": 1,
+                      "documents": "[]", "file_base64": base64.b64encode(fixture_file).decode("ascii"),
+                      "file_sha256": hashlib.sha256(fixture_file).hexdigest()}
+            older = frappe.get_doc({**fields, "status": "accepted", "decision_reference": "DATEV-OLDER-FIXTURE"})
+            older.insert(ignore_permissions=True)
+            frappe.db.set_value(batch_type, older.name, "creation", "2025-02-01 09:00:00", update_modified=False)
+            for _ in range(100):
+                frappe.get_doc({**fields, "status": "prepared"}).insert(ignore_permissions=True)
+
+            recent = list_batches(COMPANY_A)["batches"]
+            self.assertEqual(len(recent), 100)
+            self.assertNotIn(older.name, {row["batch_id"] for row in recent})
+            read = list_batches(COMPANY_A, older.name)["batches"]
+            self.assertEqual(read, [{"batch_id": older.name, "period_start": "2025-01-01",
+                                    "period_end": "2025-01-31", "status": "accepted",
+                                    "decision_reference": "DATEV-OLDER-FIXTURE", "row_count": 1,
+                                    "file_sha256": fields["file_sha256"]}])
+            self.assertEqual(list_batches(COMPANY_A)["batches"], recent)
+
+
 SENT = []
 FIXTURE_MODE_KEY = "smartstock_ci_accounting_mode"
 
