@@ -97,6 +97,51 @@ describe("replenishment coverage", () => {
     }
   });
 
+  it("preserves edited thresholds but blocks save and removal until current rules can be read", async () => {
+    const product: Product = { product_id: "A", sku: "A", name: "Fixture", active: true, unit_code: "pcs" };
+    const supplier: Supplier = { supplier_id: "supplier", name: "Fixture", email: "", active: true };
+    let rejectRefresh!: (error: ApiError) => void;
+    const refresh = new Promise<{ rules: ReorderRule[] }>((_resolve, reject) => { rejectRefresh = reject; });
+    vi.spyOn(api, "reorderRules").mockResolvedValueOnce({ rules: [rule(0)] })
+      .mockReturnValueOnce(refresh).mockResolvedValue({ rules: [rule(3)] });
+    const save = vi.spyOn(api, "setReorderRule").mockResolvedValue({ product_id: "A" });
+    const panel = setup([product], [supplier]);
+    try {
+      panel.toggle();
+      await flush();
+      [...panel.root.querySelectorAll("button")].find(b => b.textContent?.trim() === "A")!.click();
+      await flush();
+      const minimum = panel.root.querySelector<HTMLInputElement>('input[type="number"]')!;
+      minimum.value = "9";
+      minimum.dispatchEvent(new Event("input"));
+      await flush();
+      const submit = () => panel.root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      const remove = () => [...panel.root.querySelectorAll("fieldset button")].find(button => button.textContent?.trim() === "Remove replenishment rule")!;
+      await panel.reload();
+      expect(panel.root.querySelector("fieldset")?.disabled).toBe(true);
+      submit();
+      remove().dispatchEvent(new Event("click"));
+      rejectRefresh(new ApiError("network", 0, "offline"));
+      await flush();
+      expect(panel.root.querySelector("fieldset")?.disabled).toBe(true);
+      submit();
+      remove().dispatchEvent(new Event("click"));
+      expect(save).not.toHaveBeenCalled();
+      panel.root.querySelector<HTMLButtonElement>('[data-test="replenishment-retry"]')!.click();
+      await flush();
+      expect(panel.root.querySelector("fieldset")?.disabled).toBe(false);
+      expect(minimum.value).toBe("9");
+      expect(save).not.toHaveBeenCalled();
+      submit();
+      await flush();
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        company_id: "company", product_id: "A", supplier_id: "supplier", minimum: 9, target: 12, lead_days: 3,
+      });
+    } finally {
+      panel.app.unmount();
+    }
+  });
+
   it("hides a stale suggestion on read failure and only reads when retrying", async () => {
     const read = vi.spyOn(api, "reorderRules").mockResolvedValueOnce({ rules: [rule(0)] })
       .mockRejectedValueOnce(new ApiError("network", 0, "offline")).mockResolvedValue({ rules: [rule(3)] });

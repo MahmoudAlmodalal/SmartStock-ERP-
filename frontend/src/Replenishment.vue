@@ -100,7 +100,7 @@ function chooseRule(rule: ReorderRule) {
 
 function save(remove = false) {
   const productId = product.value?.product_id;
-  if (!productId || busy.value) return;
+  if (!productId || busy.value || refreshing.value || refreshError.value) return;
   return run(async () => {
     const body = { company_id: props.companyId, product_id: productId };
     await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
@@ -167,7 +167,7 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
       <p v-if="savedDraft" role="status" data-test="reorder-draft-saved">{{ t("supplierDraftSaved") }}</p>
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
       <form @submit.prevent="save()">
-        <fieldset class="grid gap-2 sm:grid-cols-2" :disabled="busy">
+        <fieldset class="grid gap-2 sm:grid-cols-2" :disabled="busy || refreshing || refreshError">
           <div class="space-y-2 sm:col-span-2">
             <ActiveSkuPicker v-model="product" :company-id="companyId" :products="products" required
               :input-class="input" :button-class="button" search-test="reorder" select-test="reorder-product" />
@@ -182,7 +182,7 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
           <label>{{ t("reorderTarget") }}<input v-model.number="target" :class="input" type="number" :min="minimum + 1" max="1000000" step="1" required></label>
           <label>{{ t("reorderLead") }}<input v-model.number="lead" :class="input" type="number" min="0" max="365" step="1" required></label>
           <div class="flex items-end gap-2">
-            <button :class="[button, 'border border-slate-500']" :disabled="busy">{{ t("save") }}</button>
+            <button :class="[button, 'border border-slate-500']">{{ t("save") }}</button>
             <button v-if="rules.some((r) => r.product_id === product?.product_id)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="save(true)">{{ t("reorderRemove") }}</button>
           </div>
         </fieldset>
