@@ -1,0 +1,58 @@
+import { createApp, nextTick, type App } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, ApiError, type ManufacturingOverview } from "./api";
+import Planning from "./ManufacturingPlan.vue";
+
+const work = { work_order: "WO-FIXTURE", sku: "FIXTURE", status: "Not Started", quantity: "1",
+  produced_quantity: "0", planned_start: "2027-01-16 10:00:00", planned_end: null,
+  planned_material: "20", actual_material: null, planned_labor: "10", actual_labor: "0",
+  additional_cost: "0", operations: [] };
+const report: ManufacturingOverview = { currency: "EUR", work_orders: [work], capacity: [] };
+let app: App;
+let host: HTMLDivElement;
+const field = <T extends HTMLElement = HTMLElement>(id: string) => host.querySelector<T>(`[data-test="planning-${id}"]`)!;
+const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); await nextTick(); };
+const set = (id: string, value: string, event = "input") => {
+  const input = field<HTMLInputElement>(id);
+  input.value = value;
+  input.dispatchEvent(new Event(event));
+};
+
+describe("work order already released while the planning read fails", () => {
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+    app = createApp(Planning, { companyId: "company", userLogin: "fixture", businessDate: "2027-01-15", input: "", button: "" });
+  });
+  afterEach(() => { app.unmount(); host.remove(); sessionStorage.clear(); vi.restoreAllMocks(); });
+
+  it("keeps the acknowledgement, requires the exact work order, and retries only the correct date read", async () => {
+    vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
+    const release = vi.spyOn(api, "scheduleBuild").mockResolvedValue({ work_order: work.work_order, status: "released", shortages: [] });
+    const read = vi.spyOn(api, "manufacturingOverview")
+      .mockRejectedValueOnce(new ApiError("server", 503, "Temporary fixture read failure"))
+      .mockResolvedValueOnce({ ...report, work_orders: [{ ...work, work_order: "OTHER-WORK" }] })
+      .mockResolvedValueOnce(report);
+    app.mount(host);
+    field("schedule-open").click();
+    await flush();
+    set("bom", "BOM-FIXTURE", "change");
+    set("time", "2027-01-16T10:00");
+    field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(host.textContent).toContain(work.work_order);
+    expect(field("pending")).toBeNull();
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);
+    field("reload-released").click();
+    await flush();
+    expect(field("release-readback")).not.toBeNull();
+    expect(host.textContent).not.toContain("OTHER-WORK");
+    field("reload-released").click();
+    await flush();
+    expect(field("release-readback")).toBeNull();
+    expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(false);
+    expect(host.querySelector("table")).not.toBeNull();
+    expect(read.mock.calls).toEqual(Array.from({ length: 3 }, () => ["company", "2027-01-16", "2027-01-16"]));
+    expect(release).toHaveBeenCalledOnce();
+  });
+});

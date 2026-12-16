@@ -3264,12 +3264,29 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a lost build confirmation survives reload and blocks another release",
     (await pendingBuild.innerText()).includes("2027-01-02T09:00")
       && await planning.getByRole("button", { name: "Schedule a build" }).isDisabled());
+  let releasePosts = 0;
+  const countBuildPost = request => { if (isFixturePost(request, "schedule_build")) releasePosts++; };
+  admin.on("request", countBuildPost);
   const retriedBuild = await fixturePostReply(admin, "schedule_build",
-    () => planning.locator('[data-test="planning-retry"]').click());
+    () => planning.locator('[data-test="planning-retry"]').click(), { failNextRead: "manufacturing_overview" });
   await pendingBuild.waitFor({ state: "detached" });
   check("retrying a build uses the original reference and returns the same work order",
     JSON.stringify(retriedBuild.body) === JSON.stringify(lostBuild.body)
       && retriedBuild.data.work_order === lostBuild.data.work_order);
+  const retryPlan = planning.locator('[data-test="planning-reload-released"]');
+  await retryPlan.waitFor();
+  await planning.getByText(retriedBuild.data.work_order, { exact: true }).waitFor();
+  assert(await planning.getByRole("button", { name: "Schedule a build" }).isDisabled());
+  const [planRead] = await Promise.all([
+    admin.waitForRequest(request => request.method() === "GET" && new URL(request.url()).pathname.endsWith(".manufacturing_overview")),
+    retryPlan.click(),
+  ]);
+  await retryPlan.waitFor({ state: "detached" });
+  const recoveredPeriod = new URL(planRead.url()).searchParams;
+  check("reloading a plan after confirmed release reads the same dates without releasing again",
+    releasePosts === 1 && recoveredPeriod.get("period_start") === "2027-01-02"
+    && recoveredPeriod.get("period_end") === "2027-01-02");
+  admin.off("request", countBuildPost);
   await planning.getByText(/30 of 480 minutes scheduled/).waitFor();
   await planning.getByText("JOB-MOCK-1", { exact: true }).waitFor();
   check("a scheduled build shows its work order, operating costs and workstation load", (await planning.getByRole("table").count()) === 1);

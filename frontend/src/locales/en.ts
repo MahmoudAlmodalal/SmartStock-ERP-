@@ -450,6 +450,8 @@ export default {
   manufacturingCleanupError: "The browser could not clear the retry reference. Clearing it will not send another work order.",
   manufacturingStart: "Planned start (ERPNext site time)",
   manufacturingRelease: "Release work order",
+  manufacturingPlanRefresh: "The work order was released. Reload the plan to see it; do not release it again.",
+  manufacturingReloadPlan: "Reload the plan",
   manufacturingReleased: "Work order released",
   portalTitle: "SmartStock Customer Portal",
   navRepairs: "Repairs",

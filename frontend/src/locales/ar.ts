@@ -452,6 +452,8 @@ const ar: typeof en = {
   manufacturingCleanupError: "المتصفح ما قدر يمسح المرجع. إعادة محاولة مسحه ما بتبعت أمر تجميع جديد.",
   manufacturingStart: "موعد البدء المخطط (بتوقيت موقع ERPNext)",
   manufacturingRelease: "إصدار أمر التصنيع",
+  manufacturingPlanRefresh: "تم إصدار أمر التصنيع. أعد تحميل الخطة لعرضه، ولا تُصدره مرة أخرى.",
+  manufacturingReloadPlan: "أعد تحميل الخطة",
   manufacturingReleased: "تم إصدار أمر التصنيع",
   portalTitle: "بوابة عملاء SmartStock",
   navRepairs: "الصيانة",
