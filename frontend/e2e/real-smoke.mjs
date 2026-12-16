@@ -3135,6 +3135,116 @@ try {
   }
 }
 
+// A late fixture reply must not start the next stock confirmation after closing the panel.
+{
+  const isChange = url => url.pathname.endsWith(".change_delivery_line");
+  let release;
+  let routeInstalled = false;
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const company = receiptScope.company_id;
+    const sku = "a0000000-0000-4000-8f00-000000000005"; // seeded serialized repair item
+    const shelf = "a0000000-0000-4000-8003-000000000002"; // fixture B-03
+    await page.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    await page.reload();
+    const shared = page.locator(".delivery");
+    const summary = shared.locator("summary");
+    await summary.waitFor();
+    if ((await shared.getAttribute("open")) === null) await summary.click();
+    await shared.locator('[data-test="delivery-shelf"]').selectOption(shelf);
+    const [opened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".delivery_lines")),
+      shared.locator("button").first().click(),
+    ]);
+    const readURL = opened.url();
+    const before = await readShelfLedger();
+    const product = shared.locator('[data-test="delivery-product"]');
+    const serials = shared.locator('[data-test="delivery-serials"]');
+    const save = shared.locator('[data-test="delivery-save"]');
+    const drafts = [];
+    for (let i = 0; i < 2; i++) {
+      await product.selectOption(sku);
+      await serials.fill("SHARED-BATCH-" + randomUUID());
+      const added = await fixturePostReply(page, "change_delivery_line", () => save.click());
+      assert.equal(added.data.result, null);
+      drafts.push(added.data);
+      await shared.locator("article").nth(i).waitFor();
+    }
+    const held = new Promise(resolve => { release = resolve; });
+    let pendingReply;
+    const firstConfirmation = new Promise(resolve => { pendingReply = resolve; });
+    let sent = 0;
+    await page.route(isChange, async route => {
+      const request = route.request().postDataJSON();
+      if (request?.action !== "confirm") { await route.continue(); return; }
+      sent++;
+      try {
+        const response = await route.fetch({ timeout: 20000 });
+        const body = await response.json();
+        pendingReply({ body, status: response.status(), id: request.id });
+        await held;
+        await route.fulfill({ response });
+      } catch (error) {
+        pendingReply({ error: String(error) });
+        await route.abort().catch(() => {});
+      }
+    });
+    routeInstalled = true;
+    const confirmation = shared.locator('[data-test="delivery-confirm-mine"]');
+    page.once("dialog", dialog => dialog.accept());
+    await confirmation.click();
+    const reply = await Promise.race([firstConfirmation, new Promise(resolve => {
+      const timer = setTimeout(() => resolve({ error: "No fixture confirmation reply" }), 25000);
+      timer.unref();
+    })]);
+    assert.equal(reply.status, 200, reply.error ?? reply.body?.error?.code);
+    assert.equal(reply.body.message.id, reply.id);
+    await summary.click();
+    await confirmation.waitFor({ state: "detached" });
+    release();
+    await summary.click();
+    const openAgain = shared.locator("button").nth(1);
+    await shared.locator("input.code").fill(new URL(readURL).searchParams.get("delivery"));
+    await openAgain.waitFor({ state: "visible" });
+    await page.waitForFunction(() => !!document.querySelector(".delivery button") && !document.querySelector(".delivery button").disabled);
+    const [reopened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && response.url() === readURL),
+      openAgain.click(),
+    ]);
+    const { message } = await reopened.json();
+    assert.equal(sent, 1);
+    assert.equal(message.lines.length, 2);
+    const recorded = message.lines.find(line => line.id === reply.id);
+    const waiting = message.lines.find(line => line.id !== reply.id);
+    assert.deepEqual(recorded.result, reply.body.message.result);
+    assert.equal(waiting.result, null);
+    assert.ok(drafts.some(line => line.id === waiting.id));
+    const after = await readShelfLedger();
+    assert.equal(after.total, before.total + 1);
+    // Match the operation rather than ERPNext's temporary ledger-row name.
+    assert.deepEqual(after.movements.filter(line => drafts.some(draft => draft.request.operation_ref === line.operation_ref))
+      .map(line => [line.operation_ref, line.location_id, line.quantity, line.type]),
+    [[recorded.request.operation_ref, shelf, "1", "receipt"]]);
+    check("real: closing shared receiving during the first reply leaves the second line and its stock unposted", true);
+
+    async function readShelfLedger() {
+      const query = { company_id: company, product_id: sku, location_id: shelf, page_size: "100" };
+      return page.evaluate(async filters => {
+        const url = "/api/method/smartstock.api.v1.list_movements?" + new URLSearchParams(filters);
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error("Fixture ledger read failed: HTTP " + response.status);
+        return (await response.json()).message;
+      }, query);
+    }
+  } catch (error) {
+    console.log("real shared receiving confirmation interruption failed:", String(error).slice(0, 450));
+    check("real: closing shared receiving during the first reply leaves the second line and its stock unposted", false);
+  } finally {
+    release?.();
+    if (routeInstalled) await page.unroute(isChange);
+  }
+}
+
 // Leave real, linked invoice evidence in the disposable source before backup.
 // The earlier purchasing tests deliberately used reference-only invoices.
 if (results.every(([, ok]) => ok)) {
