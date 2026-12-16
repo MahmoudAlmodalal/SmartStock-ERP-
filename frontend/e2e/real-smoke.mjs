@@ -506,6 +506,26 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         selectedSubtotal === "10.00 EUR" && JSON.stringify(previewPosts) === '["preview_supplier_bill","preview_supplier_bill"]');
       check("real: supplier bill preview displays the exact SKU, selected quantity, original rate, and line subtotal",
         selectedLine.join("|") === `RAM-001|1|${selected.data.lines[0].unit_rate} EUR|10.00 EUR`);
+      // Keep native receipt and price evidence intact; alter only the mock browser reply.
+      const previewEndpoint = url => url.pathname.endsWith(".preview_supplier_bill");
+      await admin.route(previewEndpoint, async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        assert(response.ok() && body.message?.receipt_subtotal === "10.00");
+        await route.fulfill({ response, json: { ...body, message: { ...body.message, receipt_subtotal: "10.01" } } });
+      }, { times: 1 });
+      const showSelected = previewLot.locator('[data-test="supplier-bill-preview-selected"]');
+      await showSelected.click();
+      await previewLot.getByRole("alert").waitFor();
+      assert.equal(await previewLot.locator('[data-test="supplier-bill-preview-result"]').count(), 0);
+      const corrected = await fixturePostReply(admin, "preview_supplier_bill", () => showSelected.click());
+      const recoveredTotal = previewLot.locator('[data-test="supplier-bill-preview-total"]');
+      await recoveredTotal.waitFor();
+      assert.equal(await recoveredTotal.innerText(), "10.00 EUR");
+      check("real: supplier preview hides a mismatched subtotal and rereads the same lot without billing",
+        corrected.data.receipt_subtotal === "10.00" && JSON.stringify(corrected.body) === JSON.stringify(selected.body) &&
+        await two.locator('[data-test="invoice-save"]').count() === 0 && previewPosts.length === 4 &&
+        previewPosts.every(method => method === "preview_supplier_bill"));
     } finally {
       admin.off("request", countPreviewPosts);
       await previewHistory.click();
