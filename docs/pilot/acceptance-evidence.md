@@ -23,6 +23,12 @@ The accepted-only native receipt check compares the full received count with the
 
 These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
+### Replenishment rule editing after a read failure
+
+[The disposable ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49747272725) interrupted the rule-list read after a fixture stock count. The unsaved minimum stayed in the form, Save and Remove remained disabled, and Retry read the updated availability without saving or deleting a rule. The component test separately verified that only an explicit Save after recovery sends the edited threshold.
+
+For operator practice, record which values are still unsaved after recovering the list. Compare them with the intended thresholds before saving; a successful retry is a read, not a confirmation that edits were saved.
+
 ### Order import and operator recovery
 
 | What to exercise | Verified on disposable ERPNext fixtures |
