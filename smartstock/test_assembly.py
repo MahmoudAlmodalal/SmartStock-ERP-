@@ -179,7 +179,12 @@ class TestAssemblyFlow(IntegrationTestCase):
             self.assertEqual(cancel_build({"company_id": COMPANY_A, "work_order": wo})["status"], "return_pending")
             self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "awaiting_stock")
             self.assertEqual(code(self, lambda: complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c-2"})), "work_order_state")
-            self.assertEqual(confirm_build_return({"company_id": COMPANY_A, "work_order": wo, "inspected": True})["status"], "cancelled")
+            # Enabling the revision requirement for another company must not affect this client.
+            with patch.dict(frappe.conf, {"smartstock_require_build_return_revision": {COMPANY_B: True}}):
+                self.assertEqual(
+                    confirm_build_return({"company_id": COMPANY_A, "work_order": wo, "inspected": True})["status"],
+                    "cancelled",
+                )
             self.assertEqual(balance(), ("2", "0", "2"))
             self.assertEqual(shelf_and_wip(wo), (0, 0))
             self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "released")
