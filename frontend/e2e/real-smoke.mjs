@@ -1473,6 +1473,46 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.off("request", recordReportRead);
     }
     await stage("real-reports");
+    await admin.click('[data-test="nav-home"]');
+    const dashboard = admin.locator('[data-test="dashboard"]');
+    const overview = dashboard.locator('[data-test="dashboard-overview"]');
+    if ((await overview.getAttribute("aria-pressed")) !== "true") {
+      await overview.click();
+      await dashboard.locator('[data-test="dashboard-overview"][aria-pressed="true"]').waitFor();
+    }
+    const waitingMetric = dashboard.getByRole("button", { name: "Orders awaiting work", exact: true });
+    await waitingMetric.waitFor({ timeout: 30000 });
+    const waitingRead = url => url.pathname.endsWith(".list_orders") && url.searchParams.get("stage") === "waiting";
+    await admin.route(waitingRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await waitingMetric.click();
+    const waitingPreview = dashboard.locator('[data-test="metric-preview"]');
+    const retryWaiting = waitingPreview.locator('[data-test="waiting-preview-retry"]');
+    await retryWaiting.waitFor({ timeout: 30000 });
+    const dashboardReads = [];
+    const recordDashboardRead = request => {
+      const url = new URL(request.url());
+      if (waitingRead(url) || ["operations_summary", "list_shelf_contents"].some(method => reportMethod(url.href, method))) {
+        dashboardReads.push(request);
+      }
+    };
+    admin.on("request", recordDashboardRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => waitingRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+        retryWaiting.click(),
+      ]);
+      const { orders } = (await reloaded.json()).message;
+      const displayed = waitingPreview.locator("a.dash-row b");
+      const ready = orders.length ? displayed.first() : waitingPreview.getByText("No orders yet. Import a seller file above.", { exact: true });
+      await ready.waitFor({ timeout: 30000 });
+      check("real: dashboard waiting-list retry reads only the ERPNext waiting orders and keeps the panel open",
+        dashboardReads.length === 1 && dashboardReads[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && (await waitingMetric.getAttribute("aria-expanded")) === "true" &&
+        JSON.stringify(await displayed.allTextContents()) === JSON.stringify(orders.slice(0, 5).map(row => row.external_order_id)));
+    } finally {
+      admin.off("request", recordDashboardRead);
+    }
+    await stage("real-dashboard-waiting-retry");
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
