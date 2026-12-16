@@ -1586,6 +1586,35 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: inbox alerts reappear only after authorized reads succeed",
       (await retryInbox.count()) === 0 && (await alert.isVisible()));
     await stage("real-inbox-recovery");
+
+    // Only change the isolated fixture user's notification preference, and restore it before leaving.
+    const orderAlerts = inbox.locator('[data-test="inbox-mute-orders"]');
+    await inbox.locator('[data-test="inbox-mute-orders"]:enabled').waitFor();
+    assert.equal(await orderAlerts.isChecked(), true);
+    const preferenceSave = request => reportMethod(request.url(), "save_workspace") &&
+      request.method() === "POST" && request.postDataJSON()?.category === "alerts";
+    await admin.route(url => url.pathname.endsWith(".save_workspace"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await orderAlerts.click();
+    await retryInbox.waitFor({ timeout: 30000 });
+    check("real: a failed inbox preference save keeps the acknowledged checkbox and alerts",
+      (await orderAlerts.isChecked()) && (await alert.isVisible()));
+    await retryInbox.click();
+    await inbox.locator('[data-test="inbox-mute-orders"]:enabled').waitFor();
+    const setOrders = () => Promise.all([
+      admin.waitForResponse(response => preferenceSave(response.request()) && response.ok(), { timeout: 30000 }),
+      orderAlerts.click(),
+    ]);
+    try {
+      const [saved] = await setOrders();
+      await alert.waitFor({ state: "hidden", timeout: 30000 });
+      check("real: saving the inbox preference hides the order alerts only after ERPNext confirms it",
+        (await saved.json()).message.value.muted.includes("orders") && !(await orderAlerts.isChecked()));
+    } finally {
+      await inbox.locator('[data-test="inbox-mute-orders"]:enabled').waitFor();
+      if (!(await orderAlerts.isChecked())) await setOrders();
+    }
+    await alert.waitFor({ timeout: 30000 });
     await inbox.locator("header button").click();
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
