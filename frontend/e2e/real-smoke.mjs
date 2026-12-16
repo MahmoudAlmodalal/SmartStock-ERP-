@@ -147,9 +147,38 @@ check("real warehouse lists shelves by code", shelfRows.some((row) => row.includ
 const shelfOnHand = (await page.locator('[data-test="warehouse-shelf-on-hand"]').allInnerTexts()).map(Number);
 check("real shelf shows the received quantity", shelfOnHand.some((qty) => qty >= 3));
 await shot("real-warehouse");
-await page.fill('[data-test="warehouse-search"]', "B-03");
-await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 1, null, { timeout: 15000 });
-check("real warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
+{
+  const shelfSearch = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents")
+    && url.searchParams.get("search") === "B-03";
+  const requested = [];
+  const interruptOnce = async route => {
+    assert.equal(route.request().method(), "GET");
+    requested.push(route.request().url());
+    if (requested.length === 1) return route.fulfill({ status: 503, json: {
+      error: { code: "server", message: "Temporary fixture interruption" },
+    } });
+    return route.continue();
+  };
+  await page.route(shelfSearch, interruptOnce);
+  try {
+    await page.fill('[data-test="warehouse-search"]', "B-03");
+    const retry = page.locator('[data-test="warehouse-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="warehouse-shelf"]').count(), 0);
+    assert.equal(await page.locator('[data-test="warehouse-stats"]').count(), 0);
+    const recovered = page.waitForResponse(response => shelfSearch(new URL(response.url())) && response.ok());
+    await retry.click();
+    assert.equal((await recovered).status(), 200);
+    await page.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: "B-03" }).waitFor();
+    assert.equal(requested.length, 2);
+    assert.equal(requested[0], requested[1]);
+    assert.equal(new URL(requested[1]).searchParams.get("page"), "1");
+    check("real: retry repeats the same shelf search after an interruption without showing old balances", true);
+    check("real warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
+  } finally {
+    await page.unroute(shelfSearch, interruptOnce);
+  }
+}
 await page.click('[data-test="nav-receiving"]');
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
