@@ -578,6 +578,7 @@ function recoverReturnHolds() {
 }
 const returnHolds = ref(recoverReturnHolds());
 const returnChecking = ref("");
+const returnReadState = ref<Record<string, "unavailable" | "unverified">>({});
 const checkedReturn = ref<SupplierOrder | null>(null);
 let returnViewActive = true;
 onBeforeUnmount(() => { returnViewActive = false; returnReview.value = null; });
@@ -595,16 +596,22 @@ function saveReturnHold(target: SupplierReturnTarget, keep: boolean) {
 async function checkSupplierReturn(target: SupplierReturnTarget) {
   if (returnChecking.value || busy.value || target.companyId !== props.companyId || !returnHeld(target.orderId)) return;
   returnChecking.value = target.orderId;
+  delete returnReadState.value[target.orderId];
   checkedReturn.value = null;
   try {
     const recorded = await readSupplierReturn(target, api.supplierOrderLookup);
-    if (!returnViewActive || !recorded || !returnHeld(target.orderId)) return;
+    if (!returnViewActive || !returnHeld(target.orderId)) return;
+    if (!recorded) {
+      returnReadState.value[target.orderId] = "unverified";
+      return;
+    }
     rememberSupplierOrder(recorded);
     checkedReturn.value = recorded;
     saveReturnHold(target, false);
     ++replenishmentRevision.value;
   } catch {
     // One failed read is not evidence that the return was not recorded.
+    if (returnViewActive && returnHeld(target.orderId)) returnReadState.value[target.orderId] = "unavailable";
   } finally {
     returnChecking.value = "";
   }
@@ -1070,6 +1077,9 @@ const catalogColumns=computed(()=>[
         <p v-if="returnStorageIssue" role="alert">{{ t("supplierReturnStorageIssue") }}</p>
         <div v-for="hold in returnHolds" :key="hold.orderId" class="my-2" data-test="supplier-return-hold">
           <p role="status">{{ t("supplierReturnUnconfirmed") }} <bdi>{{ hold.orderId }}</bdi></p>
+          <p v-if="returnReadState[hold.orderId]" role="status" data-test="supplier-return-read-result">
+            {{ t(returnReadState[hold.orderId] === "unavailable" ? "supplierReturnReadUnavailable" : "supplierReturnReadUnverified") }}
+          </p>
           <button type="button" :class="button" :disabled="busy || !!returnChecking" data-test="supplier-return-check"
             @click="checkSupplierReturn(hold)">{{ t("supplierReturnStatusCheck") }}</button>
         </div>

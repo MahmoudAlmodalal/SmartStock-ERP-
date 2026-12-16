@@ -827,6 +827,8 @@ const ar: typeof en = {
   supplierReturnStockEntry: "مرجع حركة إرجاع المخزون:",
   supplierCreditPosted: "سُجّل إشعار دائن للمورد:",
   supplierReturnUnconfirmed: "حالة المرتجع غير مؤكدة. تحقّق من الطلب المسجّل واطلب من العمليات مراجعته قبل أي محاولة أخرى.",
+  supplierReturnReadUnavailable: "تعذّر قراءة الحالة المسجّلة. حاول التحقّق مرة أخرى من دون إعادة إرسال المرتجع.",
+  supplierReturnReadUnverified: "لم يؤكّد التحقّق وجود مرتجع مطابق. أبقِ الطلب معلّقاً لمراجعة فريق العمليات.",
   supplierReturnStatusCheck: "تحقّق من حالة المرتجع",
   supplierReturnStorageIssue: "تعذّر حفظ تعليق المرتجع في هذا التبويب. لا ترسل مرتجع مورد من هنا.",
   supplierReturnCreditUnverified: "سُجّل مرتجع المخزون ولم يُتحقّق من الإشعار الدائن. اطلب من فريق المالية مراجعته.",

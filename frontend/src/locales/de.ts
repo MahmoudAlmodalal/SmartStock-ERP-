@@ -827,6 +827,8 @@ const de: typeof en = {
   supplierReturnStockEntry: "Lagerbuchung der Rückgabe:",
   supplierCreditPosted: "Lieferantengutschrift gebucht:",
   supplierReturnUnconfirmed: "Die Rückgabe ist nicht bestätigt. Prüfen Sie den erfassten Auftrag und lassen Sie ihn vor einem neuen Versuch vom Betrieb abgleichen.",
+  supplierReturnReadUnavailable: "Der erfasste Status konnte nicht gelesen werden. Prüfen Sie erneut, ohne eine weitere Rückgabe zu senden.",
+  supplierReturnReadUnverified: "Die Prüfung hat keine passende Rückgabe bestätigt. Lassen Sie den Auftrag bis zum Abgleich gesperrt.",
   supplierReturnStatusCheck: "Rückgabestatus prüfen",
   supplierReturnStorageIssue: "Die Rückgabesperre konnte in diesem Tab nicht gespeichert werden. Senden Sie hier keine Lieferantenrückgabe.",
   supplierReturnCreditUnverified: "Bestandsrückgabe erfasst; keine Lieferantengutschrift bestätigt. Bitte mit der Buchhaltung abgleichen.",

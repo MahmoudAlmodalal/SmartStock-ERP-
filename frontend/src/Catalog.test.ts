@@ -217,7 +217,8 @@ describe("catalog product editor", () => {
       lines: [{ product_id: "A", sku: "RAM-07", quantity: 2 }],
     }] });
     const reverse = vi.spyOn(api, "reverseSupplierOrder").mockRejectedValue(new TypeError("Fixture response lost"));
-    const lookup = vi.spyOn(api, "supplierOrderLookup").mockResolvedValueOnce({ orders: [other] })
+    const lookup = vi.spyOn(api, "supplierOrderLookup").mockRejectedValueOnce(new TypeError("Fixture status read failed"))
+      .mockResolvedValueOnce({ orders: [other] })
       .mockResolvedValueOnce({ orders: [returned] });
     const key = 'smartstock:pending-supplier-return:' + JSON.stringify(["company", "admin"]);
     const reload = async () => {
@@ -247,17 +248,23 @@ describe("catalog product editor", () => {
       const buttons = root.querySelectorAll<HTMLButtonElement>('[data-test="order-return"]');
       expect(buttons[0].disabled).toBe(true);
       expect(buttons[1].disabled).toBe(false);
+      const readState = () => root.querySelector('[data-test="supplier-return-read-result"]')?.textContent;
       await click("supplier-return-check");
+      expect(readState()).toContain(translate(locale.value, "supplierReturnReadUnavailable"));
+      expect(buttons[0].disabled).toBe(true);
+      await click("supplier-return-check");
+      expect(readState()).toContain(translate(locale.value, "supplierReturnReadUnverified"));
       expect(root.querySelector('[data-test="supplier-return-hold"]')).not.toBeNull();
       expect(root.querySelector('[data-test="supplier-return-recovered"]')).toBeNull();
       await click("supplier-return-check");
+      expect(readState()).toBeUndefined();
       const evidence = root.querySelector('[data-test="supplier-return-recovered"]')?.textContent;
       expect(evidence).toContain("RETURN-1");
       expect(evidence).toContain(native ? "CREDIT-1" : translate(locale.value, "supplierReturnCreditUnverified"));
       expect(evidence).not.toContain(native ? translate(locale.value, "supplierReturnCreditUnverified") : "CREDIT-1");
       expect(sessionStorage.getItem(key)).toBeNull();
       expect(reverse).toHaveBeenCalledTimes(1);
-      expect(lookup.mock.calls).toEqual([["company", order.order_id], ["company", order.order_id]]);
+      expect(lookup.mock.calls).toEqual(Array.from({ length: 3 }, () => ["company", order.order_id]));
     } finally { sessionStorage.removeItem(key); }
   });
 

@@ -825,6 +825,8 @@ export default {
   supplierReturnStockEntry: "Return stock entry:",
   supplierCreditPosted: "Supplier credit posted:",
   supplierReturnUnconfirmed: "Return status is unconfirmed. Check the recorded order and ask Operations to reconcile it before trying again.",
+  supplierReturnReadUnavailable: "Could not check the recorded status. Try checking again; do not send another return.",
+  supplierReturnReadUnverified: "The status check did not confirm a matching return. Keep it on hold for Operations.",
   supplierReturnStatusCheck: "Check return status",
   supplierReturnStorageIssue: "This tab could not save the return hold. Do not submit a supplier return here.",
   supplierReturnCreditUnverified: "Stock return recorded; supplier credit not verified. Ask Finance to reconcile.",
