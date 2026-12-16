@@ -646,9 +646,9 @@ export const api = {
     call<{file:string}>("POST","export_products",{company_id,product_ids,locale}).then(r=>r.data.file),
   updateProduct: (body: { revision?:string; company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
     call<Product>("POST", "update_product", body).then((r) => r.data),
-  orders: (company_id: string, page = 1, order_reference = "", status = "", search?:string, stage?:string) =>
+  orders: (company_id: string, page = 1, order_reference = "", status = "", search?:string, stage?:string, pageSize = 100) =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
-      company_id, page, page_size: 100, order_reference, status, search, stage,
+      company_id, page, page_size: pageSize, order_reference, status, search, stage,
     }).then((r) => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),

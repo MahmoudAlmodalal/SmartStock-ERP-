@@ -50,7 +50,7 @@ describe("waiting order preview", () => {
     await flush();
     expect(panel.textContent).toContain("RECOVERED-ORDER");
     expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting"]));
+    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting", 5]));
     expect(summary).toHaveBeenCalledTimes(1);
     expect(stock).toHaveBeenCalledTimes(1);
   });
@@ -88,6 +88,6 @@ describe("waiting order preview", () => {
     expect(preview()?.textContent).toContain("CURRENT-ORDER");
     expect(preview()?.textContent).not.toContain("OLD-ORDER");
     expect(preview()?.querySelector('[role="alert"]')).toBeNull();
-    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting"]));
+    expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting", 5]));
   });
 });

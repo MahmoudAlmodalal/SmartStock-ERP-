@@ -37,3 +37,22 @@ describe("blind count workspace API", () => {
     }
   });
 });
+
+describe("order list page sizes", () => {
+  it("requests only five waiting orders for a preview and retains 100 for the full list", async () => {
+    const fetchOrders = vi.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ message: { orders: [], total: 0 } }),
+    });
+    vi.stubGlobal("fetch", fetchOrders);
+    try {
+      await api.orders("company", 1, "", "", "", "waiting", 5);
+      await api.orders("company", 2);
+      const [preview, full] = fetchOrders.mock.calls.map(([url]) => new URL(url, "https://fixture.invalid").searchParams);
+      expect([preview.get("page"), preview.get("page_size"), preview.get("stage")]).toEqual(["1", "5", "waiting"]);
+      expect([full.get("page"), full.get("page_size")]).toEqual(["2", "100"]);
+      expect(fetchOrders.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
