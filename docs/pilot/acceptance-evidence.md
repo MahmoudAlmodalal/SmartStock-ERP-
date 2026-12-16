@@ -104,6 +104,8 @@ The development part-issue API can accept one scanned serial for a serial-only p
 
 Use the [serialized replacement rehearsal](runbook.md#serialized-repair-replacement-rehearsal) to collect the actual technician's evidence on the candidate before considering live work.
 
+[Inventory trace recovery on disposable ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49741301167) separated a temporary interruption from a simulated permission refusal. After the temporary interruption, the last confirmed movement page remained and Retry reused its exact movement boundary. After the refusal, previous movements, original assembly and service visits disappeared; a new explicit lookup requested page one again and restored only the currently allowed result. The test did not change a real account's permissions or post inventory as part of the lookup.
+
 Before a real pilot, the operator must match each device, serial and repair ID to a physical custody record, reconcile any replacement part to its shelf voucher, and confirm handover. Finance must review the service item and test invoice separately. Neither sign-off is recorded here.
 
 ### Repair consent release gate
