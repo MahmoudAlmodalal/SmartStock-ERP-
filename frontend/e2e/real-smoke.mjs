@@ -654,6 +654,23 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await beforeReturnTab.reload();
       await pending.getByText(orderId, { exact: true }).waitFor();
       await search.fill(orderId);
+      await beforeReturnTab.evaluate(({ companyId, orderId }) => {
+        const normal = window.fetch.bind(window);
+        window.fetch = (input, options) => {
+          const url = new URL(input, location.href);
+          if ((options?.method ?? "GET") === "GET" && url.pathname.endsWith(".list_supplier_orders") &&
+              url.searchParams.get("company_id") === companyId && url.searchParams.get("order_id") === orderId) {
+            window.fetch = normal;
+            return Promise.reject(new TypeError("Fixture supplier return status could not be read"));
+          }
+          return normal(input, options);
+        };
+      }, { companyId, orderId });
+      const state = pending.locator('[data-test="supplier-return-read-result"]');
+      await pending.locator('[data-test="supplier-return-check"]').click();
+      await state.getByText("Could not check the recorded status.", { exact: false }).waitFor();
+      assert(await isolatedOrder.locator('[data-test="order-return"]').isDisabled());
+      assert.equal(sentBeforeTransport, 0);
       const [response] = await Promise.all([
         beforeReturnTab.waitForResponse(reply => {
           const url = new URL(reply.url());
@@ -668,12 +685,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(recorded[0].order_id, orderId);
       assert.equal(recorded[0].status, "received");
       assert.ok(!recorded[0].return_stock_entry && !recorded[0].purchase_credit);
+      await state.getByText("The status check did not confirm a matching return.", { exact: false }).waitFor();
       await pending.locator('[data-test="supplier-return-check"]:enabled').waitFor();
       assert(await isolatedOrder.locator('[data-test="order-return"]').isDisabled());
       assert.equal(await beforeReturnTab.locator('[data-test="supplier-return-recovered"]').count(), 0);
       assert.equal(sentBeforeTransport, 0);
       assert.deepEqual(await readReturnBalances(), beforeReturn);
       check("real: supplier return interrupted before transport stays held after reload without moving stock or sending a return", true);
+      check("real: supplier return distinguishes unavailable status from a successful read with no return without replaying", true);
     } finally {
       await beforeReturnTab.close();
     }
