@@ -181,6 +181,41 @@ await shot("real-warehouse");
     await page.unroute(shelfSearch, interruptOnce);
   }
 }
+// Use real shelves and two real follow-up reads. Only inflate the first
+// response's total to model a page becoming unavailable between requests.
+{
+  const exactSearch = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents") &&
+    url.searchParams.get("search") === "A-01";
+  const pages = [];
+  const modelStaleCount = async route => {
+    assert.equal(route.request().method(), "GET");
+    const pageNo = Number(new URL(route.request().url()).searchParams.get("page"));
+    pages.push(pageNo);
+    if (pages.length !== 1) return route.continue();
+    assert.equal(pageNo, 1);
+    const real = await route.fetch();
+    assert.ok(real.ok());
+    const body = await real.json();
+    assert.ok(body.message.shelves.some(shelf => shelf.location_code === "A-01"));
+    body.message.total = body.message.page_size + 1;
+    return route.fulfill({ response: real, json: body });
+  };
+  await page.route(exactSearch, modelStaleCount);
+  try {
+    await page.fill('[data-test="warehouse-search"]', "A-01");
+    const next = page.locator('[data-test="warehouse"]').getByRole("button", { name: "Next", exact: true });
+    await next.waitFor();
+    await next.click();
+    await next.waitFor({ state: "detached" });
+    await page.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: /^A-01$/ }).waitFor();
+    assert.deepEqual(pages, [1, 2, 1]);
+    assert.equal(await page.locator('[data-test="warehouse-empty"]').count(), 0);
+    assert.equal(await page.locator('[data-test="warehouse-search"]').inputValue(), "A-01");
+    check("real: a disappeared warehouse page returns to the surviving shelf with the same search", true);
+  } finally {
+    await page.unroute(exactSearch, modelStaleCount);
+  }
+}
 await page.click('[data-test="nav-receiving"]');
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
