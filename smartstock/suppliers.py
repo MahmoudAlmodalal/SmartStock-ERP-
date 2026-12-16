@@ -68,7 +68,7 @@ SUPPLIER_ORDER = "SmartStock Supplier Order"
 SUPPLIER_RECEIPT = "SmartStock Supplier Receipt"
 
 
-def list_supplier_orders(company_id: str) -> dict[str, Any]:
+def list_supplier_orders(company_id: str, order_id: str | None = None) -> dict[str, Any]:
     access = require_company_access(public_uuid(company_id, "company_id"))
     if "view_catalog" not in access.capabilities:
         raise AccessError("permission_denied", 403, "Not allowed.")
@@ -78,7 +78,10 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
     if currency and isinstance(proposal_profile, dict) and proposal_profile.get(access.company_id) is True:
         options["amendment_proposals"] = True
     with_finance = "manage_invoices" in access.capabilities
-    named = frappe.get_all(SUPPLIER_ORDER, filters={"company": access.company_id},
+    filters = {"company": access.company_id}
+    if order_id is not None:
+        filters["name"] = public_uuid(order_id, "order_id")
+    named = frappe.get_all(SUPPLIER_ORDER, filters=filters,
                            fields=["name", "agreed_currency"] if with_finance else ["name"], order_by="creation asc")
     names = [row.name for row in named]
     if not names:
@@ -87,9 +90,11 @@ def list_supplier_orders(company_id: str) -> dict[str, Any]:
     movements: dict[str, list[str]] = {}
     receipt = frappe.qb.DocType(SUPPLIER_RECEIPT)
     order = frappe.qb.DocType(SUPPLIER_ORDER)
-    rows = (frappe.qb.from_(receipt).join(order).on(receipt.order == order.name)
-            .select(receipt.order, receipt.stock_entry).where(order.company == access.company_id)
-            .orderby(receipt.creation, receipt.name).run(as_dict=True))
+    query = (frappe.qb.from_(receipt).join(order).on(receipt.order == order.name)
+             .select(receipt.order, receipt.stock_entry).where(order.company == access.company_id))
+    if order_id is not None:
+        query = query.where(order.name == names[0])
+    rows = query.orderby(receipt.creation, receipt.name).run(as_dict=True)
     for row in rows:
         if row.stock_entry:
             movements.setdefault(row.order, []).append(row.stock_entry)

@@ -773,8 +773,8 @@ def add_supplier():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_supplier_orders(company_id: str):
-    return _guard(lambda: suppliers.list_supplier_orders(company_id))
+def list_supplier_orders(company_id: str, order_id: str | None = None):
+    return _guard(lambda: suppliers.list_supplier_orders(company_id, order_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
