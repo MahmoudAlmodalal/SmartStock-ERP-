@@ -50,18 +50,24 @@ const financial = computed(() => has("reports") && job.value !== "inventory");
 const detail = ref("");
 const waiting = ref<Awaited<ReturnType<typeof api.orders>>>();
 const previewFailed = ref(false);
+let previewVersion = 0;
 function destination(name: string): View {
   if (name === "reportOpenOrders" && has("orders")) return "orders";
   if (name.startsWith("stat")) return "warehouse";
   return "reports";
 }
 async function preview(name: string) {
+  const version = ++previewVersion;
   detail.value = detail.value === name ? "" : name;
   previewFailed.value = false;
+  waiting.value = undefined;
   if (detail.value && destination(name) === "orders") {
-    waiting.value = undefined;
-    try { waiting.value = await api.orders(props.companyId, 1, "", "", "", "waiting"); }
-    catch { previewFailed.value = true; }
+    try {
+      const result = await api.orders(props.companyId, 1, "", "", "", "waiting");
+      if (version === previewVersion) waiting.value = result;
+    } catch {
+      if (version === previewVersion) previewFailed.value = true;
+    }
   }
 }
 const available = computed(() => {
@@ -89,6 +95,7 @@ const ready = ref(false), updating = ref(false), layoutStatus = ref("");
 let version = 0;
 watch(job,async key=>{
   const token=++version;
+  ++previewVersion;
   ready.value=false;
   layout.value=emptyLayout();
   layoutStatus.value=detail.value="";
