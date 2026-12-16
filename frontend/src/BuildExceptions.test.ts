@@ -21,7 +21,7 @@ function setup(initial: Build = pending) {
   app.mount(root);
   const inspect = root.querySelector<HTMLInputElement>('[data-test="build-inspect"]')!;
   const confirm = root.querySelector<HTMLButtonElement>('[data-test="build-return"]')!;
-  return { build, inspect, confirm };
+  return { build, inspect, confirm, root };
 }
 
 describe("build return confirmation", () => {
@@ -46,6 +46,38 @@ describe("build return confirmation", () => {
     expect(send).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledWith({ company_id: "company-a", work_order: "BUILD-001", inspected: true,
       return_revision: "fresh-version" });
+  });
+
+  it("requires a fresh serial and reason after the component changes while a fault is being recorded", async () => {
+    const send = vi.spyOn(api, "failBuildComponent").mockResolvedValue(pending);
+    const { build, root } = setup();
+    const field = <T extends HTMLSelectElement | HTMLInputElement>(key: string) =>
+      root.querySelector<T>('[data-test="build-' + key + '"]')!;
+    const assign = (node: HTMLSelectElement | HTMLInputElement, value: string) => {
+      node.value = value;
+      node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? "change" : "input"));
+    };
+    const button = () => root.querySelector<HTMLButtonElement>('[data-test="build-quarantine"]')!;
+    const submit = () => button().form!.dispatchEvent(new Event("submit", { cancelable: true }));
+    assign(field("part"), "GPU");
+    await nextTick();
+    assign(field("serial"), "GPU-1");
+    assign(field("reason"), "Original component damaged");
+    await nextTick();
+    expect(button().disabled).toBe(false);
+    build.value = { ...build.value, components: [{ item_code: "GPU", quantity: 1, serials: ["GPU-2"] }] };
+    await nextTick();
+    expect(field("serial").value).toBe("");
+    expect(field("reason").value).toBe("");
+    expect(button().disabled).toBe(true);
+    submit();
+    expect(send).not.toHaveBeenCalled();
+    assign(field("serial"), "GPU-2");
+    assign(field("reason"), "Fresh inspection");
+    await nextTick();
+    submit();
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ item_code: "GPU", serial: "GPU-2", reason: "Fresh inspection" }));
   });
 
   it("does not add a revision to the request when connected to a legacy fixture", async () => {
