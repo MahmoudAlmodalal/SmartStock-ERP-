@@ -3320,6 +3320,58 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("unit conflict leaves draft", (await change({action:"confirm",id:invalid.message.id,revision:1})).status===409 && !(await read())[1].result);
 }
 {
+  await scenario({ reset: true, user: "admin" });
+  const items = [];
+  for (const sku of ["TRACK-SHARED-A", "TRACK-SHARED-B"]) {
+    const response = await fetch(mockBase + "/api/method/smartstock.api.v1.create_product", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ company_id: "a0000000-0000-4000-8000-000000000001", sku, name: sku, tracking: "serial_batch" }),
+    });
+    assert(response.ok);
+    items.push((await response.json()).message);
+  }
+  const page = await open("single", "en", false);
+  const panel = page.locator(".delivery");
+  await panel.locator("summary").click();
+  const shelf = panel.locator('[data-test="delivery-shelf"]');
+  await shelf.selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  const product = panel.locator('[data-test="delivery-product"]');
+  const batch = panel.locator('[data-test="delivery-batch"]');
+  const serials = panel.locator('[data-test="delivery-serials"]');
+  const save = panel.locator('[data-test="delivery-save"]');
+  await product.selectOption(items[0].product_id);
+  await batch.fill("ORIGINAL-BATCH");
+  await serials.fill("ORIGINAL-SERIAL");
+  assert(await save.isEnabled());
+  await product.selectOption(items[1].product_id);
+  assert.equal(await batch.inputValue(), "");
+  assert.equal(await serials.inputValue(), "");
+  assert(await save.isDisabled());
+  await batch.fill("SECOND-BATCH");
+  await serials.fill("SECOND-SERIAL");
+  await shelf.selectOption({ label: "North Receiving · B-03" });
+  assert.equal(await batch.inputValue(), "");
+  assert.equal(await serials.inputValue(), "");
+  assert(await save.isDisabled());
+  await batch.fill("B03-BATCH");
+  await serials.fill("B03-SERIAL");
+  const [sent] = await Promise.all([
+    page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname.endsWith(".change_delivery_line")),
+    save.click(),
+  ]);
+  const draft = sent.postDataJSON();
+  assert.equal(draft.action, "add");
+  assert.equal(draft.request.product_id, items[1].product_id);
+  assert.equal(draft.request.location_id, await shelf.inputValue());
+  assert.equal(draft.request.batch_number, "B03-BATCH");
+  assert.deepEqual(draft.request.serial_numbers, ["B03-SERIAL"]);
+  await panel.locator("article").getByText(/TRACK-SHARED-B/).waitFor();
+  check("shared receiving requires fresh batch and serial on the final product and shelf",
+    (await scenario({})).receipts === 0);
+  await page.close();
+}
+{
   const page=await open("admin");
   page.setDefaultTimeout(6500);
   const layout=page.locator(".dashboard details").first();

@@ -110,6 +110,7 @@ const ar: typeof en = {
   stockEmpty: "لا يوجد مخزون مطابق",
   stockRange: "عرض {count} من أصل {total} منتج",
   workspace: "مساحة العمل",
+  deliverySerialGuide: "أدخل رقمًا تسلسليًا مختلفًا لكل وحدة من هذا الصنف والرف.",
   pickScanSerials: "امسح أو اكتب سيريال واحد بكل سطر",
   pickInvalidQuantity: "أدخل عددًا صحيحًا من 0 إلى {maximum}.",
   pickInvalidSerials: "أدخل أرقامًا تسلسلية مختلفة لما لا يزيد عن {maximum} قطعة وبحد أقصى 1,000 رقم.",

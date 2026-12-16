@@ -110,6 +110,7 @@ const de: typeof en = {
   stockEmpty: "Keine passenden Bestände",
   stockRange: "{count} von {total} Produkten angezeigt",
   workspace: "Arbeitsbereich",
+  deliverySerialGuide: "Geben Sie pro Stück eine andere Seriennummer von diesem Artikel und Lagerfach ein.",
   pickScanSerials: "Eine Seriennummer pro Zeile scannen oder eingeben",
   pickInvalidQuantity: "Geben Sie eine ganze Menge von 0 bis {maximum} ein.",
   pickInvalidSerials: "Verwenden Sie eindeutige Seriennummern, höchstens {maximum} Stück und maximal 1.000 Scans.",

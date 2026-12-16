@@ -108,6 +108,7 @@ export default {
   stockEmpty: "No matching stock",
   stockRange: "Showing {count} of {total} products",
   workspace: "Workspace",
+  deliverySerialGuide: "Enter one different serial number per unit, from this product and shelf.",
   pickScanSerials: "Scan or enter one serial per line",
   pickInvalidQuantity: "Enter a whole quantity from 0 to {maximum}.",
   pickInvalidSerials: "Use unique serial numbers, up to {maximum} units and at most 1,000 scans.",

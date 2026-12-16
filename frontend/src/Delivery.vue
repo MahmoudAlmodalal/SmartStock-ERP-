@@ -30,6 +30,24 @@ const lines = ref<DeliveryLine[]>([]);
 const supervisor = ref(false);
 const busy = ref(false);
 const error = ref("");
+const batchRequired = computed(() => chosen.value?.tracking?.includes("batch") ?? false);
+const serialsRequired = computed(() => chosen.value?.tracking?.includes("serial") ?? false);
+const scannedSerials = computed(() => serials.value.split(/[\n,]+/).map(value => value.trim()).filter(Boolean));
+const serialCountMatches = computed(() => scannedSerials.value.length === quantity.value
+  && new Set(scannedSerials.value.map(value => value.toLowerCase())).size === quantity.value);
+const canSave = computed(() => !!chosen.value && !!scope.value && !!location.value?.active
+  && location.value.warehouse_id === scope.value.warehouse && !busy.value
+  && Number.isInteger(quantity.value) && quantity.value >= 1 && quantity.value <= 999999
+  && (!batchRequired.value || !!batch.value.trim())
+  && (!serialsRequired.value || serialCountMatches.value));
+function clearTracking() {
+  batch.value = "";
+  serials.value = "";
+}
+function changeProduct() {
+  clearTracking();
+  quantity.value = 1;
+}
 const failures = ref<Record<string,string>>({});
 const edit = ref<DeliveryLine>();
 const transfer = ref<DeliveryLine>();
@@ -156,10 +174,10 @@ function fill(l: DeliveryLine) {
   quantity.value = Number(l.request.quantity);
 }
 async function save() {
-  if (!chosen.value || !scope.value || !Number.isInteger(quantity.value) || quantity.value<1) return;
+  if (!canSave.value || !chosen.value || !scope.value) return;
   const request = { product_id:product.value, location_id:shelf.value, expected_unit_code:chosen.value.unit_code,
-    quantity:String(quantity.value), ...(batch.value.trim() ? {batch_number:batch.value.trim()} : {}),
-    ...(serials.value.trim() ? {serial_numbers:serials.value.trim().split(/[\n,]+/).map(s=>s.trim())} : {}) };
+    quantity:String(quantity.value), ...(batchRequired.value ? {batch_number:batch.value.trim()} : {}),
+    ...(serialsRequired.value ? {serial_numbers:scannedSerials.value} : {}) };
   const body:Mutation={action:edit.value?"edit":"add",id:edit.value?.id,revision:edit.value?.revision,request,reference};
   let saved=false;
   if(navigator.onLine) saved=!!(await change(body));
@@ -237,7 +255,7 @@ function scan(code: string, stillActive?: () => boolean) {
     <summary class="font-semibold cursor-pointer">{{ t("sharedReceiving") }}</summary>
     <p v-if="error" role="alert">{{ error }}</p>
     <label>{{ t("colShelf") }}
-      <select v-model="shelf" class="field" :disabled="busy">
+      <select v-model="shelf" class="field" :disabled="busy" data-test="delivery-shelf" @change="clearTracking">
         <option value="">–</option><option v-for="l in locations.filter(x=>x.active && (!scope || scope.warehouse===x.warehouse_id))" :key="l.location_id" :value="l.location_id">{{ l.warehouse_name }} · {{ l.location_code }}</option>
       </select>
     </label>
@@ -263,14 +281,15 @@ function scan(code: string, stillActive?: () => boolean) {
         <button v-if="product" class="action" @click="product=batch=serials='';quantity=1;edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
       </div>
       <form @submit.prevent="save" class="space-y-3">
-        <label>{{ t("product") }}<select v-model="product" class="field" required>
+        <label>{{ t("product") }}<select v-model="product" class="field" required :disabled="busy" data-test="delivery-product" @change="changeProduct">
           <option value="">–</option><option v-for="p in items" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
         </select></label>
         <label>{{ t("quantity") }}<input v-model.number="quantity" type="number" min="1" max="999999" required class="field"/></label>
-        <label v-if="chosen?.tracking?.includes('batch')">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field"/></label>
-        <label v-if="chosen?.tracking?.includes('serial')">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field"/></label>
+        <label v-if="batchRequired">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field" required :disabled="busy" data-test="delivery-batch"/></label>
+        <label v-if="serialsRequired">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field" required :disabled="busy" aria-describedby="delivery-serial-guide" data-test="delivery-serials"/></label>
+        <p v-if="serialsRequired" id="delivery-serial-guide" class="text-sm">{{ t("deliverySerialGuide") }}</p>
         <button class="action" type="button" :disabled="quantity<=1" @click="quantity--">{{ t("undoScan") }}</button>
-        <button class="action primary" :disabled="!chosen || !location || busy">{{ t(edit?'save':'addDelivery') }}</button>
+        <button class="action primary" :disabled="!canSave" data-test="delivery-save">{{ t(edit?'save':'addDelivery') }}</button>
       </form>
       <article v-for="l in lines" :key="l.id" class="border-t py-3">
         <b>{{ items.find(p=>p.product_id===l.request.product_id)?.sku ?? l.request.product_id }} × {{ l.request.quantity }}</b>
