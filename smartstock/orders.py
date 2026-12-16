@@ -19,6 +19,7 @@ REVIEW = "SmartStock Import Review"
 PRODUCT = "SmartStock Company Product"
 REVIEW_LIMIT = 100
 PREVIEW_KEY_BATCH = 200
+PREVIEW_MISSING_LIMIT = 25
 ORDER_STATUSES = frozenset({
     "imported", "confirmed", "shortage", "assembling", "picking", "picked", "return_pending",
     "partially_dispatched", "dispatched", "return_inspection", "partially_returned", "returned", "cancelled",
@@ -93,6 +94,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
             existing_preview.update((match.dedupe_key, match) for match in matches)
     new = duplicate = 0
     lines_new = 0
+    missing_refs: list[str] = []
     for order_id, rows in parsed.orders.items():
         key = order_keys[order_id]
         # A waiter may have opened its snapshot during the permission check,
@@ -130,6 +132,8 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
             continue
         new += 1
         lines_new += len(found)
+        if dry_run and len(missing_refs) < PREVIEW_MISSING_LIMIT:
+            missing_refs.append(order_id)
         if not dry_run:
             recipient = _recipient(rows)
             frappe.get_doc(
@@ -175,6 +179,7 @@ def import_orders(payload: dict[str, Any]) -> dict[str, Any]:
         "lines_new": lines_new,
         "problems": [{k: v for k, v in p.items() if k != "key"} for p in problems[:REVIEW_LIMIT]],
         "problems_total": len(problems),
+        **({"preview_missing_order_refs": missing_refs} if dry_run else {}),
     }
 
 

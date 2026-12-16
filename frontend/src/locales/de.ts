@@ -368,6 +368,7 @@ const de: typeof en = {
   importReview: "Zu prüfen",
   importUnconfirmed: "Der Import wurde nicht bestätigt. Prüfe in der Vorschau der Originaldatei, welche Aufträge schon erfasst sind. Das Speichern ist gesperrt.",
   importNeedsReconciliation: "Die Vorschau kann nicht alle Aufträge zuordnen. Bewahre die Originaldatei auf und lass die Aufträge vor erneutem Speichern von der Betriebsleitung abgleichen.",
+  importMissingRefs: "In dieser Vorschau nicht gefundene Aufträge: {shown} von {total}.",
   importAlreadyPresent: "Alle Aufträge aus der Datei sind mit identischen Daten vorhanden. Es wurde nichts erneut gespeichert.",
   importProblemOrder: "Bestellung",
   importProblemLimit: "{shown} von {total} Problemen werden angezeigt. Korrigiere diese Zeilen und prüfe die Datei erneut, um weitere Probleme zu sehen.",

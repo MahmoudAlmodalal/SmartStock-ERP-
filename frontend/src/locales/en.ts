@@ -366,6 +366,7 @@ export default {
   importReview: "Need review",
   importUnconfirmed: "The import was not confirmed. Preview the original file to check what is already recorded. Saving is paused.",
   importNeedsReconciliation: "This preview can’t account for every order. Keep the original file and have the operations lead reconcile the order references before saving again.",
+  importMissingRefs: "Orders not found in this preview: showing {shown} of {total}.",
   importAlreadyPresent: "All orders in the file are already present with identical details. Nothing was saved again.",
   importProblemOrder: "Order",
   importProblemLimit: "Showing {shown} of {total} problems. Fix the listed rows, then preview the file again to see more.",

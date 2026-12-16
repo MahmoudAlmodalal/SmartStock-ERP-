@@ -1246,6 +1246,40 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("an unconfirmed seller import checks the exact original file without resending the save", saveRequests === 1
     && await importFields[2].inputValue() === "" && await admin.locator('[data-test="order"]').count() === 2);
   admin.off("request", watchSave);
+  const heldImports = await admin.context().newPage();
+  try {
+    await heldImports.goto(admin.url());
+    await heldImports.fill('[data-test="import-seller"]', "Seller A");
+    await heldImports.fill('[data-test="import-marketplace"]', "DE");
+    const mixedFile = sameImport + "\nIMPORT-NOT-SENT,i1,2026-12-01,RAM-001,1".replaceAll(",", "\t")
+      + "\nIMPORT-REVIEW\ti1\t2026-12-01\tNO-ITEM\t1";
+    await heldImports.fill('[data-test="import-file"]', mixedFile);
+    let writes = 0;
+    heldImports.on("request", request => {
+      if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++writes;
+    });
+    await heldImports.evaluate(() => {
+      const fetchNormally = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".import_orders")
+          && JSON.parse(options.body).dry_run === "0") {
+          window.fetch = fetchNormally;
+          return Promise.reject(new TypeError("Fixture import was not transmitted"));
+        }
+        return fetchNormally(url, options);
+      };
+    });
+    await heldImports.locator('[data-test="import-run"]').click();
+    await heldImports.locator('[data-test="import-unconfirmed"]').waitFor();
+    const read = await fixturePostReply(heldImports, "import_orders", () => heldImports.locator('[data-test="import-preview"]').click());
+    assert.deepEqual(read.data.preview_missing_order_refs, ["IMPORT-NOT-SENT"]);
+    const missing = heldImports.locator('[data-test="import-missing-refs"]');
+    await missing.getByText("IMPORT-NOT-SENT", { exact: true }).waitFor();
+    check("the held import names only missing eligible orders, and does not repeat the save", writes === 0
+      && await heldImports.locator('[data-test="import-run"]').isDisabled()
+      && await missing.locator("li").count() === 1
+      && await heldImports.locator('[data-test="import-problem-ref"]').getByText("IMPORT-REVIEW", { exact: true }).count() === 1);
+  } finally { await heldImports.close(); }
   await admin.fill('[data-test="orders-search"]', "100-2");
   await admin.click('[data-test="orders-search-submit"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 1);

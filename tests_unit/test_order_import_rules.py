@@ -109,6 +109,7 @@ class TestImportCompanyLock(unittest.TestCase):
         ):
             result = orders.import_orders(payload)
         self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (998, 2, 0))
+        self.assertEqual(result["preview_missing_order_refs"], refs[1:26])
         self.assertEqual([len(batch) for batch in batches], [200] * 5)
         self.assertEqual([key for batch in batches for key in batch], expected_keys)
 
@@ -142,6 +143,7 @@ class TestImportCompanyLock(unittest.TestCase):
             result = orders.import_orders(payload)
 
         self.assertEqual((result["orders_new"], result["orders_duplicate"], result["orders_review"]), (0, 1, 1))
+        self.assertNotIn("preview_missing_order_refs", result)
         new_document.assert_not_called()
         database.exists.assert_not_called()
 

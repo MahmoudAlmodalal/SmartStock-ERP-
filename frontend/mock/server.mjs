@@ -512,13 +512,15 @@ createServer(async (req, res) => {
         if (byOrder.get(r[0]) !== null) byOrder.set(r[0], [...(byOrder.get(r[0]) ?? []), { seller_sku: "RAM-001", quantity: Number(r[4]) }]);
       });
       let fresh = 0, dup = 0, review = 0;
+      const missingRefs = [];
       for (const [ref, lines] of byOrder) {
         if (!lines) { review++; continue; }
         if (state.orders.some((o) => o.external_order_id === ref && o.seller_account === body.seller_account && o.marketplace === body.marketplace)) { dup++; continue; }
         fresh++;
+        if (dry && missingRefs.length < 25) missingRefs.push(ref);
         if (!dry) state.orders.push({ order_id: randomUUID(), external_order_id: ref, seller_account: body.seller_account, marketplace: body.marketplace, status: "imported", sales_order: null, shortages: [], lines });
       }
-      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, problems: problems.slice(0, 100), problems_total: problems.length } });
+      return send(res, 200, { message: { dry_run: dry, rows: rows.length, orders_new: fresh, orders_duplicate: dup, orders_review: review, ...(dry ? { preview_missing_order_refs: missingRefs } : {}), problems: problems.slice(0, 100), problems_total: problems.length } });
     }
     case "list_import_reviews": {
       if (company(companyId) !== true) return;
