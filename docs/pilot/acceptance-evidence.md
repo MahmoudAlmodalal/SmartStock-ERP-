@@ -139,6 +139,12 @@ All 199 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and the r
 
 All 201 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and restore to a second disposable site passed. These tests establish recovery behavior on the synthetic fixture, not production performance or operator acceptance.
 
+## Supervised build return: re-inspect a changed list
+
+On the [disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49709299308) for `b7dd5c1`, a supervisor's earlier inspected list became stale after a damaged part was moved to quarantine. Sending the old list revision was rejected before any return movement or change to the shelf and work-in-progress balances. Confirming the new list created one return movement; repeating that confirmation did not create a second one. The quarantined unit did not become available stock.
+
+The current interface attaches the revision of the inspected list. Existing API clients that omit the optional revision retain their earlier behavior and are not covered by the stale-list rejection. The fixture passed 344 Frappe tests, 201 browser checks, 20 synthetic PDFs and the restore to a second disposable site. This does not approve warehouse operating procedures, production writes, or pilot cutover.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |
