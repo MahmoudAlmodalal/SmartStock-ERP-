@@ -834,7 +834,7 @@ const ar: typeof en = {
   supplierReturnReviewStock: "ستُخصم هذه الكميات من أرفف الاستلام الأصلية. يُفحص التوفر عند التأكيد.",
   supplierReturnReviewUnknownShelf: "رف الاستلام غير معروف",
   supplierReturnReviewCredit: "سيُصدر إشعار دائن لفاتورة المورد المُرحّلة:",
-  supplierReturnReviewVoid: "ستُلغى فاتورة المورد المسجّلة:",
+  supplierReturnReviewReferenceOnly: "سيُغلق مرجع الفاتورة في SmartStock من دون إنشاء إشعار دائن للمورد:",
   supplierReturnShortage: "{warehouse} · {shelf} · {sku}: المطلوب {required}، والمتاح {available}.",
   supplierReturnConfirm: "تأكيد الإرجاع",
   supplierReturnKeepOrder: "إبقاء الطلب",

@@ -834,7 +834,7 @@ const de: typeof en = {
   supplierReturnReviewStock: "Diese Mengen werden von den ursprünglichen Eingangsregalen ausgebucht. Der verfügbare Bestand wird beim Bestätigen geprüft.",
   supplierReturnReviewUnknownShelf: "Unbekanntes Eingangsregal",
   supplierReturnReviewCredit: "Für die gebuchte Lieferantenrechnung wird eine Gutschrift erstellt:",
-  supplierReturnReviewVoid: "Die erfasste Lieferantenrechnung wird storniert:",
+  supplierReturnReviewReferenceOnly: "Dieser Rechnungsbezug wird in SmartStock geschlossen. Es wird keine Lieferantengutschrift erstellt:",
   supplierReturnShortage: "{warehouse} · {shelf} · {sku}: {required} benötigt, {available} frei.",
   supplierReturnConfirm: "Rückgabe bestätigen",
   supplierReturnKeepOrder: "Bestellung behalten",

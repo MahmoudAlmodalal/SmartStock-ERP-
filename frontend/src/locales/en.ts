@@ -832,7 +832,7 @@ export default {
   supplierReturnReviewStock: "These quantities will be removed from their original receipt shelves. Current availability is checked on confirmation.",
   supplierReturnReviewUnknownShelf: "Unknown receipt shelf",
   supplierReturnReviewCredit: "The posted supplier invoice will be credited:",
-  supplierReturnReviewVoid: "The recorded supplier invoice will be voided:",
+  supplierReturnReviewReferenceOnly: "Closes this bill reference in SmartStock. No supplier credit is created:",
   supplierReturnShortage: "{warehouse} · {shelf} · {sku}: {required} required, {available} free.",
   supplierReturnConfirm: "Confirm return",
   supplierReturnKeepOrder: "Keep order",

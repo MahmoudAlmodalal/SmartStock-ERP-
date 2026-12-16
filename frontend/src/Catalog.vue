@@ -1170,7 +1170,7 @@ const catalogColumns=computed(()=>[
                 </li>
               </ul>
               <p v-if="!returnReview.failure && returnReview.order.invoice_amount" data-test="supplier-return-invoice-effect">
-                {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewVoid") }}
+                {{ t(returnReview.order.purchase_invoice ? "supplierReturnReviewCredit" : "supplierReturnReviewReferenceOnly") }}
                 <bdi>{{ returnReview.order.invoice_reference }}</bdi>
               </p>
               <div class="flex flex-wrap gap-2">

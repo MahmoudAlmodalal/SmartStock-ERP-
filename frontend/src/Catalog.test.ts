@@ -233,6 +233,10 @@ describe("catalog product editor", () => {
     try {
       await reload();
       await click("order-return");
+      const effect = root.querySelector('[data-test="supplier-return-invoice-effect"]')?.textContent;
+      expect(effect).toContain("BILL-REF");
+      expect(effect).toContain(translate(locale.value, native ? "supplierReturnReviewCredit" : "supplierReturnReviewReferenceOnly"));
+      expect(effect).not.toContain(translate(locale.value, native ? "supplierReturnReviewReferenceOnly" : "supplierReturnReviewCredit"));
       await click("supplier-return-confirm");
       expect(reverse).toHaveBeenCalledTimes(1);
       expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual([{
