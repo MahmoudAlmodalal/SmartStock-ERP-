@@ -15,6 +15,7 @@ from smartstock.assembly import assemble_order, complete_build, pick_build
 from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, enqueue_after_commit, retry_transfer, scan
 from smartstock.catalog import create_product, update_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
+from smartstock.members import AUDIT
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
 from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
 from smartstock.operations_report import summary
@@ -390,6 +391,51 @@ class TestReturn(IntegrationTestCase):
                 self.assertEqual(download_batch(COMPANY_A, batch["batch_id"]), saved)
                 order = get_invoice(COMPANY_A, _order)
                 self.assertEqual(order["synchronization"]["external_reference"], "FIXTURE-IMPORT")
+
+
+    def test_datev_readback_keeps_one_batch_and_the_exact_final_decision(self):
+        with signed_in_as(ADMINISTRATOR):
+            order_id, invoice = self.shipped("T-DATEV-READBACK")
+            profile, period = self.datev_fixture([invoice["invoice"]])
+            batch_type = "SmartStock DATEV Batch"
+            posting_types = ("Sales Invoice", "Payment Entry", "GL Entry", "Stock Ledger Entry")
+
+            def posting_counts():
+                return {doctype: frappe.db.count(doctype) for doctype in posting_types}
+
+            def audit_count(action, batch_id):
+                return frappe.db.count(AUDIT, {"company": COMPANY_A, "target_user": batch_id, "action": action})
+
+            counts = posting_counts()
+            original_batch_count = frappe.db.count(batch_type, {"company": COMPANY_A})
+            with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile},
+                                         "smartstock_accounting_destination": None}):
+                prepared = create_batch(period)
+                batch_id = prepared["batch_id"]
+                saved_file = download_batch(COMPANY_A, batch_id)
+                self.assertEqual(prepared["status"], "prepared")
+                self.assertIsNone(prepared["decision_reference"])
+                self.assertEqual(list_batches(COMPANY_A)["batches"][0], prepared)
+                self.assertEqual(audit_count("datev_batch_prepared", batch_id), 1)
+                self.assertEqual(code(self, lambda: create_batch(period)), "datev_empty")
+
+                # The app may miss this response; finding the batch requires only a read.
+                decision = {"company_id": COMPANY_A, "batch_id": batch_id, "status": "accepted",
+                            "reference": "FIXTURE-DATEV-READBACK"}
+                accepted = decide_batch(decision)
+                actual = next(row for row in list_batches(COMPANY_A)["batches"] if row["batch_id"] == batch_id)
+                self.assertEqual(actual, accepted)
+                self.assertEqual(actual, {**prepared, "status": "accepted", "decision_reference": decision["reference"]})
+                self.assertEqual(decide_batch(decision), actual)
+                conflict = {**decision, "reference": "UNCONFIRMED-SECOND-REFERENCE"}
+                self.assertEqual(code(self, lambda: decide_batch(conflict)), "idempotency_conflict")
+                self.assertEqual(list_batches(COMPANY_A)["batches"][0], actual)
+                self.assertEqual(audit_count("datev_batch_decided", batch_id), 1)
+                self.assertEqual(download_batch(COMPANY_A, batch_id), saved_file)
+                self.assertEqual(get_invoice(COMPANY_A, order_id)["synchronization"]["external_reference"],
+                                 decision["reference"])
+                self.assertEqual(frappe.db.count(batch_type, {"company": COMPANY_A}), original_batch_count + 1)
+                self.assertEqual(posting_counts(), counts)
 
 
 SENT = []
