@@ -2651,6 +2651,72 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Exercise the existing real shared-receiving path with a serialized fixture SKU.
+{
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const sku = "a0000000-0000-4000-8f00-000000000005";
+    const startShelf = "a0000000-0000-4000-8003-000000000001";
+    await page.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
+    await page.reload();
+    const shared = page.locator(".delivery");
+    const summary = shared.locator("summary");
+    await summary.waitFor();
+    if ((await shared.getAttribute("open")) === null) await summary.click();
+    const shelf = shared.locator('[data-test="delivery-shelf"]');
+    await shelf.selectOption(startShelf);
+    const [opened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".delivery_lines")),
+      shared.locator("button").first().click(),
+    ]);
+    const url = new URL(opened.url());
+    assert.equal(url.searchParams.get("company_id"), receiptScope.company_id);
+    const nextShelf = await shelf.locator("option").filter({ hasText: / · B-03$/ }).getAttribute("value");
+    assert.ok(nextShelf && nextShelf !== startShelf);
+    const product = shared.locator('[data-test="delivery-product"]');
+    const serials = shared.locator('[data-test="delivery-serials"]');
+    const save = shared.locator('[data-test="delivery-save"]');
+    const fixtureSerial = () => "SHARED-" + randomUUID();
+    const readStock = () => page.evaluate(async ({ company_id, product_id, shelves }) => {
+      const totals = await Promise.all(shelves.map(async location_id => {
+        const params = new URLSearchParams({ company_id, product_id, location_id, page_size: "20" });
+        const response = await fetch("/api/method/smartstock.api.v1.list_movements?" + params, { cache: "no-store" });
+        if (!response.ok) throw new Error("Fixture tracking ledger read failed: " + response.status);
+        const { message } = await response.json();
+        return { total: message.total, ids: message.movements.map(row => row.movement_id) };
+      }));
+      return totals;
+    }, { company_id: receiptScope.company_id, product_id: sku, shelves: [startShelf, nextShelf] });
+    const before = await readStock();
+    await product.selectOption(sku);
+    await serials.fill(fixtureSerial());
+    assert(await save.isEnabled());
+    await product.selectOption(receiptScope.product_id);
+    await product.selectOption(sku);
+    assert.equal(await serials.inputValue(), "");
+    assert(await save.isDisabled());
+    await serials.fill(fixtureSerial());
+    await shelf.selectOption(nextShelf);
+    assert.equal(await serials.inputValue(), "");
+    assert(await save.isDisabled());
+    const observedSerial = fixtureSerial();
+    await serials.fill(observedSerial);
+    const saved = await fixturePostReply(page, "change_delivery_line", () => save.click());
+    assert.equal(saved.body.action, "add");
+    assert.equal(saved.body.delivery, url.searchParams.get("delivery"));
+    assert.equal(saved.data.request.location_id, nextShelf);
+    assert.equal(saved.data.request.product_id, sku);
+    assert.deepEqual(saved.data.request.serial_numbers, [observedSerial]);
+    assert.equal(saved.data.result, null);
+    await shared.locator("article").getByText(/SMOKE-SERIAL-REPAIR/).waitFor();
+    assert.deepEqual(await readStock(), before, "A shared receiving draft cannot post inventory");
+    check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", true);
+  } catch (error) {
+    console.log("real shared receiving tracking failed:", String(error).slice(0, 450));
+    check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", false);
+  }
+}
+
 function setCompanyBFixtureMembership(enabled) {
   // Bench execute parses arguments as Python values. These fixed string arrays work in both formats.
   const args = enabled ? '["grant"]' : '["revoke"]';
