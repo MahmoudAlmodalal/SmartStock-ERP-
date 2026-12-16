@@ -1367,10 +1367,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await cancellationPending.getByText("100-2", { exact: true }).waitFor();
   assert(await open2.locator('[data-test="order-dispatch"]').isDisabled());
   assert(await open2.locator('[data-test="order-cancel"]').isDisabled());
+  const marker = await admin.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-order-cancellations:"));
+    return key ? JSON.parse(sessionStorage.getItem(key)) : [];
+  });
+  assert.equal(marker.length, 1);
+  assert.deepEqual(Object.keys(marker[0]).sort(), ["companyId", "orderId", "orderReference"]);
+  assert.equal(marker[0].orderReference, "100-2");
+  await admin.reload();
+  await cancellationPending.getByText("100-2", { exact: true }).waitFor();
+  await open2.locator('[data-test="order-return"]').waitFor();
+  assert(await open2.locator('[data-test="order-return"]').isDisabled());
   await cancellationPending.locator('[data-test="order-cancel-check"]').click();
   await admin.locator('[data-test="order-cancel-readback"]').getByText("100-2", { exact: true }).waitFor();
   await admin.waitForSelector('[data-status="return_pending"]');
-  check("lost cancellation reads the exact staged order without cancelling again or releasing its pieces", cancellationPosts === 1
+  assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-cancellations:"))));
+  check("lost cancellation survives refresh and reads the exact staged order without cancelling again", cancellationPosts === 1
     && (await admin.locator('[data-test="order-cancel-readback"]').innerText()).includes("Awaiting return from staging"));
   admin.off("request", countCancellations);
   check("cancelling after pick waits for the confirmed return", (await open2.locator('[data-test="order-return"]').count()) === 1 && (await open2.locator('[data-test="order-cancel"]').count()) === 0);

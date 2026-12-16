@@ -383,6 +383,7 @@ const ar: typeof en = {
   orderConfirm: "حجز المخزون",
   orderCancelUnconfirmed: "ما تأكّد إلغاء الطلب. تحقّق من الحالة المسجّلة قبل المتابعة.",
   orderCancelStillUnconfirmed: "فحص الحالة ما أكّد الإلغاء أو انتظار إرجاع القطع. خلي مسؤول العمليات يطابق الطلب قبل المتابعة.",
+  orderCancelStorage: "التبويب ما قدر يتحقّق من مرجع الإلغاء. راجع مسؤول العمليات قبل أي إلغاء ثاني.",
   orderCancelCheck: "تحقّق من حالة الطلب",
   orderCancelObserved: "الطلب مسجّل كملغى.",
   orderCancelStagingObserved: "بانتظار إرجاع القطع من منطقة التجهيز. القطع لسه محجوزة.",

@@ -383,6 +383,7 @@ const de: typeof en = {
   orderConfirm: "Bestand reservieren",
   orderCancelUnconfirmed: "Die Stornierung wurde nicht bestätigt. Prüfe zuerst den gespeicherten Auftragsstatus.",
   orderCancelStillUnconfirmed: "Die Prüfung hat weder eine Stornierung noch eine ausstehende Rücklagerung bestätigt. Lass den Auftrag vor der Fortsetzung von der Betriebsleitung abgleichen.",
+  orderCancelStorage: "Der Tab konnte die Stornierungsmarke nicht prüfen. Kläre den Vorgang vor einer weiteren Stornierung mit der Betriebsleitung.",
   orderCancelCheck: "Auftragsstatus prüfen",
   orderCancelObserved: "Als storniert erfasst.",
   orderCancelStagingObserved: "Rücklagerung aus der Bereitstellung steht aus. Die Ware bleibt gesperrt.",

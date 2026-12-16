@@ -381,6 +381,7 @@ export default {
   orderConfirm: "Reserve stock",
   orderCancelUnconfirmed: "The cancellation was not confirmed. Check the recorded order status before continuing.",
   orderCancelStillUnconfirmed: "The status check did not confirm cancellation or a return to stock. Ask Operations to reconcile this order before continuing.",
+  orderCancelStorage: "The tab couldn’t verify the cancellation marker. Check with Operations before making another cancellation.",
   orderCancelCheck: "Check order status",
   orderCancelObserved: "Recorded as cancelled.",
   orderCancelStagingObserved: "Awaiting return from staging. The items are still held.",

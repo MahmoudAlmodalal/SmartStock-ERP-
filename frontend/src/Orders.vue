@@ -3,7 +3,7 @@ import Pager from "./Pager.vue";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
-import { readOrderCancellation, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
+import { cancellationHoldKey, clearCancellationHold, readCancellationHolds, readOrderCancellation, rememberCancellationHold, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -724,17 +724,38 @@ const confirmBuildSerial = (o: Order) => run(async () => {
   await sendTrackedCompletion(attempt);
 });
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
-const heldCancellations = ref(new Map<string, CancellationTarget>());
+const cancellationKey = cancellationHoldKey(props.companyId, props.userLogin);
+const cancellationStorageWarning = ref(false);
+function recoverCancellations() {
+  try {
+    return new Map(readCancellationHolds(sessionStorage, cancellationKey, props.companyId).map(target => [target.orderId, target]));
+  } catch {
+    cancellationStorageWarning.value = true;
+    return new Map<string, CancellationTarget>();
+  }
+}
+const heldCancellations = ref(recoverCancellations());
+function releaseCancellation(target: CancellationTarget) {
+  try {
+    clearCancellationHold(sessionStorage, cancellationKey, target);
+    heldCancellations.value.delete(target.orderId);
+    checkedUnresolved.value.delete(target.orderId);
+    cancellationStorageWarning.value = false;
+  } catch { cancellationStorageWarning.value = true; }
+}
 const pendingCancellations = computed(() => [...heldCancellations.value.values()]);
 const checkedUnresolved = ref(new Set<string>());
 const cancellationEvidence = ref<{ target: CancellationTarget; status: Exclude<RecordedCancellation, "unconfirmed"> } | null>(null);
 let cancellationReadRevision = 0;
 const cancel = (o: Order) => run(async () => {
-  if (heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
+  if (heldCancellations.value.has(o.order_id) || cancellationStorageWarning.value) return READ_ONLY_ORDER_ACTION;
   if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
   const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
   const revision = ++cancellationReadRevision;
   cancellationEvidence.value = null;
+  try { rememberCancellationHold(sessionStorage, cancellationKey, target); }
+  catch { cancellationStorageWarning.value = true; return READ_ONLY_ORDER_ACTION; }
+  heldCancellations.value.set(target.orderId, target);
   try {
     const reply = await api.cancelOrder({ company_id: target.companyId, order_id: target.orderId });
     if (reply?.order_id !== target.orderId || !["cancelled", "return_pending"].includes(reply.status)) {
@@ -742,10 +763,11 @@ const cancel = (o: Order) => run(async () => {
     }
   } catch (failure) {
     if (revision !== cancellationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
-    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) throw failure;
-    heldCancellations.value.set(target.orderId, target);
-    return READ_ONLY_ORDER_ACTION;
+    if (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) return READ_ONLY_ORDER_ACTION;
+    releaseCancellation(target);
+    throw failure;
   }
+  if (revision === cancellationReadRevision && props.companyId === target.companyId) releaseCancellation(target);
 });
 const checkCancellation = (target: CancellationTarget) => run(async () => {
   if (props.companyId !== target.companyId || !heldCancellations.value.has(target.orderId)) return READ_ONLY_ORDER_ACTION;
@@ -756,8 +778,7 @@ const checkCancellation = (target: CancellationTarget) => run(async () => {
     checkedUnresolved.value.add(target.orderId);
     return READ_ONLY_ORDER_ACTION;
   }
-  heldCancellations.value.delete(target.orderId);
-  checkedUnresolved.value.delete(target.orderId);
+  releaseCancellation(target);
   cancellationEvidence.value = { target, status };
 });
 function closePickList() {
@@ -1083,6 +1104,7 @@ onMounted(() => {
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
             @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
         </div>
+        <p v-if="cancellationStorageWarning" role="alert" data-test="order-cancel-storage">{{ t("orderCancelStorage") }}</p>
         <div v-for="target in pendingCancellations" :key="target.orderId" data-test="order-cancel-pending" class="my-2 space-y-2">
           <p role="status">{{ t(checkedUnresolved.has(target.orderId) ? "orderCancelStillUnconfirmed" : "orderCancelUnconfirmed") }}
             <bdi>{{ target.orderReference }}</bdi>
@@ -1125,7 +1147,7 @@ onMounted(() => {
                 <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
                 <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
                 <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
-                <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
+                <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || cancellationStorageWarning" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
               </span>
             </div>
             <ul class="mt-2">
