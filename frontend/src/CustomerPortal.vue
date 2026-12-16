@@ -20,7 +20,7 @@ const signIn = ref(false);
 const busy = ref(false);
 const documentBusy = ref(false);
 const acknowledgedReturn = ref<{ page: number; delivery: string } | null>(null);
-const uncertainReturn = ref<{ orderId: string; delivery: string; known: string[]; reason: string; page: number } | null>(null);
+const uncertainReturn = ref<{ account: string; orderId: string; delivery: string; known: string[]; reason: string; page: number; locationMissing?: boolean } | null>(null);
 let documentRevision = 0;
 const button = "action";
 const input = "field";
@@ -56,6 +56,7 @@ function handleError(e: unknown) {
 }
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return;
   error.value = null;
   busy.value = true;
   try {
@@ -136,7 +137,8 @@ const requestReturn = () => run(async () => {
   acknowledgedReturn.value = null;
   const { order, shipment, reason } = returned.value;
   const history = order.return_requests.filter(row => row.delivery_note === shipment.delivery_note).map(row => row.request_id);
-  const attempt = { orderId: order.order_id, delivery: shipment.delivery_note, known: history, reason, page: view.value?.page ?? 1 };
+  const attempt = { account: accountId.value, orderId: order.order_id, delivery: shipment.delivery_note,
+    known: history, reason, page: view.value?.page ?? 1 };
   let receipt;
   try {
     receipt = await api.requestPortalReturn({ ...scope(order, shipment), reason });
@@ -158,13 +160,30 @@ const activeRequest = (order: PortalOrder, shipment: PortalShipment) => order.re
   .some((request) => request.delivery_note === shipment.delivery_note && ["requested", "authorized", "received"].includes(request.status));
 const checkReturn = () => run(async () => {
   const attempt = uncertainReturn.value;
-  if (!attempt) return;
+  if (!attempt || accountId.value !== attempt.account) return;
+  attempt.locationMissing = false;
   await load(attempt.page);
-  const order = view.value?.orders.find(row => row.order_id === attempt.orderId);
+  if (uncertainReturn.value !== attempt || accountId.value !== attempt.account) return;
+  let order = view.value?.orders.find(row => row.order_id === attempt.orderId);
+  // Newer orders can move a shipment off the original page. Search the order ID
+  // in the same account and only use the result if both the order and delivery match.
+  if (!order) {
+    const lookup = await api.portalOrders(attempt.account, 1, attempt.orderId);
+    if (uncertainReturn.value !== attempt || accountId.value !== attempt.account) return;
+    order = lookup.orders.find(row => row.order_id === attempt.orderId);
+    if (order?.shipments.some(row => row.delivery_note === attempt.delivery)) {
+      applied.value = search.value = attempt.orderId;
+      view.value = { ...lookup, orders: [order], has_more: false };
+      repairs.value = null;
+    } else order = undefined;
+  }
   const shipment = order?.shipments.find(row => row.delivery_note === attempt.delivery);
-  if (!order || !shipment) return;
+  if (!order || !shipment) {
+    attempt.locationMissing = true;
+    return;
+  }
   if (order.return_requests.some(row => row.delivery_note === attempt.delivery && !attempt.known.includes(row.request_id))) {
-    acknowledgedReturn.value = { page: attempt.page, delivery: attempt.delivery };
+    acknowledgedReturn.value = { page: view.value?.page ?? attempt.page, delivery: attempt.delivery };
   } else if (["dispatched", "partially_returned"].includes(shipment.status) && !activeRequest(order, shipment)) {
     returned.value = { order, shipment, reason: attempt.reason, checkedMissing: true };
     await nextTick();
@@ -211,6 +230,7 @@ function selectLanguage(event: Event) {
       <div v-if="uncertainReturn" :class="[card, 'space-y-2']" data-test="portal-return-uncertain">
         <div role="status">
           <p>{{ t("portalReturnUncertain") }}</p>
+          <p v-if="uncertainReturn.locationMissing" data-test="portal-return-location-missing">{{ t("portalReturnLocationMissing") }}</p>
           <p>{{ t("portalReturnShipmentReference") }}: <bdi class="code" dir="ltr">{{ uncertainReturn.delivery }}</bdi></p>
         </div>
         <button type="button" :class="button" :disabled="busy" @click="checkReturn">{{ t("portalReturnRefresh") }}</button>

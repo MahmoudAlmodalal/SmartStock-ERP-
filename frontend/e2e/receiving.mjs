@@ -2378,8 +2378,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     const draftShipment = { shipment_id: "fixture-unsaved-return-shipment", delivery_note: "fixture-unsaved-return-delivery",
       invoice: null, status: "dispatched" };
     let recoveredReturnReads = 0;
+    const recoveredSearches = [];
     await switchPage.route(url => url.pathname.endsWith(".portal_orders"), route => {
-      const recovered = recoveredReturnReads++ > 0;
+      const criteria = new URL(route.request().url()).searchParams;
+      recoveredSearches.push([criteria.get("account_id"), criteria.get("search")]);
+      const read = recoveredReturnReads++;
+      if (read === 1) return route.fulfill({ json: { message: { orders: [], page: 1, has_more: false } } });
+      const recovered = read > 0;
       return route.fulfill({ json: { message: { orders: [{
         order_id: grants[1] + "-order", reference: orderRef(grants[1]), status: "dispatched", lines: [{ sku: "RAM-001", quantity: 1 }],
         shipments: [{ shipment_id: grants[1] + "-shipment", delivery_note: grants[1] + "-delivery",
@@ -2403,8 +2408,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       returnPosts === 2 && await returnButton.isDisabled());
     await uncertain.getByRole("button", { name: "Refresh return status", exact: true }).click();
     await switchPage.getByText("Request a return · Requested", { exact: true }).waitFor();
-    check("a lost return reply is recovered by reading the saved request without resubmission",
-      returnPosts === 2 && recoveredReturnReads === 2 && await uncertain.count() === 0 &&
+    check("a lost return reply is recovered by reading the same order after it moves off the current page",
+      returnPosts === 2 && recoveredReturnReads === 3 && await uncertain.count() === 0 &&
+      recoveredSearches[2][0] === grants[1] && recoveredSearches[2][1] === grants[1] + "-order" &&
       await receipt.getByRole("status").locator("bdi").textContent() === secondShipment.delivery_note);
     await switchPage.route(returnEndpoint, route => {
       returnPosts++;
@@ -2425,7 +2431,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await reason.evaluate(node => node === document.activeElement));
     const restored = switchPage.locator('[data-test="portal-return-draft-restored"]');
     check("when the status check finds no saved return it restores the draft and explains why without posting",
-      await reason.inputValue() === preservedReason && returnPosts === 3 && recoveredReturnReads === 3 &&
+      await reason.inputValue() === preservedReason && returnPosts === 3 && recoveredReturnReads === 4 &&
       await receipt.count() === 0 && await uncertain.count() === 0 &&
       (await restored.textContent())?.includes("did not find a saved request") && await restored.getAttribute("role") === "status");
 

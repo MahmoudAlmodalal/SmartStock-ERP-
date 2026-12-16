@@ -573,6 +573,7 @@ const de: typeof en = {
   portalWarrantyMissing: "Garantieablauf nicht hinterlegt",
   portalReturnShipmentReference: "Sendungsreferenz",
   portalReturnDraftRestored: "Bei der Prüfung wurde keine gespeicherte Anfrage für diese Sendung gefunden. Prüfen Sie den Rücksendegrund, bevor Sie erneut senden.",
+  portalReturnLocationMissing: "Die ursprüngliche Lieferung wurde nicht gefunden. Die Anfrage ist weiter unbestätigt. Senden Sie sie nicht erneut.",
   portalReturnUncertain: "Es liegt keine Bestätigung vor. Prüfen Sie den Rücksendestatus, bevor Sie erneut senden.",
   portalReturnAcknowledged: "Rücksendeanfrage eingegangen.",
   portalReturnRefresh: "Rücksendestatus aktualisieren",

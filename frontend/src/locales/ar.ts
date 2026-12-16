@@ -573,6 +573,7 @@ const ar: typeof en = {
   portalWarrantyMissing: "تاريخ انتهاء الضمان غير متوفر",
   portalReturnShipmentReference: "مرجع الشحنة",
   portalReturnDraftRestored: "التحقّق ما أظهر طلب محفوظ لهالشحنة. راجع السبب قبل ما تقرّر إذا بدك تعيد الإرسال.",
+  portalReturnLocationMissing: "لم نعثر على الشحنة الأصلية. طلب الإرجاع لم يتأكد بعد، فلا ترسله مرة أخرى.",
   portalReturnUncertain: "ما وصل تأكيد طلب الإرجاع. تحقّق من حالته قبل إعادة الإرسال.",
   portalReturnAcknowledged: "تم استلام طلب الإرجاع.",
   portalReturnRefresh: "تحديث حالة الإرجاع",
