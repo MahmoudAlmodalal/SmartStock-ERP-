@@ -408,6 +408,8 @@ describe("catalog product editor", () => {
     for (const changed of [
       { ...result, currency: "USD" },
       { ...result, lines: [{ ...result.lines[0], unit_rate: "50.00" }, result.lines[1]] },
+      { ...result, lines: [{ ...result.lines[0], subtotal: "8.00" }, result.lines[1]], receipt_subtotal: "28.00" },
+      { ...result, receipt_subtotal: "28.00" },
     ]) {
       preview.mockResolvedValueOnce(changed);
       open.click();

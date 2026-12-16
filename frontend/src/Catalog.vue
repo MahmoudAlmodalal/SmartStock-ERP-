@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
 import RecordTable from "./RecordTable.vue";
@@ -218,7 +219,8 @@ async function showSupplierBillPreview(orderId: string, receipt: SupplierReceipt
         && /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(line.unit_rate)
         && Number.isFinite(Number(line.unit_rate)) && Number(line.unit_rate) > 0
         && /^\d+\.\d{2}$/.test(line.subtotal))
-      && new Set(result.lines.map(line => line.receipt_line_id)).size === named.size;
+      && new Set(result.lines.map(line => line.receipt_line_id)).size === named.size
+      && previewTotalsMatch(result.lines, result.receipt_subtotal);
     supplierPreview.value = matching ? { entry, status: "ready", value: result } : { entry, status: "error" };
   } catch {
     if (request === supplierPreviewRevision && props.companyId === currentCompany) supplierPreview.value = { entry, status: "error" };
