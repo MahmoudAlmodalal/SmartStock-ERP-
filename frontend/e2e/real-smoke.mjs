@@ -928,6 +928,49 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await unconfirmed.waitFor({ state: "hidden" });
     check("real: preview after a lost reply recognizes the saved order without adding another",
       reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
+    await admin.locator('[data-test="import-already-present"]').waitFor();
+    assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
+
+    // An interrupted save before transport is different from a committed write with a missing reply.
+    // Keep its test draft in an independent tab so the original order flow can continue unchanged.
+    const heldImportTab = await adminCtx.newPage();
+    try {
+      await heldImportTab.goto(admin.url());
+      const originalDraft = csv + "\nSMOKE-UNSENT-1,i1,2026-12-01,RAM-001,1";
+      await heldImportTab.fill('[data-test="import-seller"]', "Smoke Seller");
+      await heldImportTab.fill('[data-test="import-marketplace"]', "DE");
+      await heldImportTab.fill('[data-test="import-file"]', originalDraft);
+      let actualSaves = 0;
+      heldImportTab.on("request", request => {
+        if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++actualSaves;
+      });
+      await heldImportTab.evaluate(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".import_orders")
+              && JSON.parse(options.body).dry_run === "0") {
+            window.fetch = originalFetch;
+            return Promise.reject(new TypeError("Fixture import interrupted before transport"));
+          }
+          return originalFetch(url, options);
+        };
+      });
+      await heldImportTab.locator('[data-test="import-run"]').click();
+      const heldImport = heldImportTab.locator('[data-test="import-unconfirmed"]');
+      await heldImport.waitFor();
+      const preview = await fixturePostReply(heldImportTab, "import_orders",
+        () => heldImportTab.locator('[data-test="import-preview"]').click());
+      await heldImport.getByText("This preview can’t account for every order.", { exact: false }).waitFor();
+      assert.equal(preview.body.file_text, originalDraft);
+      assert.equal(preview.body.dry_run, "1");
+      assert.deepEqual([preview.data.orders_duplicate, preview.data.orders_new, preview.data.orders_review], [1, 1, 0]);
+      assert.equal(actualSaves, 0);
+      assert(await heldImportTab.locator('[data-test="import-run"]').isDisabled());
+      assert.equal(await heldImportTab.inputValue('[data-test="import-file"]'), originalDraft);
+      check("real: an interrupted seller save with a mix of present and missing orders stays held without resending", true);
+    } finally {
+      await heldImportTab.close();
+    }
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
     // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
     const ord = admin.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
