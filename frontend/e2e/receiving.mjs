@@ -1614,6 +1614,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const waitingInspection = admin.locator('[data-test="return-inspection-pending"]');
   await waitingInspection.getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
   assert(await sold.locator('[data-test="return-restock"]').isDisabled());
+  await admin.reload();
+  await waitingInspection.getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
   const returnHistoryEndpoint = url => url.pathname.endsWith(".return_history");
   await admin.route(returnHistoryEndpoint, route => route.fulfill({ json: { message: { returns: [] } } }), { times: 1 });
   const historyRead = admin.waitForResponse(response => returnHistoryEndpoint(new URL(response.url())));
@@ -1624,7 +1626,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await recordedInspection.getByText(writtenInspection.data.credit_note, { exact: true }).waitFor();
   await recordedInspection.getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
   await waitingInspection.waitFor({ state: "detached" });
-  check("an uncertain return inspection reads the exact quarantine voucher without sending another approval", inspectionWrites === 1);
+  const savedInspectionKey = "smartstock:return-inspection-status:";
+  assert(await admin.evaluate(prefix => !Object.keys(sessionStorage).some(key => key.startsWith(prefix)), savedInspectionKey));
+  check("an uncertain return inspection survives reload and reads the original quarantine voucher without a second approval", inspectionWrites === 1);
   admin.off("request", watchInspectionWrites);
   await sold.locator('[data-status="partially_returned"]').waitFor();
   await sold.getByRole("button", { name: "Return history" }).click();

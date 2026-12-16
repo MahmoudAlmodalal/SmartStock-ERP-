@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ShipmentReturn } from "./api";
-import { readReturnInspection } from "./return-inspection-readback";
+import { readReturnInspection, restoreInspectionScope, returnInspectionKey } from "./return-inspection-readback";
 
 const scope = { company_id: "fixture-company", order_id: "order-a", shipment_id: "shipment-b",
   delivery_return: "RETURN-2", return_id: "installment-2" };
@@ -32,5 +32,26 @@ describe("read the recorded inspection of an exact quarantine receipt", () => {
     const returns = [{ ...completed, return_id: null, disposition: null, stock_entry: null, credit_note: null }];
     expect(await readReturnInspection({ ...scope, shipment_id: undefined, return_id: null }, async () => ({ returns })))
       .toEqual({ status: "quarantined" });
+  });
+});
+
+
+describe("remember only the exact inspection history target in this browser tab", () => {
+  afterEach(() => sessionStorage.clear());
+
+  it("restores a read target for the same company and login without any write decision", () => {
+    const key = returnInspectionKey(scope.company_id, "receiver-fixture");
+    sessionStorage.setItem(key, JSON.stringify({ ...scope, disposition: "scrap", operation_reference: "never-replay" }));
+    expect(restoreInspectionScope(sessionStorage, key, scope.company_id)).toEqual(scope);
+    expect(restoreInspectionScope(sessionStorage, key, "another-company")).toBeNull();
+    expect(restoreInspectionScope(sessionStorage, returnInspectionKey(scope.company_id, "other-user"), scope.company_id)).toBeNull();
+  });
+
+  it("never restores an incomplete shipment or quarantine target", () => {
+    const key = returnInspectionKey(scope.company_id, "receiver-fixture");
+    for (const change of [{ shipment_id: 5 }, { delivery_return: "" }, { return_id: undefined }]) {
+      sessionStorage.setItem(key, JSON.stringify({ ...scope, ...change }));
+      expect(restoreInspectionScope(sessionStorage, key, scope.company_id)).toBeNull();
+    }
   });
 });

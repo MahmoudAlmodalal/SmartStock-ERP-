@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
-import { readReturnInspection, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
+import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -486,7 +486,13 @@ function submitReturnSelection(o: Order) {
   const lines = chosenReturns(selection.lines);
   if (lines.length) void returnShipment(o, lines, selection.shipment);
 }
-const pendingInspection = ref<ReturnInspectionScope | null>(null);
+const inspectionKey = returnInspectionKey(props.companyId, props.userLogin);
+function restorePendingInspection(): ReturnInspectionScope | null {
+  try { return restoreInspectionScope(sessionStorage, inspectionKey, props.companyId); }
+  catch { return null; }
+}
+const pendingInspection = ref(restorePendingInspection());
+const inspectionNeedsOpenTab = ref(false);
 const inspectionEvidence = ref<{ voucher: string; result: Extract<RecordedInspection, { status: "recorded" }> } | null>(null);
 const inspectionReadState = ref<"unconfirmed" | "quarantined" | null>(null);
 const inspectionBlocked = computed(() => returnBlocked.value || !!pendingInspection.value);
@@ -518,6 +524,10 @@ const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: Or
     if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
     if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) || !scope.delivery_return) throw failure;
     pendingInspection.value = scope;
+    try {
+      sessionStorage.setItem(inspectionKey, JSON.stringify(scope));
+      inspectionNeedsOpenTab.value = false;
+    } catch { inspectionNeedsOpenTab.value = true; }
     return READ_ONLY_ORDER_ACTION;
   }
   if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
@@ -536,6 +546,8 @@ const checkReturnInspection = () => run(async () => {
   }
   inspectionEvidence.value = { voucher: scope.delivery_return, result };
   pendingInspection.value = null;
+  inspectionNeedsOpenTab.value = false;
+  try { sessionStorage.removeItem(inspectionKey); } catch { /* A restored marker can only read again. */ }
   const order = orders.value.find(row => row.order_id === scope.order_id);
   const shipment = order?.shipments?.find(row => row.shipment_id === scope.shipment_id);
   if (order && (!scope.shipment_id || shipment) && historyIsOpen(order, shipment)) await refreshReturnHistory(order, shipment);
@@ -953,6 +965,7 @@ onMounted(() => {
           <p role="status">{{ t(inspectionReadState === "quarantined" ? "returnInspectionStillQuarantined" : "returnInspectionUnconfirmed") }}
             <bdi>{{ pendingInspection.delivery_return }}</bdi>
           </p>
+          <p v-if="inspectionNeedsOpenTab" role="alert">{{ t("returnInspectionKeepTab") }}</p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="return-inspection-recheck" @click="checkReturnInspection">
             {{ t("returnInspectionCheck") }}
           </button>

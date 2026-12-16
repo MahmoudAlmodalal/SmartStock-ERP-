@@ -683,6 +683,7 @@ const de: typeof en = {
   returnHistory: "Rücksendungsverlauf",
   returnInspectionUnconfirmed: "Die Prüfung ist nicht bestätigt. Prüfen Sie zuerst den gespeicherten Status.",
   returnInspectionStillQuarantined: "Die Retoure wird noch in Quarantäne angezeigt. Prüfen Sie den Status erneut vor einer Freigabe.",
+  returnInspectionKeepTab: "Der Browser konnte den Bezug nicht speichern. Lassen Sie diesen Tab offen, bis Sie den Prüfstatus abgerufen haben.",
   returnInspectionCheck: "Prüfstatus abrufen",
   returnInspectionRecorded: "Gespeicherte Prüfung:",
   returnInspectionStockEntry: "Lagerbuchung",

@@ -8,6 +8,23 @@ export type ReturnInspectionScope = {
   return_id: string | null;
 };
 
+const reference = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 140 && value.trim() === value;
+
+export function returnInspectionKey(company: string, login: string): string {
+  return "smartstock:return-inspection-status:" + JSON.stringify([company, login]);
+}
+
+export function restoreInspectionScope(storage: Storage, key: string, company: string): ReturnInspectionScope | null {
+  const scope = JSON.parse(storage.getItem(key) ?? "null") as ReturnInspectionScope | null;
+  if (!scope || scope.company_id !== company || !reference(scope.order_id) || !reference(scope.delivery_return)
+      || (scope.shipment_id !== undefined && !reference(scope.shipment_id))
+      || (scope.return_id !== null && !reference(scope.return_id))) return null;
+  // Retain only the read target, never the requested decision, shelf, or write reference.
+  return { company_id: company, order_id: scope.order_id, shipment_id: scope.shipment_id,
+    delivery_return: scope.delivery_return, return_id: scope.return_id };
+}
+
 export type RecordedInspection =
   | { status: "unconfirmed" | "quarantined" }
   | { status: "recorded"; disposition: "restock" | "scrap"; stock_entry: string | null; credit_note: string | null };

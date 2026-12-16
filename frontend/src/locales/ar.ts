@@ -683,6 +683,7 @@ const ar: typeof en = {
   returnHistory: "سجل المرتجعات",
   returnInspectionUnconfirmed: "ما تأكّد تسجيل فحص المرتجع. تحقّق من الحالة المسجّلة قبل إجراء أي خطوة ثانية.",
   returnInspectionStillQuarantined: "المرتجع لسه ظاهر بالحجر. تحقّق من الحالة مرة ثانية قبل أي اعتماد.",
+  returnInspectionKeepTab: "المتصفح ما قدر يحفظ المرجع. خلّي هالتبويب مفتوح لحد ما تتحقّق من النتيجة.",
   returnInspectionCheck: "تحقّق من حالة الفحص",
   returnInspectionRecorded: "نتيجة الفحص المسجّلة:",
   returnInspectionStockEntry: "حركة المخزون",
