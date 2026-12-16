@@ -1473,6 +1473,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.off("request", recordReportRead);
     }
     await stage("real-reports");
+    const overviewLayout = url => url.pathname.endsWith(".workspace_preference") &&
+      /^((personal)|(template))-overview$/.test(url.searchParams.get("category") ?? "");
+    await admin.route(url => overviewLayout(url) && url.searchParams.get("category") === "personal-overview",
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
     await admin.click('[data-test="nav-home"]');
     const dashboard = admin.locator('[data-test="dashboard"]');
     const overview = dashboard.locator('[data-test="dashboard-overview"]');
@@ -1482,6 +1486,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     const waitingMetric = dashboard.getByRole("button", { name: "Orders awaiting work", exact: true });
     await waitingMetric.waitFor({ timeout: 30000 });
+    const retryLayout = dashboard.locator('[data-test="dashboard-layout-retry"]');
+    const customize = dashboard.getByText("Customize metrics", { exact: true });
+    await retryLayout.waitFor({ timeout: 30000 });
+    const retriedLayoutReads = [];
+    const recordLayout = request => {
+      const url = new URL(request.url());
+      if (overviewLayout(url) || ["save_workspace", "operations_summary", "list_shelf_contents"]
+        .some(method => reportMethod(url.href, method))) retriedLayoutReads.push(request);
+    };
+    admin.on("request", recordLayout);
+    try {
+      await retryLayout.click();
+      await customize.waitFor({ timeout: 30000 });
+      await retryLayout.waitFor({ state: "detached" });
+      check("real: dashboard layout recovery reads both saved settings and does not write or reload figures",
+        retriedLayoutReads.length === 2 && retriedLayoutReads.every(request =>
+          request.method() === "GET" && overviewLayout(new URL(request.url()))) &&
+        retriedLayoutReads.map(request => new URL(request.url()).searchParams.get("category")).sort().join(",") ===
+          "personal-overview,template-overview" && (await waitingMetric.isVisible()));
+    } finally {
+      admin.off("request", recordLayout);
+    }
     const waitingRead = url => url.pathname.endsWith(".list_orders") && url.searchParams.get("stage") === "waiting";
     await admin.route(waitingRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
     await waitingMetric.click();
@@ -1507,7 +1533,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await ready.waitFor({ timeout: 30000 });
       check("real: dashboard waiting-list retry reads only the ERPNext waiting orders and keeps the panel open",
         dashboardReads.length === 1 && dashboardReads[0].url() === reloaded.url() &&
-        reloaded.request().method() === "GET" && (await waitingMetric.getAttribute("aria-expanded")) === "true" &&
+        reloaded.request().method() === "GET" && new URL(reloaded.url()).searchParams.get("page_size") === "5" &&
+        orders.length <= 5 && (await waitingMetric.getAttribute("aria-expanded")) === "true" &&
         JSON.stringify(await displayed.allTextContents()) === JSON.stringify(orders.slice(0, 5).map(row => row.external_order_id)));
     } finally {
       admin.off("request", recordDashboardRead);
