@@ -23,8 +23,19 @@ async function load(page=1) {
   loaded.value = false;
   error.value = null;
   try {
-    const result = await api.shelfContents(props.companyId, search.value.trim() || undefined, page,props.warehouse);
-    if (request === revision) data.value = result;
+    const company = props.companyId;
+    const warehouse = props.warehouse;
+    const query = search.value.trim() || undefined;
+    const result = await api.shelfContents(company, query, page, warehouse);
+    if (request !== revision) return;
+    const lastPage = Math.max(1, Math.ceil(result.total / result.page_size));
+    if (!result.shelves.length && Number.isFinite(lastPage) && lastPage < page) {
+      requestedPage = lastPage;
+      const last = await api.shelfContents(company, query, lastPage, warehouse);
+      if (request === revision) data.value = last;
+    } else {
+      data.value = result;
+    }
   } catch (e) {
     if (request === revision) error.value = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
   } finally {

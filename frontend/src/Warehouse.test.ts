@@ -110,6 +110,26 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBe("SECOND");
   });
 
+  it("opens the last remaining shelf page when the requested page disappears", async () => {
+    const restored = pending();
+    const spy = vi.spyOn(api, "shelfContents")
+      .mockResolvedValueOnce({ ...shelf("FIRST"), total: 201 })
+      .mockResolvedValueOnce({ ...shelf("SECOND"), page: 2, total: 201 })
+      .mockResolvedValueOnce({ ...shelf("UNSHOWN"), shelves: [], page: 3, total: 101 })
+      .mockReturnValueOnce(restored.promise);
+    mount("WH-A");
+    await finish();
+    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    await finish();
+    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    await finish();
+    expect(root.querySelector('[data-test="warehouse-empty"]')).toBeNull();
+    expect(spy.mock.calls.slice(-2)).toEqual([["company", undefined, 3, "WH-A"], ["company", undefined, 2, "WH-A"]]);
+    restored.resolve({ ...shelf("STILL-SECOND"), page: 2, total: 101 });
+    await finish();
+    expect(shownShelf()).toBe("STILL-SECOND");
+  });
+
   it("does not offer a retry or expose earlier warehouse data after permission is denied", async () => {
     vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("FIRST"))
       .mockRejectedValueOnce(new ApiError("permission_denied", 403, "not assigned"));
