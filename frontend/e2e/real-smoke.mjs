@@ -1306,6 +1306,51 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       final.body.lines.length === 1 && final.body.lines[0].item_code === firstLine.item_code &&
       firstLine.quantity === 1 && final.body.lines[0].quantity === 1);
     await stage("real-split-shipment-recovered");
+
+    // Use a dedicated order in the disposable fixture. Confirming its return restores the starting stock.
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const cancellationRef = "SMOKE-CANCEL-READBACK-1";
+    await admin.fill('[data-test="import-file"]', [H, `${cancellationRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    const cancellationImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(cancellationImport.data.orders_new, 1);
+    const cancellationOrder = admin.locator('[data-test="order"]').filter({
+      has: admin.getByText(cancellationRef, { exact: true }),
+    });
+    const stagingQuantity = () => admin.evaluate(async (company_id) => {
+      const url = "/api/method/smartstock.api.v1.list_shelf_contents?" + new URLSearchParams({ company_id });
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error("Fixture staging read failed: " + response.status);
+      const data = (await response.json()).message;
+      return Number(data.staging?.items.find(item => item.sku === "RAM-001")?.quantity ?? 0);
+    }, cancellationImport.body.company_id);
+    const stagedBefore = await stagingQuantity();
+    assert(Number.isFinite(stagedBefore));
+    await cancellationOrder.locator('[data-test="order-confirm"]').click();
+    await cancellationOrder.locator('[data-status="confirmed"]').waitFor({ timeout: 60000 });
+    await cancellationOrder.locator('[data-test="order-pick"]').click();
+    await cancellationOrder.locator('[data-status="picked"]').waitFor({ timeout: 60000 });
+    assert.equal(await stagingQuantity(), stagedBefore + 1);
+    let cancellationPosts = 0;
+    const watchCancellation = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
+    admin.on("request", watchCancellation);
+    const heldCancellation = await fixturePostReply(admin, "cancel_order",
+      () => cancellationOrder.locator('[data-test="order-cancel"]').click(), { loseReply: true });
+    assert.equal(heldCancellation.data.status, "return_pending");
+    const cancellationPending = admin.locator('[data-test="order-cancel-pending"]');
+    await cancellationPending.getByText(cancellationRef, { exact: true }).waitFor();
+    assert(await cancellationOrder.locator('[data-test="order-dispatch"]').isDisabled());
+    await cancellationPending.locator('[data-test="order-cancel-check"]').click();
+    await admin.locator('[data-test="order-cancel-readback"]').getByText(cancellationRef, { exact: true }).waitFor();
+    await cancellationOrder.locator('[data-status="return_pending"]').waitFor({ timeout: 60000 });
+    assert.equal(cancellationPosts, 1);
+    assert.equal(await stagingQuantity(), stagedBefore + 1);
+    admin.off("request", watchCancellation);
+    check("real: lost order cancellation leaves the unit in staging and reads it without another cancel", true);
+    const returned = await fixturePostReply(admin, "confirm_return", () => cancellationOrder.locator('[data-test="order-return"]').click());
+    assert.equal(returned.data.status, "cancelled");
+    await cancellationOrder.locator('[data-status="cancelled"]').waitFor();
+    assert.equal(await stagingQuantity(), stagedBefore);
+    check("real: separately confirming the physical return releases the staged unit", true);
   } catch (error) {
     console.log("orders flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
