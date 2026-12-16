@@ -91,3 +91,39 @@ describe("waiting order preview", () => {
     expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting", 5]));
   });
 });
+
+describe("dashboard layout recovery", () => {
+  afterEach(() => { app?.unmount(); app = undefined; vi.restoreAllMocks(); });
+
+  it("recovers saved layout without refreshing dashboard figures or saving default settings", async () => {
+    const summary = vi.spyOn(api, "operationsSummary").mockResolvedValue({
+      business_date: "2027-01-01", period_start: "2027-01-01", period_end: "2027-01-01",
+      sales: [], purchases: [], orders_waiting: 1, supplier_orders_waiting: 0,
+      stock: { on_hand: "0", reserved: "0", unavailable: "0", value: null, currency: "" },
+    });
+    const stock = vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not relevant to this layout"));
+    const preferences = vi.spyOn(api, "preference").mockRejectedValueOnce(new Error("Temporary read failure"))
+      .mockResolvedValue({ revision: 2, value: { hidden: ["reportOpenPurchases"] } });
+    const write = vi.spyOn(api, "savePreference");
+    const root = document.createElement("div");
+    app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["orders", "reports"],
+      selected: "overview", movements: [], stockFailed: false, saving: false, saveFailed: false });
+    app.mount(root);
+    await flush();
+    expect(root.querySelector("details")).toBeNull();
+    expect(root.querySelector(".metrics")?.textContent).toContain(t("reportOpenOrders"));
+    expect(root.querySelector(".metrics")?.textContent).toContain(t("reportOpenPurchases"));
+    root.querySelector<HTMLButtonElement>('[data-test="dashboard-layout-retry"]')!.click();
+    await flush();
+    expect(root.querySelector("details")).not.toBeNull();
+    expect(root.querySelector('[data-test="dashboard-layout-retry"]')).toBeNull();
+    expect(root.querySelector(".metrics")?.textContent).not.toContain(t("reportOpenPurchases"));
+    expect(preferences.mock.calls).toEqual([
+      ["company-a", "personal-overview"], ["company-a", "template-overview"],
+      ["company-a", "personal-overview"], ["company-a", "template-overview"],
+    ]);
+    expect(summary).toHaveBeenCalledTimes(1);
+    expect(stock).toHaveBeenCalledTimes(1);
+    expect(write).not.toHaveBeenCalled();
+  });
+});

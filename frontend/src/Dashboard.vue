@@ -98,12 +98,10 @@ const template = ref(emptyLayout());
 const personalRev = ref(0), templateRev = ref(0);
 const ready = ref(false), updating = ref(false), layoutStatus = ref("");
 let version = 0;
-watch(job,async key=>{
-  const token=++version;
-  ++previewVersion;
-  ready.value=false;
-  layout.value=emptyLayout();
-  layoutStatus.value=detail.value="";
+const layoutReadFailed = ref(false);
+async function loadLayout(key: string) {
+  const token = ++version;
+  layoutReadFailed.value = false;
   try {
     const [p,s]=await Promise.all(["personal","template"].map(kind=>api.preference(props.companyId,kind+"-"+key)));
     if(token!==version) return;
@@ -112,8 +110,15 @@ watch(job,async key=>{
     layout.value={...emptyLayout(),...p.value};
     template.value={...emptyLayout(),...s.value};
     ready.value=true;
-  } catch { if(token===version) layoutStatus.value="syncFailed"; }
-},{immediate:true});
+  } catch { if (token === version) layoutReadFailed.value = true; }
+}
+watch(job, key => {
+  ++previewVersion;
+  ready.value = false;
+  layout.value = emptyLayout();
+  layoutStatus.value = detail.value = "";
+  void loadLayout(key);
+}, { immediate: true });
 const ordered = computed(()=>{
   const rank=(id:string)=>layout.value.order.includes(id)?layout.value.order.indexOf(id):99;
   return [...available.value].sort((a,b)=>rank(a.name)-rank(b.name));
@@ -152,6 +157,11 @@ async function persist(shared=false) {
     <div v-for="part in failed" :key="part" role="alert" class="panel">
       {{ t(part === "rules" ? "reorderTitle" : part === "stock" ? "navStock" : "navReports") }} · {{ t("loadFailed") }}
       <button class="underline" @click="load(part)">{{ t("retry") }}</button>
+    </div>
+    <div v-if="layoutReadFailed" class="panel">
+      <p role="alert">{{ t("customLayout") }} · {{ t("loadFailed") }}</p>
+      <button type="button" class="action" data-test="dashboard-layout-retry"
+        @click="layoutReadFailed && loadLayout(job)">{{ t("retry") }}</button>
     </div>
     <details v-if="ready" class="panel">
       <summary class="cursor-pointer">{{ t("customLayout") }}</summary>
