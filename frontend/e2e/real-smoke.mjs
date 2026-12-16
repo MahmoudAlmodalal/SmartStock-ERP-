@@ -187,6 +187,7 @@ await shot("real-warehouse");
   const exactSearch = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents") &&
     url.searchParams.get("search") === "A-01";
   const pages = [];
+  let survivingShelves = [];
   const modelStaleCount = async route => {
     assert.equal(route.request().method(), "GET");
     const pageNo = Number(new URL(route.request().url()).searchParams.get("page"));
@@ -196,7 +197,8 @@ await shot("real-warehouse");
     const real = await route.fetch();
     assert.ok(real.ok());
     const body = await real.json();
-    assert.ok(body.message.shelves.some(shelf => shelf.location_code === "A-01"));
+    assert.ok(body.message.shelves.length > 0);
+    survivingShelves = body.message.shelves.map(shelf => [shelf.warehouse_name, shelf.location_code]);
     body.message.total = body.message.page_size + 1;
     return route.fulfill({ response: real, json: body });
   };
@@ -207,7 +209,16 @@ await shot("real-warehouse");
     await next.waitFor();
     await next.click();
     await next.waitFor({ state: "detached" });
-    await page.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: /^A-01$/ }).waitFor();
+    const recoveredShelves = page.locator('[data-test="warehouse-shelf"]');
+    await recoveredShelves.first().waitFor();
+    const rendered = await recoveredShelves.evaluateAll(rows => rows.map(row => ({
+      code: row.querySelector('[data-test="warehouse-shelf-code"]').textContent.trim(),
+      description: row.querySelector("header").textContent,
+    })));
+    assert.equal(rendered.length, survivingShelves.length);
+    for (const [warehouse, code] of survivingShelves) {
+      assert.ok(rendered.some(row => row.code === code && row.description.includes(warehouse)));
+    }
     assert.deepEqual(pages, [1, 2, 1]);
     assert.equal(await page.locator('[data-test="warehouse-empty"]').count(), 0);
     assert.equal(await page.locator('[data-test="warehouse-search"]').inputValue(), "A-01");
