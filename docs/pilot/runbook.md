@@ -133,9 +133,11 @@ If any order is still missing, changed or in review, the original draft stays vi
 
 ## Check an order confirmation after a missing reply
 
-In the open Orders view, choose **Check confirmation status** for the affected order. This reads the recorded order; it does not reserve inventory again. If a sales order appears, compare its reference with the selected order before using the pick list. A recorded shortage is not a reservation. If no matching sales order is confirmed, keep the affected order on hold and give the order reference to Operations for reconciliation.
+In the same browser tab, open Orders and choose **Check confirmation status** for the affected order. Refreshing the tab keeps the order reference to check, not a confirmation request. This check reads the recorded order without reserving inventory again. Use the pick list only after the check returns the matching sales order. A shortage is not a reservation, and an imported order without a sales order is not permission to confirm again.
 
-On a disposable site, lose the reply after confirming a one-unit order, read the existing sales-order reference, and verify that the pick list still shows exactly one reserved unit. Checking the status must not send another confirmation. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49880996597) found the original sales order and exactly one reserved unit without sending confirmation again.
+If there is no matching sales order, keep the order on hold. Give Operations the company, seller order reference, last recorded status and time. If the tab was closed, follow the same reconciliation step before opening a new confirmation.
+
+On a disposable site, rehearse both interruption points with synthetic orders. After losing the reply to a recorded confirmation, refresh the tab, read the original sales order and verify exactly one reserved unit. After an interruption before submission, refresh and check the exact order: it must stay on hold without a sales order or a pick action. Neither status check may send another confirmation. The [same-tab ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49889260873) recovered the original sales order after refresh and still showed one reserved unit without sending confirmation again. The [interruption-before-send exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49893261158) left the order on hold after refresh with no sales order and no confirmation request sent.
 
 ## Check an order cancellation after a missing reply
 
