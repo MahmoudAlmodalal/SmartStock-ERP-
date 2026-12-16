@@ -1092,7 +1092,33 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
     check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
     await ord.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
-    await ord.locator('[data-test="return-restock"]').click();
+    let inspectionWrites = 0;
+    const watchApproval = request => { if (isFixturePost(request, "inspect_return")) ++inspectionWrites; };
+    admin.on("request", watchApproval);
+    const inspection = await fixturePostReply(admin, "inspect_return",
+      () => ord.locator('[data-test="return-restock"]').click(), { loseReply: true });
+    const pendingInspection = admin.locator('[data-test="return-inspection-pending"]');
+    await pendingInspection.getByText(voucher, { exact: true }).waitFor();
+    assert(await ord.locator('[data-test="return-restock"]').isDisabled());
+    await pendingInspection.locator('[data-test="return-inspection-recheck"]').click();
+    const recorded = admin.locator('[data-test="return-inspection-recorded"]');
+    await recorded.getByText(voucher, { exact: true }).waitFor();
+    for (const reference of [inspection.data.stock_entry, inspection.data.credit_note]) {
+      assert(reference);
+      await recorded.getByText(reference, { exact: true }).waitFor();
+    }
+    await pendingInspection.waitFor({ state: "detached" });
+    assert.equal(inspectionWrites, 1);
+    admin.off("request", watchApproval);
+    const completedHistory = await admin.evaluate(async ({ company_id, order_id }) => {
+      const result = await fetch("/api/method/smartstock.api.v1.return_history?" + new URLSearchParams({ company_id, order_id }),
+        { cache: "no-store" });
+      if (!result.ok) throw new Error("Fixture completed return history failed: " + result.status);
+      return (await result.json()).message.returns;
+    }, initialReturn.body);
+    assert.deepEqual(completedHistory.map(row => [row.delivery_return, row.disposition, row.stock_entry, row.credit_note]),
+      [[voucher, "restock", inspection.data.stock_entry, inspection.data.credit_note]]);
+    check("real: inspection readback shows the original stock and credit vouchers without another approval", true);
     await ord.locator('[data-status="returned"]').waitFor({ timeout: 60000 });
     check("real: approving the inspected return shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
     await stage("real-orders-returned");
