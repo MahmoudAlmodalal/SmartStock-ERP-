@@ -105,6 +105,18 @@ For each order record:
 
 Exceptions (short pick, return, unclear transfer) are recorded with the decision owner, what was observed, and what was done.
 
+## Shared receiving draft rehearsal
+
+Use a disposable site, two shelves in one warehouse and a synthetic tracked SKU. Have an assigned receiver enter the identifiers required for the SKU: its batch, one unique serial per unit, or both. Change the product or shelf, then enter the identifiers for the final selection. Restoring an earlier selection must not restore its tracking details.
+
+Save the line as a draft without confirming the lines. Record the final SKU, shelf, quantity and draft reference. Compare the ledger for both shelves before and after saving. Neither should change. Test stock confirmation separately: a draft is neither a posted receipt nor evidence of operator sign-off.
+
+The [disposable ERPNext rehearsal](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49773934042) saved exactly the freshly scanned serial and did not change the movement ledger on either shelf. Batch re-entry was checked separately with the mock API.
+
+## Shipping label status after an interrupted purchase
+
+Use only a simulated carrier for this rehearsal. If the purchase result is unclear, choose **Check label status** in the same shipment. If the status read fails, retry that read rather than buying again or starting a new quote. If the label is ready, compare the tracking number to the shipment. If the result still needs review, reconcile against the existing transaction reference; a network error does not mean the purchase was rejected.
+
 ## Serialized repair replacement rehearsal
 
 Run this on an isolated site with a synthetic visit and an exact, traceable manufactured device. These steps are for training and evidence. They do not open repair posting or billing for the real pilot. Keep the real site diagnosis-only until the [repair consent gate](acceptance-evidence.md#repair-consent-release-gate) is signed off.
@@ -112,7 +124,7 @@ Run this on an isolated site with a synthetic visit and an exact, traceable manu
 1. Open **Repairs** using the device's full serial. Confirm the company, visit and physical device. Before replacing anything, record approval for the part and quantity, even for a free warranty replacement. Use a reference to evidence kept in the approved system, not the customer's message or device contents.
 2. In **Record checked component slots**, verify the device and record the slot and full serial actually observed before installation. Issue the approved replacement by scanning its exact serial from the selected shelf. Match that one issue to its ERPNext stock voucher.
 3. After fitting the part, choose **Record installation** on that issue. Rescan the installed serial and confirm the installation in that visit. In **Record checked component slots**, record what you physically see in the same slot after installation. The screen does not infer the state of any other slot.
-4. On the installation, select **Preview replacement evidence** and compare the slot, before and after check IDs and both serials. No matching pair means there is nothing to document from the recorded evidence; do not fabricate an earlier check or assume a part was removed. If it matches the physical work, choose **Document replacement**, rescan the removed part's full serial, enter the evidence reference and explicitly attest the replacement.
+4. On the installation, select **Preview replacement evidence** and compare the slot, before and after check IDs and both serials. No matching pair means there is nothing to document from the recorded evidence; do not fabricate an earlier check or assume a part was removed. If it matches the physical work, choose **Document replacement**, rescan the removed part's full serial, enter the evidence reference and explicitly attest the replacement. If you edit the scanned serial or evidence reference, attest again before saving.
 5. Check **Documented replacements** against the original evidence: one record, one linked issue, both check IDs, and no new stock or invoice posting from the attestation. An issue cancelled later remains marked as cancelled. The replacement record is historical, not proof of what is installed now.
 
 If the tab cannot save the retry reference, nothing new was sent; leave the draft in place and fix storage access before trying. If confirmation is pending, keep the same tab and use **Retry the same replacement**, without starting another record. If saving was confirmed but history did not load, use **Reload repair history** instead. If the original attempt cannot be recovered, stop and have a supervisor reconcile the visit, issue and replacement history before proceeding.
