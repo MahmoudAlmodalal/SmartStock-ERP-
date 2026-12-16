@@ -40,7 +40,7 @@ describe("DATEV readback after an unclear write", () => {
     await flush();
     expect(field("outcome-unclear")).not.toBeNull();
     expect(field<HTMLButtonElement>("create").disabled).toBe(true);
-    host.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    field("create").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     field("reload").click();
     await flush();
     expect(field<HTMLButtonElement>("create").disabled).toBe(true);
@@ -52,6 +52,32 @@ describe("DATEV readback after an unclear write", () => {
       period_start: prepared.period_start, period_end: prepared.period_end });
     expect(field("outcome-unclear")).toBeNull();
     expect(field("batch")).not.toBeNull();
+  });
+
+  it("opens a specific older batch and never substitutes a different response", async () => {
+    const oldId = "10000000-0000-4000-8000-000000000001";
+    const older = { ...accepted, batch_id: oldId };
+    const read = vi.spyOn(api, "datevBatches").mockResolvedValueOnce({ batches: [prepared] })
+      .mockResolvedValueOnce({ batches: [prepared] }).mockResolvedValueOnce({ batches: [older] })
+      .mockResolvedValueOnce({ batches: [prepared] });
+    const decide = vi.spyOn(api, "decideDatevBatch");
+    app.mount(host);
+    await flush();
+    enter("batch-search", oldId);
+    await flush();
+    field("batch-find").click();
+    await flush();
+    expect(field("batch")).toBeNull();
+    expect(field("create")).toBeNull();
+    field("reload").click();
+    await flush();
+    expect(field("batch-id").textContent).toBe(oldId);
+    expect(field("accept")).toBeNull();
+    field("batch-recent").click();
+    await flush();
+    expect(field("batch-id").textContent).toBe(prepared.batch_id);
+    expect(read.mock.calls).toEqual([["company-a"], ["company-a", oldId], ["company-a", oldId], ["company-a"]]);
+    expect(decide).not.toHaveBeenCalled();
   });
 
   it("reads a saved import decision and never sends the acceptance twice", async () => {

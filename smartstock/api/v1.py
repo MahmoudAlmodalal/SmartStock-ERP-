@@ -573,8 +573,8 @@ def return_locations(company_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_datev_batches(company_id: str):
-    return _guard(lambda: datev.list_batches(company_id))
+def list_datev_batches(company_id: str, batch_id=None):
+    return _guard(lambda: datev.list_batches(company_id, batch_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

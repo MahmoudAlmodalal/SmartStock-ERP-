@@ -1790,6 +1790,29 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("DATEV shows the saved import reference after checking status, without accepting twice",
       datevDecisions === 1 && (await admin.locator('[data-test="datev-batch"]').innerText()).includes("Import accepted"));
   } finally { admin.off("request", countDatevDecision); }
+  const exactDatev = await admin.locator('[data-test="datev-batch-id"]').innerText();
+  const datevRead = url => url.pathname.endsWith(".list_datev_batches");
+  await admin.route(datevRead, async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("batch_id")) { await route.continue(); return; }
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, message: { batches: [] } } });
+  });
+  try {
+    await admin.reload();
+    await admin.getByText("No DATEV batches yet.", { exact: true }).waitFor();
+    await admin.fill('[data-test="datev-batch-search"]', exactDatev);
+    const [found] = await Promise.all([
+      admin.waitForResponse(response => response.ok() && datevRead(new URL(response.url()))),
+      admin.click('[data-test="datev-batch-find"]'),
+    ]);
+    await admin.locator('[data-test="datev-batch"]').getByText("DATEV-IMPORT-01").waitFor();
+    check("Finance opens one exact DATEV batch omitted from recent records",
+      new URL(found.url()).searchParams.get("batch_id") === exactDatev
+      && await admin.locator('[data-test="datev-batch-id"]').innerText() === exactDatev
+      && (await admin.locator('[data-test="datev-create"]').count()) === 0);
+  } finally { await admin.unroute(datevRead); }
   await admin.click('[data-test="nav-catalog"]');
   await admin.fill('[data-test="warehouse-name"]', "Service Warehouse");
   await admin.click('[data-test="warehouse-add"]');

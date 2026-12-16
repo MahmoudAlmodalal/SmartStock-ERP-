@@ -430,6 +430,8 @@ class TestReturn(IntegrationTestCase):
                 conflict = {**decision, "reference": "UNCONFIRMED-SECOND-REFERENCE"}
                 self.assertEqual(code(self, lambda: decide_batch(conflict)), "idempotency_conflict")
                 self.assertEqual(list_batches(COMPANY_A)["batches"][0], actual)
+                self.assertEqual(list_batches(COMPANY_A, batch_id), {"batches": [actual]})
+                self.assertEqual(code(self, lambda: list_batches(COMPANY_A, str(uuid4()))), "datev_batch_not_found")
                 self.assertEqual(audit_count("datev_batch_decided", batch_id), 1)
                 self.assertEqual(download_batch(COMPANY_A, batch_id), saved_file)
                 self.assertEqual(get_invoice(COMPANY_A, order_id)["synchronization"]["external_reference"],

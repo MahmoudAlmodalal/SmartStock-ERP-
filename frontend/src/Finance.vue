@@ -13,6 +13,9 @@ const references = ref<Record<string, string>>({});
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const loaded = ref(false);
+const batchReference = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const lookupText = ref(props.record?.trim().toLowerCase() ?? "");
+const exactReference = ref(batchReference.test(lookupText.value) ? lookupText.value : "");
 const readNeeded = ref(true);
 const outcomeUnclear = ref(false);
 let attemptedDecision: { batch: string; status: DatevBatch["status"]; reference: string } | undefined;
@@ -43,27 +46,48 @@ async function run(action: () => Promise<void>, write = false) {
 function readBatches() {
   return run(async () => {
     const company = props.companyId;
-    const result = await api.datevBatches(company);
+    const exact = exactReference.value;
+    const decision = attemptedDecision;
+    const rows = async (reference = "") => {
+      const result = await (reference ? api.datevBatches(company, reference) : api.datevBatches(company));
+      if (!Array.isArray(result?.batches) || (reference && (result.batches.length !== 1
+        || result.batches[0].batch_id !== reference))) {
+        throw new ApiError("server", 502, "Missing or mismatched DATEV batch evidence.");
+      }
+      return result.batches;
+    };
+    const listed = await rows(exact);
     if (!active || props.companyId !== company) return;
-    if (!Array.isArray(result?.batches)) throw new ApiError("server", 502, "Missing DATEV batch list.");
-    const firstLoad = !loaded.value;
-    batches.value = result.batches;
-    if (attemptedDecision && result.batches.some(row => row.batch_id === attemptedDecision?.batch
+    if (!exact && decision && !listed.some(row => row.batch_id === decision.batch)) {
+      listed.unshift(...await rows(decision.batch));
+    }
+    if (!active || props.companyId !== company) return;
+    batches.value = listed;
+    if (attemptedDecision && listed.some(row => row.batch_id === attemptedDecision?.batch
       && row.status === attemptedDecision.status && row.decision_reference === attemptedDecision.reference)) {
       delete references.value[attemptedDecision.batch];
     }
     attemptedDecision = undefined;
     loaded.value = true;
     readNeeded.value = outcomeUnclear.value = false;
-    if (firstLoad && props.record) requestAnimationFrame(() => {
-      if (active) document.querySelector<HTMLElement>("main .highlighted")?.scrollIntoView({ block: "center" });
-    });
+
   });
 }
 onMounted(readBatches);
 
+function changeQuery(recent: boolean) {
+  if (busy.value || outcomeUnclear.value) return;
+  const next = recent ? "" : lookupText.value.trim().toLowerCase();
+  if (!recent && !batchReference.test(next)) return;
+  exactReference.value = lookupText.value = next;
+  readNeeded.value = true;
+  loaded.value = false;
+  batches.value = [];
+  void readBatches();
+}
+
 const create = () => run(async () => {
-  if (!start.value || !end.value) return;
+  if (exactReference.value || !start.value || !end.value) return;
   attemptedDecision = undefined;
   const batch = await api.createDatevBatch({ company_id: props.companyId, period_start: start.value, period_end: end.value });
   if (!batch?.batch_id) throw new ApiError("server", 502, "Missing DATEV batch confirmation.");
@@ -106,16 +130,25 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
     <p v-if="outcomeUnclear" role="status" data-test="datev-outcome-unclear">{{ t("datevOutcomeUnclear") }}</p>
     <button v-if="readNeeded && (!busy || outcomeUnclear)" type="button" :class="button" :disabled="busy"
       data-test="datev-reload" @click="readBatches">{{ t("datevReadStatus") }}</button>
+    <form :class="[card, 'flex flex-wrap items-end gap-3']" @submit.prevent="changeQuery(false)">
+      <label>{{ t("datevBatchId") }}<input v-model="lookupText" type="search" maxlength="80" dir="ltr" autocomplete="off"
+        :class="input" :disabled="busy || outcomeUnclear" data-test="datev-batch-search"></label>
+      <button :class="button" type="submit" :disabled="busy || outcomeUnclear || !batchReference.test(lookupText.trim().toLowerCase())"
+        data-test="datev-batch-find">{{ t("datevFindBatch") }}</button>
+      <button v-if="exactReference" :class="button" type="button" :disabled="busy || outcomeUnclear"
+        data-test="datev-batch-recent" @click="changeQuery(true)">{{ t("datevRecentBatches") }}</button>
+    </form>
     <small v-if="financeDraft" role="status">{{ t(financeDraft) }}</small>
-    <form v-if="loaded" :class="[card, 'flex flex-wrap items-end gap-3']" @submit.prevent="create">
+    <form v-if="loaded && !exactReference" :class="[card, 'flex flex-wrap items-end gap-3']" @submit.prevent="create">
       <label>{{ t("datevStart") }}<input v-model="start" type="date" :class="input" required data-test="datev-start"></label>
       <label>{{ t("datevEnd") }}<input v-model="end" type="date" :min="start" :class="input" required data-test="datev-end"></label>
       <button class="action primary" :disabled="busy || readNeeded || !start || !end" data-test="datev-create">{{ t("datevCreate") }}</button>
     </form>
     <p v-if="loaded && !batches.length">{{ t("datevNoBatches") }}</p>
     <ul v-else class="space-y-3">
-      <li v-for="batch in batches" :key="batch.batch_id" :class="[card, 'space-y-3',{highlighted:record===batch.batch_id}]" data-test="datev-batch">
+      <li v-for="batch in batches" :key="batch.batch_id" :class="[card, 'space-y-3',{highlighted:exactReference===batch.batch_id}]" data-test="datev-batch">
         <p>{{ batch.period_start }} – {{ batch.period_end }} · <strong class="stage">{{ t(statuses[batch.status]) }}</strong> · {{ t("datevPostingCount", { count: batch.row_count }) }}</p>
+        <p class="text-sm">{{ t("datevBatchId") }}: <bdi class="code break-all" data-test="datev-batch-id">{{ batch.batch_id }}</bdi></p>
         <p v-if="batch.decision_reference">{{ batch.decision_reference }}</p>
         <button v-if="batch.status !== 'voided'" type="button" :class="button" :disabled="busy || readNeeded" data-test="datev-download" @click="download(batch)">{{ t("datevDownload") }}</button>
         <div v-if="batch.status === 'prepared' || batch.status === 'rejected'" class="flex flex-wrap items-end gap-2">

@@ -44,8 +44,10 @@ def _batch(access, batch_id):
     return frappe.get_doc(BATCH, batch_id)
 
 
-def list_batches(company_id):
+def list_batches(company_id, batch_id=None):
     access = _finance(public_uuid(company_id, "company_id"))
+    if batch_id is not None:
+        return {"batches": [_view(_batch(access, batch_id))]}
     batches = frappe.get_all(
         BATCH, filters={"company": access.company_id},
         fields=["name", "period_start", "period_end", "status", "decision_reference", "row_count", "file_sha256"],

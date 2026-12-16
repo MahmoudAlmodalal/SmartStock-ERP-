@@ -952,7 +952,14 @@ createServer(async (req, res) => {
       if (company(id) !== true) return;
       if (u.role !== "Administrator") return fail(res, 403, "permission_denied", "Finance access is required.");
       if (m[1] === "list_datev_batches") {
-        return send(res, 200, { message: { batches: state.datevBatches.filter((batch) => batch.company_id === id) } });
+        const recent = state.datevBatches.filter(batch => batch.company_id === id);
+        const batchId = q.get("batch_id");
+        if (batchId !== null) {
+          const exact = recent.find(batch => batch.batch_id === batchId);
+          if (!exact) return fail(res, 404, "datev_batch_not_found", "Batch not found.");
+          return send(res, 200, { message: { batches: [exact] } });
+        }
+        return send(res, 200, { message: { batches: recent.slice(0, 100) } });
       }
       if (m[1] === "create_datev_batch") {
         const batch = { batch_id: randomUUID(), company_id: id, period_start: body.period_start, period_end: body.period_end, status: "prepared", row_count: 1 };
