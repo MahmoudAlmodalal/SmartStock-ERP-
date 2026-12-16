@@ -1342,6 +1342,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const cancellationPending = admin.locator('[data-test="order-cancel-pending"]');
     await cancellationPending.getByText(cancellationRef, { exact: true }).waitFor();
     assert(await cancellationOrder.locator('[data-test="order-dispatch"]').isDisabled());
+    const cancellationMarker = await admin.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-order-cancellations:"));
+      return key ? JSON.parse(sessionStorage.getItem(key)) : [];
+    });
+    assert.deepEqual(cancellationMarker, [{ companyId: heldCancellation.body.company_id,
+      orderId: heldCancellation.body.order_id, orderReference: cancellationRef }]);
+    await admin.reload();
+    await cancellationPending.getByText(cancellationRef, { exact: true }).waitFor();
+    const confirmPieces = cancellationOrder.locator('[data-test="order-return"]');
+    await confirmPieces.waitFor();
+    assert(await confirmPieces.isDisabled());
     await cancellationPending.locator('[data-test="order-cancel-check"]').click();
     await admin.locator('[data-test="order-cancel-readback"]').getByText(cancellationRef, { exact: true }).waitFor();
     await cancellationOrder.locator('[data-status="return_pending"]').waitFor({ timeout: 60000 });
@@ -1349,6 +1360,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(await stagingQuantity(), stagedBefore + 1);
     admin.off("request", watchCancellation);
     check("real: lost order cancellation leaves the unit in staging and reads it without another cancel", true);
+    assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-cancellations:"))));
+    check("real: refreshing a held cancellation restores the exact order and never resends the cancel", true);
     const returned = await fixturePostReply(admin, "confirm_return", () => cancellationOrder.locator('[data-test="order-return"]').click());
     assert.equal(returned.data.status, "cancelled");
     await cancellationOrder.locator('[data-status="cancelled"]').waitFor();
