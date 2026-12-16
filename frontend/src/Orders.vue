@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
+import { readReturnInspection, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -82,7 +83,7 @@ let pickListRevision = 0;
 let printRevision = 0;
 watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, locale],
   () => { ++printRevision; }, { flush: "sync" });
-onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; });
 const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
@@ -485,19 +486,60 @@ function submitReturnSelection(o: Order) {
   const lines = chosenReturns(selection.lines);
   if (lines.length) void returnShipment(o, lines, selection.shipment);
 }
+const pendingInspection = ref<ReturnInspectionScope | null>(null);
+const inspectionEvidence = ref<{ voucher: string; result: Extract<RecordedInspection, { status: "recorded" }> } | null>(null);
+const inspectionReadState = ref<"unconfirmed" | "quarantined" | null>(null);
+const inspectionBlocked = computed(() => returnBlocked.value || !!pendingInspection.value);
+let inspectionRecoveryRevision = 0;
 const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: OrderShipment) => run(async () => {
-  if (pendingReturn.value || returnStorageError.value) return READ_ONLY_ORDER_ACTION;
-  await api.inspectReturn({
+  if (pendingReturn.value || returnStorageError.value || pendingInspection.value) return READ_ONLY_ORDER_ACTION;
+  const scope = {
     company_id: props.companyId,
     order_id: o.order_id,
     shipment_id: shipment?.shipment_id,
-    operation_reference: crypto.randomUUID(),
-    return_id: (shipment ? shipment.return_id : o.partial_return_id) || undefined,
-    disposition,
-    location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
-  });
+    return_id: (shipment ? shipment.return_id : o.partial_return_id) ?? null,
+    delivery_return: (shipment ? shipment.delivery_return : o.delivery_return) ?? "",
+  };
+  const revision = ++inspectionRecoveryRevision;
+  inspectionEvidence.value = null;
+  inspectionReadState.value = null;
+  try {
+    const ack = await api.inspectReturn({
+      company_id: scope.company_id,
+      order_id: scope.order_id,
+      shipment_id: scope.shipment_id,
+      operation_reference: crypto.randomUUID(),
+      return_id: scope.return_id || undefined,
+      disposition,
+      location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
+    });
+    if (!ack || !["partially_returned", "returned"].includes(ack.status)) throw new ApiError("server", 502, "Missing inspection acknowledgement.");
+  } catch (failure) {
+    if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
+    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) || !scope.delivery_return) throw failure;
+    pendingInspection.value = scope;
+    return READ_ONLY_ORDER_ACTION;
+  }
+  if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
   if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
   if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
+});
+const checkReturnInspection = () => run(async () => {
+  const scope = pendingInspection.value;
+  if (!scope || scope.company_id !== props.companyId) return READ_ONLY_ORDER_ACTION;
+  const revision = ++inspectionRecoveryRevision;
+  const result = await readReturnInspection(scope, api.returnHistory);
+  if (revision !== inspectionRecoveryRevision || pendingInspection.value !== scope || props.companyId !== scope.company_id) return READ_ONLY_ORDER_ACTION;
+  if (result.status !== "recorded") {
+    inspectionReadState.value = result.status;
+    return READ_ONLY_ORDER_ACTION;
+  }
+  inspectionEvidence.value = { voucher: scope.delivery_return, result };
+  pendingInspection.value = null;
+  const order = orders.value.find(row => row.order_id === scope.order_id);
+  const shipment = order?.shipments?.find(row => row.shipment_id === scope.shipment_id);
+  if (order && (!scope.shipment_id || shipment) && historyIsOpen(order, shipment)) await refreshReturnHistory(order, shipment);
+  if (order && portalReturns.value?.orderId === order.order_id) await loadPortalReturns(order);
 });
 async function openPrint(fetchHtml: () => Promise<string>) {
   if (props.printingAllowed === false) return;
@@ -907,6 +949,19 @@ onMounted(() => {
         <p v-if="receivedReturn" role="status" data-test="return-receipt-confirmed">{{ t("returnReceiptSaved") }}
           <bdi>{{ receivedReturn.orderLabel }}</bdi> · <bdi>{{ receivedReturn.voucher }}</bdi>
         </p>
+        <div v-if="pendingInspection" class="my-2 space-y-2" data-test="return-inspection-pending">
+          <p role="status">{{ t(inspectionReadState === "quarantined" ? "returnInspectionStillQuarantined" : "returnInspectionUnconfirmed") }}
+            <bdi>{{ pendingInspection.delivery_return }}</bdi>
+          </p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="return-inspection-recheck" @click="checkReturnInspection">
+            {{ t("returnInspectionCheck") }}
+          </button>
+        </div>
+        <p v-if="inspectionEvidence" role="status" class="my-2" data-test="return-inspection-recorded">
+          {{ t("returnInspectionRecorded") }} <bdi>{{ inspectionEvidence.voucher }}</bdi> · {{ t(inspectionEvidence.result.disposition === "restock" ? "returnRestocked" : "returnScrapped") }}
+          <template v-if="inspectionEvidence.result.stock_entry"> · {{ t("returnInspectionStockEntry") }} <bdi>{{ inspectionEvidence.result.stock_entry }}</bdi></template>
+          <template v-if="inspectionEvidence.result.credit_note"> · {{ t("creditNote") }} <bdi>{{ inspectionEvidence.result.credit_note }}</bdi></template>
+        </p>
         <div v-if="pendingTrackedCompletion && !busy" class="mt-2 space-y-2" data-test="build-serial-pending">
           <p role="status">{{ t("buildSerialPending") }} <bdi>{{ pendingTrackedCompletion.request.device_serial }}</bdi></p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
@@ -1062,8 +1117,8 @@ onMounted(() => {
                   </option>
                 </select>
               </label>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="returnBlocked || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="returnBlocked" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="inspectionBlocked || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="inspectionBlocked" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
             </div>
             </template>
             <ul v-if="returnHistory?.orderId === o.order_id" class="mt-2 space-y-2" data-test="return-history">

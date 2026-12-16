@@ -1,0 +1,30 @@
+import type { ShipmentReturn } from "./api";
+
+export type ReturnInspectionScope = {
+  company_id: string;
+  order_id: string;
+  shipment_id?: string;
+  delivery_return: string;
+  return_id: string | null;
+};
+
+export type RecordedInspection =
+  | { status: "unconfirmed" | "quarantined" }
+  | { status: "recorded"; disposition: "restock" | "scrap"; stock_entry: string | null; credit_note: string | null };
+
+export async function readReturnInspection(
+  scope: ReturnInspectionScope,
+  history: (company: string, order: string, shipment?: string) => Promise<{ returns: ShipmentReturn[] }>,
+): Promise<RecordedInspection> {
+  if (!scope.company_id || !scope.order_id || !scope.delivery_return) return { status: "unconfirmed" };
+  const reply = await history(scope.company_id, scope.order_id, scope.shipment_id);
+  if (!Array.isArray(reply?.returns)) return { status: "unconfirmed" };
+  const { returns } = reply;
+  const matches = returns.filter(row => row?.delivery_return === scope.delivery_return && row.return_id === scope.return_id);
+  if (matches.length !== 1) return { status: "unconfirmed" };
+  const row = matches[0]!;
+  if (row.disposition === null) return { status: "quarantined" };
+  if (row.disposition !== "restock" && row.disposition !== "scrap") return { status: "unconfirmed" };
+  // Report the recorded evidence, without attributing it to this operator or inferring a shelf.
+  return { status: "recorded", disposition: row.disposition, stock_entry: row.stock_entry, credit_note: row.credit_note };
+}

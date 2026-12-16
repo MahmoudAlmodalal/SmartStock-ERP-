@@ -1606,7 +1606,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await sold.locator('[data-status="return_inspection"]').waitFor();
   check("an invoiced return waits in quarantine without a credit note", (await sold.locator('[data-test="credit-note"]').count()) === 0);
   await sold.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
-  await sold.locator('[data-test="return-restock"]').click();
+  let inspectionWrites = 0;
+  const watchInspectionWrites = request => { if (isFixturePost(request, "inspect_return")) ++inspectionWrites; };
+  admin.on("request", watchInspectionWrites);
+  const writtenInspection = await fixturePostReply(admin, "inspect_return",
+    () => sold.locator('[data-test="return-restock"]').click(), { loseReply: true });
+  const waitingInspection = admin.locator('[data-test="return-inspection-pending"]');
+  await waitingInspection.getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
+  assert(await sold.locator('[data-test="return-restock"]').isDisabled());
+  const returnHistoryEndpoint = url => url.pathname.endsWith(".return_history");
+  await admin.route(returnHistoryEndpoint, route => route.fulfill({ json: { message: { returns: [] } } }), { times: 1 });
+  const historyRead = admin.waitForResponse(response => returnHistoryEndpoint(new URL(response.url())));
+  await waitingInspection.locator('[data-test="return-inspection-recheck"]').click();
+  await historyRead;
+  await waitingInspection.locator('[data-test="return-inspection-recheck"]').click();
+  const recordedInspection = admin.locator('[data-test="return-inspection-recorded"]');
+  await recordedInspection.getByText(writtenInspection.data.credit_note, { exact: true }).waitFor();
+  await recordedInspection.getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
+  await waitingInspection.waitFor({ state: "detached" });
+  check("an uncertain return inspection reads the exact quarantine voucher without sending another approval", inspectionWrites === 1);
+  admin.off("request", watchInspectionWrites);
   await sold.locator('[data-status="partially_returned"]').waitFor();
   await sold.getByRole("button", { name: "Return history" }).click();
   const history = sold.locator('[data-test="return-history"]');
