@@ -303,6 +303,27 @@ export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, 
     check("real: the reviewer sees exact shelf reservations without a shortfall estimate while counts disagree", true);
     await page.screenshot({ path: shots + "/real-blind-count-review.png", fullPage: true });
 
+    const countReviewReads = () => calls.filter(([verb, method]) => verb === "GET" && method === "find_blind_count_review").length;
+    assert.equal(countReviewReads(), 1);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await review(page, "evidence").waitFor({ state: "detached" });
+    await review(page, "reservations").waitFor({ state: "detached" });
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    assert.equal(await review(page, "result").count(), 0);
+    assert.equal(countReviewReads(), 1);
+    const reopened = page.waitForResponse(r => new URL(r.url()).pathname === methodPath + "find_blind_count_review");
+    await review(page, "open").click();
+    assert.equal((await reopened).status(), 200);
+    await review(page, "evidence").waitFor();
+    assert.equal(countReviewReads(), 2);
+    assert.deepEqual(await review(page, "evidence").locator("dd").allTextContents(), numbers);
+    assert.deepEqual(await inventory(stockObserver, HANDOFF_LOCATION), before);
+    check("real: leaving the review hides evidence until the supervisor chooses a fresh ERPNext read", true);
+
     await page.locator(field("shelf")).selectOption(LOCATION);
     await review(page, "evidence").waitFor({ state: "detached" });
     await review(page, "reservations").waitFor({ state: "detached" });
