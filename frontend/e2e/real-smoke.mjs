@@ -10,6 +10,8 @@ import assert from "node:assert/strict";
 import { runBlindCountSmoke, runBlindRecountHandoff, runBlindReviewSmoke } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
+import { verifySupplierApprovalReadback } from "./supplier-approval-readback.mjs";
+
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
 const USER = process.env.SMOKE_USER ?? "both-receiver@smartstock.example.com";
@@ -3031,6 +3033,26 @@ try {
     .filter(line => /Error:|Exception:|count_[a-z_]+|Expected the (exact|original)/.test(line)).slice(-8);
   console.log("real blind count failed:", String(error).slice(0, 380), diagnostics.join(" | ").slice(0, 1400));
   check("real: blind count rehearsal", false);
+}
+
+// Exercise one approval readback on a different disposable order without changing invoice assertions above.
+{
+  const buyerContext = await smokeContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 900, height: 1100 } });
+  const ownerContext = await smokeContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 900, height: 1100 } });
+  try {
+    const buyer = await buyerContext.newPage();
+    await buyer.goto(BASE + "/smartstock");
+    await buyer.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await buyer.fill('[data-test="pwd"]', PASSWORD);
+    await buyer.click('[data-test="signin-submit"]');
+    await buyer.click('[data-test="nav-catalog"]');
+    await verifySupplierApprovalReadback({ ownerPage: await ownerContext.newPage(), buyer, base: BASE, password: PASSWORD, check });
+  } catch (error) {
+    console.log("supplier approval readback fixture failed:", String(error).slice(0, 400));
+    check("real: supplier approval readback fixture", false);
+  } finally {
+    await Promise.all([buyerContext.close(), ownerContext.close()]);
+  }
 }
 
 // Leave real, linked invoice evidence in the disposable source before backup.
