@@ -584,6 +584,8 @@ export default {
   portalOrderState: {"imported":"Order received","confirmed":"Preparing","shortage":"Awaiting stock","assembling":"In assembly","picking":"Picking","picked":"Ready to ship","return_pending":"Return pending","partially_dispatched":"Partially dispatched","dispatched":"Dispatched","return_inspection":"Return under inspection","partially_returned":"Partially returned","returned":"Returned","cancelled":"Cancelled"},
   portalReturnStatus: {"requested":"Requested","authorized":"Authorized","rejected":"Rejected","received":"Received","completed":"Completed"},
   trackingMovement: {"Stock Entry":"Stock entry","Delivery Note":"Delivery note","Sales Invoice":"Sales invoice","Purchase Receipt":"Purchase receipt"},
+  carrierPurchaseUnclear: "The purchase result is unclear. Check the label status before trying again.",
+  carrierRefreshStatus: "Check label status",
   carrierCheckReference: "Find this reference in Shippo before trying again.",
   carrierTransaction: "Shippo transaction ID",
   carrierCheck: "Check transaction",

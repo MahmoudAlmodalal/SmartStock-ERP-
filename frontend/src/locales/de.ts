@@ -586,6 +586,8 @@ const de: typeof en = {
   portalOrderState: {"imported":"Auftrag eingegangen","confirmed":"In Vorbereitung","shortage":"Wartet auf Bestand","assembling":"In Montage","picking":"Kommissionierung","picked":"Versandbereit","return_pending":"Rückgabe ausstehend","partially_dispatched":"Teilweise versandt","dispatched":"Versandt","return_inspection":"Rücksendung in Prüfung","partially_returned":"Teilweise zurückgesendet","returned":"Zurückgesendet","cancelled":"Storniert"},
   portalReturnStatus: {"requested":"Beantragt","authorized":"Genehmigt","rejected":"Abgelehnt","received":"Eingegangen","completed":"Abgeschlossen"},
   trackingMovement: {"Stock Entry":"Lagerbuchung","Delivery Note":"Lieferschein","Sales Invoice":"Ausgangsrechnung","Purchase Receipt":"Wareneingang"},
+  carrierPurchaseUnclear: "Das Ergebnis des Kaufs ist unklar. Prüfen Sie zuerst den Etikettstatus.",
+  carrierRefreshStatus: "Etikettstatus prüfen",
   carrierCheckReference: "Suchen Sie diese Referenz in Shippo, bevor Sie fortfahren.",
   carrierTransaction: "Shippo-Transaktions-ID",
   carrierCheck: "Transaktion prüfen",

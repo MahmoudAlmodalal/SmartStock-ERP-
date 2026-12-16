@@ -1663,9 +1663,39 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   })) await carrier.getByLabel(label, { exact: true }).fill(value);
   await carrier.getByRole("button", { name: "Get shipping quote" }).click();
   await carrier.getByText(/5\.19 EUR/).waitFor();
-  await carrier.getByRole("button", { name: "Buy label at this price" }).click();
-  await carrier.getByText("TEST-TRACK-1", { exact: true }).waitFor();
-  check("a split delivery can quote and buy its own carrier label with tracking", (await carrier.getByText("Shippo test mode").count()) === 1);
+  const labelPurchase = url => url.pathname.endsWith(".purchase_carrier_label");
+  const labelStatus = url => url.pathname.endsWith(".carrier_label");
+  let carrierPurchases = 0;
+  const countLabelPurchase = request => {
+    if (labelPurchase(new URL(request.url())) && request.method() === "POST") carrierPurchases++;
+  };
+  admin.on("request", countLabelPurchase);
+  try {
+    await admin.route(labelPurchase, async route => {
+      const response = await route.fetch();
+      assert(response.ok(), "The mock provider has one recorded successful purchase");
+      await route.fulfill({ status: 503, json: {} });
+    }, { times: 1 });
+    await carrier.getByRole("button", { name: "Buy label at this price" }).click();
+    await carrier.locator('[data-test="carrier-purchase-unclear"]').waitFor();
+    const readLabelStatus = carrier.locator('[data-test="carrier-status-refresh"]');
+    await admin.route(labelStatus, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await readLabelStatus.click();
+    await readLabelStatus.waitFor();
+    await carrier.locator('[role="alert"]').waitFor();
+    check("failed shipping label status read never reopens buying or quoting",
+      carrierPurchases === 1 && (await carrier.getByRole("button", { name: "Buy label at this price" }).count()) === 0
+      && (await carrier.getByRole("button", { name: "Request a new quote" }).count()) === 0);
+    const checkLabel = admin.waitForRequest(request => labelStatus(new URL(request.url())));
+    await readLabelStatus.click();
+    const statusRead = await checkLabel;
+    await carrier.getByText("TEST-TRACK-1", { exact: true }).waitFor();
+    check("a split delivery reads tracking after a lost purchase reply without buying again",
+      carrierPurchases === 1 && statusRead.method() === "GET" && new URL(statusRead.url()).searchParams.has("shipment_id")
+      && (await carrier.getByText("Shippo test mode").count()) === 1);
+  } finally {
+    admin.off("request", countLabelPurchase);
+  }
   const orderPrintEndpoint = url => url.pathname.endsWith(".print_invoice");
   let releaseOrderPrint;
   const heldOrderPrint = new Promise(resolve => { releaseOrderPrint = resolve; });

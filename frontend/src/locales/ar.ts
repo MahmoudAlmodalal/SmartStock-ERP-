@@ -586,6 +586,8 @@ const ar: typeof en = {
   portalOrderState: {"imported":"تم استلام الطلب","confirmed":"قيد التحضير","shortage":"بانتظار المخزون","assembling":"قيد التجميع","picking":"قيد التجهيز","picked":"جاهز للشحن","return_pending":"الإرجاع معلّق","partially_dispatched":"شُحن جزئيًا","dispatched":"تم الشحن","return_inspection":"المرتجع قيد الفحص","partially_returned":"أُرجع جزئيًا","returned":"أُرجع","cancelled":"أُلغي"},
   portalReturnStatus: {"requested":"مطلوب","authorized":"تمت الموافقة","rejected":"مرفوض","received":"تم الاستلام","completed":"مكتمل"},
   trackingMovement: {"Stock Entry":"حركة مخزون","Delivery Note":"إشعار تسليم","Sales Invoice":"فاتورة بيع","Purchase Receipt":"استلام مورد"},
+  carrierPurchaseUnclear: "نتيجة الشراء غير واضحة. تحقّق من حالة الملصق قبل المحاولة مجددًا.",
+  carrierRefreshStatus: "تحقّق من حالة الملصق",
   carrierCheckReference: "ابحث عن هذا المرجع في Shippo قبل المتابعة.",
   carrierTransaction: "معرّف العملية في Shippo",
   carrierCheck: "التحقق من العملية",
