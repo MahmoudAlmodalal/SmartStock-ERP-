@@ -123,6 +123,16 @@ The development API records a failed test or a separate retest for a staged sing
 
 [The scoped ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49188876380) passed 152 browser checks, 241 Frappe tests and a restore. It blocked both missing and failed checks without posting the shipment, then delivered the original scanned serial on a single note after a passing retest. The serial trace API also has a read-only original-assembly view: it reads consumed quantities and any recorded identities from the posted manufacturing entry of a verified single unit, not the planned bill of materials. It neither labels untracked parts nor claims to know which parts are currently installed after service. Production cutover and current-component reconciliation still require separate evidence.
 
+## Reports: recover one read without reloading the others
+
+[Development-branch ERPNext run 49691628121](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49691628121) tested commit `ff995cd` on a disposable site. The browser received a one-time failure for selected reports; retries read from ERPNext.
+
+- **Audit history:** A failed audit read left the summary and stock-ageing controls usable. Retrying fetched only audit rows.
+- **Operations summary:** A failed summary read left audit rows visible. Retrying used the reporting period returned by the ERPNext site, with no audit or backlog reload.
+- **Daily backlog:** Retrying matched the snapshot dates returned by ERPNext (or the explicit empty state) without reloading the summary or audit history.
+
+All 199 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and the restore to a second disposable site passed. This confirms fixture recovery after an interrupted read; it does not establish production recovery times, customer data accuracy, or operator or Finance acceptance.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |
