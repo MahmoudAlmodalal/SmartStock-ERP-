@@ -19,6 +19,6 @@ When **both** disposable profiles are explicitly enabled, the company Owner can 
 ### Recover the review before approving again
 
 - [The disposable ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49753971509) substituted an invalid revision in one read of a pending proposal. The screen hid the proposal details and approval control. A second read restored the original proposal, and no approval request was sent.
-- The component test separately simulated a lost approval reply: the UI did not report success or re-submit. The reviewer used the read-only lookup to learn that the proposal was already approved.
+- [A separate disposable ERPNext order](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49757450317) recorded two received pieces at EUR 10 each and proposed EUR 11 for the other three. The Owner approved once, and the test withheld the successful reply from the interface. Only an explicit reload showed Approved. The test verified one approval request, one price revision increment and one audit row; the original receipt still previewed at EUR 20. No supplier invoice, payment or additional receipt was posted by this exercise.
 
 If approval is not confirmed, keep the original proposal reference and use **Load proposal** to check its status. If the latest confirmed result is approved, do not submit it again. If the proposal cannot be read or is no longer eligible, resolve that before proceeding. These cases do not approve a real supplier price or change the rate on previously received stock.
