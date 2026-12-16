@@ -918,11 +918,39 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
     check("real: selecting a local order file fills the draft without importing", importPosts === 0);
     admin.off("request", recordImport);
+    let importSaves = 0;
+    const countImportSaves = request => {
+      if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++importSaves;
+    };
+    admin.on("request", countImportSaves);
     const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { loseReply: true });
     const unconfirmed = admin.locator('[data-test="import-unconfirmed"]');
     await unconfirmed.waitFor();
     check("real: a lost import reply keeps the original draft for a read-only check",
       saved.data.orders_new === 1 && await admin.inputValue('[data-test="import-file"]') === csv);
+    await admin.reload();
+    await unconfirmed.waitFor();
+    assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
+    const marker = await admin.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-seller-import:"));
+      return key ? sessionStorage.getItem(key) : "";
+    });
+    assert.match(marker ?? "", /^[a-f0-9]{64}$/);
+    await admin.fill('[data-test="import-seller"]', saved.body.seller_account);
+    await admin.fill('[data-test="import-marketplace"]', saved.body.marketplace);
+    await admin.fill('[data-test="import-file"]', csv + "\nSMOKE-UNMATCHED-COPY,i1,2026-12-01,RAM-001,1");
+    let wrongFileRequests = 0;
+    const observeWrongFile = request => { if (isFixturePost(request, "import_orders")) ++wrongFileRequests; };
+    admin.on("request", observeWrongFile);
+    await admin.click('[data-test="import-preview"]');
+    await admin.locator('[data-test="import-hold-mismatch"]').waitFor();
+    assert.equal(wrongFileRequests, 0);
+    assert(await admin.locator('[data-test="import-run"]').isDisabled());
+    admin.off("request", observeWrongFile);
+    await admin.locator('[data-test="import-picker"]').setInputFiles({
+      name: "same-synthetic-order.csv", mimeType: "text/csv", buffer: Buffer.from(csv),
+    });
+    await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
     const reconciled = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
     assert.deepEqual(reconciled.body, { ...saved.body, dry_run: "1" });
     await unconfirmed.waitFor({ state: "hidden" });
@@ -930,6 +958,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
     await admin.locator('[data-test="import-already-present"]').waitFor();
     assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
+    assert.equal(importSaves, 1);
+    assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-seller-import:"))));
+    admin.off("request", countImportSaves);
+    check("real: refreshing a held import remembers only a fingerprint and retrieves the original order without another save", true);
 
     // An interrupted save before transport is different from a committed write with a missing reply.
     // Keep its test draft in an independent tab so the original order flow can continue unchanged.
