@@ -128,6 +128,37 @@ describe("stock ageing report download", () => {
     expect(overview).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-05");
   });
 
+  it("keeps the displayed audit page on failure and retries the requested page without touching other reports", async () => {
+    const summaryRead = vi.mocked(api.operationsSummary);
+    const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
+    const row = (name: string) => ({
+      name, creation: "2026-12-12 10:00:00", action: name, actor: "operator", target_user: "warehouse",
+    });
+    const first = { rows: [row("Newest audit action")], total: 21, page: 1, page_size: 20 };
+    const second = { ...first, rows: [row("Earlier audit action")], page: 2 };
+    const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error("Temporary read failure")).mockResolvedValueOnce(second);
+    await mount();
+    const panel = root.querySelector('[data-test="reports-audit"]')!;
+    const pager = () => panel.querySelector('[data-test="reports-audit-page"]');
+    const action = (label: string) => [...panel.querySelectorAll("button")].find(button => button.textContent?.trim() === t(label))!;
+    expect(pager()?.textContent).toBe(t("ordersPage", { page: 1, pages: 2 }));
+    expect(action("reportPrevious").disabled).toBe(true);
+    action("reportNext").click();
+    await flush();
+    expect(panel.textContent).toContain("Newest audit action");
+    expect(pager()?.textContent).toBe(t("ordersPage", { page: 1, pages: 2 }));
+    action("reportRetryAudit").click();
+    await flush();
+    expect(panel.textContent).not.toContain("Newest audit action");
+    expect(panel.textContent).toContain("Earlier audit action");
+    expect(pager()?.textContent).toBe(t("ordersPage", { page: 2, pages: 2 }));
+    expect(action("reportNext").disabled).toBe(true);
+    expect(auditRead.mock.calls).toEqual([["company-a", 1], ["company-a", 2], ["company-a", 2]]);
+    expect(summaryRead).toHaveBeenCalledTimes(1);
+    expect(backlogRead).toHaveBeenCalledTimes(1);
+  });
+
   it("downloads the file and releases its URL while the view remains active", async () => {
     vi.spyOn(api, "stockAgeing").mockResolvedValue(report);
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

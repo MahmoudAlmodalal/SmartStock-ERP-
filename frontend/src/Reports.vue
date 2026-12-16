@@ -10,6 +10,7 @@ const end = ref("");
 const applied = ref([start.value, end.value]);
 const summary = ref<OperationsSummary>();
 const audit = ref<Awaited<ReturnType<typeof api.operationsAudit>>>();
+const auditLastPage = computed(() => audit.value ? Math.max(1, Math.ceil(audit.value.total / audit.value.page_size)) : 1);
 const auditBusy = ref(false);
 const auditFailedPage = ref<number>();
 const error = ref<ApiError>();
@@ -196,10 +197,12 @@ onMounted(() => {
           <span class="font-medium">{{ row.action }}</span> · {{ row.target_user }}
         </li>
       </ul>
-      <div v-if="audit && audit.total > audit.page_size" class="mt-3 flex gap-2">
+      <nav v-if="audit && (auditLastPage > 1 || audit.page > 1)" :aria-label="t('reportAudit')"
+        class="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" :class="button" :disabled="auditBusy || audit.page <= 1" @click="loadAudit(audit.page - 1)">{{ t("reportPrevious") }}</button>
-        <button type="button" :class="button" :disabled="auditBusy || audit.page * audit.page_size >= audit.total" @click="loadAudit(audit.page + 1)">{{ t("reportNext") }}</button>
-      </div>
+        <span aria-live="polite" data-test="reports-audit-page">{{ t("ordersPage", { page: audit.page, pages: Math.max(audit.page, auditLastPage) }) }}</span>
+        <button type="button" :class="button" :disabled="auditBusy || audit.page >= auditLastPage" @click="loadAudit(audit.page + 1)">{{ t("reportNext") }}</button>
+      </nav>
     </div>
   </section>
 </template>
