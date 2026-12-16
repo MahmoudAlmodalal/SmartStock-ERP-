@@ -1314,9 +1314,22 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 2);
   check("clearing the order search restores all orders", await admin.inputValue('[data-test="orders-search"]') === "");
   const first = admin.locator('[data-test="order"]').filter({ hasText: "100-1" });
-  await first.locator('[data-test="order-confirm"]').click();
-  await admin.waitForSelector('[data-status="confirmed"]');
   const second = admin.locator('[data-test="order"]').filter({ hasText: "100-2" });
+  let confirms = 0;
+  const countConfirm = request => { if (isFixturePost(request, "confirm_order")) ++confirms; };
+  admin.on("request", countConfirm);
+  await fixturePostReply(admin, "confirm_order", () => first.locator('[data-test="order-confirm"]').click(), { loseReply: true });
+  const pendingConfirm = admin.locator('[data-test="order-confirm-pending"]');
+  await pendingConfirm.getByText("100-1", { exact: true }).waitFor();
+  assert(await first.locator('[data-test="order-confirm"]').isDisabled());
+  assert(await second.locator('[data-test="order-confirm"]').isEnabled());
+  await pendingConfirm.locator('[data-test="order-confirm-check"]').click();
+  const confirmation = admin.locator('[data-test="order-confirm-readback"]');
+  await confirmation.getByText("100-1", { exact: true }).waitFor();
+  await admin.waitForSelector('[data-status="confirmed"]');
+  check("lost order confirmation reads its sales order without a second confirmation", confirms === 1
+    && (await confirmation.innerText()).includes("SAL-ORD-MOCK-1"));
+  admin.off("request", countConfirm);
   await second.locator('[data-test="order-confirm"]').click();
   await admin.waitForSelector('[data-test="order-shortage"]');
   check("a short order shows the missing quantity and stays unreserved", (await admin.locator('[data-test="order-shortage"]').innerText()).includes("× 1") && (await second.locator('[data-test="order-status"]').innerText()).includes("Not enough stock"));

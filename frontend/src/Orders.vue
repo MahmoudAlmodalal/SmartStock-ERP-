@@ -4,6 +4,7 @@ import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./retur
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
 import { cancellationHoldKey, clearCancellationHold, readCancellationHolds, readOrderCancellation, rememberCancellationHold, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
+import { readOrderConfirmation } from "./confirm-order-readback";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -111,7 +112,7 @@ let pickListRevision = 0;
 let printRevision = 0;
 watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, locale],
   () => { ++printRevision; }, { flush: "sync" });
-onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; ++cancellationReadRevision; });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; ++cancellationReadRevision; ++confirmationReadRevision; });
 const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
@@ -723,7 +724,41 @@ const confirmBuildSerial = (o: Order) => run(async () => {
   pendingTrackedCompletion.value = attempt;
   await sendTrackedCompletion(attempt);
 });
-const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
+const confirmationHolds = ref(new Map<string, { target: CancellationTarget; shortage: boolean }>());
+const pendingConfirmations = computed(() => [...confirmationHolds.value.values()]);
+const confirmationEvidence = ref<{ target: CancellationTarget; salesOrder: string } | null>(null);
+let confirmationReadRevision = 0;
+
+const confirm = (o: Order) => run(async () => {
+  if (confirmationHolds.value.has(o.order_id) || heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
+  const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
+  const revision = ++confirmationReadRevision;
+  confirmationEvidence.value = null;
+  try {
+    const reply = await api.confirmOrder({ company_id: target.companyId, order_id: target.orderId });
+    if (reply?.order_id !== target.orderId || !["confirmed", "shortage"].includes(reply.status)) {
+      throw new ApiError("server", 502, "Missing order confirmation acknowledgement.");
+    }
+  } catch (failure) {
+    if (revision !== confirmationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) throw failure;
+    confirmationHolds.value.set(target.orderId, { target, shortage: false });
+    return READ_ONLY_ORDER_ACTION;
+  }
+});
+
+const checkConfirmation = (target: CancellationTarget) => run(async () => {
+  if (props.companyId !== target.companyId || !confirmationHolds.value.has(target.orderId)) return READ_ONLY_ORDER_ACTION;
+  const revision = ++confirmationReadRevision;
+  const recorded = await readOrderConfirmation(target, api.cancellationOrderLookup);
+  if (revision !== confirmationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+  if (recorded.status !== "confirmed") {
+    confirmationHolds.value.set(target.orderId, { target, shortage: recorded.status === "shortage" });
+    return READ_ONLY_ORDER_ACTION;
+  }
+  confirmationHolds.value.delete(target.orderId);
+  confirmationEvidence.value = { target, salesOrder: recorded.salesOrder };
+});
 const cancellationKey = cancellationHoldKey(props.companyId, props.userLogin);
 const cancellationStorageWarning = ref(false);
 function recoverCancellations() {
@@ -1104,6 +1139,14 @@ onMounted(() => {
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
             @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
         </div>
+        <div v-for="hold in pendingConfirmations" :key="hold.target.orderId" data-test="order-confirm-pending" class="my-2 space-y-2">
+          <p role="status">{{ t(hold.shortage ? "orderConfirmShortageRead" : "orderConfirmUnconfirmed") }} <bdi>{{ hold.target.orderReference }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+            data-test="order-confirm-check" @click="checkConfirmation(hold.target)">{{ t("orderConfirmCheck") }}</button>
+        </div>
+        <p v-if="confirmationEvidence" role="status" class="my-2" data-test="order-confirm-readback">
+          <bdi>{{ confirmationEvidence.target.orderReference }}</bdi> · {{ t("orderConfirmRecorded") }} <bdi>{{ confirmationEvidence.salesOrder }}</bdi>
+        </p>
         <p v-if="cancellationStorageWarning" role="alert" data-test="order-cancel-storage">{{ t("orderCancelStorage") }}</p>
         <div v-for="target in pendingCancellations" :key="target.orderId" data-test="order-cancel-pending" class="my-2 space-y-2">
           <p role="status">{{ t(checkedUnresolved.has(target.orderId) ? "orderCancelStillUnconfirmed" : "orderCancelUnconfirmed") }}
@@ -1118,7 +1161,7 @@ onMounted(() => {
         </p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
-            <fieldset :disabled="heldCancellations.has(o.order_id)" class="min-w-0">
+            <fieldset :disabled="heldCancellations.has(o.order_id) || confirmationHolds.has(o.order_id)" class="min-w-0">
             <div class="flex flex-wrap items-center gap-3">
               <span class="code" data-test="order-ref">{{ o.external_order_id }}</span>
               <span>{{ o.seller_account }} · {{ o.marketplace }}</span>
