@@ -95,12 +95,27 @@ async function run() {
         await row.locator('[data-test="order-picklist"]').click();
         const control = row.locator('[data-test="assigned-pick-handoff"]');
         await control.waitFor();
+        const beforeIssue = await admin.evaluate(() => Date.now());
+        await admin.clock.setFixedTime(beforeIssue);
         const pending = admin.waitForResponse(r => new URL(r.url()).pathname === ISSUE && r.request().method() === "POST");
         await control.locator('[data-test="assigned-pick-issue"]').click();
         const r = await pending;
         issued = r.ok() ? (await r.json()).message : null;
         if (!issued || r.request().postDataJSON()?.order_id !== orderId) throw new Error("No code returned for the selected order.");
         await control.locator('[data-test="assigned-pick-issued-code"]').filter({ hasText: issued.reference }).waitFor();
+        stage = "supervisor_reads_expiry_on_return";
+        await control.getByText(/^الوقت المتبقي: (?:15|١٥|۱۵) دقيقة\.$/).waitFor();
+        await admin.clock.setFixedTime(beforeIssue + 7 * 60_000);
+        await admin.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+        await control.getByText(/^الوقت المتبقي: [8٨۸] دقيقة\.$/).waitFor();
+        await admin.clock.setFixedTime(beforeIssue + 900_001);
+        await admin.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+        await control.locator('[data-test="assigned-pick-issued-code"]').waitFor({ state: "detached" });
+        await control.locator('[data-test="assigned-pick-handoff-feedback"]').getByText(/^انتهت صلاحية الرمز/).waitFor();
+        if (issueCount() !== 1 || await control.locator('[data-test="assigned-pick-issue"]').isDisabled()) {
+          throw new Error("The supervisor clock must not renew the fixture code automatically.");
+        }
+        console.log("PASS assigned fixture supervisor UI: Arabic clock updates on return and hides the expired code without reissuing");
       } else {
         issued = await admin.evaluate(async ({ path, company, id }) => {
           const r = await fetch(path, {

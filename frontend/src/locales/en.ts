@@ -80,7 +80,7 @@ export default {
   assignedPickHandoffTitle: "Share a read-only pick code",
   assignedPickHandoffScope: "Test site only. Share this code with an assigned warehouse employee. It does not give them access or record a pick.",
   assignedPickIssue: "Generate pick code",
-  assignedPickHandoffExpires: "Valid for up to {minutes} minutes from issue.",
+  assignedPickHandoffExpires: "Time remaining: {minutes} min.",
   assignedPickHandoffExpired: "This code has expired. Generate a new one if needed.",
   assignedPickHandoffFailed: "The code could not be generated. Check the order is still confirmed and try again.",
   stockQuery: "Search by SKU, name or shelf",

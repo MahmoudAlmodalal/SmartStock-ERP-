@@ -82,7 +82,7 @@ const de: typeof en = {
   assignedPickHandoffTitle: "Code zur Kommissionier-Vorschau weitergeben",
   assignedPickHandoffScope: "Nur auf der Test-Site. Geben Sie den Code an zugewiesene Lagermitarbeiter weiter. Er erteilt keine Berechtigung und bucht keine Kommissionierung.",
   assignedPickIssue: "Kommissioniercode erstellen",
-  assignedPickHandoffExpires: "Ab Ausstellung bis zu {minutes} Minuten gültig.",
+  assignedPickHandoffExpires: "Noch {minutes} Min. gültig.",
   assignedPickHandoffExpired: "Der Code ist abgelaufen. Erstellen Sie bei Bedarf einen neuen.",
   assignedPickHandoffFailed: "Der Code konnte nicht erstellt werden. Prüfen Sie, ob der Auftrag noch bestätigt ist, und versuchen Sie es erneut.",
   stockQuery: "SKU, Name oder Regal suchen",

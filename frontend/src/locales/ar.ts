@@ -82,7 +82,7 @@ const ar: typeof en = {
   assignedPickHandoffTitle: "مشاركة رمز معاينة التجهيز",
   assignedPickHandoffScope: "في بيئة الاختبار فقط. شارك الرمز مع موظف المخزن المعيّن. الرمز لا يمنح صلاحية ولا يسجّل التجهيز.",
   assignedPickIssue: "أنشئ رمز التجهيز",
-  assignedPickHandoffExpires: "صالح لمدة تصل إلى {minutes} دقيقة من وقت إنشائه.",
+  assignedPickHandoffExpires: "الوقت المتبقي: {minutes} دقيقة.",
   assignedPickHandoffExpired: "انتهت صلاحية الرمز. أنشئ رمزًا جديدًا إذا لزم الأمر.",
   assignedPickHandoffFailed: "تعذّر إنشاء الرمز. تأكّد أن الطلب لا يزال مؤكدًا وحاول مرة أخرى.",
   stockQuery: "ابحث بالرمز أو الاسم أو الرف",
