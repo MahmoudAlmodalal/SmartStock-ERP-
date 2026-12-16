@@ -964,6 +964,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(preview.body.file_text, originalDraft);
       assert.equal(preview.body.dry_run, "1");
       assert.deepEqual([preview.data.orders_duplicate, preview.data.orders_new, preview.data.orders_review], [1, 1, 0]);
+      assert.deepEqual(preview.data.preview_missing_order_refs, ["SMOKE-UNSENT-1"]);
+      const missing = heldImportTab.locator('[data-test="import-missing-refs"]');
+      await missing.getByText("SMOKE-UNSENT-1", { exact: true }).waitFor();
+      assert.equal(await missing.locator("li").count(), 1);
+      assert.equal(await missing.getByText("SMOKE-100-1", { exact: true }).count(), 0);
+      check("real: the held preview identifies the exact missing order reference without listing the saved match", true);
       assert.equal(actualSaves, 0);
       assert(await heldImportTab.locator('[data-test="import-run"]').isDisabled());
       assert.equal(await heldImportTab.inputValue('[data-test="import-file"]'), originalDraft);
