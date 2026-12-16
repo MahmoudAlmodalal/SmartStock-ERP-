@@ -866,6 +866,7 @@ const ar: typeof en = {
   reportNoPostings: "لا توجد قيود في هذه الفترة",
   reportStockValue: "قيمة المخزون",
   reportDownloadAgeing: "تنزيل أعمار المخزون في نهاية الفترة",
+  reportLoadingSummary: "جارٍ تحميل ملخّص العمليات…",
   reportRetrySummary: "إعادة تحميل ملخّص العمليات",
   reportRetryAudit: "إعادة تحميل سجل التدقيق",
   reportRetryBacklog: "إعادة تحميل سجل الطلبات المتراكمة",

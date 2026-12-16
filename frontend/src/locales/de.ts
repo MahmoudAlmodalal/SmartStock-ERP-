@@ -866,6 +866,7 @@ const de: typeof en = {
   reportNoPostings: "Keine Buchungen im Zeitraum",
   reportStockValue: "Lagerwert",
   reportDownloadAgeing: "Lageralter zum Stichtag herunterladen",
+  reportLoadingSummary: "Betriebsübersicht wird geladen…",
   reportRetrySummary: "Betriebsübersicht erneut laden",
   reportRetryAudit: "Prüfprotokoll erneut laden",
   reportRetryBacklog: "Täglichen Rückstand erneut laden",

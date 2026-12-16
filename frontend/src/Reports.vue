@@ -117,6 +117,7 @@ onMounted(() => {
 <template>
   <section class="space-y-4" data-test="reports">
     <h2 class="text-xl font-semibold">{{ t("navReports") }}</h2>
+    <p v-if="busy && !summary" role="status" data-test="reports-summary-loading">{{ t("reportLoadingSummary") }}</p>
     <div v-if="error" class="space-y-2">
       <p role="alert">{{ t("errors." + error.code) }}</p>
       <button v-if="!summary" type="button" :class="button" :disabled="busy"

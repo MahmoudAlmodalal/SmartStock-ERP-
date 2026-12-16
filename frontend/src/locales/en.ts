@@ -864,6 +864,7 @@ export default {
   reportNoPostings: "No postings in this period",
   reportStockValue: "Stock value",
   reportDownloadAgeing: "Download stock ageing at period end",
+  reportLoadingSummary: "Loading operations summary…",
   reportRetrySummary: "Reload operations summary",
   reportRetryAudit: "Reload audit history",
   reportRetryBacklog: "Reload daily backlog",

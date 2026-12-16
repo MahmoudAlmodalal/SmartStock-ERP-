@@ -128,6 +128,38 @@ describe("stock ageing report download", () => {
     expect(overview).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-05");
   });
 
+  it("announces only the pending summary while an initial retry leaves audit rows usable", async () => {
+    const summary = {
+      business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+      sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
+    };
+    let resolve!: (result: typeof summary) => void;
+    const pending = new Promise<typeof summary>(done => { resolve = done; });
+    const summaryRead = vi.mocked(api.operationsSummary).mockRejectedValueOnce(new Error("Offline")).mockReturnValueOnce(pending);
+    const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce({
+      rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Existing audit action", actor: "operator", target_user: "warehouse" }],
+      total: 1, page: 1, page_size: 20,
+    });
+    const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
+    await mount();
+    const loading = () => root.querySelector('[data-test="reports-summary-loading"]');
+    const retry = root.querySelector<HTMLButtonElement>('[data-test="reports-summary-retry"]')!;
+    expect(loading()).toBeNull();
+    retry.click();
+    await flush();
+    expect(loading()?.getAttribute("role")).toBe("status");
+    expect(loading()?.textContent).toBe(t("reportLoadingSummary"));
+    expect(root.textContent).toContain("Existing audit action");
+    expect(auditRead).toHaveBeenCalledTimes(1);
+    expect(backlogRead).toHaveBeenCalledTimes(1);
+    resolve(summary);
+    await flush();
+    expect(loading()).toBeNull();
+    expect(download().disabled).toBe(false);
+    expect(summaryRead.mock.calls).toEqual([["company-a"], ["company-a"]]);
+  });
+
   it("keeps the displayed audit page on failure and retries the requested page without touching other reports", async () => {
     const summaryRead = vi.mocked(api.operationsSummary);
     const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
