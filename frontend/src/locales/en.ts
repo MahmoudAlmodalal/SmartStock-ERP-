@@ -680,7 +680,7 @@ export default {
   returnMaximum: "Maximum return quantity",
   returnHistory: "Return history",
   returnInspectionUnconfirmed: "Inspection isn’t confirmed. Check the recorded status before taking another action.",
-  returnInspectionStillQuarantined: "The return is still shown in quarantine. Check again before approving anything.",
+  returnInspectionStillQuarantined: "The return is still shown in quarantine. Keep it on hold and have the warehouse lead reconcile the voucher before moving the goods.",
   returnInspectionKeepTab: "This browser couldn’t save the reference. Keep this tab open until you check the result.",
   returnInspectionCheck: "Check inspection status",
   returnInspectionRecorded: "Recorded inspection:",

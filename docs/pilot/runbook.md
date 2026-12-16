@@ -117,6 +117,14 @@ Use the same signed-in company and browser tab. If the receipt response is lost,
 
 In rehearsal, interrupt the receipt response on a disposable site, reload the tab, and check that inspection remains unavailable until the receipt is recovered. After retry, verify one quarantine receipt, the original tracked identifiers where applicable, and no restock, scrap or credit at this step. Receiving into quarantine does not approve an inspection. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49810034789) recovered the original quarantine voucher after reload without posting another receipt. If the receipt remains unconfirmed or the tab is gone, have the lead reconcile the original shipment's return history before another receipt is attempted.
 
+## Unconfirmed inspection after quarantine receipt
+
+This is not a retry of the receipt into quarantine. Check inspection status for the exact return. If a disposition is recorded, compare the quarantine voucher and any stock or credit voucher before moving the goods. If the return still appears quarantined or the outcome cannot be confirmed, keep the goods on hold. Do not restock, scrap, or approve it again from that result alone.
+
+Record the company, order or shipment, quarantine voucher, last confirmed state and time. The warehouse or Operations lead reconciles the physical hold with return history and the inspection audit. If an invoice was issued, Finance checks for a linked credit. Keep the hold until the lead has verified the outcome and given the next authorized action.
+
+On a disposable site, rehearse both failure points separately: interrupt the approval before it reaches ERPNext, and lose the reply after a recorded approval. For the first, the exact return must still be quarantined after an explicit status check; compare before and after and verify no stock entry, credit or inspection audit was added. For the second, show the already recorded disposition and original references. Neither status check may submit an approval. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49829048076) covers both failure points using synthetic data.
+
 ## Shared receiving draft rehearsal
 
 Use a disposable site, two shelves in one warehouse and a synthetic tracked SKU. Have an assigned receiver enter the identifiers required for the SKU: its batch, one unique serial per unit, or both. Change the product or shelf, then enter the identifiers for the final selection. Restoring an earlier selection must not restore its tracking details.

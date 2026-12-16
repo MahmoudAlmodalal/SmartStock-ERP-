@@ -682,7 +682,7 @@ const de: typeof en = {
   returnMaximum: "Maximale Rücksendemenge",
   returnHistory: "Rücksendungsverlauf",
   returnInspectionUnconfirmed: "Die Prüfung ist nicht bestätigt. Prüfen Sie zuerst den gespeicherten Status.",
-  returnInspectionStillQuarantined: "Die Retoure wird noch in Quarantäne angezeigt. Prüfen Sie den Status erneut vor einer Freigabe.",
+  returnInspectionStillQuarantined: "Die Retoure wird noch in Quarantäne angezeigt. Lassen Sie die Ware gesperrt und den Beleg von der Lagerleitung prüfen, bevor Sie die Ware bewegen.",
   returnInspectionKeepTab: "Der Browser konnte den Bezug nicht speichern. Lassen Sie diesen Tab offen, bis Sie den Prüfstatus abgerufen haben.",
   returnInspectionCheck: "Prüfstatus abrufen",
   returnInspectionRecorded: "Gespeicherte Prüfung:",

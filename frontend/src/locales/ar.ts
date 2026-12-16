@@ -682,7 +682,7 @@ const ar: typeof en = {
   returnMaximum: "أقصى كمية للمرتجع",
   returnHistory: "سجل المرتجعات",
   returnInspectionUnconfirmed: "ما تأكّد تسجيل فحص المرتجع. تحقّق من الحالة المسجّلة قبل إجراء أي خطوة ثانية.",
-  returnInspectionStillQuarantined: "المرتجع لسه ظاهر بالحجر. تحقّق من الحالة مرة ثانية قبل أي اعتماد.",
+  returnInspectionStillQuarantined: "المرتجع لسه ظاهر بالحجر. خليه محجوز وخلي مسؤول المستودع يطابق السند قبل ما تنقل البضاعة.",
   returnInspectionKeepTab: "المتصفح ما قدر يحفظ المرجع. خلّي هالتبويب مفتوح لحد ما تتحقّق من النتيجة.",
   returnInspectionCheck: "تحقّق من حالة الفحص",
   returnInspectionRecorded: "نتيجة الفحص المسجّلة:",
