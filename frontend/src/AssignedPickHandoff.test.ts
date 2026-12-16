@@ -2,6 +2,7 @@ import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import AssignedPickHandoff from "./AssignedPickHandoff.vue";
 import { api, ApiError } from "./api";
+import { numberFormat, t } from "./i18n";
 
 const fixture = { reference: "F3NW-T76A-JK2M-Q", expires_in: 900 };
 const scope = ref({ companyId: "fixture-a", orderId: "first", login: "supervisor", blocked: false });
@@ -81,4 +82,23 @@ it("does not issue while blocked and notifies the parent when a session expires"
   await settle();
   expect(expired).toHaveBeenCalledWith(auth);
   expect(code()).toBeNull();
+});
+
+it("shows minutes remaining and hides an expired code on return without requesting another", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const issue = vi.spyOn(api, "issueAssignedPickReference").mockResolvedValue(fixture);
+  mount();
+  button().click();
+  await settle();
+  expect(host.textContent).toContain(t("assignedPickHandoffExpires", { minutes: numberFormat.value.format(15) }));
+  await vi.advanceTimersByTimeAsync(7 * 60_000);
+  await settle();
+  expect(host.textContent).toContain(t("assignedPickHandoffExpires", { minutes: numberFormat.value.format(8) }));
+  vi.setSystemTime(start + 900_001);
+  window.dispatchEvent(new Event("pageshow"));
+  await settle();
+  expect(code()).toBeNull();
+  expect(feedback()?.textContent?.trim()).toBe(t("assignedPickHandoffExpired"));
+  expect(issue).toHaveBeenCalledOnce();
 });

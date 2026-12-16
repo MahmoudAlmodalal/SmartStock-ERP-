@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError } from "./api";
 import { numberFormat, t } from "./i18n";
 
@@ -12,17 +12,40 @@ const status = ref<"failed" | "expired" | "">("");
 const printed = /^(?:[A-Z2-7]{4}-){3}[A-Z2-7]$/;
 let revision = 0;
 let timer: number | undefined;
+let expiresAt = 0;
 
 function reset() {
   revision++;
   window.clearTimeout(timer);
+  expiresAt = 0;
   code.value = "";
   status.value = "";
   busy.value = false;
 }
 
 watch([() => props.companyId, () => props.orderId, () => props.login], reset, { flush: "sync" });
-onBeforeUnmount(reset);
+function updateExpiry() {
+  window.clearTimeout(timer);
+  if (!code.value) return;
+  const remaining = expiresAt - Date.now();
+  if (remaining <= 0) {
+    code.value = "";
+    status.value = "expired";
+    return;
+  }
+  minutes.value = Math.ceil(remaining / 60000);
+  timer = window.setTimeout(updateExpiry, remaining - (minutes.value - 1) * 60000);
+}
+
+onMounted(() => {
+  document.addEventListener("visibilitychange", updateExpiry);
+  window.addEventListener("pageshow", updateExpiry);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", updateExpiry);
+  window.removeEventListener("pageshow", updateExpiry);
+  reset();
+});
 
 async function issue() {
   if (busy.value || code.value || props.blocked) return;
@@ -37,17 +60,9 @@ async function issue() {
       status.value = "failed";
       return;
     }
-    const remaining = started + data.expires_in * 1000 - Date.now();
-    if (remaining <= 0) {
-      status.value = "expired";
-      return;
-    }
+    expiresAt = started + data.expires_in * 1000;
     code.value = data.reference;
-    minutes.value = Math.ceil(remaining / 60000);
-    timer = window.setTimeout(() => {
-      code.value = "";
-      status.value = "expired";
-    }, remaining);
+    updateExpiry();
   } catch (error) {
     if (request !== revision) return;
     status.value = "failed";
