@@ -145,6 +145,8 @@ On the [disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartSto
 
 The current interface attaches the revision of the inspected list. Existing API clients that omit the optional revision retain their earlier behavior and are not covered by the stale-list rejection. The fixture passed 344 Frappe tests, 201 browser checks, 20 synthetic PDFs and the restore to a second disposable site. This does not approve warehouse operating procedures, production writes, or pilot cutover.
 
+**Optional company policy.** [Run 49713357594](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49713357594) on `42fa142` verified that a company with revision enforcement enabled rejects a missing revision without moving parts, and that a current revision returns them once. [Run 49714702965](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49714702965) on `5d868d2` verified that enabling it for a different company does not require a revision for this company's legacy client. Each run passed 344 Frappe tests, 201 browser checks, 20 synthetic PDFs and the second-site restore. The option defaults off. Before asking for rollout approval, inventory every returning client and verify with a supervisor on an isolated site that each client reads the latest list, sends its revision, and handles a refusal without trying to bypass it.
+
 ## Earlier fixture evidence on the development branch
 
 | Candidate and evidence | What passed | What it does not establish |
