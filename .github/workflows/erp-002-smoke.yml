@@ -129,7 +129,14 @@ jobs:
       - name: Verify synthetic pilot PDF identifiers and amounts
         if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}
         run: |
-          command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+          if ! command -v pdftotext >/dev/null; then
+            # poppler-utils is an Ubuntu package; unrelated runner repositories
+            # must not interrupt signature verification or stop this fixture check.
+            ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            test -r /etc/apt/sources.list.d/ubuntu.sources
+            sudo apt-get "${ubuntu_sources[@]}" update
+            sudo apt-get "${ubuntu_sources[@]}" install -y poppler-utils
+          fi
           mkdir -p "$RUNNER_TEMP/smartstock-pilot-pdfs"
           runtime/compose cp backend:/tmp/smartstock-synthetic-pilot-pdfs/. "$RUNNER_TEMP/smartstock-pilot-pdfs/"
           python3 runtime/verify-pilot-pdfs "$RUNNER_TEMP/smartstock-pilot-pdfs"
