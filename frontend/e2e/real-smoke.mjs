@@ -3833,6 +3833,46 @@ if (results.every(([, ok]) => ok)) {
       (await first.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "A-01" &&
       (await second.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "B-03" &&
       dates.length === 2 && dates.every(date => /^\d{4}-\d{2}-\d{2}$/.test(date)));
+    // Preserve the original order and its two billed receipts for the restore verification.
+    // Use an independent, unpaid supplier order to exercise the linked return credit.
+    await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
+    await finance.locator('[data-test="supplier-agreement-mode"]').check();
+    await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
+    await finance.selectOption('[data-test="order-product"]', { label: `${restoreSku} · Restore bill lot fixture` });
+    await finance.fill('[data-test="order-qty"]', "1");
+    await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const returnDraft = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
+    assert.notEqual(returnDraft.data.order_id, drafted.data.order_id);
+    await finance.fill('[data-test="supplier-order-search"]', returnDraft.data.order_id);
+    const returnRow = finance.locator('[data-test="supplier-order"]');
+    await returnRow.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
+    await fixturePostReply(finance, "receive_supplier_order", () => returnRow.locator('[data-test="order-receive"]').click());
+    await returnRow.locator('[data-test="invoice-amount"]').fill("5");
+    await returnRow.locator('[data-test="invoice-ref"]').fill("NATIVE-RETURN-BILL-1");
+    const returnBill = await fixturePostReply(finance, "record_supplier_invoice",
+      () => returnRow.locator('[data-test="invoice-save"]').click());
+    assert.ok(returnBill.data.purchase_invoice && !returnBill.data.payment_entry);
+    await returnRow.locator('[data-test="order-return"]').click();
+    const confirmReturn = returnRow.locator('[data-test="supplier-return-confirm"]');
+    await confirmReturn.waitFor();
+    let returnPosts = 0;
+    finance.on("request", request => { if (isFixturePost(request, "reverse_supplier_order")) ++returnPosts; });
+    const originalReturn = await fixturePostReply(finance, "reverse_supplier_order", () => confirmReturn.click(), { loseReply: true });
+    assert.ok(originalReturn.data.return_stock_entry && originalReturn.data.purchase_credit);
+    assert.equal(originalReturn.data.purchase_invoice, returnBill.data.purchase_invoice);
+    assert.notEqual(originalReturn.data.purchase_credit, returnBill.data.purchase_invoice);
+    const hold = finance.locator('[data-test="supplier-return-hold"]');
+    await hold.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
+    await finance.reload();
+    await hold.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
+    await hold.locator('[data-test="supplier-return-check"]').click();
+    const returned = finance.locator('[data-test="supplier-return-recovered"]');
+    await returned.getByText(originalReturn.data.return_stock_entry, { exact: true }).waitFor();
+    await returned.getByText(originalReturn.data.purchase_credit, { exact: true }).waitFor();
+    await hold.waitFor({ state: "detached" });
+    assert.equal(returnPosts, 1);
+    assert.ok(!(await returned.innerText()).includes("supplier credit not verified"));
+    check("real: lost supplier return recovers the original stock issue and linked native credit without a second return", true);
   } catch (error) {
     console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
     check("real: native supplier evidence for backup", false);
