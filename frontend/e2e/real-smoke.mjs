@@ -2562,6 +2562,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await rescan.fill("WRONG-SCANNED-LABEL");
     assert(await saveReplacement.isDisabled(), "A different scanned serial cannot be submitted");
     await rescan.fill(oldSerial);
+    const attestReplacement = replacementForm.locator('[data-test="repair-replacement-attest"]');
+    assert(!(await attestReplacement.isChecked()), "Rescanning cannot reuse the earlier attestation");
+    assert(await saveReplacement.isDisabled(), "Restoring the original serial requires fresh attestation");
+    await attestReplacement.check();
+    await replacementForm.locator('[data-test="repair-replacement-evidence"]').fill("FIXTURE-REPLACEMENT-UPDATED");
+    assert(!(await attestReplacement.isChecked()), "Changing the evidence reference clears attestation");
+    assert(await saveReplacement.isDisabled(), "The updated reference requires fresh attestation");
+    await attestReplacement.check();
+    check("real: changed repair serial or evidence requires fresh physical attestation", true);
     let replacementPosts = 0;
     const observeReplacement = request => {
       if (isFixturePost(request, "record_repair_replacement")) replacementPosts++;
@@ -2589,6 +2598,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
       const savedReplacement = await fixturePostReply(admin, "record_repair_replacement", () => saveReplacement.click(), { loseReply: true });
       assert.equal(savedReplacement.body.removed_serial, oldSerial);
+      assert.equal(savedReplacement.body.evidence_reference, "FIXTURE-REPLACEMENT-UPDATED");
       assert.equal(savedReplacement.body.before_check_id, beforeSlots.data.component_check_id);
       assert.equal(savedReplacement.body.after_check_id, savedSlots.data.component_check_id);
       assert.equal(savedReplacement.body.physical_replacement_confirmed, true);
