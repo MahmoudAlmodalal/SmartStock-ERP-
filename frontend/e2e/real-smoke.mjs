@@ -1416,10 +1416,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally {
       admin.off("request", recordReportRead);
     }
-    // Interrupt only the initial summary. The same signed-in fixture still serves audit rows.
+    // Interrupt the summary and backlog reads independently. Native audit rows still load.
     await admin.click('[data-test="nav-stock"]');
     await reports.waitFor({ state: "detached" });
     await admin.route(url => url.pathname.endsWith(".operations_summary"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.route(url => url.pathname.endsWith(".backlog_history"),
       route => route.fulfill({ status: 503, json: {} }), { times: 1 });
     await admin.click('[data-test="nav-reports"]');
     const retrySummary = reports.getByRole("button", { name: "Reload operations summary", exact: true });
@@ -1443,6 +1445,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
         reloaded.request().method() === "GET" && (await auditRows.count()) >= 1 &&
         appliedDate === payload.period_start && (await applyPeriod.isEnabled()));
+    } finally {
+      admin.off("request", recordReportRead);
+    }
+    const backlog = reports.locator('[data-test="reports-backlog-history"]');
+    await backlog.locator("summary").click();
+    const retryBacklog = backlog.getByRole("button", { name: "Reload daily backlog", exact: true });
+    await retryBacklog.waitFor({ timeout: 30000 });
+    retryRequests.length = 0;
+    admin.on("request", recordReportRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => reportMethod(response.url(), "backlog_history") && response.ok(),
+          { timeout: 30000 }),
+        retryBacklog.click(),
+      ]);
+      const { days } = (await reloaded.json()).message;
+      await retryBacklog.waitFor({ state: "detached" });
+      const ready = days.length ? backlog.locator("td[title]").first() : backlog.getByText("No snapshot available", { exact: true });
+      await ready.waitFor({ timeout: 30000 });
+      const dateCells = await backlog.locator("td[title]").allTextContents();
+      check("real: backlog recovery reflects the ERPNext snapshots without reloading summary or audit",
+        retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && JSON.stringify(dateCells) === JSON.stringify(days.map(row => row.day)) &&
+        (await workFigure.isVisible()) && (await auditRows.count()) >= 1);
     } finally {
       admin.off("request", recordReportRead);
     }
