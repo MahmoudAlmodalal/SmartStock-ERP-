@@ -1357,13 +1357,45 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const coverage = panel.getByRole("button", { name: sku, exact: true }).locator("..").locator('[data-test="replenishment-coverage"]');
     const availableBefore = Number((await coverage.innerText()).match(/Available: (-?[\d.]+)/)?.[1]);
     assert.ok(Number.isFinite(availableBefore));
-    await admin.fill('[data-test="count-qty"]', "500");
-    const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
-    await admin.locator('[data-test="count-history-error"]').waitFor();
-    const availableAfter = availableBefore + finalCount.count.difference;
-    await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
-    check("real: a saved count refreshes open replenishment independently of count history",
-      finalCount.count.difference === 1 && await admin.locator('[data-test="count-saved"]').isVisible());
+    const editedMinimum = panel.getByLabel("Minimum stock");
+    await editedMinimum.fill("501");
+    const readRules = url => url.origin === BASE && url.pathname.endsWith(".reorder_rules");
+    let rulesReads = 0;
+    let ruleWrites = 0;
+    const interruptRules = route => {
+      assert.equal(route.request().method(), "GET");
+      rulesReads++;
+      if (rulesReads !== 1) return route.continue();
+      return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fixture interruption" } } });
+    };
+    const countRuleWrite = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".set_reorder_rule")) ruleWrites++;
+    };
+    await admin.route(readRules, interruptRules);
+    admin.on("request", countRuleWrite);
+    try {
+      await admin.fill('[data-test="count-qty"]', "500");
+      const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
+      await admin.locator('[data-test="count-history-error"]').waitFor();
+      const retryRules = panel.locator('[data-test="replenishment-retry"]');
+      await retryRules.waitFor();
+      assert.equal(await editedMinimum.inputValue(), "501");
+      assert.equal(await panel.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
+      assert.equal(await panel.getByRole("button", { name: "Remove replenishment rule", exact: true }).isDisabled(), true);
+      await retryRules.click();
+      const availableAfter = availableBefore + finalCount.count.difference;
+      await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
+      assert.equal(await editedMinimum.inputValue(), "501");
+      assert.equal(await panel.getByRole("button", { name: "Save", exact: true }).isEnabled(), true);
+      assert.equal(ruleWrites, 0);
+      assert.equal(rulesReads, 2);
+      check("real: replenishment preserves edits and allows no rule write until its list recovers", true);
+      check("real: a saved count refreshes open replenishment independently of count history",
+        finalCount.count.difference === 1 && await admin.locator('[data-test="count-saved"]').isVisible());
+    } finally {
+      admin.off("request", countRuleWrite);
+      await admin.unroute(readRules, interruptRules);
+    }
     await admin.click('[data-test="count-history-refresh"]');
     await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
     await stage("real-stock-count");
