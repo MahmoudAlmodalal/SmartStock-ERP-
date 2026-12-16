@@ -108,6 +108,44 @@ describe("read-only independent review", () => {
     expect(find(host, "evidence")).toBeNull();
   });
 
+  it("clears figures as soon as the tab is hidden and requires a fresh explicit review", async () => {
+    const review = vi.spyOn(api, "findBlindCountReview").mockResolvedValueOnce(paired)
+      .mockResolvedValue({ state: "baseline_changed" });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const host = mount(createApp(BlindCountReview, { companyId, scope, buttonClass: "" }));
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(find(host, "evidence")).not.toBeNull();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(find(host, "result")).toBeNull();
+    find<HTMLButtonElement>(host, "open")!.click();
+    expect(review).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(find(host, "result")).toBeNull();
+    expect(review).toHaveBeenCalledOnce();
+    find<HTMLButtonElement>(host, "open")!.click();
+    await flush();
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(find(host, "result")).not.toBeNull();
+    expect(find(host, "evidence")).toBeNull();
+  });
+
+  it("discards a pending review response when the browser leaves the page", async () => {
+    let answer!: (result: BlindCountReviewLookup) => void;
+    vi.spyOn(api, "findBlindCountReview").mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    const host = mount(createApp(BlindCountReview, { companyId, scope, buttonClass: "" }));
+    find<HTMLButtonElement>(host, "open")!.click();
+    window.dispatchEvent(new Event("pagehide"));
+    answer(paired);
+    await flush();
+    expect(find(host, "result")).toBeNull();
+    expect(find<HTMLButtonElement>(host, "open")?.disabled).toBe(false);
+  });
+
   it("hides evidence during focus revalidation and handles lost reviewer role", async () => {
     const review = vi.spyOn(api, "findBlindCountReview").mockResolvedValue(paired);
     const base = { companyId, login: "reviewer", scope, buttonClass: "" };
