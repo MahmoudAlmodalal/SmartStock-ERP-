@@ -1239,11 +1239,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   assert(await admin.locator('[data-test="import-picker"]').isDisabled());
   assert((await Promise.all(importFields.map(field => field.isEditable()))).every(editable => !editable));
   assert.equal(await importFields[2].inputValue(), sameImport);
+  await admin.reload();
+  await importHold.waitFor();
+  assert.equal(await importFields[2].inputValue(), "");
+  const savedFingerprint = await admin.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-seller-import:"));
+    return key && sessionStorage.getItem(key);
+  });
+  assert.match(savedFingerprint, /^[a-f0-9]{64}$/);
+  await importFields[0].fill(unconfirmed.body.seller_account);
+  await importFields[1].fill(unconfirmed.body.marketplace);
+  await importFields[2].fill(sameImport + "\nDIFFERENT-ORDER\ti2\t2026-12-01\tRAM-001\t1");
+  let previewsOnMismatch = 0;
+  const observeMismatch = request => { if (isFixturePost(request, "import_orders")) ++previewsOnMismatch; };
+  admin.on("request", observeMismatch);
+  await admin.locator('[data-test="import-preview"]').click();
+  await admin.locator('[data-test="import-hold-mismatch"]').waitFor();
+  assert.equal(previewsOnMismatch, 0);
+  assert(await admin.locator('[data-test="import-run"]').isDisabled());
+  admin.off("request", observeMismatch);
+  await importFields[2].fill(sameImport);
   const importReadback = await fixturePostReply(admin, "import_orders", () => admin.locator('[data-test="import-preview"]').click());
   assert.deepEqual(importReadback.body, { ...unconfirmed.body, dry_run: "1" });
   await importHold.waitFor({ state: "detached" });
   await admin.locator('[data-test="import-already-present"]').waitFor();
-  check("an unconfirmed seller import checks the exact original file without resending the save", saveRequests === 1
+  assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-seller-import:"))));
+  check("a held seller import survives tab refresh without saving file contents and previews only the original", saveRequests === 1
     && await importFields[2].inputValue() === "" && await admin.locator('[data-test="order"]').count() === 2);
   admin.off("request", watchSave);
   const heldImports = await admin.context().newPage();

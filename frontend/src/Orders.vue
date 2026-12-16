@@ -2,6 +2,7 @@
 import Pager from "./Pager.vue";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
+import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -60,15 +61,37 @@ const importBlocked = computed(() => actionsBlocked.value || fileReading.value |
 const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
 let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
-const importUnconfirmed = ref(false);
+const importStorageIssue = ref(false);
+const importFingerprintMismatch = ref(false);
+const importKey = importHoldKey(props.companyId, props.userLogin);
+let restoredImport: string | null = null;
+try { restoredImport = readImportHold(sessionStorage, importKey); }
+catch { importStorageIssue.value = true; }
+const holdFingerprint = ref(restoredImport);
+const importUnconfirmed = ref(!!restoredImport);
+const importDraftReselect = ref(!!restoredImport);
 const importNeedsReconciliation = ref(false);
 const importAlreadyPresent = ref(false);
-const importDraftLocked = computed(() => actionsBlocked.value || importUnconfirmed.value);
+const importDraftLocked = computed(() => actionsBlocked.value || (importUnconfirmed.value && !importDraftReselect.value));
+function releaseImportHold() {
+  try {
+    // Clean up only the marker we recorded or restored for this view.
+    if (readImportHold(sessionStorage, importKey) !== holdFingerprint.value) throw new Error("Seller import hold changed.");
+    sessionStorage.removeItem(importKey);
+    holdFingerprint.value = null;
+    importStorageIssue.value = false;
+    return true;
+  } catch {
+    importStorageIssue.value = true;
+    return false;
+  }
+}
 const importFieldErrors = ref<Partial<Record<"seller_account" | "marketplace" | "file_text", string>>>({});
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], ([name, market, text], [oldName, oldMarket, oldText]) => {
   result.value = null;
   importAlreadyPresent.value = false;
+  importFingerprintMismatch.value = false;
   if (name !== oldName) delete importFieldErrors.value.seller_account;
   if (market !== oldMarket) delete importFieldErrors.value.marketplace;
   if (text !== oldText) delete importFieldErrors.value.file_text;
@@ -274,15 +297,38 @@ async function openImportFile(event: Event) {
 }
 
 function send(dry: boolean) {
-  if (importBlocked.value || (!dry && importUnconfirmed.value)) return;
+  if (importBlocked.value || (!dry && (importUnconfirmed.value || importStorageIssue.value || holdFingerprint.value))) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
   importFieldErrors.value = {};
   let createdOrders = false;
   return run(async () => {
+    importFingerprintMismatch.value = false;
+    if (!dry || importUnconfirmed.value) {
+      let fingerprint: string;
+      try { fingerprint = await importDraftFingerprint(draft, crypto.subtle); }
+      catch { importStorageIssue.value = true; return READ_ONLY_ORDER_ACTION; }
+      if (dry) {
+        if (!holdFingerprint.value || fingerprint !== holdFingerprint.value) {
+          importFingerprintMismatch.value = true;
+          return READ_ONLY_ORDER_ACTION;
+        }
+        importDraftReselect.value = false;
+      } else {
+        try {
+          if (readImportHold(sessionStorage, importKey) !== null) throw new Error("Another seller import is held.");
+          storeImportHold(sessionStorage, importKey, fingerprint);
+          holdFingerprint.value = fingerprint;
+        } catch { importStorageIssue.value = true; return READ_ONLY_ORDER_ACTION; }
+      }
+    }
     try {
       const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
+      if (!response || response.dry_run !== dry || !Array.isArray(response.problems)) {
+        throw new ApiError("server", 502, "Missing seller import acknowledgement.");
+      }
       if (!dry) {
+        releaseImportHold();
         fileText.value = "";
         createdOrders = response.orders_new > 0;
       } else if (importUnconfirmed.value) {
@@ -291,19 +337,21 @@ function send(dry: boolean) {
           && Number.isSafeInteger(response.orders_duplicate) && response.orders_duplicate > 0
           && response.problems.length === 0 && (response.problems_total ?? 0) === 0;
         importNeedsReconciliation.value = !allPresent;
-        if (allPresent) {
+        if (allPresent && releaseImportHold()) {
           fileText.value = "";
           importUnconfirmed.value = false;
+          importDraftReselect.value = false;
           importAlreadyPresent.value = true;
         }
       }
       result.value = response;
     } catch (problem) {
-      if (!dry && problem instanceof ApiError && problem.uncertain) {
+      if (!dry && (problem instanceof TypeError || (problem instanceof ApiError && problem.uncertain))) {
         importUnconfirmed.value = true;
         importNeedsReconciliation.value = false;
         return;
       }
+      if (!dry) releaseImportHold();
       if (!(problem instanceof ApiError) || problem.code !== "validation_error" || !problem.fields) throw problem;
       const { seller_account, marketplace: market, file_text } = problem.fields;
       if (!seller_account && !market && !file_text) throw problem;
@@ -905,9 +953,11 @@ onMounted(() => {
         </div>
         <div class="flex gap-2">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked || importUnconfirmed" data-test="import-run">{{ t("importRun") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked || importUnconfirmed || importStorageIssue || !!holdFingerprint" data-test="import-run">{{ t("importRun") }}</button>
         </div>
-        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t(importNeedsReconciliation ? "importNeedsReconciliation" : "importUnconfirmed") }}</p>
+        <p v-if="importStorageIssue" role="alert" data-test="import-hold-storage">{{ t("importHoldStorage") }}</p>
+        <p v-if="importFingerprintMismatch" role="alert" data-test="import-hold-mismatch">{{ t("importHoldMismatch") }}</p>
+        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t(importDraftReselect ? "importHoldReselect" : importNeedsReconciliation ? "importNeedsReconciliation" : "importUnconfirmed") }}</p>
         <p v-if="importAlreadyPresent" role="status" data-test="import-already-present">{{ t("importAlreadyPresent") }}</p>
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>

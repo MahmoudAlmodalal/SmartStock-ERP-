@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type Order } from "./api";
@@ -35,6 +36,10 @@ function delayed() {
 describe("order pick list selection", () => {
   beforeEach(() => {
     sessionStorage.clear();
+    const randomUUID = crypto.randomUUID.bind(crypto);
+    vi.stubGlobal("crypto", { randomUUID, subtle: { async digest(_algo: string, data: Uint8Array) {
+      return Uint8Array.from(createHash("sha256").update(data).digest()).buffer;
+    } } });
     vi.spyOn(api, "orders").mockResolvedValue({ orders: [order("A"), order("B")], total: 2 });
     vi.spyOn(api, "importReviews").mockResolvedValue({ reviews: [] });
   });
@@ -42,6 +47,7 @@ describe("order pick list selection", () => {
     app?.unmount();
     app = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {
@@ -485,6 +491,21 @@ describe("order pick list selection", () => {
     expect(post.mock.calls.map(([payload]) => payload.dry_run)).toEqual(["0", "1"]);
     expect(post.mock.calls[1][0].file_text).toBe("same seller file");
     expect(root.querySelector('[data-test="import-unconfirmed"]')).toBeNull();
+  });
+
+  it("does not save when the tab's held import marker is corrupt", async () => {
+    sessionStorage.setItem('smartstock:pending-seller-import:["fixture-company","fixture-user"]', "invalid marker");
+    const post = vi.spyOn(api, "importOrders");
+    await mount();
+    const file = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    file.value = "test seller file";
+    file.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(root.querySelector('[data-test="import-hold-storage"]')).not.toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="import-run"]')?.disabled).toBe(true);
+    file.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("shows the affected order reference only when the import preview identified it", async () => {
