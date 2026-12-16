@@ -1416,6 +1416,36 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally {
       admin.off("request", recordReportRead);
     }
+    // Interrupt only the initial summary. The same signed-in fixture still serves audit rows.
+    await admin.click('[data-test="nav-stock"]');
+    await reports.waitFor({ state: "detached" });
+    await admin.route(url => url.pathname.endsWith(".operations_summary"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.click('[data-test="nav-reports"]');
+    const retrySummary = reports.getByRole("button", { name: "Reload operations summary", exact: true });
+    await retrySummary.waitFor({ timeout: 30000 });
+    await auditRows.first().waitFor({ timeout: 30000 });
+    check("real: a failed summary read keeps the native audit rows visible",
+      (await auditRows.count()) >= 1 && (await applyPeriod.count()) === 0);
+    retryRequests.length = 0;
+    admin.on("request", recordReportRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => reportMethod(response.url(), "operations_summary") && response.ok(),
+          { timeout: 30000 }),
+        retrySummary.click(),
+      ]);
+      await workFigure.waitFor({ timeout: 30000 });
+      await retrySummary.waitFor({ state: "detached" });
+      const appliedDate = await reports.locator('[data-test="reports-summary-period"] input[type="date"]').first().inputValue();
+      const payload = (await reloaded.json()).message;
+      check("real: the summary retry uses the ERPNext period without reloading the other reports",
+        retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && (await auditRows.count()) >= 1 &&
+        appliedDate === payload.period_start && (await applyPeriod.isEnabled()));
+    } finally {
+      admin.off("request", recordReportRead);
+    }
     await stage("real-reports");
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
