@@ -71,6 +71,11 @@ async function save(ids:string[], mute?:string){
   }catch(failure){handleFailure(failure);}
   finally{busy.value=false;}
 }
+function toggleMute(event: Event, view: View) {
+  // Keep the control in sync with the acknowledged server preference.
+  (event.currentTarget as HTMLInputElement).checked = !muted.value.includes(view);
+  void save([], view);
+}
 function follow(e:Events[number]){
   void save([e.id]);
   dialog.value?.close();
@@ -89,7 +94,7 @@ onBeforeUnmount(()=>clearInterval(timer));
       <button v-if="failed" :disabled="busy" data-test="inbox-retry" @click="load">{{ t("syncFailed") }} · {{ t("retry") }}</button>
       <fieldset :disabled="!canSave" class="flex flex-wrap gap-4">
         <label v-for="v in views.filter(v=>['receiving','orders','catalog','finance','repairs'].includes(v))" :key="v">
-          <input type="checkbox" :checked="!muted.includes(v)" @change="save([],v)"/> {{ label(v) }}
+          <input type="checkbox" :checked="!muted.includes(v)" :data-test="'inbox-mute-'+v" @change="toggleMute($event,v)"/> {{ label(v) }}
         </label>
         <label><input v-model="onlyNew" type="checkbox"/> {{ t("onlyNew") }}</label>
       </fieldset>
