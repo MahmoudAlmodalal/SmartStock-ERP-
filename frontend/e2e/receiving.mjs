@@ -1512,13 +1512,17 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const returnParts = stopped.locator('[data-test="build-return"]');
   await returnParts.waitFor();
   check("supervisor must inspect parts before returning them", await returnParts.isDisabled());
+  const inspectedParts = stopped.locator('[data-test="build-inspect"]');
+  await inspectedParts.check();
+  assert.equal(await returnParts.isEnabled(), true);
   await stopped.locator('[data-test="build-fault"]').click();
   await stopped.locator('[data-test="build-part"]').selectOption("RAM-001");
   await stopped.locator('[data-test="build-reason"]').fill("Damage during removal");
   await stopped.locator('[data-test="build-quarantine"]').click();
   await stopped.getByText("Damage during removal", { exact: true }).waitFor();
-  check("new damage stays separate during inspection", await returnParts.isDisabled());
-  await stopped.locator('[data-test="build-inspect"]').check();
+  check("a changed return manifest requires a fresh inspection after damaged parts are quarantined",
+    !(await inspectedParts.isChecked()) && (await returnParts.isDisabled()));
+  await inspectedParts.check();
   await returnParts.click();
   await stopped.locator('[data-status="cancelled"]').waitFor();
   await admin.fill('[data-test="import-file"]', [H, "400-1\ti1\t2026-12-01\tRAM-001\t2", "400-2\ti1\t2026-12-01\tRAM-001\t1", "400-3\ti1\t2026-12-01\tRAM-001\t1"].join("\n"));

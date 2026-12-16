@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { api, type Build } from "./api";
 import { t } from "./i18n";
 
@@ -19,6 +19,12 @@ const selected = ref("");
 const serial = ref("");
 const reason = ref("");
 const inspected = ref(false);
+const returnContents = computed(() => JSON.stringify([
+  props.companyId, props.build.work_order, props.build.status, props.build.can_cancel,
+  props.build.components.map(part =>
+    JSON.stringify([part.item_code, part.quantity, [...part.serials].sort()])).sort(),
+]));
+watch(returnContents, () => { inspected.value = false; });
 const cancelling = ref(false);
 const part = computed(() => props.build.components.find((c) => c.item_code === selected.value));
 const failed = computed(() => props.build.failures.at(-1));
