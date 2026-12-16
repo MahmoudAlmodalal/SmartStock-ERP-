@@ -3,6 +3,7 @@ import Pager from "./Pager.vue";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
+import { readOrderCancellation, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -110,7 +111,7 @@ let pickListRevision = 0;
 let printRevision = 0;
 watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, locale],
   () => { ++printRevision; }, { flush: "sync" });
-onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; ++cancellationReadRevision; });
 const collect = ref<Record<string, number | string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
@@ -723,9 +724,41 @@ const confirmBuildSerial = (o: Order) => run(async () => {
   await sendTrackedCompletion(attempt);
 });
 const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
-const cancel = (o: Order) => run(() => {
+const heldCancellations = ref(new Map<string, CancellationTarget>());
+const pendingCancellations = computed(() => [...heldCancellations.value.values()]);
+const checkedUnresolved = ref(new Set<string>());
+const cancellationEvidence = ref<{ target: CancellationTarget; status: Exclude<RecordedCancellation, "unconfirmed"> } | null>(null);
+let cancellationReadRevision = 0;
+const cancel = (o: Order) => run(async () => {
+  if (heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
   if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
-  return api.cancelOrder({ company_id: props.companyId, order_id: o.order_id });
+  const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
+  const revision = ++cancellationReadRevision;
+  cancellationEvidence.value = null;
+  try {
+    const reply = await api.cancelOrder({ company_id: target.companyId, order_id: target.orderId });
+    if (reply?.order_id !== target.orderId || !["cancelled", "return_pending"].includes(reply.status)) {
+      throw new ApiError("server", 502, "Missing cancellation acknowledgement.");
+    }
+  } catch (failure) {
+    if (revision !== cancellationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) throw failure;
+    heldCancellations.value.set(target.orderId, target);
+    return READ_ONLY_ORDER_ACTION;
+  }
+});
+const checkCancellation = (target: CancellationTarget) => run(async () => {
+  if (props.companyId !== target.companyId || !heldCancellations.value.has(target.orderId)) return READ_ONLY_ORDER_ACTION;
+  const revision = ++cancellationReadRevision;
+  const status = await readOrderCancellation(target, api.cancellationOrderLookup);
+  if (revision !== cancellationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+  if (status === "unconfirmed") {
+    checkedUnresolved.value.add(target.orderId);
+    return READ_ONLY_ORDER_ACTION;
+  }
+  heldCancellations.value.delete(target.orderId);
+  checkedUnresolved.value.delete(target.orderId);
+  cancellationEvidence.value = { target, status };
 });
 function closePickList() {
   pickListRevision++;
@@ -1050,8 +1083,20 @@ onMounted(() => {
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
             @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
         </div>
+        <div v-for="target in pendingCancellations" :key="target.orderId" data-test="order-cancel-pending" class="my-2 space-y-2">
+          <p role="status">{{ t(checkedUnresolved.has(target.orderId) ? "orderCancelStillUnconfirmed" : "orderCancelUnconfirmed") }}
+            <bdi>{{ target.orderReference }}</bdi>
+          </p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+            data-test="order-cancel-check" @click="checkCancellation(target)">{{ t("orderCancelCheck") }}</button>
+        </div>
+        <p v-if="cancellationEvidence" role="status" data-test="order-cancel-readback" class="my-2">
+          <bdi>{{ cancellationEvidence.target.orderReference }}</bdi> ·
+          {{ t(cancellationEvidence.status === "cancelled" ? "orderCancelObserved" : "orderCancelStagingObserved") }}
+        </p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
+            <fieldset :disabled="heldCancellations.has(o.order_id)" class="min-w-0">
             <div class="flex flex-wrap items-center gap-3">
               <span class="code" data-test="order-ref">{{ o.external_order_id }}</span>
               <span>{{ o.seller_account }} · {{ o.marketplace }}</span>
@@ -1263,6 +1308,7 @@ onMounted(() => {
             </div>
             <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
+            </fieldset>
           </li>
         </ul>
         <nav v-if="lastOrderPage > 1" :aria-label="t('ordersTitle')" class="mt-4 flex flex-wrap items-center gap-3">

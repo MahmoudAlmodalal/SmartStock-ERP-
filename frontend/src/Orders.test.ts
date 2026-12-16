@@ -3,6 +3,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type Order } from "./api";
 import Orders from "./Orders.vue";
+import { t } from "./i18n";
 
 const order = (id: string): Order => ({
   order_id: id, external_order_id: id, seller_account: "Fixture Seller", marketplace: "DE",
@@ -87,6 +88,32 @@ describe("order pick list selection", () => {
     action("B").click();
     expect(confirm).toHaveBeenLastCalledWith({ company_id: "fixture-company", order_id: "B" });
     await flush();
+  });
+
+  it("holds only the exact order during uncertain cancellation and checks its recorded status without resending", async () => {
+    const selected = { ...order("A"), status: "picked" };
+    const unrelated = { ...order("B"), status: "imported" };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [selected, unrelated], total: 2 });
+    const cancel = vi.spyOn(api, "cancelOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"));
+    const read = vi.spyOn(api, "cancellationOrderLookup")
+      .mockResolvedValueOnce({ orders: [{ ...selected, order_id: "OTHER", status: "cancelled" }] })
+      .mockResolvedValueOnce({ orders: [{ ...selected, status: "return_pending" }] });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="order-cancel"]')!.click();
+    await flush();
+    expect(row("A").querySelector("fieldset")?.hasAttribute("disabled")).toBe(true);
+    expect(row("B").querySelector("fieldset")?.hasAttribute("disabled")).toBe(false);
+    expect(row("B").querySelector<HTMLButtonElement>('[data-test="order-confirm"]')?.disabled).toBe(false);
+    const check = root.querySelector<HTMLButtonElement>('[data-test="order-cancel-check"]')!;
+    check.click();
+    await flush();
+    expect(root.querySelector('[data-test="order-cancel-pending"]')).not.toBeNull();
+    check.click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A"], ["fixture-company", "A"]]);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="order-cancel-readback"]')?.textContent).toContain(t("orderCancelStagingObserved"));
+    expect(root.querySelector('[data-test="order-cancel-pending"]')).toBeNull();
   });
 
   it("refreshes the list without sending an acknowledged order change again", async () => {

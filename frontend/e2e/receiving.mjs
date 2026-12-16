@@ -1359,8 +1359,20 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shot(admin, "erp-warehouse-staging");
   await admin.click('[data-test="nav-orders"]');
   await admin.waitForSelector('[data-test="order"]');
-  await open2.locator('[data-test="order-cancel"]').click();
+  let cancellationPosts = 0;
+  const countCancellations = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
+  admin.on("request", countCancellations);
+  await fixturePostReply(admin, "cancel_order", () => open2.locator('[data-test="order-cancel"]').click(), { loseReply: true });
+  const cancellationPending = admin.locator('[data-test="order-cancel-pending"]');
+  await cancellationPending.getByText("100-2", { exact: true }).waitFor();
+  assert(await open2.locator('[data-test="order-dispatch"]').isDisabled());
+  assert(await open2.locator('[data-test="order-cancel"]').isDisabled());
+  await cancellationPending.locator('[data-test="order-cancel-check"]').click();
+  await admin.locator('[data-test="order-cancel-readback"]').getByText("100-2", { exact: true }).waitFor();
   await admin.waitForSelector('[data-status="return_pending"]');
+  check("lost cancellation reads the exact staged order without cancelling again or releasing its pieces", cancellationPosts === 1
+    && (await admin.locator('[data-test="order-cancel-readback"]').innerText()).includes("Awaiting return from staging"));
+  admin.off("request", countCancellations);
   check("cancelling after pick waits for the confirmed return", (await open2.locator('[data-test="order-return"]').count()) === 1 && (await open2.locator('[data-test="order-cancel"]').count()) === 0);
   await shot(admin, "erp-orders-return-pending");
   await open2.locator('[data-test="order-return"]').click();

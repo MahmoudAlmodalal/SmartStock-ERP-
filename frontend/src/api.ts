@@ -653,6 +653,8 @@ export const api = {
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
       company_id, page, page_size: pageSize, order_reference, status, search, stage,
     }).then((r) => r.data),
+  cancellationOrderLookup: (company_id: string, order_reference: string) =>
+    call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
