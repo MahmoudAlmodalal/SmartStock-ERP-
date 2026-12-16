@@ -61,10 +61,14 @@ const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
 let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
 const importUnconfirmed = ref(false);
+const importNeedsReconciliation = ref(false);
+const importAlreadyPresent = ref(false);
+const importDraftLocked = computed(() => actionsBlocked.value || importUnconfirmed.value);
 const importFieldErrors = ref<Partial<Record<"seller_account" | "marketplace" | "file_text", string>>>({});
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], ([name, market, text], [oldName, oldMarket, oldText]) => {
   result.value = null;
+  importAlreadyPresent.value = false;
   if (name !== oldName) delete importFieldErrors.value.seller_account;
   if (market !== oldMarket) delete importFieldErrors.value.marketplace;
   if (text !== oldText) delete importFieldErrors.value.file_text;
@@ -248,7 +252,7 @@ async function openImportFile(event: Event) {
   const picker = event.target as HTMLInputElement;
   const file = picker.files?.[0];
   picker.value = "";
-  if (!file || actionsBlocked.value) return;
+  if (!file || importDraftLocked.value) return;
   resetFileRead();
   const revision = fileReadRevision;
   result.value = null;
@@ -270,7 +274,7 @@ async function openImportFile(event: Event) {
 }
 
 function send(dry: boolean) {
-  if (importBlocked.value) return;
+  if (importBlocked.value || (!dry && importUnconfirmed.value)) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
   importFieldErrors.value = {};
@@ -281,12 +285,23 @@ function send(dry: boolean) {
       if (!dry) {
         fileText.value = "";
         createdOrders = response.orders_new > 0;
+      } else if (importUnconfirmed.value) {
+        // The preview can observe identical orders already present, but cannot attribute a past write.
+        const allPresent = response.dry_run === true && response.orders_new === 0 && response.orders_review === 0
+          && Number.isSafeInteger(response.orders_duplicate) && response.orders_duplicate > 0
+          && response.problems.length === 0 && (response.problems_total ?? 0) === 0;
+        importNeedsReconciliation.value = !allPresent;
+        if (allPresent) {
+          fileText.value = "";
+          importUnconfirmed.value = false;
+          importAlreadyPresent.value = true;
+        }
       }
       result.value = response;
-      importUnconfirmed.value = false;
     } catch (problem) {
       if (!dry && problem instanceof ApiError && problem.uncertain) {
         importUnconfirmed.value = true;
+        importNeedsReconciliation.value = false;
         return;
       }
       if (!(problem instanceof ApiError) || problem.code !== "validation_error" || !problem.fields) throw problem;
@@ -867,32 +882,33 @@ onMounted(() => {
         <button type="button" :class="[button, 'border border-slate-500 px-3']" data-test="import-template" @click="downloadImportTemplate()">{{ t("importTemplate") }}</button>
         <div>
           <label class="block"><span class="font-medium">{{ t("importSeller") }}</span>
-            <input v-model="seller" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.seller_account ? true : undefined" :aria-describedby="importFieldErrors.seller_account ? 'orders-import-seller-error' : undefined" autocomplete="off" :class="input" data-test="import-seller" />
+            <input v-model="seller" :readonly="importDraftLocked" :aria-invalid="importFieldErrors.seller_account ? true : undefined" :aria-describedby="importFieldErrors.seller_account ? 'orders-import-seller-error' : undefined" autocomplete="off" :class="input" data-test="import-seller" />
           </label>
           <p v-if="importFieldErrors.seller_account" id="orders-import-seller-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importSellerInvalid") }}</p>
         </div>
         <div>
           <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span>
-            <input v-model="marketplace" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.marketplace ? true : undefined" :aria-describedby="importFieldErrors.marketplace ? 'orders-import-marketplace-error' : undefined" autocomplete="off" :class="input" data-test="import-marketplace" />
+            <input v-model="marketplace" :readonly="importDraftLocked" :aria-invalid="importFieldErrors.marketplace ? true : undefined" :aria-describedby="importFieldErrors.marketplace ? 'orders-import-marketplace-error' : undefined" autocomplete="off" :class="input" data-test="import-marketplace" />
           </label>
           <p v-if="importFieldErrors.marketplace" id="orders-import-marketplace-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importMarketplaceInvalid") }}</p>
         </div>
         <label class="block"><span class="font-medium">{{ t("importChooseFile") }}</span>
-          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="actionsBlocked" :class="input" data-test="import-picker" @change="openImportFile" />
+          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="importDraftLocked" :class="input" data-test="import-picker" @change="openImportFile" />
         </label>
         <p v-if="fileReading" role="status">{{ t("importFileReading") }}</p>
         <p v-if="fileReadError" role="alert" class="text-sm text-red-900 dark:text-red-300" data-test="import-read-error">{{ t(fileReadError) }}</p>
         <div>
           <label class="block"><span class="font-medium">{{ t("importFile") }}</span>
-            <textarea dir="ltr" v-model="fileText" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
+            <textarea dir="ltr" v-model="fileText" :readonly="importDraftLocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
           </label>
           <p v-if="importFieldErrors.file_text" id="orders-import-file-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ importFieldErrors.file_text }}</p>
         </div>
         <div class="flex gap-2">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked" data-test="import-run">{{ t("importRun") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked || importUnconfirmed" data-test="import-run">{{ t("importRun") }}</button>
         </div>
-        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t("importUnconfirmed") }}</p>
+        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t(importNeedsReconciliation ? "importNeedsReconciliation" : "importUnconfirmed") }}</p>
+        <p v-if="importAlreadyPresent" role="status" data-test="import-already-present">{{ t("importAlreadyPresent") }}</p>
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>
           <p><span data-test="import-new">{{ t("importNew") }}: {{ result.orders_new }}</span> · <span data-test="import-dup">{{ t("importDuplicate") }}: {{ result.orders_duplicate }}</span> · <span data-test="import-review">{{ t("importReview") }}: {{ result.orders_review }}</span></p>

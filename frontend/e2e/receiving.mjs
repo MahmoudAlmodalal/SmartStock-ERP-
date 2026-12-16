@@ -1224,6 +1224,28 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.click('[data-test="import-run"]');
   await admin.waitForFunction(() => document.querySelector('[data-test="import-dup"]')?.textContent?.includes("1"));
   check("importing the same order again adds nothing", (await admin.locator('[data-test="order"]').count()) === 2);
+  const sameImport = [H, "100-1\ti1\t2026-12-01\tRAM-001\t1"].join("\n");
+  await admin.fill('[data-test="import-file"]', sameImport);
+  let saveRequests = 0;
+  const watchSave = request => {
+    if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++saveRequests;
+  };
+  admin.on("request", watchSave);
+  const unconfirmed = await fixturePostReply(admin, "import_orders",
+    () => admin.locator('[data-test="import-run"]').click(), { loseReply: true });
+  const importHold = admin.locator('[data-test="import-unconfirmed"]');
+  await importHold.waitFor();
+  assert(await admin.locator('[data-test="import-run"]').isDisabled());
+  assert(await admin.locator('[data-test="import-picker"]').isDisabled());
+  assert((await Promise.all(importFields.map(field => field.isEditable()))).every(editable => !editable));
+  assert.equal(await importFields[2].inputValue(), sameImport);
+  const importReadback = await fixturePostReply(admin, "import_orders", () => admin.locator('[data-test="import-preview"]').click());
+  assert.deepEqual(importReadback.body, { ...unconfirmed.body, dry_run: "1" });
+  await importHold.waitFor({ state: "detached" });
+  await admin.locator('[data-test="import-already-present"]').waitFor();
+  check("an unconfirmed seller import checks the exact original file without resending the save", saveRequests === 1
+    && await importFields[2].inputValue() === "" && await admin.locator('[data-test="order"]').count() === 2);
+  admin.off("request", watchSave);
   await admin.fill('[data-test="orders-search"]', "100-2");
   await admin.click('[data-test="orders-search-submit"]');
   await admin.waitForFunction(() => document.querySelectorAll('[data-test="order-ref"]').length === 1);
