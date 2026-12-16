@@ -51,6 +51,13 @@ Use the [offline checks below](#check-the-seller-sample-locally) to validate the
 
 This verifies in-app behavior with synthetic orders. It does not verify external delivery, change live notification preferences, or replace an operator walkthrough.
 
+### Recovering an interrupted shelf search
+
+- [ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49737007858): the first read for shelf B-03 was deliberately interrupted. The UI hid the old shelves and totals, and Retry requested the same search and page from ERPNext. The result showed B-03 only.
+- Component checks covered retrying page two with the same warehouse and search, and hiding results without offering Retry after an explicit permission refusal. No inventory writes or role changes were part of the exercise.
+
+During operator practice, have the employee search within the assigned warehouse and recover a temporary read failure without starting a new search or relying on quantities from the previous page. Record the observed result in the private [practice record](operator-practice-record.md).
+
 ### Direct sales quotes and order handoff
 
 | What to exercise | Verified using synthetic data |
