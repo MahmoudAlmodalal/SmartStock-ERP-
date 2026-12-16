@@ -619,6 +619,64 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       reviewed.some(line => line.includes("B-03") && line.includes("RAM-001 × 2")) &&
       reviewed.some(line => line.includes("A-01") && line.includes("SMOKE-2 × 3")) &&
       invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
+    // In an isolated tab, an interruption before transport must not release the hold.
+    // Re-open the original tab only for the independent after-commit exercise below.
+    const beforeReturnTab = await adminCtx.newPage();
+    try {
+      const orderId = fullRemainder.data.order_id;
+      const companyId = fullRemainder.body.company_id;
+      assert.ok(orderId && companyId);
+      await beforeReturnTab.goto(admin.url());
+      const search = beforeReturnTab.locator('[data-test="supplier-order-search"]');
+      await search.fill(orderId);
+      const isolatedOrder = beforeReturnTab.locator('[data-test="supplier-order"]');
+      await isolatedOrder.locator('[data-test="order-invoice"]').waitFor();
+      await isolatedOrder.locator('[data-test="order-return"]').click();
+      const confirmInTab = isolatedOrder.locator('[data-test="supplier-return-confirm"]:enabled');
+      await confirmInTab.waitFor();
+      let sentBeforeTransport = 0;
+      beforeReturnTab.on("request", request => {
+        if (isFixturePost(request, "reverse_supplier_order")) ++sentBeforeTransport;
+      });
+      await beforeReturnTab.evaluate(() => {
+        const normal = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".reverse_supplier_order")) {
+            window.fetch = normal;
+            return Promise.reject(new TypeError("Fixture supplier return interrupted before transport"));
+          }
+          return normal(url, options);
+        };
+      });
+      await confirmInTab.click();
+      const pending = beforeReturnTab.locator('[data-test="supplier-return-hold"]');
+      await pending.getByText(orderId, { exact: true }).waitFor();
+      await beforeReturnTab.reload();
+      await pending.getByText(orderId, { exact: true }).waitFor();
+      await search.fill(orderId);
+      const [response] = await Promise.all([
+        beforeReturnTab.waitForResponse(reply => {
+          const url = new URL(reply.url());
+          return reply.request().method() === "GET" && url.pathname.endsWith(".list_supplier_orders") &&
+            url.searchParams.get("company_id") === companyId && url.searchParams.get("order_id") === orderId;
+        }),
+        pending.locator('[data-test="supplier-return-check"]').click(),
+      ]);
+      assert.ok(response.ok());
+      const recorded = (await response.json()).message.orders;
+      assert.equal(recorded.length, 1);
+      assert.equal(recorded[0].order_id, orderId);
+      assert.equal(recorded[0].status, "received");
+      assert.ok(!recorded[0].return_stock_entry && !recorded[0].purchase_credit);
+      await pending.locator('[data-test="supplier-return-check"]:enabled').waitFor();
+      assert(await isolatedOrder.locator('[data-test="order-return"]').isDisabled());
+      assert.equal(await beforeReturnTab.locator('[data-test="supplier-return-recovered"]').count(), 0);
+      assert.equal(sentBeforeTransport, 0);
+      assert.deepEqual(await readReturnBalances(), beforeReturn);
+      check("real: supplier return interrupted before transport stays held after reload without moving stock or sending a return", true);
+    } finally {
+      await beforeReturnTab.close();
+    }
     await two.locator('[data-test="order-return"]').click();
     const lostReturn = await fixturePostReply(admin, "reverse_supplier_order",
       () => review.locator('[data-test="supplier-return-confirm"]').click(), { loseReply: true });
