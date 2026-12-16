@@ -1410,6 +1410,58 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const confirmImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
     assert.equal(confirmImport.data.orders_new, 1);
     const confirmOrder = admin.locator('[data-test="order"]').filter({ has: admin.getByText(confirmRef, { exact: true }) });
+    // Losing a confirmation before transport cannot prove that it is safe to send again.
+    const interruptedConfirmTab = await adminCtx.newPage();
+    try {
+      await interruptedConfirmTab.goto(admin.url());
+      const held = interruptedConfirmTab.locator('[data-test="order"]').filter({
+        has: interruptedConfirmTab.getByText(confirmRef, { exact: true }),
+      });
+      await held.locator('[data-status="imported"]').waitFor({ timeout: 60000 });
+      let posts = 0;
+      interruptedConfirmTab.on("request", request => { if (isFixturePost(request, "confirm_order")) ++posts; });
+      await interruptedConfirmTab.evaluate(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".confirm_order")) {
+            window.fetch = originalFetch;
+            return Promise.reject(new TypeError("Fixture confirmation interrupted before transport"));
+          }
+          return originalFetch(url, options);
+        };
+      });
+      const confirmButton = held.locator('[data-test="order-confirm"]');
+      await confirmButton.click();
+      const pending = interruptedConfirmTab.locator('[data-test="order-confirm-pending"]');
+      await pending.getByText(confirmRef, { exact: true }).waitFor();
+      await interruptedConfirmTab.reload();
+      await pending.getByText(confirmRef, { exact: true }).waitFor();
+      await confirmButton.waitFor();
+      assert(await confirmButton.isDisabled());
+      const [reply] = await Promise.all([
+        interruptedConfirmTab.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && url.pathname.endsWith(".list_orders") &&
+            url.searchParams.get("company_id") === confirmImport.body.company_id &&
+            url.searchParams.get("order_reference") === confirmRef;
+        }),
+        pending.locator('[data-test="order-confirm-check"]').click(),
+      ]);
+      assert(reply.ok());
+      const exact = (await reply.json()).message.orders;
+      assert.equal(exact.length, 1);
+      assert.equal(exact[0].external_order_id, confirmRef);
+      assert.equal(exact[0].status, "imported");
+      assert.equal(exact[0].sales_order, null);
+      await pending.locator('[data-test="order-confirm-check"]:enabled').waitFor();
+      assert(await confirmButton.isDisabled());
+      assert.equal(await held.locator('[data-test="order-pick"]').count(), 0);
+      assert.equal(await interruptedConfirmTab.locator('[data-test="order-confirm-readback"]').count(), 0);
+      assert.equal(posts, 0);
+      check("real: confirmation interrupted before transport stays unresolved after reload without a sales order or a retry", true);
+    } finally {
+      await interruptedConfirmTab.close();
+    }
     let sentConfirms = 0;
     const observeConfirms = request => { if (isFixturePost(request, "confirm_order")) ++sentConfirms; };
     admin.on("request", observeConfirms);
