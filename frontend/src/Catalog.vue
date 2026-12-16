@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { readSupplierReturn, readSupplierReturnHolds, persistSupplierReturnHold, supplierReturnHoldKey, type SupplierReturnTarget } from "./supplier-return-readback";
 import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
@@ -492,7 +493,7 @@ async function saveSupplierOrder() {
 function receiveOrder(o: SupplierOrder) {
   const shelf = activeShelves.value.find(row => row.location_id === receiveShelf.value[o.order_id]);
   if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value ||
-      pendingReceipt.value || hasReceiptDraft(o) || !shelf) return;
+      pendingReceipt.value || hasReceiptDraft(o) || returnHeld(o.order_id) || !shelf) return;
   const lines = o.lines.map(line => ({ product_id: line.product_id, quantity: remainingFor(line) }))
     .filter(line => line.quantity > 0);
   if (!lines.length) return;
@@ -531,7 +532,7 @@ function retrySupplierReceipt() {
   if (pendingReceipt.value) return postSupplierReceipt(pendingReceipt.value, true);
 }
 function receivePart(o: SupplierOrder) {
-  if (busy.value || pendingReceipt.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value) return;
+  if (returnHeld(o.order_id) || busy.value || pendingReceipt.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value) return;
   receiptStorageError.value = false;
   const shelf = activeShelves.value.find((row) => row.location_id === receiveShelf.value[o.order_id]);
   if (!shelf) return;
@@ -569,8 +570,47 @@ function stageSupplierReceipt(o: SupplierOrder, shelf: ShelfRow, lines: Supplier
 type ReturnShelfLine = { key: string; shelf: string; sku: string; quantity: number };
 type ReturnReview = { order: SupplierOrder; rows?: ReturnShelfLine[]; failure?: ApiError };
 const returnReview = shallowRef<ReturnReview | null>(null);
-onBeforeUnmount(() => { returnReview.value = null; });
+const returnHoldKey = supplierReturnHoldKey(props.companyId, props.userLogin);
+const returnStorageIssue = ref(false);
+function recoverReturnHolds() {
+  try { return readSupplierReturnHolds(sessionStorage, returnHoldKey, props.companyId); }
+  catch { returnStorageIssue.value = true; return []; }
+}
+const returnHolds = ref(recoverReturnHolds());
+const returnChecking = ref("");
+const checkedReturn = ref<SupplierOrder | null>(null);
+let returnViewActive = true;
+onBeforeUnmount(() => { returnViewActive = false; returnReview.value = null; });
+const returnHeld = (id: string) => returnHolds.value.some(hold => hold.orderId === id);
+function saveReturnHold(target: SupplierReturnTarget, keep: boolean) {
+  try {
+    persistSupplierReturnHold(sessionStorage, returnHoldKey, target, keep);
+    returnHolds.value = recoverReturnHolds();
+    return true;
+  } catch {
+    returnStorageIssue.value = true;
+    return false;
+  }
+}
+async function checkSupplierReturn(target: SupplierReturnTarget) {
+  if (returnChecking.value || busy.value || target.companyId !== props.companyId || !returnHeld(target.orderId)) return;
+  returnChecking.value = target.orderId;
+  checkedReturn.value = null;
+  try {
+    const recorded = await readSupplierReturn(target, api.supplierOrderLookup);
+    if (!returnViewActive || !recorded || !returnHeld(target.orderId)) return;
+    rememberSupplierOrder(recorded);
+    checkedReturn.value = recorded;
+    saveReturnHold(target, false);
+    ++replenishmentRevision.value;
+  } catch {
+    // One failed read is not evidence that the return was not recorded.
+  } finally {
+    returnChecking.value = "";
+  }
+}
 async function reviewReturn(order: SupplierOrder) {
+  if (returnStorageIssue.value || returnHeld(order.order_id)) return;
   const review: ReturnReview = { order };
   returnReview.value = review;
   try {
@@ -606,6 +646,11 @@ async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
   if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)) return;
   if (o.status !== "draft" && o.status !== "partial" && o.status !== "received") return;
   const expected = o.status;
+  const target = expected !== "draft" && o.stock_entry ? {
+    companyId: props.companyId, orderId: o.order_id, supplierId: o.supplier_id,
+    receiptEntry: o.stock_entry, purchaseInvoice: o.purchase_invoice || undefined,
+  } : null;
+  if (expected !== "draft" && (!target || returnStorageIssue.value || returnHeld(o.order_id) || !saveReturnHold(target, true))) return;
   await run(async () => {
     try {
       const updated = await api.reverseSupplierOrder({
@@ -614,9 +659,20 @@ async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
         payment_entry: o.payment_entry,
       });
       if (review && returnReview.value === review) returnReview.value = null;
+      if (target) {
+        const recorded = await readSupplierReturn(target, async () => ({ orders: [updated] }));
+        if (!recorded) return;
+        saveReturnHold(target, false);
+      }
+      if (!returnViewActive) return;
       rememberSupplierOrder(updated);
       ++replenishmentRevision.value;
     } catch (failure) {
+      if (target && (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain))) {
+        if (returnReview.value === review) returnReview.value = null;
+        return;
+      }
+      if (target) saveReturnHold(target, false);
       if (review && returnReview.value === review) {
         if ((failure as ApiError).code === "supplier_credit_review_required") {
           returnReview.value = { ...review, failure: failure as ApiError };
@@ -1011,6 +1067,17 @@ const catalogColumns=computed(()=>[
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="supplierOrderPage === supplierOrderPages"
             data-test="supplier-order-next" @click="goToSupplierOrderPage(supplierOrderPage + 1)">{{ t("reportNext") }}</button>
         </div>
+        <p v-if="returnStorageIssue" role="alert">{{ t("supplierReturnStorageIssue") }}</p>
+        <div v-for="hold in returnHolds" :key="hold.orderId" class="my-2" data-test="supplier-return-hold">
+          <p role="status">{{ t("supplierReturnUnconfirmed") }} <bdi>{{ hold.orderId }}</bdi></p>
+          <button type="button" :class="button" :disabled="busy || !!returnChecking" data-test="supplier-return-check"
+            @click="checkSupplierReturn(hold)">{{ t("supplierReturnStatusCheck") }}</button>
+        </div>
+        <p v-if="checkedReturn" role="status" data-test="supplier-return-recovered">
+          {{ t("supplierReturnStockEntry") }} <bdi>{{ checkedReturn.return_stock_entry }}</bdi>
+          <template v-if="checkedReturn.purchase_credit"> · {{ t("supplierCreditPosted") }} <bdi>{{ checkedReturn.purchase_credit }}</bdi></template>
+          <template v-else-if="checkedReturn.invoice_reference"> · {{ t("supplierReturnCreditUnverified") }}</template>
+        </p>
         <ul v-if="visibleSupplierOrders.length" class="space-y-1 text-sm">
           <li v-for="o in visibleSupplierOrders" :class="{highlighted:record===o.order_id}" :key="o.order_id" class="flex flex-wrap items-center gap-2" data-test="supplier-order">
             <span><span class="font-medium">{{ o.supplier }}</span> · {{ supplierLines(o).map((l) => supplierSku(l) + " × " + (o.status === "partial" ? (l.received_quantity ?? 0) + "/" : "") + l.quantity).join(", ") }} · {{ supplierStatusLabel(o.status) }}</span>
@@ -1034,12 +1101,12 @@ const catalogColumns=computed(()=>[
               <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
                 <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
-              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
-              <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
+              <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || returnHeld(o.order_id) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
+              <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || returnHeld(o.order_id) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
               <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(o, partInputError[o.order_id]) }}</p>
               <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
-              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <span v-else-if="o.purchase_credit" data-test="supplier-credit-posted">
               {{ t("supplierCreditPosted") }} <bdi class="code">{{ o.purchase_credit }}</bdi>
@@ -1084,13 +1151,13 @@ const catalogColumns=computed(()=>[
                 <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
               </template>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <template v-else>
               <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
               <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
               <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
@@ -1107,7 +1174,7 @@ const catalogColumns=computed(()=>[
                 <bdi>{{ returnReview.order.invoice_reference }}</bdi>
               </p>
               <div class="flex flex-wrap gap-2">
-                <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || !!returnReview.failure || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
+                <button type="button" :class="[button, 'border border-red-700 text-red-800 dark:text-red-300']" :disabled="busy || !!returnReview.failure || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id) || !returnReview.rows?.length" data-test="supplier-return-confirm" @click="confirmReturn">{{ t("supplierReturnConfirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" data-test="supplier-return-dismiss" @click="returnReview = null">{{ t("supplierReturnKeepOrder") }}</button>
               </div>
             </div>

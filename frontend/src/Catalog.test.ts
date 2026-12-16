@@ -203,6 +203,60 @@ describe("catalog product editor", () => {
     expect(posting).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("checks a held supplier return after reload without posting again (native bill: %s)", async (native) => {
+    const order: SupplierOrder = { order_id: "held-return", supplier_id: "s", supplier: "Fixture Supplier",
+      product_id: "A", quantity: 2, status: "received", lines: [{ product_id: "A", quantity: 2 }],
+      location_id: "shelf-a", stock_entry: "RECEIPT-1", invoice_amount: "40", invoice_reference: "BILL-REF",
+      purchase_invoice: native ? "BILL-NATIVE" : null };
+    const other = { ...order, order_id: "other-return", supplier: "Other Supplier" };
+    const returned: SupplierOrder = { ...order, status: "returned", return_stock_entry: "RETURN-1",
+      purchase_credit: native ? "CREDIT-1" : null, invoice_voided: true };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order, other] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "RECEIPT-1", reference: null, warehouse_name: "Stores", location_code: "A-01",
+      lines: [{ product_id: "A", sku: "RAM-07", quantity: 2 }],
+    }] });
+    const reverse = vi.spyOn(api, "reverseSupplierOrder").mockRejectedValue(new TypeError("Fixture response lost"));
+    const lookup = vi.spyOn(api, "supplierOrderLookup").mockResolvedValueOnce({ orders: [other] })
+      .mockResolvedValueOnce({ orders: [returned] });
+    const key = 'smartstock:pending-supplier-return:' + JSON.stringify(["company", "admin"]);
+    const reload = async () => {
+      app.unmount();
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+    };
+    const click = async (name: string) => {
+      root.querySelector<HTMLButtonElement>('[data-test="' + name + '"]')!.click();
+      await flush();
+    };
+    try {
+      await reload();
+      await click("order-return");
+      await click("supplier-return-confirm");
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual([{
+        companyId: "company", orderId: order.order_id, supplierId: "s", receiptEntry: "RECEIPT-1",
+        ...(native ? { purchaseInvoice: "BILL-NATIVE" } : {}),
+      }]);
+      await reload();
+      const buttons = root.querySelectorAll<HTMLButtonElement>('[data-test="order-return"]');
+      expect(buttons[0].disabled).toBe(true);
+      expect(buttons[1].disabled).toBe(false);
+      await click("supplier-return-check");
+      expect(root.querySelector('[data-test="supplier-return-hold"]')).not.toBeNull();
+      expect(root.querySelector('[data-test="supplier-return-recovered"]')).toBeNull();
+      await click("supplier-return-check");
+      const evidence = root.querySelector('[data-test="supplier-return-recovered"]')?.textContent;
+      expect(evidence).toContain("RETURN-1");
+      expect(evidence).toContain(native ? "CREDIT-1" : translate(locale.value, "supplierReturnCreditUnverified"));
+      expect(evidence).not.toContain(native ? translate(locale.value, "supplierReturnCreditUnverified") : "CREDIT-1");
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls).toEqual([["company", order.order_id], ["company", order.order_id]]);
+    } finally { sessionStorage.removeItem(key); }
+  });
+
   it("shows the Finance hold without marking an already credited supplier order returned", async () => {
     const order: SupplierOrder = {
       order_id: "credited-receipt", supplier_id: "s", supplier: "Synthetic Supplier", product_id: "A",

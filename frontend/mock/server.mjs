@@ -558,7 +558,9 @@ createServer(async (req, res) => {
     }
     case "list_supplier_orders": {
       if (company(companyId) !== true) return;
-      const orders = state.supplierOrders.filter(order => order.company_id === companyId).map(order => ({
+      const requestedOrder = q.get("order_id");
+      const orders = state.supplierOrders.filter(order => order.company_id === companyId &&
+        (requestedOrder === null || order.order_id === requestedOrder)).map(order => ({
         ...order,
         lines: order.lines.map(line => {
           const product = state.catalog.find(item => item.product_id === line.product_id) ?? PRODUCTS[line.product_id];
