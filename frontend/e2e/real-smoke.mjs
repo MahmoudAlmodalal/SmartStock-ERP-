@@ -1064,7 +1064,31 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
     check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");
     await bill.close();
-    await ord.locator('[data-test="shipment-return"]').click();
+    const returnSeller = await admin.locator('[data-test="import-seller"]').inputValue();
+    const returnMarket = await admin.locator('[data-test="import-marketplace"]').inputValue();
+    const initialReturn = await fixturePostReply(admin, "return_shipment",
+      () => ord.locator('[data-test="shipment-return"]').click(), { loseReply: true });
+    const pendingReceipt = admin.locator('[data-test="return-receipt-pending"]');
+    await pendingReceipt.waitFor();
+    await admin.reload();
+    await pendingReceipt.waitFor();
+    await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
+    assert(await ord.locator('[data-test="return-restock"]').isDisabled());
+    const recoveredReturn = await fixturePostReply(admin, "return_shipment",
+      () => pendingReceipt.locator('[data-test="return-receipt-retry"]').click());
+    assert.deepEqual(recoveredReturn.body, initialReturn.body);
+    const voucher = initialReturn.data.delivery_return;
+    assert.ok(voucher && recoveredReturn.data.delivery_return === voucher);
+    await admin.locator('[data-test="return-receipt-confirmed"]').getByText(voucher, { exact: true }).waitFor();
+    const returnHistory = await admin.evaluate(async ({ company_id, order_id }) => {
+      const result = await fetch("/api/method/smartstock.api.v1.return_history?" + new URLSearchParams({ company_id, order_id }),
+        { cache: "no-store" });
+      if (!result.ok) throw new Error("Fixture return history failed: " + result.status);
+      return (await result.json()).message.returns;
+    }, initialReturn.body);
+    assert.deepEqual(returnHistory.map(row => [row.delivery_return, row.disposition, row.credit_note]),
+      [[voucher, null, null]]);
+    check("real: a return receipt survives reload and recovers one original quarantine voucher", true);
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
     check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
     await ord.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
@@ -1074,6 +1098,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await stage("real-orders-returned");
 
     // The same fixture browser must reconcile a lost split-shipment reply before shipping the remainder.
+    await admin.fill('[data-test="import-seller"]', returnSeller);
+    await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const splitRef = "SMOKE-SPLIT-LOST-1";
     await admin.fill('[data-test="import-file"]', [H, `${splitRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
     await admin.click('[data-test="import-run"]');
