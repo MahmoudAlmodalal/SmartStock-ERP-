@@ -829,6 +829,8 @@ const de: typeof en = {
     none: "Nicht eingereiht",
   },
   navFinance: "Finanzen",
+  datevOutcomeUnclear: "Die letzte Änderung konnte nicht bestätigt werden. Laden Sie die DATEV-Stapel neu, bevor Sie fortfahren.",
+  datevReadStatus: "DATEV-Stapelstatus prüfen",
   datevTitle: "DATEV-Buchungsstapel",
   datevStart: "Zeitraum von",
   datevEnd: "Zeitraum bis",

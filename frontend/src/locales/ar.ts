@@ -829,6 +829,8 @@ const ar: typeof en = {
     none: "غير مصفوف",
   },
   navFinance: "المالية",
+  datevOutcomeUnclear: "لم يتم تأكيد آخر تغيير. أعد تحميل دفعات DATEV قبل المتابعة.",
+  datevReadStatus: "تحقّق من حالة دفعات DATEV",
   datevTitle: "دفعات DATEV",
   datevStart: "بداية الفترة",
   datevEnd: "نهاية الفترة",

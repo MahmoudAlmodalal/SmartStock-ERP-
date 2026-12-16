@@ -1733,8 +1733,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
   await admin.fill('[data-test="datev-start"]', "2026-12-01");
   await admin.fill('[data-test="datev-end"]', "2026-12-31");
-  await admin.click('[data-test="datev-create"]');
-  await admin.locator('[data-test="datev-batch"]').waitFor();
+  let datevCreates = 0;
+  const countDatevCreate = request => { if (isFixturePost(request, "create_datev_batch")) datevCreates++; };
+  admin.on("request", countDatevCreate);
+  try {
+    await fixturePostReply(admin, "create_datev_batch", () => admin.click('[data-test="datev-create"]'), { loseReply: true });
+    await admin.locator('[data-test="datev-outcome-unclear"]').waitFor();
+    assert(await admin.locator('[data-test="datev-create"]').isDisabled());
+    await admin.click('[data-test="datev-reload"]');
+    await admin.locator('[data-test="datev-batch"]').waitFor();
+    check("DATEV recovers one created batch after an unclear response without another POST",
+      datevCreates === 1 && (await admin.locator('[data-test="datev-batch"]').count()) === 1);
+  } finally { admin.off("request", countDatevCreate); }
   const datevDownload = admin.waitForEvent("download");
   await admin.click('[data-test="datev-download"]');
   check("Finance can download a DATEV batch", (await datevDownload).suggestedFilename() === "EXTF_SmartStock_mock.csv");
@@ -1767,9 +1777,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.evaluate(() => window.restoreDatevClick());
   await admin.click('[data-test="nav-finance"]');
   await admin.fill('[data-test="datev-reference"]', "DATEV-IMPORT-01");
-  await admin.click('[data-test="datev-accept"]');
-  await admin.locator('[data-test="datev-batch"]').getByText("DATEV-IMPORT-01").waitFor();
-  check("the DATEV batch only shows as accepted after recording an import reference", (await admin.locator('[data-test="datev-batch"]').innerText()).includes("Import accepted"));
+  let datevDecisions = 0;
+  const countDatevDecision = request => { if (isFixturePost(request, "decide_datev_batch")) datevDecisions++; };
+  admin.on("request", countDatevDecision);
+  try {
+    await fixturePostReply(admin, "decide_datev_batch", () => admin.click('[data-test="datev-accept"]'), { loseReply: true });
+    await admin.locator('[data-test="datev-outcome-unclear"]').waitFor();
+    assert(await admin.locator('[data-test="datev-accept"]').isDisabled());
+    assert(await admin.locator('[data-test="datev-download"]').isDisabled());
+    await admin.click('[data-test="datev-reload"]');
+    await admin.locator('[data-test="datev-batch"]').getByText("DATEV-IMPORT-01").waitFor();
+    check("DATEV shows the saved import reference after checking status, without accepting twice",
+      datevDecisions === 1 && (await admin.locator('[data-test="datev-batch"]').innerText()).includes("Import accepted"));
+  } finally { admin.off("request", countDatevDecision); }
   await admin.click('[data-test="nav-catalog"]');
   await admin.fill('[data-test="warehouse-name"]', "Service Warehouse");
   await admin.click('[data-test="warehouse-add"]');

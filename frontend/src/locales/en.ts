@@ -827,6 +827,8 @@ export default {
     none: "Not queued",
   },
   navFinance: "Finance",
+  datevOutcomeUnclear: "The last change could not be confirmed. Reload the DATEV batches before continuing.",
+  datevReadStatus: "Check DATEV batch status",
   datevTitle: "DATEV batches",
   datevStart: "Period start",
   datevEnd: "Period end",
