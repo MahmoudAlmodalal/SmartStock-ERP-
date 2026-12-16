@@ -181,8 +181,9 @@ onMounted(() => {
     </template>
     <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId"
       :business-date="summary?.business_date" :user-login="userLogin" :input="input" :button="button" />
-    <div v-if="audit || auditFailedPage !== undefined" :class="card">
+    <div v-if="audit || auditBusy || auditFailedPage !== undefined" :class="card" data-test="reports-audit">
       <h3 class="font-semibold">{{ t("reportAudit") }}</h3>
+      <p v-if="auditBusy" role="status" data-test="reports-audit-loading">{{ t("loading") }}</p>
       <div v-if="auditFailedPage !== undefined" class="space-y-2">
         <p role="alert">{{ t("loadFailed") }}</p>
         <button type="button" :class="button" :disabled="auditBusy" data-test="reports-audit-retry"

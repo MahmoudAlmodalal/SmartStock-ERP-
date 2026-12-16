@@ -1364,8 +1364,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     // The backlog history table can repeat this label after the day's snapshot.
     await reports.getByRole("term").filter({ hasText: /^Orders awaiting work$/ }).waitFor({ timeout: 30000 });
     check("real: reports show the open-work and stock figures from ERPNext", true);
-    const rows = await reports.locator("ul li").count();
-    check("real: the audit history lists the actions earlier flows recorded", rows >= 1);
+    const auditPanel = reports.locator('[data-test="reports-audit"]');
+    const auditRows = auditPanel.locator("ul li");
+    await auditRows.first().waitFor({ timeout: 30000 });
+    check("real: the audit history lists the actions earlier flows recorded", await auditRows.count() >= 1);
     await admin.fill('input[type="date"] >> nth=0', "2020-01-01");
     await reports.getByRole("button", { name: "Apply" }).first().click().catch(() => {});
     await admin.waitForTimeout(1500);
@@ -1377,6 +1379,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const cutoff = await reports.locator('input[type="date"]').nth(1).inputValue();
     check("real: the stock ageing CSV filename uses the displayed cutoff", !!cutoff &&
       download.suggestedFilename() === `stock-ageing-${cutoff}.csv`);
+    // Simulate one interrupted read, then let the browser retry against the disposable ERPNext site.
+    const reportMethod = (url, method) => new URL(url).pathname.endsWith("." + method);
+    await admin.click('[data-test="nav-stock"]');
+    await reports.waitFor({ state: "detached" });
+    await admin.route(url => url.pathname.endsWith(".operations_audit"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.click('[data-test="nav-reports"]');
+    const retry = auditPanel.getByRole("button", { name: "Reload audit history", exact: true });
+    const workFigure = reports.getByRole("term").filter({ hasText: /^Orders awaiting work$/ });
+    await retry.waitFor({ timeout: 30000 });
+    await workFigure.waitFor({ timeout: 30000 });
+    const applyPeriod = reports.locator('[data-test="reports-summary-period"]')
+      .getByRole("button", { name: "Apply period", exact: true });
+    check("real: a failed audit read leaves the ERPNext summary and ageing controls usable",
+      (await applyPeriod.isEnabled()) && (await reports.getByRole("button", { name: /ageing/i }).isEnabled()));
+
+    const retryRequests = [];
+    const recordReportRead = request => {
+      if (["operations_audit", "operations_summary", "backlog_history"].some(method => reportMethod(request.url(), method))) {
+        retryRequests.push(request);
+      }
+    };
+    admin.on("request", recordReportRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => reportMethod(response.url(), "operations_audit") && response.ok(),
+          { timeout: 30000 }),
+        retry.click(),
+      ]);
+      await auditRows.first().waitFor({ timeout: 30000 });
+      check("real: retry returns ERPNext audit rows with one read and no summary or backlog reload",
+        retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && (await retry.count()) === 0 &&
+        (await workFigure.isVisible()) && (await applyPeriod.isEnabled()));
+    } finally {
+      admin.off("request", recordReportRead);
+    }
     await stage("real-reports");
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));

@@ -1763,9 +1763,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     backlogReads === 2 && backlogReply.request().method() === "GET" &&
     await retryBacklog.count() === 0 && await retryAudit.isVisible() &&
     await reportSummaryButton.isEnabled() && (await backlogLine.innerText()).includes("12"));
-  await Promise.all([admin.waitForResponse(r => operationsAudit(new URL(r.url())) && r.ok()), retryAudit.click()]);
-  await reports.getByText("Audit history", { exact: true }).waitFor();
-  await retryAudit.waitFor({ state: "detached" });
+  let releaseAuditRetry;
+  const auditRetryGate = new Promise(resolve => { releaseAuditRetry = resolve; });
+  await admin.route(operationsAudit, async route => {
+    await auditRetryGate;
+    await route.continue();
+  }, { times: 1 });
+  const auditLoading = reports.locator('[data-test="reports-audit-loading"]');
+  try {
+    await Promise.all([admin.waitForRequest(r => operationsAudit(new URL(r.url()))), retryAudit.click()]);
+    await auditLoading.waitFor();
+    check("a slow audit retry keeps its panel open without blocking other reports",
+      await reports.getByText("Audit history", { exact: true }).isVisible() &&
+      (await auditLoading.getAttribute("role")) === "status" && await reportSummaryButton.isEnabled());
+    const loadedAudit = admin.waitForResponse(r => operationsAudit(new URL(r.url())) && r.ok());
+    releaseAuditRetry();
+    await loadedAudit;
+    await auditLoading.waitFor({ state: "detached" });
+    await retryAudit.waitFor({ state: "detached" });
+  } finally {
+    releaseAuditRetry();
+  }
   await admin.click('[data-test="nav-stock"]');
   await reports.waitFor({ state: "detached" });
   await admin.route(operationsSummary, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
