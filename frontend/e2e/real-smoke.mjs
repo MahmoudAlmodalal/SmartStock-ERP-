@@ -427,6 +427,42 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         evidence.includes("10 → 11 EUR") && evidence.includes("3 outstanding units") &&
         evidence.includes("Synthetic supplier proposal in fixture") &&
         await storedProposal.locator('[data-test="supplier-review-approve"]').isDisabled());
+      const proposalRead = url => url.origin === BASE && url.pathname.endsWith(".review_supplier_price_proposal")
+        && url.searchParams.get("proposal_id") === proposedRate.data.proposal_id;
+      let readCount = 0;
+      const invalidRevisionOnce = async route => {
+        assert.equal(route.request().method(), "GET");
+        readCount++;
+        if (readCount !== 1) return route.continue();
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        const payload = await response.json();
+        payload.message.price_revision = -1;
+        return route.fulfill({ response, json: payload });
+      };
+      const attemptedApprovals = [];
+      const recordApproval = request => {
+        if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".approve_supplier_price_proposal")) {
+          attemptedApprovals.push(request);
+        }
+      };
+      reviewer.on("request", recordApproval);
+      await reviewer.route(proposalRead, invalidRevisionOnce);
+      try {
+        await storedProposal.locator('[data-test="supplier-review-load"]').click();
+        await storedProposal.getByRole("alert").waitFor();
+        assert.equal(await storedProposal.locator('[data-test="supplier-review-evidence"]').count(), 0);
+        assert.equal(await storedProposal.locator('[data-test="supplier-review-approve"]').count(), 0);
+        await storedProposal.locator('[data-test="supplier-review-load"]').click();
+        await storedProposal.locator('[data-test="supplier-review-evidence"]').getByText(/10 → 11 EUR/).waitFor();
+        assert.equal(await storedProposal.locator('[data-test="supplier-review-approve"]').isDisabled(), true);
+        assert.equal(readCount, 2);
+        assert.equal(attemptedApprovals.length, 0);
+        check("real: supplier price review hides a malformed revision and reopens the real proposal without approval", true);
+      } finally {
+        await reviewer.unroute(proposalRead, invalidRevisionOnce);
+        reviewer.off("request", recordApproval);
+      }
       // Do not approve in this browser journey. The seller invoice below must remain at its original value.
     } finally {
       await reviewerContext.close();
