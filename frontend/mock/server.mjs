@@ -1021,11 +1021,15 @@ createServer(async (req, res) => {
       if (m[1] === "return_history") return send(res, 200, { message: { returns: [...returns].reverse() } });
       if (m[1] === "returnable_items") return send(res, 200, { message: { lines: returnable } });
       if (m[1] === "return_shipment") {
-        if (["return_inspection", "returned"].includes(o.status)) return send(res, 200, { message: { status: o.status, credit_note: o.credit_note ?? null } });
+        const earlier = returns.find(entry => entry.reference === body.operation_reference);
+        const receipt = entry => ({ order_id: order.order_id, delivery_note: o.delivery_note, delivery_return: entry?.delivery_return,
+          status: o.status, credit_note: entry?.credit_note ?? o.credit_note ?? null });
+        if (earlier) return send(res, 200, { message: receipt(earlier) });
+        if (["return_inspection", "returned"].includes(o.status)) return send(res, 200, { message: receipt(returns.at(-1)) });
         if (!["dispatched", "partially_returned"].includes(o.status)) return fail(res, 409, "order_state", "Not allowed in this state.");
         const installment = !!body.lines || o.status === "partially_returned";
         const entry = {
-          return_id: installment ? randomUUID() : null,
+          return_id: installment ? randomUUID() : null, reference: body.operation_reference,
           delivery_return: "MOCK-DN-RETURN-" + (returns.length + 1),
           posting_date: "2026-12-01", credit_note: null, disposition: null, stock_entry: null,
           lines: (body.lines ?? returnable).map((line) => ({
@@ -1037,7 +1041,7 @@ createServer(async (req, res) => {
         o.partial_return_id = entry.return_id;
         if (shipmentId) o.return_id = entry.return_id;
         o.status = "return_inspection";
-        return send(res, 200, { message: { status: o.status, credit_note: null } });
+        return send(res, 200, { message: receipt(entry) });
       }
       if (m[1] === "inspect_return") {
         if (o.status !== "return_inspection") return fail(res, 409, "order_state", "Not allowed in this state.");

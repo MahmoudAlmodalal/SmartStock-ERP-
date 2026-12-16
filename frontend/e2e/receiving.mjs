@@ -1586,7 +1586,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("a posted earlier attempt is confirmed with its own reference", true);
   await sold.locator('[data-test="return-select-lines"]').click();
   await sold.getByRole("checkbox", { name: "RETURN-MOCK-2" }).check();
-  await sold.getByRole("button", { name: "Receive return into quarantine", exact: true }).last().click();
+  const importSeller = await admin.locator('[data-test="import-seller"]').inputValue();
+  const importMarket = await admin.locator('[data-test="import-marketplace"]').inputValue();
+  const firstReturn = await fixturePostReply(admin, "return_shipment",
+    () => sold.getByRole("button", { name: "Receive return into quarantine", exact: true }).last().click(), { loseReply: true });
+  const pendingReturn = admin.locator('[data-test="return-receipt-pending"]');
+  await pendingReturn.getByText("400-1", { exact: true }).waitFor();
+  await admin.reload();
+  await pendingReturn.getByText("400-1", { exact: true }).waitFor();
+  await sold.locator('[data-status="return_inspection"]').waitFor();
+  assert(await sold.locator('[data-test="return-restock"]').isDisabled());
+  const replayedReturn = await fixturePostReply(admin, "return_shipment",
+    () => pendingReturn.locator('[data-test="return-receipt-retry"]').click());
+  await pendingReturn.waitFor({ state: "detached" });
+  assert.deepEqual(replayedReturn.body, firstReturn.body);
+  assert.deepEqual(firstReturn.body.lines[0].serial_numbers, ["RETURN-MOCK-2"]);
+  await admin.locator('[data-test="return-receipt-confirmed"]').getByText(firstReturn.data.delivery_return, { exact: true }).waitFor();
+  check("an unresolved serialized return survives reload and recovers the original quarantine voucher", replayedReturn.data.delivery_return === firstReturn.data.delivery_return);
   await sold.locator('[data-status="return_inspection"]').waitFor();
   check("an invoiced return waits in quarantine without a credit note", (await sold.locator('[data-test="credit-note"]').count()) === 0);
   await sold.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
@@ -1609,6 +1625,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await plain.locator('[data-test="return-scrap"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="order"]')].some((e) => e.textContent.includes("400-2") && e.querySelector('[data-status="returned"]')));
   check("an uninvoiced shipment returns without a credit note", (await plain.locator('[data-test="credit-note"]').count()) === 0);
+  await admin.fill('[data-test="import-seller"]', importSeller);
+  await admin.fill('[data-test="import-marketplace"]', importMarket);
   await admin.fill('[data-test="import-file"]', [H, "400-4\ti1\t2026-12-01\tRAM-001\t3"].join("\n"));
   await admin.click('[data-test="import-run"]');
   const split = admin.locator('[data-test="order"]').filter({ hasText: "400-4" });
