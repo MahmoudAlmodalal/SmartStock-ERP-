@@ -38,11 +38,32 @@ async function run() {
     await context.addInitScript(() => localStorage.setItem("smartstock:locale", "ar"));
     let loginRequests = 0;
     let issueRequests = 0;
+    let pausedReferenceRead;
+    function pauseReferenceRead(reference) {
+      if (login !== WORKER || pausedReferenceRead) throw new Error("Unexpected reference pause.");
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const pause = { reference, gate };
+      pausedReferenceRead = pause;
+      return () => {
+        if (pausedReferenceRead === pause) pausedReferenceRead = undefined;
+        release();
+      };
+    }
     await context.route("**/*", route => {
       const resource = new URL(route.request().url());
       const method = route.request().method();
       if (resource.origin !== url.origin) return route.abort("blockedbyclient");
-      if (method === "GET" || method === "HEAD") return route.continue();
+      if (method === "GET" || method === "HEAD") {
+        const pause = pausedReferenceRead;
+        if (pause && method === "GET" && resource.pathname === READ_REFERENCE
+            && resource.searchParams.get("company_id") === COMPANY
+            && resource.searchParams.get("reference") === pause.reference) {
+          pausedReferenceRead = undefined;
+          return pause.gate.then(() => route.continue());
+        }
+        return route.continue();
+      }
       if (method === "POST" && resource.pathname === "/api/method/login" && loginRequests === 0) {
         loginRequests++;
         return route.continue();
@@ -68,7 +89,7 @@ async function run() {
       throw new Error("Unexpected fixture role.");
     }
     return { context, page, issueCount: () => issueRequests, hasPreview: reply.assigned_pick_preview === true,
-      canIssue: reply.assigned_pick_reference_issuance === true };
+      canIssue: reply.assigned_pick_reference_issuance === true, pauseReferenceRead };
   }
 
   try {
@@ -135,7 +156,7 @@ async function run() {
     }
 
     stage = "assigned_phone_preview";
-    const { page: worker, hasPreview, canIssue: workerCanIssue } = await signedIn(WORKER, "Warehouse Employee");
+    const { page: worker, hasPreview, canIssue: workerCanIssue, pauseReferenceRead } = await signedIn(WORKER, "Warehouse Employee");
     if (!hasPreview || workerCanIssue || await worker.locator("html").getAttribute("dir") !== "rtl") throw new Error("Expected assigned Arabic preview only.");
     const panel = worker.locator('[data-test="assigned-pick-preview"]');
     await panel.waitFor();
@@ -174,14 +195,8 @@ async function run() {
         if (req.method() === "GET" && new URL(req.url()).pathname === READ_REFERENCE) returnReads++;
       };
       worker.on("request", countRead);
-      const exactRoute = target => target.origin === url.origin && target.pathname === READ_REFERENCE;
-      let releaseRead;
-      const holdRead = new Promise(resolve => { releaseRead = resolve; });
-      await worker.route(exactRoute, async route => {
-        if (route.request().method() !== "GET") return route.fallback();
-        await holdRead;
-        return route.fallback();
-      }, { times: 1 });
+      // Hold the read in the existing fixture guard so each request is continued only once.
+      const releaseRead = pauseReferenceRead(shortCode);
       const pending = worker.waitForResponse(r => new URL(r.url()).pathname === READ_REFERENCE && r.request().method() === "GET");
       const status = panel.locator('[data-test="assigned-pick-read-status"][role="status"]');
       try {
