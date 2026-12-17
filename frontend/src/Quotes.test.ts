@@ -439,6 +439,7 @@ it("requires explicit review before replacing the pricing source of a populated 
     button("quote-line-add").click();
     await flush();
     expect(button("quote-create").disabled).toBe(false);
+    expect(root.querySelector('[data-test="quote-line-price-source"]')?.textContent?.trim()).toBe(t("quoteCatalogPrice"));
     const source = select("quote-select-price-list", "one");
     await flush();
     expect(source.value).toBe("");
@@ -454,5 +455,6 @@ it("requires explicit review before replacing the pricing source of a populated 
     expect(source.value).toBe("one");
     expect(button("quote-create").disabled).toBe(false);
     expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU × 1");
+    expect(root.querySelector('[data-test="quote-line-price-source"]')?.textContent?.trim()).toBe(t("quoteLineListPrice"));
   } finally { app.unmount(); }
 });

@@ -1002,6 +1002,8 @@ const ar: typeof en = {
   quoteRemove: "إزالة",
   quoteNew: "عرض سعر جديد",
   quoteCustomer: "العميل",
+  quoteLineListPrice: "سعر مخصّص من القائمة",
+  quoteCatalogFallback: "الأصناف التي ليس لها سعر مخصّص تستخدم سعر الكتالوج. تُسجّل الأسعار النهائية عند إنشاء عرض السعر.",
   quoteCatalogPrice: "سعر الكتالوج",
   quoteReference: "مرجع عرض السعر",
   quoteFind: "ابحث عن العرض",

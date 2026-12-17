@@ -1002,6 +1002,8 @@ const de: typeof en = {
   quoteRemove: "Entfernen",
   quoteNew: "Neues Angebot",
   quoteCustomer: "Kunde",
+  quoteLineListPrice: "Sonderpreis aus Preisliste",
+  quoteCatalogFallback: "Artikel ohne Sonderpreis verwenden den Katalogpreis. Die endgültigen Preise werden beim Erstellen des Angebots gespeichert.",
   quoteCatalogPrice: "Katalogpreis",
   quoteReference: "Angebotsreferenz",
   quoteFind: "Angebot finden",

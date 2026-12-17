@@ -281,8 +281,12 @@ function addLine() {
   quoteQuantity.value = 1;
 }
 
-const unavailableQuoteList = computed(() => !!quoteList.value && !!data.value &&
-  !data.value.price_lists.some(list => list.price_list_id === quoteList.value));
+const selectedQuotePriceList = computed(() => data.value?.price_lists.find(list => list.price_list_id === quoteList.value));
+const unavailableQuoteList = computed(() => !!quoteList.value && !!data.value && !selectedQuotePriceList.value);
+function quoteLineUsesOverride(productId: string) {
+  const list = selectedQuotePriceList.value;
+  return !!list && Object.hasOwn(list.prices, productId);
+}
 function requestQuoteList(event: Event) {
   const select = event.target as HTMLSelectElement;
   const next = select.value;
@@ -537,7 +541,16 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           </label>
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
-        <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines">
+          <li v-for="line in lines" :key="line.product_id">
+            {{ line.sku }} × {{ line.quantity }}
+            <span v-if="!unavailableQuoteList" class="text-sm" data-test="quote-line-price-source">
+              {{ quoteLineUsesOverride(line.product_id) ? t("quoteLineListPrice") : t("quoteCatalogPrice") }}
+            </span>
+            <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button>
+          </li>
+        </ul>
+        <p v-if="lines.length && selectedQuotePriceList" class="text-sm">{{ t("quoteCatalogFallback") }}</p>
         <div v-if="proposedQuoteList !== null" class="space-y-2" data-test="quote-source-review">
           <p role="status">{{ t("quoteSourceReview") }}</p>
           <button type="button" :class="button" :disabled="busy" data-test="quote-source-confirm" @click="confirmQuoteList">{{ t("quoteSourceConfirm") }}</button>

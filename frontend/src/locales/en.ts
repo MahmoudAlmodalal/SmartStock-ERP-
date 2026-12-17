@@ -1000,6 +1000,8 @@ export default {
   quoteRemove: "Remove",
   quoteNew: "New quote",
   quoteCustomer: "Customer",
+  quoteLineListPrice: "Price list override",
+  quoteCatalogFallback: "Items without an override use the catalog price. The final prices are recorded when you create the quote.",
   quoteCatalogPrice: "Catalog price",
   quoteReference: "Quote reference",
   quoteFind: "Find quote",
