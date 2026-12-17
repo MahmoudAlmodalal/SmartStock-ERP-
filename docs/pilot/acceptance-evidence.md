@@ -67,6 +67,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50069128642) recorded exactly 30 minutes from Arabic keypad input. Fractional, zero, and over-limit entries were blocked. When the save response was hidden, retry returned the original activity with no extra labor cost or stock movement. All 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time on an Arabic keyboard](runbook.md#record-repair-time-on-an-arabic-keyboard).
 
+### Arabic keypad hourly costs for repair labor
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50087826653) recorded an hourly cost of 62.50 and an internal labor total of exactly 31.25 for 30 minutes. After the response was interrupted, retry returned the original activity without another charge or stock movement. All 352 Frappe tests, 260 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time and its hourly cost](runbook.md#record-repair-time-on-an-arabic-keyboard).
+
 ### Arabic keypad quantity in a manufacturing release
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50040843064) blocked a fractional quantity before release, then scheduled one unit on the selected site date from **١**. The plan read was interrupted after the release. Reloading opened that work order without another release. All 256 browser checks and the second-site restore passed. See [the manufacturing quantity and retry steps](runbook.md#enter-a-manufacturing-work-order-quantity-on-an-arabic-keyboard).

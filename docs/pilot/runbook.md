@@ -307,7 +307,7 @@ On the disposable repair fixture, type whole units such as **١**, or **1**, whe
 
 ## Record repair time on an Arabic keyboard
 
-In an in-progress repair, enter the actual time as whole minutes from 1 to 10,080. Arabic and Persian keypad entries such as `٣٠` and `۳۰` both record 30 minutes. Blank, zero, fractional, and above-limit values cannot be saved. Enter the agreed hourly cost separately. If the save reply is interrupted, retry the saved activity rather than recording the time again; confirm its entry and labor total before continuing.
+In an in-progress repair, enter the actual time as whole minutes from 1 to 10,080. Arabic and Persian keypad entries such as `٣٠` and `۳۰` both record 30 minutes. Blank, zero, fractional, and above-limit values cannot be saved. Enter the agreed positive hourly cost separately, using up to two decimal places and no thousands separators. For example, `٦٢٫٥٠` with 30 minutes records an internal labor cost of 31.25; it does not issue an invoice. If the save reply is interrupted, retry the saved activity rather than recording the time again; confirm its entry and labor total before continuing.
 
 ## Serialized repair replacement rehearsal
 
