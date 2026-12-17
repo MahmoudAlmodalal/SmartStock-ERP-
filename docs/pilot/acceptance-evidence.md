@@ -16,6 +16,8 @@ The browser smoke run does not satisfy [latency acceptance under a representativ
 
 [The dedicated disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49731146332) started with one reserved order. The supervisor issued a short-lived code for the selected order. On the Arabic phone viewport, the assigned employee saw the exact SKU and shelf; an unknown code and an ordinary viewer were refused. Leaving the preview hid it, and returning fetched it again. The supervisor countdown refreshed after returning and hid the expired code without issuing a new one.
 
+[The follow-up ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49989682217) paused the recheck on the Arabic phone viewport: it showed the waiting message, hid the previous shelf and read the same code once before restoring the current shelf. A separate local mock-browser check exercised a failed read and manual retry. See [the fixture phone instructions](runbook.md#recheck-assigned-pick-shelves-on-the-fixture-phone).
+
 This proves a preview and code handoff only. The dedicated test posted no pick, dispatch, stock movement or order write. It does not prove an employee can complete a pick through staging or replace the [assigned-staff pilot checks](v1-entry-checklist.md#assigned-staff-picking-separate-from-the-timing-smoke).
 
 ### Supplier purchasing and freight
