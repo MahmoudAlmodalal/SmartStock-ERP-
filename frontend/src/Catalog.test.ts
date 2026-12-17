@@ -110,6 +110,45 @@ describe("catalog product editor", () => {
     }
   });
 
+  it("does not let an older supplier list erase an acknowledged new draft", async () => {
+    const supplier = { supplier_id: "supplier-1", name: "Synthetic draft supplier", email: "", active: true };
+    const saved: SupplierOrder = {
+      order_id: "new-supplier-draft", supplier_id: supplier.supplier_id, supplier: supplier.name,
+      product_id: "A", quantity: 6, lines: [{ product_id: "A", quantity: 6 }],
+      status: "draft", location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    let returnOldList!: (result: Awaited<ReturnType<typeof api.supplierOrders>>) => void;
+    const oldList = new Promise<Awaited<ReturnType<typeof api.supplierOrders>>>(resolve => { returnOldList = resolve; });
+    const lists = vi.mocked(api.supplierOrders);
+    lists.mockResolvedValueOnce({ orders: [] }).mockReturnValueOnce(oldList).mockResolvedValue({ orders: [saved] });
+    vi.mocked(api.suppliers).mockResolvedValue({ suppliers: [supplier] });
+    const createSupplier = vi.spyOn(api, "addSupplier").mockResolvedValue(supplier);
+    const createOrder = vi.spyOn(api, "createSupplierOrder").mockResolvedValue(saved);
+    const set = (test: string, value: string, event = "input") => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event(event));
+    };
+    set("supplier-name", supplier.name);
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-add"]')!.form!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(lists).toHaveBeenCalledTimes(3));
+    expect(createSupplier).toHaveBeenCalledTimes(1);
+    set("order-supplier", supplier.supplier_id, "change");
+    set("order-product", "A", "change");
+    set("order-qty", "6");
+    await flush();
+    root.querySelector('[data-test="supplier-order-form"]')!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain(supplier.name));
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(lists).toHaveBeenCalledTimes(4));
+    returnOldList({ orders: [], pricing_currency: "USD", amendment_proposals: true });
+    await flush();
+    expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("A × 6");
+    expect(root.querySelector('[data-test="supplier-draft-saved"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
+
   it("shows historical receipt value only when the response includes a verified posted cost", async () => {
     const listed: SupplierOrder = {
       order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 4,

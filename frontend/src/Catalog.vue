@@ -284,22 +284,33 @@ function clearSupplierReceipt(attempt: SupplierReceiptAttempt) {
     if (readPendingSupplierReceipt()?.request.reference === attempt.request.reference) sessionStorage.removeItem(supplierReceiptKey);
   } catch { /* Replaying an acknowledged receipt with the same reference is safe. */ }
 }
+let supplierListRevision = 0;
+let supplierRefreshRevision = 0;
+onBeforeUnmount(() => { ++supplierListRevision; ++supplierRefreshRevision; });
 async function loadSupplierOrders() {
-  const result = await api.supplierOrders(props.companyId);
-  supplierOrders.value = result.orders;
-  priceIntakeCurrency.value = /^[A-Z]{3}$/.test(result.pricing_currency ?? "") ? result.pricing_currency! : "";
-  supplierProposalsEnabled.value = result.amendment_proposals === true;
-  if (!supplierProposalsEnabled.value) proposalTarget.value = null;
+  const revision = ++supplierListRevision;
+  try {
+    const result = await api.supplierOrders(props.companyId);
+    if (revision !== supplierListRevision) return;
+    supplierOrders.value = result.orders;
+    priceIntakeCurrency.value = /^[A-Z]{3}$/.test(result.pricing_currency ?? "") ? result.pricing_currency! : "";
+    supplierProposalsEnabled.value = result.amendment_proposals === true;
+    if (!supplierProposalsEnabled.value) proposalTarget.value = null;
+  } catch (failure) {
+    // An older failure should not obscure the current list either.
+    if (revision === supplierListRevision) throw failure;
+  }
 }
 async function refreshSupplierOrders() {
+  const refresh = ++supplierRefreshRevision;
   supplierOrdersRefreshing.value = true;
   supplierOrderRefreshError.value = false;
   try {
     await loadSupplierOrders();
   } catch {
-    supplierOrderRefreshError.value = true;
+    if (refresh === supplierRefreshRevision) supplierOrderRefreshError.value = true;
   } finally {
-    supplierOrdersRefreshing.value = false;
+    if (refresh === supplierRefreshRevision) supplierOrdersRefreshing.value = false;
   }
 }
 const invoiceAmount = ref<Record<string, string>>({});
@@ -383,6 +394,8 @@ function goToSupplierOrderPage(page: number) {
   supplierOrderPage.value = Math.max(1, Math.min(page, supplierOrderPages.value));
 }
 function rememberSupplierOrder(updated: SupplierOrder & { receipt_stock_entry?: string | null }) {
+  // A read started before this acknowledged write/read-back cannot replace it.
+  ++supplierListRevision;
   const previous = supplierOrders.value.find(order => order.order_id === updated.order_id);
   const entries = new Set([...(previous?.receipt_stock_entries ?? []), ...(updated.receipt_stock_entries ?? []),
     previous?.stock_entry, updated.stock_entry, updated.receipt_stock_entry].filter((entry): entry is string => !!entry));
