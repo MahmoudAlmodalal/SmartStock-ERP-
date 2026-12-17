@@ -24,7 +24,7 @@ Relative reduction = (baseline − pilot) / baseline. For zero baseline errors o
 |---|---|---|---|---|
 | | | | | |
 
-Start with the [verified fixture results and offline file checks](acceptance-evidence.md#latest-verified-development-build). Use a copy of the [pilot acceptance record](acceptance-evidence.md#run-record) to record the actual candidate, inputs and sign-offs. The fixture build is not yet approved for the pilot.
+Start with the [verified fixture results and offline file checks](acceptance-evidence.md#recent-verified-development-builds). Use a copy of the [pilot acceptance record](acceptance-evidence.md#run-record) to record the actual candidate, inputs and sign-offs. The fixture build is not yet approved for the pilot.
 
 ## Warehouse acceptance
 

@@ -4,6 +4,8 @@
 
 ## Recent verified development builds
 
+[`012a83f` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49969715343) passed 349 Frappe tests, 243 of 243 browser checks against ERPNext, 20 synthetic PDF checks, and a restore onto a second disposable site on December 17, 2026. These are engineering checks. No retailer data or production system was used, and the pilot decision remains unchanged.
+
 [`cbfcd74` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49637436524) passed 342 Frappe tests, 194 of 194 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. It verified 20 synthetic PDFs, including Arabic and English invoices that retained the original serial, quantity and agreed amount after a catalog price change. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
 
 The earlier [`c07193a` fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) matched serial receipt, dispatch and return timestamps to the ERPNext ledger. Its restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.

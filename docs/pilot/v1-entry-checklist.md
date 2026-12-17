@@ -10,7 +10,7 @@ Pinned-main CI: [230 Frappe tests, 124/124 ERPNext browser checks and a second-s
 
 [Synthetic reference sales and expected stock](fixtures/README.md) are available for isolated walkthroughs. The description below records the original pinned-main review, not the current development branch.
 
-On the development branch, [the latest verified synthetic build](acceptance-evidence.md#latest-verified-development-build) exercises both reference sale paths, prints in Arabic, English and German, restores a disposable site, and checks selected supplier and freight workflows. These results address parts of the earlier engineering findings in the table but do not change the entry or paid-release decision. Use the retailer's observed workflows, physical printouts, accounting records and named sign-offs to close the gates on an exact approved candidate.
+On the development branch, [the recent verified synthetic builds](acceptance-evidence.md#recent-verified-development-builds) exercise both reference sale paths, verify Arabic, English and German printouts, restore a disposable site, and check selected supplier and freight workflows. These results address parts of the earlier engineering findings in the table but do not change the entry or paid-release decision. Use the retailer's observed workflows, physical printouts, accounting records and named sign-offs to close the gates on an exact approved candidate.
 
 ## Before opening customer writes: original pinned-main findings
 
