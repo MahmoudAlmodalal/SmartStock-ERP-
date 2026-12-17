@@ -3433,6 +3433,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const scopedReads = [];
   let recoveryWrites = 0;
   let recoveryPassed = false;
+  let draftRecoveryPassed = false;
+  const draftProof = "real: an acknowledged shared receiving draft survives a failed refresh and retry does not resend or move stock";
   const proof = "real: shared receiving retries the same initial ERPNext read before editing without writing a line";
   const captureRecovery = request => {
     const url = new URL(request.url());
@@ -3507,7 +3509,47 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert(await save.isDisabled());
     const observedSerial = fixtureSerial();
     await serials.fill(observedSerial);
-    const saved = await fixturePostReply(page, "change_delivery_line", () => save.click());
+    let sentDrafts = 0;
+    let interruptedRead = false;
+    const postSaveReads = [];
+    const countAfterWrite = request => {
+      const requested = new URL(request.url());
+      if (request.method() === "POST" && deliveryChange(requested)) sentDrafts++;
+      if (sentDrafts && request.method() === "GET" && deliveryRead(requested)) postSaveReads.push(requested.search);
+    };
+    const interruptRead = route => {
+      if (route.request().method() === "GET" && sentDrafts === 1 && !interruptedRead) {
+        interruptedRead = true;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.continue();
+    };
+    page.on("request", countAfterWrite);
+    await page.route(deliveryRead, interruptRead);
+    let saved;
+    try {
+      saved = await fixturePostReply(page, "change_delivery_line", () => save.click());
+      const acknowledged = shared.locator('[data-test="delivery-saved-readback"]');
+      await acknowledged.getByText("The line change was saved.", { exact: false }).waitFor();
+      assert(await product.isDisabled());
+      assert(await save.isDisabled());
+      assert(await shared.locator('[data-test="delivery-confirm-mine"]').isDisabled());
+      const [refreshed] = await Promise.all([
+        page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+        acknowledged.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      assert.equal(new URL(refreshed.url()).search, url.search);
+      await shared.locator("article").getByText(/SMOKE-SERIAL-REPAIR/).waitFor();
+      assert.equal(await shared.locator("article").count(), 1);
+      assert.equal(await acknowledged.count(), 0);
+      assert(await product.isEnabled());
+      assert.equal(sentDrafts, 1);
+      assert.deepEqual(postSaveReads, [url.search, url.search]);
+      assert(interruptedRead);
+    } finally {
+      page.off("request", countAfterWrite);
+      await page.unroute(deliveryRead, interruptRead);
+    }
     assert.equal(saved.body.action, "add");
     assert.equal(saved.body.delivery, url.searchParams.get("delivery"));
     assert.equal(saved.data.request.location_id, nextShelf);
@@ -3516,10 +3558,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(saved.data.result, null);
     await shared.locator("article").getByText(/SMOKE-SERIAL-REPAIR/).waitFor();
     assert.deepEqual(await readStock(), before, "A shared receiving draft cannot post inventory");
+    draftRecoveryPassed = true;
+    check(draftProof, true);
     check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", true);
   } catch (error) {
     console.log("real shared receiving tracking failed:", String(error).slice(0, 450));
     if (!recoveryPassed) check(proof, false);
+    if (!draftRecoveryPassed) check(draftProof, false);
     check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", false);
   } finally {
     page.off("request", captureRecovery);
