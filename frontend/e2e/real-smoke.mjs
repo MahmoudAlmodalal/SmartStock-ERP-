@@ -1385,12 +1385,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const invoiceCheck = admin.locator('[data-test="invoice-issue-check"]');
     await invoiceCheck.waitFor();
     assert(await ord.locator('[data-test="invoice-issue"]').isDisabled());
+    const invoiceMarker = await admin.evaluate(() => Object.entries(sessionStorage)
+      .find(([key]) => key.startsWith("smartstock:pending-sales-invoice:"))?.[1]);
+    assert.deepEqual(JSON.parse(invoiceMarker), { orderId: recordedInvoice.body.order_id });
+    await admin.reload();
+    await invoiceCheck.waitFor();
     const invoiceRead = admin.waitForRequest(request => request.method() === "GET"
       && new URL(request.url()).pathname.endsWith(".get_invoice"));
     await invoiceCheck.click();
     const readOrder = new URL((await invoiceRead).url()).searchParams.get("order_id");
     await ord.getByText(recordedInvoice.data.invoice, { exact: true }).waitFor();
-    check("real: an interrupted invoice issue reads the recorded order invoice without another issue",
+    check("real: after reload the opaque order reference reads the recorded invoice without another issue",
       readOrder === recordedInvoice.body.order_id && await invoiceCheck.count() === 0);
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);

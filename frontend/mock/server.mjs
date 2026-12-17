@@ -1045,7 +1045,7 @@ createServer(async (req, res) => {
           tracking: "serial", serial_numbers: ["RETURN-MOCK-1", "RETURN-MOCK-2"].filter((serial) => !receivedSerials.has(serial)),
         } : {}),
       })).filter((line) => line.quantity > 0);
-      const inv = () => ({ order_id: order.order_id, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
+      const inv = () => ({ order_id: order.order_id, shipment_id: shipmentId ?? null, invoice: o.sales_invoice, delivery_note: o.delivery_note ?? "MOCK-DN", currency: "EUR", total: (qty * 10).toFixed(2), synchronization: { status: o.sync ?? "pending", destination: "default", external_reference: o.sync_ref ?? null }, lines: [{ item_code: "RAM-001", quantity: qty, rate: "10.00", amount: (qty * 10).toFixed(2) }] });
       if (m[1] === "issue_invoice") {
         if (o.status !== "dispatched") return fail(res, 409, "order_state", "Not allowed in this state.");
         const suffix = shipmentId ? "-" + (order.shipments.indexOf(o) + 1) : "";

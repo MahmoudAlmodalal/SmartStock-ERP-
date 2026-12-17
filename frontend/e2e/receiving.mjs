@@ -1881,15 +1881,43 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   assert.deepEqual(splitShipment.body.lines.map(line => line.quantity), [1]);
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
   const firstShipment = split.locator('[data-test="order-shipment"]').first();
+  let blockedIssueRequests = 0;
+  const observeBlockedInvoice = request => {
+    if (isFixturePost(request, "issue_invoice")) blockedIssueRequests++;
+  };
+  admin.on("request", observeBlockedInvoice);
+  try {
+    await admin.evaluate(() => {
+      const before = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith("smartstock:pending-sales-invoice:")) throw new Error("Fixture storage blocked");
+        return before.call(this, key, value);
+      };
+      window.restoreInvoiceMarkerStorage = () => { Storage.prototype.setItem = before; };
+    });
+    await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click();
+    await admin.locator('[data-test="invoice-issue-storage"]').waitFor();
+    check("blocked browser storage prevents sending an untracked invoice issue", blockedIssueRequests === 0);
+  } finally {
+    admin.off("request", observeBlockedInvoice);
+    await admin.evaluate(() => window.restoreInvoiceMarkerStorage?.());
+  }
   const recordedSplitInvoice = await fixturePostReply(admin, "issue_invoice",
     () => firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click(), { loseReply: true });
   const checkSplitInvoice = admin.locator('[data-test="invoice-issue-check"]');
   await checkSplitInvoice.waitFor();
   assert(await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).isDisabled());
+  const splitInvoiceMarker = await admin.evaluate(() => Object.entries(sessionStorage)
+    .find(([key]) => key.startsWith("smartstock:pending-sales-invoice:"))?.[1]);
+  assert.deepEqual(JSON.parse(splitInvoiceMarker), {
+    orderId: recordedSplitInvoice.body.order_id, shipmentId: recordedSplitInvoice.body.shipment_id,
+  });
+  await admin.reload();
+  await checkSplitInvoice.waitFor();
   await admin.route(url => url.pathname.endsWith(".get_invoice"), async route => {
     const response = await route.fetch();
     const body = await response.json();
-    body.message.delivery_note = "MOCK-DIFFERENT-DELIVERY";
+    body.message.shipment_id = "MOCK-DIFFERENT-SHIPMENT";
     await route.fulfill({ response, json: body });
   }, { times: 1 });
   await checkSplitInvoice.click();
@@ -1902,7 +1930,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const splitReadQuery = new URL((await splitInvoiceRead).url()).searchParams;
   const invoicePanel = split.locator('[data-test="invoice-panel"]');
   await invoicePanel.getByText(recordedSplitInvoice.data.invoice, { exact: true }).waitFor();
-  check("an interrupted split invoice reads the exact shipment and restores its recorded invoice",
+  check("after reload an interrupted split invoice reads the exact shipment and restores its recorded invoice",
     splitReadQuery.get("order_id") === recordedSplitInvoice.body.order_id
     && splitReadQuery.get("shipment_id") === recordedSplitInvoice.body.shipment_id
     && (await invoicePanel.innerText()).includes(recordedSplitInvoice.data.delivery_note)

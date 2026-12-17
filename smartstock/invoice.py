@@ -77,6 +77,7 @@ def _view(order, invoice, shipment=None) -> dict[str, Any]:
     return {
         "synchronization": _sync(order.company, invoice.name),
         "order_id": order.name,
+        "shipment_id": shipment.name if shipment else None,
         "invoice": invoice.name,
         "delivery_note": source.delivery_note,
         "sales_order": order.sales_order,
@@ -168,7 +169,7 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.set_value(source.doctype, source.name, {"sales_invoice": invoice.name, "billing_snapshot": frappe.as_json(billing) if billing else None})
     source.reload()
     if not uses_datev:
-        _queue(access, order, invoice, {k: v for k, v in _view(order, invoice, shipment).items() if k not in ("synchronization", "billing")} | {"external_order_id": order.external_order_id, "customer": invoice.customer, "company_id": access.company_id})
+        _queue(access, order, invoice, {k: v for k, v in _view(order, invoice, shipment).items() if k not in ("synchronization", "billing", "shipment_id")} | {"external_order_id": order.external_order_id, "customer": invoice.customer, "company_id": access.company_id})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "invoice_issued", {}, {"invoice": invoice.name, "delivery_note": source.delivery_note, "reference": ref})
     return _view(order, invoice, shipment)
 

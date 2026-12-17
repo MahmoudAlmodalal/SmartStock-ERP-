@@ -403,11 +403,47 @@ const decidePortalReturn = (order: Order, entry: PortalReturn, status: "authoriz
 });
 const invoicePanel = ref<{ order_id: string; shipmentId?: string; data: Invoice } | null>(null);
 const billingReview = ref<{ orderId: string; shipment?: OrderShipment; details: BillingDetails } | null>(null);
-type InvoiceIssueScope = { orderId: string; orderLabel: string; shipmentId?: string; deliveryNote?: string };
+type InvoiceMarker = { orderId: string; shipmentId?: string };
+type InvoiceIssueScope = InvoiceMarker & { orderLabel?: string; deliveryNote?: string };
+const invoiceIssueKey = "smartstock:pending-sales-invoice:" + JSON.stringify([props.companyId, props.userLogin]);
+const invoiceIssueStorage = ref<"blocked" | "cleanup" | null>(null);
+const invoiceMarkerId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const pendingInvoiceIssue = ref<InvoiceIssueScope | null>(null);
 const invoiceNotYetFound = ref<InvoiceIssueScope | null>(null);
+const recoveredInvoiceNumber = ref("");
+const sameInvoiceScope = (a: InvoiceMarker, b: InvoiceMarker) =>
+  a.orderId === b.orderId && a.shipmentId === b.shipmentId;
+
+function readInvoiceMarker(): InvoiceMarker | null {
+  const raw = sessionStorage.getItem(invoiceIssueKey);
+  if (raw === null) return null;
+  const item = JSON.parse(raw) as InvoiceMarker;
+  if (!item || typeof item !== "object" || Object.keys(item).some(key => key !== "orderId" && key !== "shipmentId")
+    || typeof item.orderId !== "string" || !invoiceMarkerId.test(item.orderId)
+    || (item.shipmentId !== undefined && (typeof item.shipmentId !== "string" || !invoiceMarkerId.test(item.shipmentId)))) {
+    throw new Error("Invalid invoice verification reference.");
+  }
+  return { orderId: item.orderId, shipmentId: item.shipmentId };
+}
+try { pendingInvoiceIssue.value = readInvoiceMarker(); }
+catch { invoiceIssueStorage.value = "blocked"; }
+
+function releaseInvoiceMarker(scope: InvoiceMarker) {
+  try {
+    const saved = readInvoiceMarker();
+    if (saved && !sameInvoiceScope(saved, scope)) throw new Error("Invoice verification reference changed.");
+    if (saved) sessionStorage.removeItem(invoiceIssueKey);
+    pendingInvoiceIssue.value = null;
+    invoiceIssueStorage.value = null;
+  } catch { invoiceIssueStorage.value = "cleanup"; }
+}
+const invoiceReferenceLabel = (scope: InvoiceIssueScope) => {
+  const order = orders.value.find(row => row.order_id === scope.orderId);
+  return scope.deliveryNote || order?.shipments?.find(row => row.shipment_id === scope.shipmentId)?.delivery_note
+    || scope.orderLabel || order?.external_order_id || "";
+};
 function exactInvoice(data: Invoice, scope: InvoiceIssueScope): Invoice {
-  if (data?.order_id !== scope.orderId || !data.invoice?.trim()
+  if (data?.order_id !== scope.orderId || (data.shipment_id ?? undefined) !== scope.shipmentId || !data.invoice?.trim()
     || !data.delivery_note?.trim() || (scope.deliveryNote && data.delivery_note !== scope.deliveryNote)
     || !data.synchronization || !Array.isArray(data.lines)) {
     throw new ApiError("server", 502, "Missing or mismatched invoice acknowledgement.");
@@ -423,30 +459,57 @@ const issueInvoice = (o: Order, billing?: BillingDetails, shipment?: OrderShipme
   run(async () => {
     if (pendingInvoiceIssue.value) return READ_ONLY_ORDER_ACTION;
     invoiceNotYetFound.value = null;
+    recoveredInvoiceNumber.value = "";
     const scope: InvoiceIssueScope = {
       orderId: o.order_id, orderLabel: o.external_order_id, shipmentId: shipment?.shipment_id, deliveryNote: shipment?.delivery_note,
     };
     try {
+      const existing = readInvoiceMarker();
+      if (existing) {
+        pendingInvoiceIssue.value = existing;
+        invoiceIssueStorage.value = null;
+        return READ_ONLY_ORDER_ACTION;
+      }
+      if (!invoiceMarkerId.test(scope.orderId) || (scope.shipmentId && !invoiceMarkerId.test(scope.shipmentId))) {
+        throw new Error("Invalid invoice verification scope.");
+      }
+      // Record only opaque IDs before the POST. Do not persist the billing form, names, or amounts.
+      sessionStorage.setItem(invoiceIssueKey, JSON.stringify({ orderId: scope.orderId, shipmentId: scope.shipmentId }));
+      pendingInvoiceIssue.value = scope;
+      invoiceIssueStorage.value = null;
+    } catch {
+      invoiceIssueStorage.value = "blocked";
+      return READ_ONLY_ORDER_ACTION;
+    }
+    try {
       const data = await api.issueInvoice({ company_id: props.companyId, order_id: scope.orderId,
         operation_reference: crypto.randomUUID(), billing, shipment_id: scope.shipmentId });
       recordIssuedInvoice(scope, exactInvoice(data, scope));
+      releaseInvoiceMarker(scope);
     } catch (e) {
-      if (e instanceof ApiError && !e.uncertain) throw e;
-      pendingInvoiceIssue.value = scope;
+      if (e instanceof ApiError && !e.uncertain) {
+        releaseInvoiceMarker(scope);
+        throw e;
+      }
       return READ_ONLY_ORDER_ACTION;
     }
   });
 const checkIssuedInvoice = () => run(async () => {
   const scope = pendingInvoiceIssue.value;
   if (!scope) return READ_ONLY_ORDER_ACTION;
+  if (invoiceIssueStorage.value === "cleanup") {
+    releaseInvoiceMarker(scope);
+    return READ_ONLY_ORDER_ACTION;
+  }
   try {
     const data = exactInvoice(await api.getInvoice(props.companyId, scope.orderId, scope.shipmentId), scope);
     recordIssuedInvoice(scope, data);
-    pendingInvoiceIssue.value = null;
+    recoveredInvoiceNumber.value = data.invoice;
+    releaseInvoiceMarker(scope);
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "invoice_not_found" || e.status !== 404) throw e;
     invoiceNotYetFound.value = scope;
-    pendingInvoiceIssue.value = null;
+    releaseInvoiceMarker(scope);
   }
 });
 function beginInvoice(order: Order, shipment?: OrderShipment) {
@@ -1076,13 +1139,25 @@ onMounted(() => {
       <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad()">{{ t("ordersRefreshRetry") }}</button>
     </div>
     <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
+      <p v-if="invoiceIssueStorage" role="alert" data-test="invoice-issue-storage">
+        {{ t(invoiceIssueStorage === 'cleanup' ? "repairActivityCleanupError" : "invoiceIssueStorageBlocked") }}
+      </p>
       <div v-if="pendingInvoiceIssue" class="space-y-2 rounded border border-amber-600 p-3" data-test="invoice-issue-pending">
-        <p role="status">{{ t("invoiceIssueUnclear", { reference: pendingInvoiceIssue.deliveryNote ?? pendingInvoiceIssue.orderLabel }) }}</p>
+        <p v-if="invoiceIssueStorage !== 'cleanup'" role="status">
+          {{ t(invoiceReferenceLabel(pendingInvoiceIssue) ? "invoiceIssueUnclear" : "invoiceIssueUnclearReload",
+            { reference: invoiceReferenceLabel(pendingInvoiceIssue) }) }}
+        </p>
         <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
-          data-test="invoice-issue-check" @click="checkIssuedInvoice">{{ t("invoiceIssueCheck") }}</button>
+          data-test="invoice-issue-check" @click="checkIssuedInvoice">
+          {{ t(invoiceIssueStorage === 'cleanup' ? "quoteRetryCleanup" : "invoiceIssueCheck") }}
+        </button>
       </div>
-      <p v-else-if="invoiceNotYetFound" role="status" data-test="invoice-issue-not-found">
-        {{ t("invoiceIssueNotFound", { reference: invoiceNotYetFound.deliveryNote ?? invoiceNotYetFound.orderLabel }) }}
+      <p v-if="invoiceNotYetFound" role="status" data-test="invoice-issue-not-found">
+        {{ t(invoiceReferenceLabel(invoiceNotYetFound) ? "invoiceIssueNotFound" : "invoiceIssueNotFoundReload",
+          { reference: invoiceReferenceLabel(invoiceNotYetFound) }) }}
+      </p>
+      <p v-if="recoveredInvoiceNumber" role="status" data-test="invoice-issue-recovered">
+        {{ t("invoiceIssueRecovered", { invoice: recoveredInvoiceNumber }) }}
       </p>
       <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
       <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
