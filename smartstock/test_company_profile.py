@@ -72,7 +72,8 @@ class TestCompanyProfile(IntegrationTestCase):
             first = get_company_profile(COMPANY_A)
             saved = save(legal_name="Saved in another tab", expected_revision=first["profile_revision"])
             self.assertNotEqual(saved["profile_revision"], first["profile_revision"])
-        with signed_in_as(ADMINISTRATOR):
+            # Simulate two snapshots of this form in the same signed-in session.
+            # Leaving the fixture login context rolls back the newer write.
             history = frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "profile"})
             self.assertEqual(code(self, lambda: save(legal_name="Stale draft",
                                                      expected_revision=first["profile_revision"])), "stale_company_profile")
