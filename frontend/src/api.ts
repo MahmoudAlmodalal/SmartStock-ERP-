@@ -87,9 +87,15 @@ export type ApiErrorCode =
   | "review_not_found"
   | "datev_batch_not_found"
   | "datev_configuration"
+  | "datev_file_integrity"
+  | "terminal_duplicate"
+  | "warehouse_expansion_restricted"
   | "datev_empty"
   | "return_quarantine_unavailable"
   | "payables_configuration"
+  | "receipt_unconfirmed"
+  | "operation_unconfirmed"
+  | "change_unconfirmed"
   | "server"
   | "unknown";
 
@@ -104,7 +110,8 @@ export class ApiError extends Error {
   }
   /** After these the server state is unknown, so the submission stays pending. */
   get uncertain(): boolean {
-    return this.code === "network" || this.code === "server";
+    return this.code === "network" || this.code === "server" || this.code === "receipt_unconfirmed"
+      || this.code === "operation_unconfirmed" || this.code === "change_unconfirmed";
   }
 }
 
@@ -167,6 +174,9 @@ const KNOWN: ApiErrorCode[] = [
   "review_not_found",
   "datev_batch_not_found",
   "datev_configuration",
+  "datev_file_integrity",
+  "terminal_duplicate",
+  "warehouse_expansion_restricted",
   "datev_empty",
   "return_quarantine_unavailable",
   "payables_configuration",
@@ -208,15 +218,29 @@ function csrfToken(): string {
 /** Normalize Frappe's envelope and framework-originated auth and CSRF errors. */
 export function toApiError(status: number, body: any): ApiError {
   const error = body?.error;
-  if (error?.code) {
-    const code = KNOWN.includes(error.code) ? (error.code as ApiErrorCode) : "unknown";
-    return new ApiError(code, status, error.message ?? "", error.fields);
+  if (error?.code && KNOWN.includes(error.code)) {
+    return new ApiError(error.code, status, error.message ?? "", error.fields);
   }
   if (status === 401 || status === 403) {
     return new ApiError("authentication_required", status, "Sign in to continue.");
   }
   if (status >= 500) return new ApiError("server", status, "Server error.");
   return new ApiError("unknown", status, "Request failed.");
+}
+
+/** A few queries use POST to keep request data out of the URL. They never need a posting retry. */
+function serviceFailure(method: "GET" | "POST", name: string, params: Record<string, unknown>, status: number): ApiError {
+  if (method === "GET" || ["preview_accounting_batch", "preview_supplier_bill", "export_products",
+    "receiving_draft_key", "quote_carrier_label"].includes(name)
+    || (name === "import_orders" && ["1", "true"].includes(String(params.dry_run).trim().toLowerCase()))
+    || (name === "receiving_supervisors" && params.enabled === undefined)) {
+    return status === 0 ? new ApiError("network", status, "Network error.") : new ApiError("server", status, "Server error.");
+  }
+  if (name === "post_receipt" || (name === "receive_supplier_order" && params.reference)) {
+    return new ApiError("receipt_unconfirmed", status, "Receipt not confirmed.");
+  }
+  const code = params.operation_reference || params.operation_ref ? "operation_unconfirmed" : "change_unconfirmed";
+  return new ApiError(code, status, "Submission not confirmed.");
 }
 
 async function call<T>(method: "GET" | "POST", name: string, params: Record<string, unknown>, cache?: RequestCache): Promise<{ status: number; data: T }> {
@@ -239,7 +263,7 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
       body: method === "POST" ? JSON.stringify(clean) : undefined,
     });
   } catch {
-    throw new ApiError("network", 0, "Network error.");
+    throw serviceFailure(method, name, clean, 0);
   }
   let body: any = null;
   try {
@@ -247,12 +271,19 @@ async function call<T>(method: "GET" | "POST", name: string, params: Record<stri
   } catch {
     // A non-JSON body falls through to the status mapping.
   }
-  if (!response.ok || body?.error) throw toApiError(response.status, body);
+  if (!response.ok || body?.error) {
+    const failure = toApiError(response.status, body);
+    if (!failure.uncertain) throw failure;
+    throw serviceFailure(method, name, clean, response.status);
+  }
+  // A truncated or non-JSON success cannot acknowledge a write. Keep its pending reference.
+  if (body?.message == null) throw serviceFailure(method, name, clean, response.status);
   return { status: response.status, data: body.message as T };
 }
 
 export interface Capabilities { company_id: string; capabilities: string[] }
 export interface Context {
+  site_timezone?: string;
   user: { login: string; name: string };
   companies: { company_id: string; name: string; role: string }[];
   company_id?: string;
@@ -263,7 +294,7 @@ export interface Context {
   blind_count_review?: boolean;
   supplier_price_review?: boolean;
 }
-export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; configure_pc?: boolean; assemble_pc?: boolean; enabled: boolean }
+export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; configure_pc?: boolean; assemble_pc?: boolean; pick_orders?: boolean; dispatch_orders?: boolean; enabled: boolean }
 export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
@@ -721,7 +752,7 @@ export const api = {
     call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
   members: (company_id: string) =>
     call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
-  updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number }) =>
+  updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number; pick_orders?: number; dispatch_orders?: number }) =>
     call<Member>("POST", "update_member", body).then((r) => r.data),
   catalog: (company_id: string, search?: string, active?: 1, page = 1) =>
     call<{ products: Product[]; total: number }>("GET", "list_products", { company_id, search, active, page, page_size: 100 }).then((r) => r.data),
@@ -802,6 +833,8 @@ export const api = {
     call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order, locale: locale.value }).then((r) => r.data.html),
+  dailyReceipts: (company_id: string, day: string) =>
+    call<{ day: string; totals: DailyReceipt[] }>("GET", "daily_receipts", { company_id, day }, "no-store").then(r => r.data),
   recordCustomerPayment: (body: CustomerPayment) =>
     call<PaymentBalance & { payment_entry: string }>("POST", "record_customer_payment", { ...body }).then(r => r.data),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
@@ -890,6 +923,10 @@ export const api = {
     call<{ order_id: string; status: string }>("POST", "confirm_order", body).then((r) => r.data),
   cancelOrder: (body: { company_id: string; order_id: string }) =>
     call<{ order_id: string; status: string }>("POST", "cancel_order", body).then((r) => r.data),
+  assignedPickList: (company_id: string, reference: string) =>
+    call<{ order_id: string; external_order_id: string; display_code?: string; status: string; lines: PickLine[]; picked?: PickLine[] }>(
+      "GET", "assigned_pick_list", { company_id, reference }, "no-store",
+    ).then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
     call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
   printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
@@ -938,11 +975,26 @@ export const api = {
     call<{ invitation_id: string; status: string }>("POST", "revoke_invitation", body).then((r) => r.data),
   acceptInvitation: (token: string) =>
     call<{ company_id: string; role: string }>("POST", "accept_invitation", { token }).then((r) => r.data),
-  postReceipt: (request: ReceiptRequest) =>
-    call<ReceiptResult>("POST", "post_receipt", request as unknown as Record<string, unknown>),
+  postReceipt: async (request: ReceiptRequest) => {
+    const response = await call<ReceiptResult>("POST", "post_receipt", { ...request });
+    const { movement_id, operation_ref } = response.data;
+    if (operation_ref !== request.operation_ref || typeof movement_id !== "string" || !movement_id.trim()) {
+      throw new ApiError("receipt_unconfirmed", response.status, "Missing or mismatched receipt acknowledgement.");
+    }
+    return response;
+  },
 };
 
+export interface DailyReceipt {
+  method: "cash" | "card_terminal";
+  currency: string;
+  count: number;
+  amount: string;
+  exceptions: number;
+}
+
 export interface PaymentBalance {
+  terminal_due?: string;
   payment_status?: "unpaid" | "partial" | "paid" | null;
   total_amount?: string | null;
   paid_amount?: string | null;
@@ -955,7 +1007,8 @@ export interface CustomerPayment {
   order_id: string;
   operation_reference: string;
   amount: string;
-  payment_method: "cash" | "bank_transfer" | "check";
+  payment_method: "cash" | "bank_transfer" | "check" | "card_terminal";
+  terminal_confirmed?: boolean;
   reference_number?: string;
   reference_date?: string;
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import ar from "./locales/ar";
 import de from "./locales/de";
 import en from "./locales/en";
-import { applyLocale, displayDate, unitLabel, pickLocale, translate } from "./i18n";
+import { applyLocale, displayDate, displaySiteTime, siteTimezone, unitLabel, pickLocale, translate } from "./i18n";
 
 function keys(tree: object, prefix = ""): string[] {
   return Object.entries(tree).flatMap(([k, v]) =>
@@ -11,6 +11,18 @@ function keys(tree: object, prefix = ""): string[] {
 }
 
 describe("locales", () => {
+  it("shows Berlin site time for absolute instants and preserves local invitation and audit dates", () => {
+    applyLocale("de");
+    siteTimezone.value = "Europe/Berlin";
+    try {
+      expect(displaySiteTime("2026-01-01T11:30:00Z")).toBe(displaySiteTime("2026-01-01 12:30:00"));
+      expect(displaySiteTime("2026-07-01T10:30:00Z")).toBe(displaySiteTime("2026-07-01 12:30:00"));
+      expect(displaySiteTime("2026-12-31T23:30:00Z")).toBe(displaySiteTime("2027-01-01 00:30:00"));
+      expect(displaySiteTime("2026-10-25T00:30:00Z")).toBe(displaySiteTime("2026-10-25T01:30:00Z"));
+    } finally {
+      siteTimezone.value = "UTC";
+    }
+  });
   it("defaults to German and follows the browser or a stored choice", () => {
     expect(pickLocale(null, [])).toBe("de");
     expect(pickLocale(null, ["fr-FR", "ar-SA"])).toBe("ar");
@@ -21,6 +33,28 @@ describe("locales", () => {
   it("has the same keys in every language", () => {
     expect(keys(de).sort()).toEqual(keys(en).sort());
     expect(keys(ar).sort()).toEqual(keys(en).sort());
+  });
+  it("preserves interpolation names across languages", () => {
+    function placeholders(tree: object) {
+      const names: Record<string, string[]> = {};
+      for (const path of keys(tree)) {
+        const text = path.split(".").reduce<any>((node, key) => node[key], tree);
+        const parameters = text.match(/\{\w+\}/g);
+        if (parameters) names[path] = [...new Set<string>(parameters)].sort();
+      }
+      return names;
+    }
+    expect(placeholders(de)).toEqual(placeholders(en));
+    expect(placeholders(ar)).toEqual(placeholders(en));
+  });
+  it.each(["de", "en", "ar"] as const)("uses receipt terminology only for a receipt in %s", (language) => {
+    const receipt = /receipt|Wareneingang|الاستلام/i;
+    expect(translate(language, "errors.receipt_unconfirmed")).toMatch(receipt);
+    for (const code of ["network", "server", "operation_unconfirmed", "change_unconfirmed"]) {
+      const message = translate(language, "errors." + code);
+      expect(message).not.toMatch(receipt);
+      expect(message).not.toContain("errors.");
+    }
   });
   it("sets lang and dir", () => {
     applyLocale("ar");

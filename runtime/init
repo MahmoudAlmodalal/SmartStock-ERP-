@@ -3,6 +3,7 @@
 
 import fcntl
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -24,15 +25,21 @@ def openssl(*args, directory):
 
 
 def initialize():
+    project = os.environ.get("SMARTSTOCK_RUNTIME_PROJECT", "smartstock-erp002a")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project):
+        raise SystemExit("Invalid SMARTSTOCK_RUNTIME_PROJECT")
     os.chdir(Path(__file__).resolve().parent)
     os.umask(0o077)
     local = Path(".local")
     local.mkdir(exist_ok=True)
     with (local / "init.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = local / "runtime-project"
+        if marker.exists() and marker.read_text().strip() != project:
+            raise SystemExit("SMARTSTOCK_RUNTIME_PROJECT differs from this checkout's initialized project.")
         if not Path(".env").exists() and subprocess.check_output([
             "docker", "volume", "ls", "--quiet",
-            "--filter", "label=com.docker.compose.project=smartstock-erp002a",
+            "--filter", f"label=com.docker.compose.project={project}",
             "--filter", "label=com.docker.compose.volume=database",
         ]).strip():
             raise SystemExit(
@@ -68,6 +75,8 @@ def initialize():
                 settings = Path(temp) / ".env"
                 settings.write_text(template.replace("@HTTPS_PORT@", str(https_port())))
                 settings.replace(".env")
+        if not marker.exists():
+            marker.write_text(project + "\n")
     print("Local settings in runtime/.env and certificates in runtime/.local/tls")
 
 

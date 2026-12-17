@@ -1,10 +1,18 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+project=${SMARTSTOCK_RUNTIME_PROJECT-smartstock-erp002a}
+case "$project" in
+    ""|[-_]*|*[!a-z0-9_-]*) echo "Invalid SMARTSTOCK_RUNTIME_PROJECT" >&2; exit 2 ;;
+esac
+if [ -f .local/runtime-project ] && [ "$(cat .local/runtime-project)" != "$project" ]; then
+    echo "SMARTSTOCK_RUNTIME_PROJECT differs from this checkout's initialized project." >&2
+    exit 2
+fi
 SMARTSTOCK_IMAGE="smartstock-erp002a:$(git rev-parse --verify HEAD)"
 # Compose can reuse a tagged container when only the image index changes.
 if image_id=$(docker image inspect --format '{{.Id}}' "$SMARTSTOCK_IMAGE" 2>/dev/null); then
     SMARTSTOCK_IMAGE=$image_id
 fi
 export SMARTSTOCK_IMAGE
-exec docker compose --env-file .env --project-name smartstock-erp002a --file compose.yaml "$@"
+exec docker compose --env-file .env --project-name "$project" --file compose.yaml "$@"

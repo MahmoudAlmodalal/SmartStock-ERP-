@@ -10,6 +10,7 @@ from smartstock.blind_count_profiles import REVIEWER_ROLES, workspace_enabled
 COMPANY = "SmartStock Company"
 MEMBERSHIP = "SmartStock Company Membership"
 RECEIVE_STOCK = "receive_stock"
+FULFILLMENT_GRANTS = ("pick_orders", "dispatch_orders")
 
 READ_CAPABILITIES = ("view_catalog", "view_stock")
 ROLE_CAPABILITIES = {
@@ -58,6 +59,7 @@ class ContextCompany(TypedDict):
 
 class CompanyContext(TypedDict):
     user: ContextUser
+    site_timezone: NotRequired[str]
     companies: list[ContextCompany]
     company_id: NotRequired[str]
     capabilities: NotRequired[tuple[str, ...]]
@@ -118,19 +120,20 @@ def _active_actor() -> ContextUser:
     return {"login": user.name, "name": user.full_name or user.name}
 
 
-def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
+def _require_company_access(actor: str, company_id: str, *, for_update: bool = False) -> CompanyAccess:
     company_id = public_uuid(company_id, "company_id")
     membership = frappe.db.get_value(
         MEMBERSHIP,
         {"user": actor, "company": company_id, "active": 1},
-        ["name", "role", "can_receive", "configure_pc", "assemble_pc"],
+        ["name", "role", "can_receive", "configure_pc", "assemble_pc", *FULFILLMENT_GRANTS],
         as_dict=True,
+        for_update=for_update,
     )
     if membership is None or membership.role not in ROLE_CAPABILITIES:
         raise AccessError("permission_denied", 403, "Company access denied.")
 
     company = frappe.db.get_value(
-        COMPANY, company_id, ["company", "active"], as_dict=True
+        COMPANY, company_id, ["company", "active"], as_dict=True, for_update=for_update
     )
     if company is None or company.active != 1:
         raise AccessError("company_inactive", 403, "The selected company is inactive.")
@@ -138,6 +141,7 @@ def _require_company_access(actor: str, company_id: str) -> CompanyAccess:
     capabilities = ROLE_CAPABILITIES[membership.role]
     if membership.role not in ("Administrator", "Viewer"):
         capabilities += tuple(k for k in ("configure_pc", "assemble_pc") if membership.get(k))
+        capabilities += tuple(k for k in FULFILLMENT_GRANTS if membership.get(k) == 1)
     if membership.can_receive == 1 and membership.role != "Viewer":
         capabilities += (RECEIVE_STOCK,)
     return CompanyAccess(
@@ -187,6 +191,7 @@ def get_context(company_id: str | None) -> CompanyContext:
         ],
     }
     if selection is not None:
+        context["site_timezone"] = frappe.utils.get_system_timezone()
         saved = frappe.db.get_value(MEMBERSHIP, selection.membership, "dashboard_view")
         if saved in dashboard_views(selection):
             context["dashboard_view"] = saved

@@ -45,6 +45,19 @@ def _summary_amounts(layout_text: str) -> tuple[Decimal, ...]:
                  for line in layout_text.splitlines() for match in _MONEY_ROW.finditer(line))
 
 
+def _invoice_amounts_match(layout_text: str, flow: str) -> bool:
+    # Unpaid fixture invoices also print paid and outstanding amounts above
+    # the table. In Arabic, Poppler can join EUR to the following Arabic word.
+    rows = [line for line in layout_text.splitlines() if "EUR" in line]
+    if len(rows) != 4 or rows[0].count("EUR") != 2:
+        return False
+    balances = re.findall(r"(?<![\w.+-])(\d+(?:\.\d+)?)\s+EUR(?![A-Za-z0-9])", rows[0])
+    expected = INVOICE_SUMMARIES[flow]
+    return (tuple(map(Decimal, balances)) == (Decimal(0), expected[-1])
+            and all(_summary_amounts(line) == (amount,)
+                    for line, amount in zip(rows[1:], expected, strict=True)))
+
+
 def verify(directory: Path) -> int:
     expected = {f"{flow}-{language}-{kind}.pdf": (flow, kind)
                 for flow, kinds in KINDS.items() for language in LANGUAGES for kind in kinds}
@@ -66,7 +79,7 @@ def verify(directory: Path) -> int:
             raise ValueError(f"{name}: required identifiers not extractable in their original order: {missing}")
         if not internal and any(_contains(text, shelf) for shelf in SHELF_CODES):
             raise ValueError(f"{name}: a customer PDF exposed an internal shelf code")
-        if kind == "invoice" and _summary_amounts(layout_text) != INVOICE_SUMMARIES[flow]:
+        if kind == "invoice" and not _invoice_amounts_match(layout_text, flow):
             raise ValueError(f"{name}: net, tax and total EUR rows differ from the synthetic postings")
         checked = "identifiers and invoice amounts" if kind == "invoice" else "identifiers"
         print(f"PASS {name}: synthetic {checked} verified")

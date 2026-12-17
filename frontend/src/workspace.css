@@ -137,7 +137,7 @@ main .num { font-variant-numeric:tabular-nums; }
   .metrics .panel { padding:13px; }
   .metrics dt { align-items:start; flex-direction:column; gap:6px; }
   .view-switch { width:100%; }
-  .view-switch button { padding:10px 6px; flex:1; }
+  .view-switch button { padding:10px 6px; flex:1 1 auto; }
   main table { width:100%; }
   main table :is(td,th) { padding:9px; overflow-wrap:normal; }
   main .flex:not(.flex-wrap):not(.dash-heading) { flex-wrap:wrap; }
@@ -163,7 +163,9 @@ main :is(h2,h3)[id]:focus { outline:none; color:var(--accent); }
 [data-test=order] { padding:18px; border-radius:12px; border-color:var(--line); }
 [data-test=order] button { margin-block:3px; }
 [data-test=order-ref] { font-size:1rem; }
-[data-test=repair-row] button { width:100%; text-align:start; }
+[data-test=repair-row] button {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; width:100%; text-align:start;
+}
 [data-test=repair-row] button[aria-pressed=true] { border-color:var(--accent); background:var(--tint); }
 [data-test=warehouse-stats] > div,[data-test=reports] dl > div {
   background:var(--canvas); padding:14px; border-radius:10px; }
@@ -188,11 +190,7 @@ main :is(h2,h3)[id]:focus { outline:none; color:var(--accent); }
   main [data-test=members] > form, main [data-test=members] > div:last-child,
   main [data-test=catalog] > :is(form:has([data-test=product-add]),[data-test=inventory-trace]),
   main [data-test=sales-quotes] > form:has(~ form), main [data-test=sales-quotes] > [data-test=portal-contacts],
-  main [data-test=repairs]:has([data-test=repair-row]) > :is(form,ul),
-  main [data-test=orders]:has([data-test=review-panel]) > :is(form,[data-test=review-panel]) { grid-column:auto; }
-  [data-test=orders] > form { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-  [data-test=orders] > form > * { grid-column:1/-1; margin:0; }
-  [data-test=orders] > form > label:has(input) { grid-column:auto; }
+  main [data-test=repairs]:has([data-test=repair-row]) > :is(form,ul) { grid-column:auto; }
 }
 @media (max-width:760px) {
   .section-links { overflow-x:auto; flex-wrap:nowrap; padding:4px; }
@@ -210,10 +208,14 @@ main :is(h2,h3)[id]:focus { outline:none; color:var(--accent); }
   [data-test=repair-row] button { line-height:1.8; }
 }
 
-/* Keep compact controls intact, allowing longer actions to wrap at spaces. */
-main :is(th, button), .rail :is(a,button) { overflow-wrap:normal; word-break:normal; }
-main th, main th button, main button:is(.action,.rounded):not(.w-full) { white-space:nowrap; }
+/* Only table headings need an unbroken label. Localized actions may wrap
+   within their own card, including long German compound nouns. */
+main th, main th button { overflow-wrap:normal; word-break:normal; white-space:nowrap; }
+main button { overflow-wrap:normal; hyphens:auto; }
+main .metrics button { flex-wrap:wrap; overflow-wrap:anywhere; }
 main button:is(.action,.rounded) { flex-shrink:0; }
+/* Repair actions can include a full record or a localized label with an invoice reference. */
+main [data-test=repairs] button.action { white-space:normal; overflow-wrap:anywhere; }
 main td:is([data-column=quantity],[data-column=shelf]) {
   direction:ltr; unicode-bidi:isolate; white-space:nowrap; min-inline-size:4rem;
 }
@@ -223,6 +225,7 @@ main .member-login, main td[data-column=actor] {
 main td[data-column=actor] { min-inline-size:12rem; }
 @media (min-width:761px) {
   main [data-test=member] td:first-child { min-inline-size:19rem; }
+  main [data-test=member] button { white-space:nowrap; }
 }
 main td[data-column=time] { direction:ltr; unicode-bidi:isolate; }
 @media (max-width:639px) {

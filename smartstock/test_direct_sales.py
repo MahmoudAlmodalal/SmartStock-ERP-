@@ -30,15 +30,17 @@ def request():
 class TestDirectSales(IntegrationTestCase):
     def test_customer_preserves_international_phone_and_matches_existing_digits(self):
         from smartstock.orders import _manager
-        from smartstock.test_invitations import acting_as
 
-        with acting_as(ADMINISTRATOR):
+        # Roll back the customer before a later login commits its session.
+        with signed_in_as(ADMINISTRATOR):
             access = _manager(COMPANY_A)
             config = commerce.settings(access)
-            payload = {"customer": {"display_name": "Phone fixture", "phone": "٠٠٤٩ (٣٠) ١٢٣٤٥٦٧٨"}}
+            digits = f"{uuid4().int % 100_000_000:08d}"
+            arabic = digits.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+            payload = {"customer": {"display_name": "Phone fixture", "phone": f"٠٠٤٩ (٣٠) {arabic}"}}
             customer = direct_sales._customer(access, payload, config)
-            self.assertEqual(customer.phone, "+493012345678")
-            payload["customer"]["phone"] = "493012345678"
+            self.assertEqual(customer.phone, f"+4930{digits}")
+            payload["customer"]["phone"] = f"4930{digits}"
             self.assertEqual(code(self, lambda: direct_sales._customer(access, payload, config)), "validation_error")
 
     def test_missing_exchange_rate_and_permissions(self):

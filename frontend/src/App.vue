@@ -6,11 +6,12 @@ import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
-import { applyLocale, unitLabel, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import { applyLocale, unitLabel, dateFormat, LOCALES, locale, numberFormat, siteTimezone, t, type Locale } from "./i18n";
 import ReceiptPricing from "./ReceiptPricing.vue";
 import SerialInput from "./SerialInput.vue";
 import SerialLookup from "./SerialLookup.vue";
 import PCBuilder from "./PCBuilder.vue";
+import AssignedFulfillment from "./AssignedFulfillment.vue";
 import type { ReceiptCost } from "./api";
 import Delivery from "./Delivery.vue";
 import Inbox from "./Inbox.vue";
@@ -36,6 +37,7 @@ import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
 
 const ctx = ref<Context | null>(null);
+watch(() => ctx.value?.site_timezone, zone => { siteTimezone.value = zone || "UTC"; }, { flush: "sync" });
 const companyId = ref("");
 const logo = import.meta.env.BASE_URL + "logo.svg";
 const view = ref<View>("home");
@@ -676,6 +678,8 @@ const movementColumns=computed(()=>[
           <p v-else role="alert" data-test="blind-count-denied">{{ t("blindCountUnavailable") }}</p>
         </template>
         <SerialLookup v-if="canManageOrders && view === 'repairs'" :company="companyId" :key="companyId+view" />
+        <AssignedFulfillment v-if="view === 'orders' && !canManageOrders && (caps.includes('pick_orders') || caps.includes('dispatch_orders'))"
+          :key="companyId + ':' + ctx.user.login" :company-id="companyId" :caps="caps" />
         <PCBuilder v-if="((view === 'orders' && !canManageOrders) || view === 'quotes') && (caps.includes('configure_pc') || caps.includes('assemble_pc'))"
           :key="companyId+view+'pc'" :company="companyId" :caps="caps" :expanded="view==='orders'" />
         <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />

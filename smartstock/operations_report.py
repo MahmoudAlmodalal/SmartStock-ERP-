@@ -2,7 +2,6 @@
 
 import csv
 import io
-from collections import defaultdict
 from decimal import Decimal
 
 import frappe
@@ -12,11 +11,8 @@ from smartstock.datev import _date
 from smartstock.members import AUDIT
 from smartstock.orders import ORDER, WAITING, _invalid
 from smartstock.receipt_rules import page_window
-from smartstock.shipment_returns import credit_notes
-from smartstock.shipments import financial_rows
-from smartstock.repairs import financial_rows as repair_financial_rows
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE, _assigned_warehouses
-from smartstock.stock_report import _cell, stock_report
+from smartstock.stock_report import _cell, stock_totals
 from smartstock.suppliers import SUPPLIER_ORDER
 
 
@@ -27,20 +23,38 @@ def _access(company_id):
     return access
 
 
-def _financial_totals(doctype, identifiers, access, start, end):
-    if not identifiers:
-        return []
-    rows = frappe.get_all(doctype, {
-        "company": access.erpnext_company, "name": ["in", sorted(identifiers)],
-        "docstatus": 1, "posting_date": ["between", [start, end]],
-    }, ["currency", "grand_total", "base_grand_total"])
-    currencies = defaultdict(Decimal)
-    base = frappe.db.get_value("Company", access.erpnext_company, "default_currency")
-    for row in rows:
-        currencies[row.currency] += Decimal(str(row.grand_total))
-    result = [{"currency": currency, "total": str(value)} for currency, value in sorted(currencies.items())]
-    if any(c != base for c in currencies):
-        result[0].update(base_currency=base, base_total=str(sum(Decimal(str(r.base_grand_total)) for r in rows)))
+# UNION deduplicates documents referenced by more than one operational record.
+# Supplier bill lots are receipt-line evidence for the single supplier order
+# invoice. A partial receipt preview does not post a second bill.
+_SALES = """
+    SELECT sales_invoice AS document FROM `tabSmartStock Order` WHERE company = %(company)s
+    UNION SELECT credit_note FROM `tabSmartStock Order` WHERE company = %(company)s
+    UNION SELECT sales_invoice FROM `tabSmartStock Shipment` WHERE company = %(company)s
+    UNION SELECT credit_note FROM `tabSmartStock Shipment` WHERE company = %(company)s
+    UNION SELECT sales_invoice FROM `tabSmartStock Repair` WHERE company = %(company)s
+    UNION SELECT credit_note FROM `tabSmartStock Shipment Return` WHERE company = %(company)s
+"""
+_PURCHASES = """
+    SELECT purchase_invoice AS document FROM `tabSmartStock Supplier Order` WHERE company = %(company)s
+    UNION SELECT purchase_credit FROM `tabSmartStock Supplier Order` WHERE company = %(company)s
+"""
+
+
+def _financial_totals(access, start, end, *, sales):
+    # Only static table names and SQL fragments enter the query text.
+    table, references = ("tabSales Invoice", _SALES) if sales else ("tabPurchase Invoice", _PURCHASES)
+    rows = frappe.db.sql(
+        f"""SELECT i.currency, SUM(i.grand_total), SUM(i.base_grand_total)
+            FROM `{table}` i JOIN ({references}) refs ON refs.document = i.name
+            WHERE i.company = %(erp_company)s AND i.docstatus = 1
+              AND i.posting_date BETWEEN %(start)s AND %(end)s
+            GROUP BY i.currency ORDER BY i.currency""",
+        {"company": access.company_id, "erp_company": access.erpnext_company, "start": start, "end": end},
+    )
+    result = [{"currency": currency, "total": str(value)} for currency, value, _ in rows]
+    base = frappe.get_cached_value("Company", access.erpnext_company, "default_currency")
+    if any(currency != base for currency, _, _ in rows):
+        result[0].update(base_currency=base, base_total=str(sum(Decimal(str(value)) for _, _, value in rows)))
     return result
 
 
@@ -53,21 +67,13 @@ def summary(company_id, period_start=None, period_end=None):
         start, end = _date(period_start, "period_start"), _date(period_end, "period_end")
     if end < start:
         raise _invalid("period_end", "Choose an end date on or after the start date.")
-    orders = frappe.get_all(ORDER, {"company": access.company_id}, ["status", "sales_invoice", "credit_note"])
-    purchases = frappe.get_all(SUPPLIER_ORDER, {"company": access.company_id}, ["status", "purchase_invoice", "purchase_credit"])
-    shipments = financial_rows(access.company_id)
-    sales_docs = {ref for row in orders + shipments + repair_financial_rows(access.company_id) for ref in (row.sales_invoice, row.credit_note) if ref}
-    sales_docs.update(row.credit_note for row in credit_notes(access.company_id))
-    purchase_docs = {ref for row in purchases for ref in (row.purchase_invoice, row.purchase_credit) if ref}
-    inventory = stock_report(access.company_id)
     return {
         "business_date": str(business_date), "period_start": str(start), "period_end": str(end),
-        "sales": _financial_totals("Sales Invoice", sales_docs, access, start, end),
-        "purchases": _financial_totals("Purchase Invoice", purchase_docs, access, start, end),
-        "orders_waiting": sum(row.status in WAITING for row in orders),
-        "supplier_orders_waiting": sum(row.status in ("draft", "partial") for row in purchases),
-        "stock": {"on_hand": inventory["total_on_hand"], "reserved": inventory["total_reserved"], "unavailable": inventory["total_unavailable"],
-                  "value": inventory["stock_value"], "currency": inventory["currency"]},
+        "sales": _financial_totals(access, start, end, sales=True),
+        "purchases": _financial_totals(access, start, end, sales=False),
+        "orders_waiting": frappe.db.count(ORDER, {"company": access.company_id, "status": ["in", list(WAITING)]}),
+        "supplier_orders_waiting": frappe.db.count(SUPPLIER_ORDER, {"company": access.company_id, "status": ["in", ["draft", "partial"]]}),
+        "stock": stock_totals(access.company_id),
     }
 
 
@@ -107,10 +113,13 @@ def stock_ageing(company_id, as_of):
             company=access.erpnext_company, to_date=str(cutoff), range="30, 60, 90", show_warehouse_wise_stock=1,
         ))
         names = [column["fieldname"] for column in columns]
+        parents = {w.name: w.parent_warehouse or w.name for w in frappe.get_all(
+            "Warehouse", {"company": access.erpnext_company, "name": ["in", list(shelves)]},
+            ["name", "parent_warehouse"],
+        )}
         for row in rows:
             data = dict(zip(names, row))
             warehouse, sku = data.get("warehouse"), skus.get(data.get("item_code"))
-            if warehouse in shelves and sku:
-                label = frappe.get_cached_value("Warehouse", warehouse, "parent_warehouse") or warehouse
-                writer.writerow([_cell(sku), _cell(label), _cell(shelves[warehouse]), *(data[field] for field in fields)])
+            if warehouse in parents and sku:
+                writer.writerow([_cell(sku), _cell(parents[warehouse]), _cell(shelves[warehouse]), *(data[field] for field in fields)])
     return {"filename": f"stock-ageing-{cutoff}.csv", "csv": output.getvalue()}

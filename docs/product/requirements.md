@@ -1,8 +1,14 @@
 # Product requirements
 
-SmartStock ERP serves electronics businesses selling ready-made devices, bundles and devices assembled to order. Pilot in Palestine first. Launch in Germany before wider European expansion, with German and EUR as German market defaults.
+SmartStock ERP serves electronics retailers selling components, finished devices, bundles, custom PCs and repairs. The 17 December 2026 release decision prioritizes Germany, with German, EUR and Europe/Berlin as the target operating defaults. Preserve English and Arabic workflows. See the [release assessment](../market-readiness/RELEASE_READINESS.md) for evidence and open gates.
 
-## First paid offer
+## German retail offer
+
+Require multiple warehouses and branches, procurement, PC assembly, service and repair, returns, traceable inventory, online POS, cloud TSE, cash and standalone card payments. Retain ERPNext as the ledger authority. Finance must reconcile the DATEV export against an approved test destination. Use managed subscriptions and support both hosted and customer-installed delivery. Provider activation, hardware testing and specialist review remain separate decisions.
+
+## Original Starter pilot and regression scenarios
+
+The following customer profile, pricing hypotheses and single-warehouse measurements describe the earlier pilot. They do not cap the German offer.
 
 [Decision #13](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/13) selects a PC retailer selling stocked components and building custom PCs. Seek 5–30 employees, one company, one warehouse, one or two storefronts, at least 20 daily orders and 500 active SKUs. Look for work split across paper, Excel, WhatsApp or basic accounting software. These are recruitment hypotheses.
 
@@ -10,7 +16,7 @@ The business owner approves the subscription. The warehouse manager evaluates th
 
 The following requirements need separate implementation and operator evidence.
 
-- Keep seller-file import first under ADR-0004. Also support manual orders from phone, WhatsApp and storefront sales without requiring live integrations.
+- Use direct orders by default under ADR-0004. Retain seller files and support phone, messaging and storefront sales without requiring live integrations.
 - Follow the [sales and fulfillment decision](sales-fulfillment.md) for customer records, quotes, counter collection, split shipments, carrier failures, cancellations, returns and customer updates.
 - Reserve only available units and backorder shortages. Require explicit operator approval for partial dispatch. Record customer approval, original SKU, replacement and price difference before substituting.
 - Follow the [warehouse operating rules and release scope](warehouse-operations.md) agreed in [#16](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/16). Preserve reservations across shelf moves. Require blind recounts, independent approval and audited corrections. Never allocate below zero available units.
@@ -18,7 +24,7 @@ The following requirements need separate implementation and operator evidence.
 - Require supervisor approval to reverse a cancelled build. Inspect components before returning usable units to availability and isolate damaged units.
 - Support phone and desktop workflows with standard USB scanners, phone cameras and manual entry. Require Arabic (RTL) and English for the Palestinian pilot and German before German launch, including operational screens, pick and parts lists, delivery notes and invoices.
 
-Exclude accounting replacement, payroll, HR, CRM, multiple warehouses, repair management, advanced analytics, live marketplace connectors and custom development from the first subscription.
+The original Starter exclusions no longer defer procurement, multiple warehouses or repair management. Payroll, HR, advanced manufacturing, standalone CRM and accounting replacement remain outside the German launch criteria.
 
 ## Users
 
@@ -44,8 +50,8 @@ Exclude accounting replacement, payroll, HR, CRM, multiple warehouses, repair ma
 
 - Run one imported order for a ready-made item or bundle and one order for a built-to-order device from import to dispatch and invoice. Include both ordinary stocked devices and bundles in integration tests.
 - Demonstrate 5 pieces at `40-10-2`. A one-piece reservation leaves on-hand at 5 and available at 4. Confirmed picking leaves 4 on the shelf and 1 in staging. Dispatch brings company on-hand to 4. Printing, refreshing and repeating the same action each preserve the expected totals.
-- Use one pilot warehouse. Measure physical picking separately from list preparation and assembly. Agree the comparison method with the owner before baseline collection and record the purchase decision separately from release approval.
+- Measure physical picking separately from list preparation and assembly in a reference warehouse. Repeat with a second warehouse, matching shelf codes and independently scoped staff. Agree the comparison method with the owner before baseline collection and record the purchase decision separately from release approval.
 
 ## Later delivery
 
-Live Amazon ingestion follows the file import once seller authorization and permitted recipient data are available. Other marketplaces use the same order contract behind their own connectors. The [module plan](../modules/delivery-plan.md) retains purchasing, inventory valuation, advanced manufacturing, reports, notifications, administration, and repair custody as follow-on capabilities.
+Live Amazon ingestion follows the file import once seller authorization and permitted recipient data are available. Other marketplaces use the same order contract behind their own connectors. The [German roadmap](../market-readiness/MARKET_READINESS_ROADMAP.md) takes precedence over earlier module sequencing.

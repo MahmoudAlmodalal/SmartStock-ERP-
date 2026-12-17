@@ -1,4 +1,5 @@
 import { computed, ref } from "vue";
+import type { ApiErrorCode } from "./api";
 import ar from "./locales/ar";
 import de from "./locales/de";
 import en from "./locales/en";
@@ -9,7 +10,7 @@ export const LOCALES: { code: Locale; label: string }[] = [
   { code: "en", label: "English" },
   { code: "ar", label: "العربية" },
 ];
-const messages = { de, en, ar } as const;
+const messages = { de, en, ar } satisfies Record<Locale, { errors: Record<ApiErrorCode, string> }>;
 const STORAGE_KEY = "smartstock:locale";
 
 /** Stored choice first, then the browser language, then German. */
@@ -47,9 +48,24 @@ export const t = (path: string, params: Record<string, string | number> = {}) =>
   translate(locale.value, path, params);
 
 export const numberFormat = computed(() => new Intl.NumberFormat(locale.value));
-export const dateFormat = computed(
-  () => new Intl.DateTimeFormat(locale.value === "ar" ? "en-GB" : locale.value, { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }),
-);
+export const siteTimezone = ref("UTC");
+function formatter(timeZone: string) {
+  return new Intl.DateTimeFormat(locale.value === "ar" ? "en-GB" : locale.value,
+    { dateStyle: "short", timeStyle: "short", timeZone });
+}
+export const dateFormat = computed(() => {
+  try { return formatter(siteTimezone.value); }
+  catch { return formatter("UTC"); }
+});
+
+// Frappe returns some wall-clock fields without a UTC offset. Preserve their
+// clock reading regardless of the browser's location, even across DST changes.
+const wallClock = computed(() => formatter("UTC"));
+export function displaySiteTime(value: string) {
+  const iso = value.replace(" ", "T");
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/.test(iso)) return dateFormat.value.format(new Date(iso));
+  return wallClock.value.format(new Date(iso + "Z"));
+}
 
 export const unitLabel = (code = "") => code === "pcs" ? t("piece") : code;
 export const displayDate = (iso: string) => locale.value === "ar"

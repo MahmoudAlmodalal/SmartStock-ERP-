@@ -81,6 +81,13 @@ jobs:
         run: |
           runtime/setup-tenant-fixtures "$RUN_ID"
           runtime/verify-tenant-fixtures "$RUN_ID"
+      - name: Check each site's database and worker queues privately
+        timeout-minutes: 3
+        run: |
+          for tenant in a b; do
+            runtime/compose exec -T backend bench --site "fixture-$RUN_ID-$tenant.smartstock.localhost" \
+              execute smartstock.runtime.verify_dependencies
+          done
       - name: Show where assets are served from
         run: |
           runtime/compose exec -T frontend sh -c 'ls -la /home/frappe/frappe-bench/sites/assets /home/frappe/frappe-bench/assets | head -30; ls /home/frappe/frappe-bench/sites/assets/smartstock/frontend' || true
@@ -114,6 +121,7 @@ jobs:
           ../runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             execute smartstock.fixtures.enable_browser_blind_count
           node e2e/real-smoke.mjs
+          node e2e/workspace-layout.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

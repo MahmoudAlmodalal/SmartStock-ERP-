@@ -1,0 +1,54 @@
+entity,schema,fields,links,unique_fields
+SmartStock Accounting Export Batch,smartstock/smartstock/doctype/smartstock_accounting_export_batch/smartstock_accounting_export_batch.json,14,SmartStock Company,
+SmartStock Accounting Transfer,smartstock/smartstock/doctype/smartstock_accounting_transfer/smartstock_accounting_transfer.json,8,SmartStock Company,transfer_key
+SmartStock Amazon Cursor,smartstock/smartstock/doctype/smartstock_amazon_cursor/smartstock_amazon_cursor.json,7,SmartStock Company,account_key
+SmartStock Assembly Inspection,smartstock/smartstock/doctype/smartstock_assembly_inspection/smartstock_assembly_inspection.json,10,SmartStock Company|SmartStock Order|Stock Entry|User|Work Order,
+SmartStock Blind Count Attempt,smartstock/smartstock/doctype/smartstock_blind_count_attempt/smartstock_blind_count_attempt.json,9,SmartStock Blind Count Baseline|SmartStock Company|User,operation_key|stage_key
+SmartStock Blind Count Baseline,smartstock/smartstock/doctype/smartstock_blind_count_baseline/smartstock_blind_count_baseline.json,10,SmartStock Blind Count Baseline|SmartStock Company|SmartStock Company Product|SmartStock Location|User,operation_key
+SmartStock Blind Count Disposition,smartstock/smartstock/doctype/smartstock_blind_count_disposition/smartstock_blind_count_disposition.json,8,SmartStock Blind Count Attempt|SmartStock Blind Count Baseline|SmartStock Company|User,investigation_root|operation_key
+SmartStock Blind Count Lease,smartstock/smartstock/doctype/smartstock_blind_count_lease/smartstock_blind_count_lease.json,4,SmartStock Blind Count Baseline|User,scope_key
+SmartStock Blind Count Observation,smartstock/smartstock/doctype/smartstock_blind_count_observation/smartstock_blind_count_observation.json,6,SmartStock Company|SmartStock Company Product|SmartStock Location|User,operation_key
+SmartStock Build Schedule,smartstock/smartstock/doctype/smartstock_build_schedule/smartstock_build_schedule.json,4,SmartStock Company|Work Order,
+SmartStock Carrier Label,smartstock/smartstock/doctype/smartstock_carrier_label/smartstock_carrier_label.json,14,Delivery Note|SmartStock Company,delivery_note
+SmartStock Company,smartstock/smartstock/doctype/smartstock_company/smartstock_company.json,8,Company,company
+SmartStock Company Membership,smartstock/smartstock/doctype/smartstock_company_membership/smartstock_company_membership.json,10,SmartStock Company|User,
+SmartStock Company Product,smartstock/smartstock/doctype/smartstock_company_product/smartstock_company_product.json,12,Item|SmartStock Company|SmartStock Supplier,item
+SmartStock Customer Payment,smartstock/smartstock/doctype/smartstock_customer_payment/smartstock_customer_payment.json,10,Currency|Payment Entry|SmartStock Company|SmartStock Order,operation_key|terminal_key
+SmartStock DATEV Batch,smartstock/smartstock/doctype/smartstock_datev_batch/smartstock_datev_batch.json,10,SmartStock Company,
+SmartStock Import Review,smartstock/smartstock/doctype/smartstock_import_review/smartstock_import_review.json,8,SmartStock Company,
+SmartStock Invitation,smartstock/smartstock/doctype/smartstock_invitation/smartstock_invitation.json,9,SmartStock Company,
+SmartStock Location,smartstock/smartstock/doctype/smartstock_location/smartstock_location.json,5,SmartStock Warehouse|Warehouse,erpnext_warehouse
+SmartStock Membership Audit,smartstock/smartstock/doctype/smartstock_membership_audit/smartstock_membership_audit.json,7,SmartStock Company,
+SmartStock Metric Snapshot,smartstock/smartstock/doctype/smartstock_metric_snapshot/smartstock_metric_snapshot.json,4,,snapshot_key
+SmartStock Notification,smartstock/smartstock/doctype/smartstock_notification/smartstock_notification.json,7,SmartStock Company,event_key
+SmartStock Order,smartstock/smartstock/doctype/smartstock_order/smartstock_order.json,39,Currency|SmartStock Company|SmartStock Location|SmartStock Order Line|SmartStock Sales Customer|SmartStock Shipment Return|Stock Entry,
+SmartStock Order Line,smartstock/smartstock/doctype/smartstock_order_line/smartstock_order_line.json,6,SmartStock Company Product,
+SmartStock Portal Access,smartstock/smartstock/doctype/smartstock_portal_access/smartstock_portal_access.json,4,SmartStock Company|SmartStock Sales Customer|User,
+SmartStock Portal Return,smartstock/smartstock/doctype/smartstock_portal_return/smartstock_portal_return.json,8,Delivery Note|SmartStock Company|SmartStock Order|SmartStock Sales Customer|SmartStock Shipment|User,
+SmartStock Putaway Rehearsal Record,smartstock/smartstock/doctype/smartstock_putaway_rehearsal_record/smartstock_putaway_rehearsal_record.json,14,Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry|User|Warehouse,operation_key|stock_entry
+SmartStock Receipt,smartstock/smartstock/doctype/smartstock_receipt/smartstock_receipt.json,16,Purchase Order|Purchase Receipt|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Warehouse|Stock Entry,
+SmartStock Receiving Line,smartstock/smartstock/doctype/smartstock_receiving_line/smartstock_receiving_line.json,9,,operation_ref
+SmartStock Repair,smartstock/smartstock/doctype/smartstock_repair/smartstock_repair.json,12,Sales Invoice|SmartStock Company|SmartStock Sales Customer,
+SmartStock Repair Activity,smartstock/smartstock/doctype/smartstock_repair_activity/smartstock_repair_activity.json,8,SmartStock Company|SmartStock Repair|Stock Entry,
+SmartStock Repair Approval,smartstock/smartstock/doctype/smartstock_repair_approval/smartstock_repair_approval.json,5,SmartStock Company|SmartStock Repair|SmartStock Sales Customer,
+SmartStock Repair Component Check,smartstock/smartstock/doctype/smartstock_repair_component_check/smartstock_repair_component_check.json,7,SmartStock Company|SmartStock Company Product|SmartStock Repair,
+SmartStock Repair Installation,smartstock/smartstock/doctype/smartstock_repair_installation/smartstock_repair_installation.json,8,SmartStock Company|SmartStock Repair|SmartStock Repair Activity,issue_activity
+SmartStock Repair Replacement,smartstock/smartstock/doctype/smartstock_repair_replacement/smartstock_repair_replacement.json,11,SmartStock Company|SmartStock Repair|SmartStock Repair Component Check|SmartStock Repair Installation,installation
+SmartStock Sales Customer,smartstock/smartstock/doctype/smartstock_sales_customer/smartstock_sales_customer.json,6,Customer|SmartStock Company,erp_customer
+SmartStock Sales Price List,smartstock/smartstock/doctype/smartstock_sales_price_list/smartstock_sales_price_list.json,3,SmartStock Company,
+SmartStock Sales Quote,smartstock/smartstock/doctype/smartstock_sales_quote/smartstock_sales_quote.json,12,Currency|SmartStock Company|SmartStock Order|SmartStock Sales Customer|SmartStock Sales Price List,
+SmartStock Serial Reservation,smartstock/smartstock/doctype/smartstock_serial_reservation/smartstock_serial_reservation.json,2,,serial_key
+SmartStock Shipment,smartstock/smartstock/doctype/smartstock_shipment/smartstock_shipment.json,14,Delivery Note|Sales Invoice|SmartStock Company|SmartStock Location|SmartStock Order|SmartStock Shipment Return|Stock Entry,
+SmartStock Shipment Return,smartstock/smartstock/doctype/smartstock_shipment_return/smartstock_shipment_return.json,10,Delivery Note|Sales Invoice|SmartStock Company|SmartStock Location|SmartStock Order|SmartStock Shipment|Stock Entry,
+SmartStock Stock Count,smartstock/smartstock/doctype/smartstock_stock_count/smartstock_stock_count.json,10,SmartStock Company|SmartStock Company Product|SmartStock Location,count_key
+SmartStock Subscription Event,smartstock/smartstock/doctype/smartstock_subscription_event/smartstock_subscription_event.json,3,,event_number|operation_ref
+SmartStock Supplier,smartstock/smartstock/doctype/smartstock_supplier/smartstock_supplier.json,4,SmartStock Company,
+SmartStock Supplier Bill Lot,smartstock/smartstock/doctype/smartstock_supplier_bill_lot/smartstock_supplier_bill_lot.json,9,Currency|Purchase Invoice|SmartStock Company|SmartStock Supplier Order|Stock Entry,invoice_line_id
+SmartStock Supplier Order,smartstock/smartstock/doctype/smartstock_supplier_order/smartstock_supplier_order.json,23,Currency|Payment Entry|Purchase Invoice|SmartStock Company|SmartStock Company Product|SmartStock Location|SmartStock Supplier|SmartStock Supplier Order Line|Stock Entry,
+SmartStock Supplier Order Line,smartstock/smartstock/doctype/smartstock_supplier_order_line/smartstock_supplier_order_line.json,7,SmartStock Company Product,
+SmartStock Supplier Price Proposal,smartstock/smartstock/doctype/smartstock_supplier_price_proposal/smartstock_supplier_price_proposal.json,17,Currency|SmartStock Company|SmartStock Company Product|SmartStock Supplier Order|User,
+SmartStock Supplier Receipt,smartstock/smartstock/doctype/smartstock_supplier_receipt/smartstock_supplier_receipt.json,6,SmartStock Location|SmartStock Supplier Order|Stock Entry,
+SmartStock Supplier RMA,smartstock/smartstock/doctype/smartstock_supplier_rma/smartstock_supplier_rma.json,12,Batch|DocType|Item|Serial No|SmartStock Company|Stock Ledger Entry,unit_key
+SmartStock Warehouse,smartstock/smartstock/doctype/smartstock_warehouse/smartstock_warehouse.json,3,SmartStock Company|Warehouse,warehouse
+SmartStock Warehouse Assignment,smartstock/smartstock/doctype/smartstock_warehouse_assignment/smartstock_warehouse_assignment.json,3,SmartStock Company Membership|SmartStock Warehouse,
+SmartStock Workspace Preference,smartstock/smartstock/doctype/smartstock_workspace_preference/smartstock_workspace_preference.json,6,,preference_key

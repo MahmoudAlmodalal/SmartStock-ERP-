@@ -8,6 +8,10 @@ All calls below take `company_id`. Run the Frappe site migration before deployin
 
 ### Store setup
 
+For a German site configure Europe/Berlin in Frappe and EUR in the ERPNext company before launch. In Finance, the German preset prepares DE, EUR-only sales and purchases, and DATEV for an eligible EUR company. It does not save automatically. Server validation requires an approved private DATEV profile. The preset does not assign a VAT rate or clear an active local tax template.
+
+The selected company context includes the site's IANA `site_timezone`. Movement timestamps use UTC. Audit creation times and invitation expiry fields use unzoned site-local time. Changing the interface language must not shift the business date.
+
 Choose the company base currency in ERPNext Company setup before posting stock or accounting transactions. For a Palestinian company choose ILS and enable **Allow Multi Currency Invoices Against Single Party Account** in ERPNext Accounts Settings when using shared receivable accounts. Create Currency Exchange entries from each transaction currency to base, with the correct buying or selling flag. Configure a company Sales Taxes and Charges Template with all taxes included in the price. In Finance apply the Palestine defaults, select the approved template and save. The preset enables ILS, USD and EUR, with ILS sales and USD purchases. Applying the preset does not convert existing books or assign a tax percentage.
 
 ### Customer payments, deposits and balances
@@ -34,7 +38,15 @@ Use active, non-group accounts belonging to the mapped ERPNext company in the se
 
 Receipts settle open invoices oldest first. Any remainder becomes an advance for that order. Shipment invoices apply linked advances as they are issued. Reverse active advances in ERPNext before cancelling an order. Overpayments are rejected.
 
+The optional `card_terminal` method uses a company-specific Bank mapping. It is limited to posted invoices. Where available, `terminal_due` is the maximum billed outstanding amount in order currency. Require `terminal_confirmed: true` and a unique terminal transaction ID in `reference_number`. Never send card data. This records a payment confirmed on a separate device. It does not charge a card or issue a fiscal receipt.
+
 The response includes `payment_entry` and the same balance fields as `list_orders`, `issue_invoice` and `get_invoice`. Amounts are decimal strings in `currency`. The fields are `total_amount`, `paid_amount`, `outstanding_amount` and `payment_status` (unpaid, partial, paid). They are null for orders with no reliable total. Applied credits reduce outstanding debt without counting as cash received. Each Delivery Note shows the entire order balance. Invoice views show only the individual invoice balance.
+
+### Daily cash and terminal receipts
+
+`GET daily_receipts(company_id, day)` requires an active browser session and `manage_invoices`. Supply a site-local posting date in YYYY-MM-DD format through today. The response contains `day` and `totals` grouped by payment method and currency, with a decimal-string amount, document count and number of inconsistent Payment Entries. An empty array indicates no matching receipts.
+
+Count SmartStock cash and standalone terminal receipts linked to submitted ERPNext Payment Entries for the same company and day. Count a split payment once per tender. Cash includes advances. Compare against gross receipts before fees and refunds. The comparison amount stays in the browser. No journal, settlement or register close is posted.
 
 ### Order and maintenance numbers
 
@@ -100,6 +112,8 @@ A selected company may also return `dashboard_view`. All active memberships supp
 
 Owners, administrators and warehouse employees can also receive `receive_stock` through an explicit company membership grant. Receiving and stock reads still check warehouse assignments.
 
+`update_member` accepts independent `pick_orders` and `dispatch_orders` flags for active owners and warehouse employees. These flags default to zero. Deactivation and role changes clear them unless the new eligible role receives an explicit grant. `list_members` returns both flags. Administrators continue to use `manage_orders`. Neither grant includes sales management, financial records, customer contact details or access to unassigned warehouses. Migrate the site before serving this version to add the membership fields.
+
 Owners and warehouse employees can receive either PC permission independently. Viewers remain read-only.
 
 Context errors include an `error` object with `code` and `message`. Missing sessions and disabled users return HTTP 401 with `authentication_required`. A malformed `company_id` returns HTTP 400 with `validation_error` and `error.fields.company_id`. A request for an inactive company returns HTTP 403 with `company_inactive` after checking active membership. Forbidden selections return HTTP 403 with `permission_denied`.
@@ -148,7 +162,9 @@ Require an authenticated session and CSRF validation on writes. On a transport e
 
 - `import_orders` accepts one company, approved seller account and validated file. Returns counts for new orders, duplicates and rows requiring review. A key consisting of company, channel, seller account, marketplace and external order ID identifies an imported order. When the seller file carries Amazon address columns (`buyer-name` or `recipient-name`, `ship-address-1/2/3`, `ship-city`, `ship-state`, `ship-postal-code`, `ship-country`), the recipient name and address are kept on the order and printed on its delivery note. Old files without these columns import as before.
 - `confirm_order` reserves stock for a whole order or none of it. It creates and submits an ERPNext Sales Order whose item rows name the shelves, so reservations carry the shelf. When any line is short it creates nothing, sets the order to `shortage` and returns the missing quantities. It can be repeated after stock arrives. `cancel_order` releases the reservations and cancels the Sales Order, and repeating it is safe. Both need `manage_orders`.
-- `get_pick_list` returns the internal list (SKU, name, shelf code, quantity) for a confirmed or picked order. `confirm_pick` moves the whole reserved order to the staging warehouse with a Material Transfer and keeps it reserved there, and a repeat returns the same result. `dispatch_order` ships a picked order through one Delivery Note from staging, and a repeat returns the same note. `cancel_order` on a picked order sets `return_pending`: the pieces stay in staging and unavailable until `confirm_return` moves them back to their shelves and closes the order. A dispatched order cannot be cancelled. All four need `manage_orders`.
+- GET `assigned_pick_list(company_id, reference)` accepts an exact display code or external order reference and returns the same internal lines as `get_pick_list`. Missing, ambiguous or unassigned references return `order_not_found`. Every source shelf must be active and assigned, including previously picked lines. Orders staged directly from assembly and split shipments require a manager.
+- `pick_orders` permits viewing, printing and confirming assigned picks. `dispatch_orders` permits viewing a staged pick and dispatching the entire order. `confirm_pick` moves the reserved units to staging with a Material Transfer and keeps them reserved there. `dispatch_order` posts one Delivery Note. Repeating a completed full pick or dispatch returns its existing result. After a lost response, look up the order again before acting.
+- `manage_orders` retains all picking and dispatch actions, cancellation and return confirmation. `cancel_order` on a picked order sets `return_pending`. The pieces stay in staging and unavailable until `confirm_return` moves them back to the shelves and closes the order. A dispatched order cannot be cancelled.
 - Serve order details, stock allocations and PDFs within the selected company. Use separate write operations for order confirmation, pick confirmation, assembly completion, dispatch, and invoice issuance. Validate the current state and use an operation reference for each write.
 - For finance, expose the invoice and its synchronization status. Use the invoice identity and destination as the stable accounting transfer key. A manual retry is authorized and reuses that key. Ambiguous delivery requires reconciliation before retrying on a destination without idempotent delivery support.
 

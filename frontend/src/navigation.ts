@@ -14,7 +14,9 @@ export function permitted(caps: string[], canBlindCount = false) {
   const access: Record<View, boolean> = {
     home: true, stock: caps.includes("view_stock"), warehouse: caps.includes("view_stock"),
     receiving: caps.includes("receive_stock"), catalog: caps.includes("manage_catalog"),
-    members, reports: members, orders: orders || caps.includes("configure_pc") || caps.includes("assemble_pc"), quotes: orders, repairs: orders,
+    members, reports: members,
+    orders: orders || ["configure_pc", "assemble_pc", "pick_orders", "dispatch_orders"].some(cap => caps.includes(cap)),
+    quotes: orders, repairs: orders,
     finance: caps.includes("manage_invoices"), blindCount: canBlindCount,
   };
   const views = VIEWS.filter(v => access[v]);

@@ -9,12 +9,20 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, OWNER, SINGLE_RECEIVER, VIEWER
+from smartstock.fixture_data import (
+    ADMINISTRATOR,
+    COMPANY_A,
+    COMPANY_B,
+    LOCATION_A1_A01,
+    OWNER,
+    PRODUCT_A,
+    SINGLE_RECEIVER,
+    VIEWER,
+)
 from smartstock.operations_report import stock_ageing, summary
 from smartstock.stock_count import count_stock
 from smartstock.stock_reads import list_balances
 from smartstock.stock_report import _cell, stock_report
-from smartstock.fixture_data import LOCATION_A1_A01, PRODUCT_A
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_receiving import signed_in_as
 
@@ -24,6 +32,22 @@ def rows(report):
 
 
 class TestStockReport(IntegrationTestCase):
+    def test_summary_matches_scoped_csv_totals_without_rendering_a_download(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(6)
+        for actor in (ADMINISTRATOR, OWNER):
+            with self.subTest(actor=actor), signed_in_as(actor):
+                report = stock_report(COMPANY_A)
+                with patch("smartstock.stock_report.csv.writer", side_effect=AssertionError("unexpected CSV")):
+                    stock = summary(COMPANY_A)["stock"]
+                self.assertEqual(stock, {
+                    "on_hand": report["total_on_hand"], "reserved": report["total_reserved"],
+                    "unavailable": report["total_unavailable"], "value": report["stock_value"],
+                    "currency": report["currency"],
+                })
+        with signed_in_as(SINGLE_RECEIVER), self.assertRaises(AccessError):
+            summary(COMPANY_A)
+
     def test_operations_report_uses_the_site_day_for_defaults_and_the_ageing_limit(self):
         original_getdate = frappe.utils.getdate
 

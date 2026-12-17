@@ -7,9 +7,8 @@ import frappe
 from smartstock import assembly_inspections, notifications, pick_serials, shipments
 from smartstock.access import COMPANY, AccessError, public_uuid
 from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
+from smartstock.fulfillment_access import check_assignment, operator
 from smartstock.members import _record_audit
-from smartstock.printouts import identifier, labels, page
-from smartstock.receipt_rules import serial_numbers
 from smartstock.orders import (
     ORDER,
     _address_html,
@@ -20,17 +19,19 @@ from smartstock.orders import (
     _shelves,
     require_marketplace_clearance,
 )
+from smartstock.printouts import identifier, labels, page
+from smartstock.receipt_rules import serial_numbers
 
 STAGING_NAME = "SmartStock Staging"
 PICK_GUARD_PROFILE = "smartstock_blind_count_pick_guard"
 
 
 def _reservations(sales_order: str) -> list:
-    return frappe.get_all(
+    return frappe.db.get_values(
         "Stock Reservation Entry",
         {"voucher_type": "Sales Order", "voucher_no": sales_order, "docstatus": 1},
-        ["name", "warehouse", "item_code", "reserved_qty", "voucher_detail_no"],
-        order_by="creation asc, name asc",
+        ["name", "company", "warehouse", "item_code", "reserved_qty", "delivered_qty", "voucher_detail_no"],
+        order_by="creation asc, name asc", as_dict=True, for_update=True,
     )
 
 
@@ -92,19 +93,55 @@ def _record(order) -> list[dict]:
     return frappe.parse_json(order.pick_record or "[]")
 
 
+def _operator_order(access, order_id):
+    order, status = _locked_order(access, order_id)
+    delegated = "manage_orders" not in access.capabilities
+    if delegated:
+        order = frappe.get_doc(ORDER, order.name, for_update=True)
+    entries = []
+    if order.sales_order and (status in ("confirmed", "picking") or (delegated and status == "picked")):
+        entries = _reservations(order.sales_order)
+    if delegated:
+        staging = f"{STAGING_NAME} - {frappe.db.get_value('Company', access.erpnext_company, 'abbr')}"
+        check_assignment(access, order, _record(order), entries, staging)
+    return order, status, entries
+
+
+def assigned_pick_list(company_id: str, reference: str):
+    """Exact reference lookup exposes only the authorized pick list, never order pricing."""
+    access = operator(public_uuid(company_id, "company_id"))
+    if not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 140:
+        raise _invalid("reference", "Enter one order number or external reference.")
+    matches = frappe.get_all(
+        ORDER, filters={"company": access.company_id},
+        or_filters={"portal_reference": reference.strip(), "external_order_id": reference.strip()},
+        pluck="name", limit_page_length=2,
+    )
+    if len(matches) == 1:
+        try:
+            return _pick_list(access, matches[0])
+        except AccessError as error:
+            if error.code != "permission_denied":
+                raise
+    raise AccessError("order_not_found", 404, "No assigned order matches this reference.")
+
+
 def get_pick_list(company_id: str, order_id: str) -> dict[str, Any]:
     """The internal Kommissionierliste: item, quantity and shelf. Reads only.
 
     While an order is only partly picked, `lines` are the pieces still to collect and `picked` the ones in staging.
     """
-    access = _manager(public_uuid(company_id, "company_id"))
-    order, status = _locked_order(access, order_id)
+    return _pick_list(operator(public_uuid(company_id, "company_id")), order_id)
+
+
+def _pick_list(access, order_id):
+    order, status, entries = _operator_order(access, order_id)
     if status not in ("confirmed", "picking", "picked", "return_pending", "partially_dispatched", "dispatched"):
         raise AccessError("order_state", 409, "Only an order with reserved stock has a pick list.")
     if status in ("picked", "return_pending", "partially_dispatched", "dispatched"):
         return _view(order, status, _record(order))
     shelf_of = _shelves(access.company_id)
-    shelf_rows = [_line(access, shelf_of, e) for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
+    shelf_rows = [_line(access, shelf_of, e) for e in entries if e.warehouse in shelf_of]
     return _view(order, status, shelf_rows, _record(order) if status == "picking" else None)
 
 
@@ -173,16 +210,15 @@ def confirm_pick(payload: dict[str, Any]) -> dict[str, Any]:
     unknown = sorted(set(payload) - {"company_id", "order_id", "picked"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
-    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
-    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
-    order, status = _locked_order(access, payload.get("order_id"))
+    access = operator(public_uuid(payload.get("company_id"), "company_id"), "pick_orders")
+    order, status, reservations = _operator_order(access, payload.get("order_id"))
     if status == "picked":
         return _view(order, status, _record(order))
     require_marketplace_clearance(order)
     if status not in ("confirmed", "picking") or not order.sales_order:
         raise AccessError("order_state", 409, "Only an order with reserved stock can be picked.")
     shelf_of = _shelves(access.company_id)
-    entries = [e for e in _reservations(order.sales_order) if e.warehouse in shelf_of]
+    entries = [e for e in reservations if e.warehouse in shelf_of]
     if not entries:
         raise AccessError("reservation_failed", 409, "The order has no reservations to pick.")
     lines = [_line(access, shelf_of, e) for e in entries]
@@ -262,10 +298,11 @@ def dispatch_order(payload: dict[str, Any]) -> dict[str, Any]:
     unknown = sorted(set(payload) - {"company_id", "order_id", "operation_reference", "lines"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
-    access = _manager(public_uuid(payload.get("company_id"), "company_id"))
-    frappe.db.get_value(COMPANY, access.company_id, "name", for_update=True)
-    order, status = _locked_order(access, payload.get("order_id"))
+    access = operator(public_uuid(payload.get("company_id"), "company_id"), "dispatch_orders")
+    order, status, _ = _operator_order(access, payload.get("order_id"))
     split = "operation_reference" in payload or "lines" in payload
+    if split and "manage_orders" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Partial shipments require order management.")
     selected = shipments.quantities(payload.get("lines")) if split else None
     ref = public_uuid(payload.get("operation_reference"), "operation_reference") if split else None
     if split:

@@ -26,6 +26,7 @@ const scope = (order: PortalOrder, shipment: PortalShipment) => ({
 });
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return;
   error.value = null;
   busy.value = true;
   try {
@@ -34,6 +35,8 @@ async function run(action: () => Promise<void>) {
     const failure = e as ApiError;
     if (failure.code === "authentication_required") {
       accounts.value = null;
+      accountId.value = "";
+      returned.value = devices.value = null;
       view.value = null;
       repairs.value = null;
       signIn.value = true;
@@ -48,11 +51,23 @@ async function load(page = 1) {
   returned.value = devices.value = null;
 }
 
-onMounted(() => run(async () => {
+async function loadAccount() {
+  // Commit these together so a late reply after one request fails cannot
+  // replace a different account's results on the next search.
+  const [orders, service] = await Promise.all([
+    api.portalOrders(accountId.value, 1, applied.value),
+    api.portalRepairs(accountId.value, 1, applied.value),
+  ]);
+  view.value = orders;
+  repairs.value = service;
+}
+
+const start = () => run(async () => {
   accounts.value = (await api.portalAccounts()).accounts;
   accountId.value = accounts.value[0]?.account_id ?? "";
-  if (accountId.value) await Promise.all([load(), loadRepairs(1)]);
-}));
+  if (accountId.value) await loadAccount();
+});
+onMounted(start);
 
 function savePdf(base64: string, name: string) {
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -93,7 +108,7 @@ const searchRecords = () => run(async () => {
   returned.value = null;
   devices.value = null;
   repairs.value = null;
-  await Promise.all([load(), loadRepairs(1)]);
+  await loadAccount();
 });
 const signOut = () => run(async () => {
   await api.logout();
@@ -112,7 +127,7 @@ function selectLanguage(event: Event) {
     <main class="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
       <header class="flex flex-wrap items-center justify-between gap-2">
         <h1 class="text-2xl font-semibold">{{ t("portalTitle") }}</h1>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <select :aria-label="t('theme')" :value="theme" :class="button" @change="selectTheme">
             <option v-for="th in THEMES" :key="th" :value="th">{{ t("theme" + th[0].toUpperCase() + th.slice(1)) }}</option>
           </select>
@@ -124,7 +139,12 @@ function selectLanguage(event: Event) {
         </div>
       </header>
       <SignIn v-if="signIn" />
-      <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
+      <p v-if="busy && !view" role="status" :class="card">{{ t("loading") }}</p>
+      <div v-if="error" role="alert" class="text-red-800 dark:text-red-300">
+        {{ t('errors.' + error.code) }}
+        <button v-if="!view" type="button" :class="button" :disabled="busy"
+          @click="accounts ? searchRecords() : start()">{{ t("retry") }}</button>
+      </div>
       <template v-if="accounts">
         <p v-if="!accounts.length" :class="card">{{ t("portalNoAccess") }}</p>
         <label v-else>{{ t("portalAccount") }}
@@ -133,14 +153,14 @@ function selectLanguage(event: Event) {
           </select>
         </label>
       </template>
-      <form v-if="accountId" @submit.prevent="searchRecords" class="flex gap-2 items-end">
-        <label class="grow">{{ t("recordSearch") }}<input type="search" class="field" v-model="search" maxlength="140"/></label>
+      <form v-if="accountId" @submit.prevent="searchRecords" class="flex flex-wrap gap-2 items-end">
+        <label class="grow min-w-0">{{ t("recordSearch") }}<input type="search" class="field" v-model="search" maxlength="140"/></label>
         <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
       </form>
       <template v-if="view">
         <SectionLinks v-if="repairs?.repairs.length" :sections="['ordersTitle','navRepairs']" />
         <h2 id="ordersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("ordersTitle") }}</h2>
-        <p v-if="!view.orders.length">{{ t("ordersEmpty") }}</p>
+        <p v-if="!view.orders.length" role="status">{{ t(applied ? "portalOrdersNoMatch" : "portalOrdersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="order in view.orders" :key="order.order_id" :class="card" data-test="portal-order">
             <p class="font-medium"><bdi class="code" dir="ltr">{{ order.display_code || publicReference(order.reference) }}</bdi>

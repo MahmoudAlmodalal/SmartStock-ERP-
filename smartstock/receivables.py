@@ -15,7 +15,8 @@ from smartstock.members import _record_audit
 from smartstock.orders import _as_erpnext, _invalid, _locked_order
 
 RECORD = "SmartStock Customer Payment"
-METHODS = {"cash": "Cash", "bank_transfer": "Bank", "check": "Bank"}
+TERMINAL = "card_terminal"
+METHODS = {"cash": "Cash", "bank_transfer": "Bank", "check": "Bank", TERMINAL: "Bank"}
 FIELDS = [
     "name",
     "currency",
@@ -145,7 +146,7 @@ def _names(order, parts):
     return {row.sales_invoice for row in [order, *parts] if row.sales_invoice}
 
 
-def balances(company, orders, groups):
+def balances(company, orders, groups, *, company_id=None):
     """Read once per page. An applied advance leaves the SO and enters the invoice."""
     ids = [row.sales_order for row in orders if row.sales_order]
     if not ids:
@@ -190,19 +191,20 @@ def balances(company, orders, groups):
         _, advance = _allocated(so, advances)
         views = [invoice_balance(d, payments) for d in docs]
         paid = advance + sum(Decimal(v["paid_amount"]) for v in views)
-        due = (
-            max(0, total - billed)
-            - advance
-            + sum(Decimal(v["outstanding_amount"]) for v in views)
-        )
+        billed_due = sum(Decimal(v["outstanding_amount"]) for v in views)
+        due = max(0, total - billed) - advance + billed_due
         result[order.name] = _summary(total, paid, due, so.currency)
+        if company_id and billed_due > 0 and due > 0:
+            terminal = _method_config(company_id, so.currency, TERMINAL)
+            if terminal.get("account") and terminal.get("mode"):
+                result[order.name]["terminal_due"] = str(money(min(billed_due, due)))
     return result
 
 
 def balance(company, order, parts=None):
     if parts is None:
         parts = shipments.list_for_orders(order.company, [order.name])
-    return balances(company, [order], {order.name: parts}).get(order.name, EMPTY)
+    return balances(company, [order], {order.name: parts}, company_id=order.company).get(order.name, EMPTY)
 
 
 def _configuration():
@@ -213,15 +215,17 @@ def _configuration():
     )
 
 
+def _method_config(company_id, currency, method):
+    config = frappe.conf.get("smartstock_receivables")
+    for key in (company_id, currency, method):
+        config = config.get(key) if isinstance(config, dict) else None
+    return config if isinstance(config, dict) else {}
+
+
 def _post(company_id, so, docs, method, amount, number, day):
     from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 
-    config = (
-        (frappe.conf.get("smartstock_receivables") or {})
-        .get(company_id, {})
-        .get(so.currency, {})
-        .get(method, {})
-    )
+    config = _method_config(company_id, so.currency, method)
     account, mode = config.get("account"), config.get("mode")
     if (
         not account
@@ -267,6 +271,8 @@ def _post(company_id, so, docs, method, amount, number, day):
         )
         remaining -= portion
     if remaining:
+        if method == TERMINAL:
+            raise _invalid("amount", "The terminal payment exceeds the invoiced balance.")
         allocations.append(("Sales Order", so.name, money(remaining * _rate(so))))
     party = sum(row[2] for row in allocations)
     if any(row[2] <= 0 for row in allocations):
@@ -325,6 +331,52 @@ def _post(company_id, so, docs, method, amount, number, day):
     return entry.name
 
 
+def _terminal_key(company_id, number, confirmed):
+    # The processor transaction ID is the only terminal data we accept.
+    if confirmed is not True:
+        raise _invalid("terminal_confirmed", "Confirm the approved amount on the terminal.")
+    if (not isinstance(number, str)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{2,63}", number)
+            or re.search(r"\d{12}", re.sub(r"[._/-]", "", number))):
+        raise _invalid("reference_number", "Enter a unique terminal transaction ID without card details.")
+    return hashlib.sha256(f"{company_id}:{number.upper()}".encode()).hexdigest()
+
+
+def daily_receipts(company_id, day):
+    """Gross receipts by tender on the ERPNext posting day, excluding cancelled entries."""
+    from smartstock.datev import _date
+    from smartstock.invoice import _finance
+
+    access = _finance(public_uuid(company_id, "company_id"))
+    posting_day = _date(day, "day")
+    if posting_day > frappe.utils.getdate():
+        raise _invalid("day", "Choose today or an earlier date.")
+    rows = frappe.db.sql(
+        """
+        SELECT p.payment_method, p.currency, COUNT(*), SUM(p.amount),
+               SUM(CASE WHEN e.received_amount = p.amount AND e.paid_to_account_currency = p.currency
+                         AND e.payment_type = 'Receive' AND e.party_type = 'Customer'
+                        THEN 0 ELSE 1 END)
+          FROM `tabSmartStock Customer Payment` p
+          JOIN `tabPayment Entry` e ON e.name = p.payment_entry
+         WHERE p.company = %(company)s AND e.company = %(erp)s
+           AND e.posting_date = %(day)s AND e.docstatus = 1
+           AND p.payment_method IN ('cash', 'card_terminal')
+         GROUP BY p.payment_method, p.currency
+         ORDER BY p.currency, p.payment_method
+        """,
+        {"company": access.company_id, "erp": access.erpnext_company, "day": posting_day},
+    )
+    return {
+        "day": str(posting_day),
+        "totals": [
+            {"method": method, "currency": currency, "count": int(count),
+             "amount": str(money(amount)), "exceptions": int(mismatches)}
+            for method, currency, count, amount, mismatches in rows
+        ],
+    }
+
+
 def record_customer_payment(payload):
     from smartstock.invoice import _finance
 
@@ -337,6 +389,7 @@ def record_customer_payment(payload):
         "amount",
         "reference_number",
         "reference_date",
+        "terminal_confirmed",
     }
     if unknown:
         raise _invalid(min(unknown), "Not accepted.")
@@ -350,6 +403,12 @@ def record_customer_payment(payload):
     amount = money(raw)
     number = payload.get("reference_number")
     day = payload.get("reference_date")
+    terminal_key = None
+    if method == TERMINAL:
+        number = number.strip() if isinstance(number, str) else None
+        terminal_key = _terminal_key(access.company_id, number, payload.get("terminal_confirmed"))
+    elif "terminal_confirmed" in payload:
+        raise _invalid("terminal_confirmed", "Select the standalone terminal first.")
     if method != "cash" and (
         not isinstance(number, str) or not 1 <= len(number.strip()) <= 100
     ):
@@ -382,6 +441,13 @@ def record_customer_payment(payload):
                 "This reference identifies a different payment.",
             )
         return dict(view, payment_entry=prior.payment_entry)
+    if terminal_key:
+        if frappe.db.get_value(
+            RECORD, {"company": access.company_id, "terminal_key": terminal_key}, "name", for_update=True
+        ):
+            raise AccessError("terminal_duplicate", 409, "This terminal transaction was already recorded.")
+        if amount > Decimal(view.get("terminal_due", "0")):
+            raise _invalid("amount", "Choose an open invoice with a configured terminal account.")
     if (
         status in ("cancelled", "return_pending", "returned", "return_inspection")
         or not view["payment_status"]
@@ -421,6 +487,7 @@ def record_customer_payment(payload):
             "request_hash": digest,
             "payment_entry": entry,
             "payment_method": method,
+            "terminal_key": terminal_key,
             "amount": float(amount),
             "currency": so.currency,
         }

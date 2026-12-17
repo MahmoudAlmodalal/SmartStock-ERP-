@@ -2,7 +2,7 @@
 import EmailText from "./EmailText.vue";
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
-import { dateFormat, t } from "./i18n";
+import { displaySiteTime, t } from "./i18n";
 
 import SupplierPriceReviewPanel from "./SupplierPriceReview.vue";
 
@@ -86,7 +86,7 @@ async function run(action: () => Promise<unknown>, refreshMembers = true) {
   }
 }
 
-const change = (m: Member, body: { role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number }) =>
+const change = (m: Member, body: { role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number; pick_orders?: number; dispatch_orders?: number }) =>
   run(() => api.updateMember({ company_id: props.companyId, user: m.user, ...body }));
 
 async function sendInvite() {
@@ -125,7 +125,7 @@ async function transfer() {
 const candidates = computed(() => members.value.filter((m) => m.active && m.enabled && m.user !== props.selfLogin));
 
 const revoke = (i: Invitation) => run(() => api.revokeInvitation({ company_id: props.companyId, invitation_id: i.invitation_id }));
-const day = (value: string) => dateFormat.value.format(new Date(value.replace(" ", "T") + "Z"));
+const day = displaySiteTime;
 onMounted(() => load(true));
 // The capabilities can arrive after this screen opens (for example after a reload): fetch the profile then.
 watch(() => props.canEditProfile, async (can) => {
@@ -160,7 +160,7 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
           <thead>
             <tr class="text-start text-slate-700 dark:text-slate-300">
               <th class="text-start">{{ t("memberUser") }}</th><th class="text-start">{{ t("memberRole") }}</th>
-              <th class="text-start">{{ t("memberCanReceive") }}</th><th>{{ t("pcTitle") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th>
+              <th class="text-start">{{ t("memberCanReceive") }}</th><th class="text-start">{{ t("ordersTitle") }}</th><th>{{ t("pcTitle") }}</th><th class="text-start">{{ t("memberStatus") }}</th><th></th>
             </tr>
           </thead>
           <tbody>
@@ -172,6 +172,16 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
                 </select>
               </td>
               <td><label class="inline-flex items-center gap-2"><span class="md:sr-only">{{ t("memberCanReceive") }}</span><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="busy || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></label></td>
+              <td>
+                <label v-for="flag in (['pick_orders','dispatch_orders'] as const)" :key="flag" class="flex min-h-11 items-center gap-2 pe-2">
+                  <input type="checkbox" class="h-5 w-5 shrink-0" :data-test="flag"
+                    :aria-label="t(flag === 'pick_orders' ? 'orderPick' : 'orderDispatch') + ' ' + m.user"
+                    :checked="m.role === 'Administrator' || (!!m[flag] && m.role !== 'Viewer' && m.active)"
+                    :disabled="busy || locked(m) || !m.active || !m.enabled || ['Administrator','Viewer'].includes(m.role)"
+                    @change="change(m, { [flag]: Number(($event.target as HTMLInputElement).checked) })">
+                  {{ t(flag === 'pick_orders' ? 'orderPick' : 'orderDispatch') }}
+                </label>
+              </td>
               <td><label v-for="flag in (['configure_pc','assemble_pc'] as const)" :key="flag" class="block">
                 <input type="checkbox" :checked="m.role === 'Administrator' || (m.role !== 'Viewer' && m[flag])"
                   :disabled="busy || locked(m) || ['Administrator','Viewer'].includes(m.role)"

@@ -146,6 +146,10 @@ def seed() -> dict[str, int]:
             role=role,
             active=active,
             can_receive=int(bool(assigned)),
+            configure_pc=0,
+            assemble_pc=0,
+            pick_orders=0,
+            dispatch_orders=0,
         )
         for warehouse in assigned:
             _record(

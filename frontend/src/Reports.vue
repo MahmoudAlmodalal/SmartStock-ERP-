@@ -2,7 +2,7 @@
 import LocalDate from "./LocalDate.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type OperationsSummary } from "./api";
-import { displayDate, dateFormat, numberFormat, t } from "./i18n";
+import { displayDate, displaySiteTime, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
 const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean }>();
@@ -158,7 +158,7 @@ onMounted(() => run(async () => {
       <p v-if="!audit.rows.length">{{ t("reportNoAudit") }}</p>
       <ul v-else class="mt-2 divide-y divide-slate-300 text-sm dark:divide-slate-700">
         <li v-for="row in audit.rows" :key="row.name" class="py-2">
-          <time>{{ dateFormat.format(new Date(row.creation.replace(' ', 'T'))) }}</time> · {{ row.actor }}<br>
+          <time>{{ displaySiteTime(row.creation) }}</time> · {{ row.actor }}<br>
           <span class="font-medium">{{ row.action }}</span> · {{ row.target_user }}
         </li>
       </ul>

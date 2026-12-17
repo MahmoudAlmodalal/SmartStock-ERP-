@@ -487,7 +487,8 @@ class TestAssemblyToOrder(IntegrationTestCase):
         from smartstock.fixture_data import BOTH_RECEIVER
         from smartstock.pc_builds import workspace
 
-        with acting_as(ADMINISTRATOR):
+        # End the transaction before the next browser session can commit these grants.
+        with signed_in_as(ADMINISTRATOR):
             for user in (BOTH_RECEIVER, OWNER):
                 frappe.db.set_value("SmartStock Company Membership", {"company": COMPANY_A, "user": user},
                                     "configure_pc", 1)

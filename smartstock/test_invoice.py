@@ -3,7 +3,10 @@
 from unittest.mock import patch
 from uuid import uuid4
 import base64
+import csv
 import hashlib
+import io
+from decimal import Decimal
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -128,9 +131,10 @@ class TestReturn(IntegrationTestCase):
         profile = {
             "header": ["EXTF", "700", "21", "Buchungsstapel", "13", "{timestamp}", "", "SS", "", "",
                        "1001", "456", posting_date[:4] + "0101", "4", "{period_start}", "{period_end}",
-                       "Fixture", "", "1", "", "0", "EUR"],
-            "columns": ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Konto",
-                        "Gegenkonto (ohne BU-Schlüssel)", "Belegdatum", "Belegfeld 1"],
+                       "Fixture", "", "1", "0", "0", "EUR"],
+            "columns": ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Kurs",
+                        "Basis-Umsatz", "WKZ Basis-Umsatz", "Konto", "Gegenkonto (ohne BU-Schlüssel)",
+                        "BU-Schlüssel", "Belegdatum", "Belegfeld 1"],
             "accounts": {account: str(10000 + index) for index, account in enumerate(sorted(set(accounts)))},
             "explicit_tax_postings_approved": True,
             "approved_legacy_documents": documents,
@@ -280,7 +284,7 @@ class TestReturn(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: return_shipment({"company_id": COMPANY_A, "order_id": order, "operation_reference": "r"})), "permission_denied")
                 self.assertEqual(code(self, lambda: return_history(COMPANY_A, order)), "permission_denied")
 
-    def test_datev_reserves_postings_in_one_batch_and_records_the_actual_import(self):
+    def test_datev_reserves_postings_in_one_batch_and_records_a_fixture_reference(self):
         with signed_in_as(ADMINISTRATOR):
             _order, invoice = self.shipped("T-DATEV")
             invoice_name = invoice["invoice"]
@@ -290,7 +294,17 @@ class TestReturn(IntegrationTestCase):
                 saved = download_batch(COMPANY_A, batch["batch_id"])
                 raw = base64.b64decode(saved["file_base64"])
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), batch["file_sha256"])
-                self.assertIn(invoice_name, raw.decode("cp1252"))
+                _, columns, *rows = csv.reader(io.StringIO(raw.decode("cp1252")), delimiter=";")
+                self.assertEqual(columns, profile["columns"])
+                self.assertEqual(len(rows), batch["row_count"])
+                debtor = frappe.db.get_value("Sales Invoice", invoice_name, "debit_to")
+                self.assertEqual({row[7] for row in rows}, {profile["accounts"][debtor]})
+                self.assertEqual({row[10] for row in rows}, {invoice_name})
+                debtor_total = sum(
+                    Decimal(row[0].replace(",", ".")) * (1 if row[1] == "H" else -1)
+                    for row in rows
+                )
+                self.assertEqual(debtor_total, Decimal(invoice["total"]))
                 self.assertEqual(list_batches(COMPANY_A)["batches"][0]["status"], "prepared")
                 self.assertEqual(code(self, lambda: create_batch(period)), "datev_empty")
                 accepted = decide_batch({"company_id": COMPANY_A, "batch_id": batch["batch_id"], "status": "accepted", "reference": "FIXTURE-IMPORT"})

@@ -5,7 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from smartstock.pilot_performance import BUDGET_MS, FIRST_POST_ACTIONS, WORKLOAD, InvalidCapture, assess
+from smartstock.pilot_performance import (
+    BUDGET_MS,
+    FIRST_POST_ACTIONS,
+    WORKLOAD,
+    InvalidCapture,
+    assess,
+)
 
 COMMIT = "a" * 40
 IMAGE = "sha256:" + "b" * 64
@@ -27,6 +33,36 @@ def fixture():
 
 
 class PilotPerformanceTest(unittest.TestCase):
+    def test_latency_error_rate_and_successful_throughput_use_the_observed_action_window(self):
+        capture = fixture()
+        attempts = capture["sessions"][0]["attempts"]
+        # Overlapping and out-of-order. A failed attempt ends the observed interval.
+        for index, row in enumerate(attempts[:20]):
+            row.update(started_us=1_000_000 - index * 10_000, elapsed_us=(index + 1) * 10_000)
+        attempts[0].update(ok=False, elapsed_us=810_000)
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "targets_missed")
+        sample = result["sessions"][0]["barcode"]
+        self.assertEqual(sample["p50_us"], 110_000)
+        self.assertEqual(sample["p95_us"], 200_000)
+        self.assertEqual(sample["p99_us"], 810_000)
+        self.assertEqual(sample["error_rate"], 0.05)
+        self.assertEqual(sample["window_us"], 1_000_000)
+        self.assertEqual(sample["throughput_per_second"], 19)
+
+    def test_no_throughput_estimate_for_missing_start_or_empty_sample(self):
+        capture = fixture()
+        del capture["sessions"][0]["attempts"][0]["started_us"]
+        capture["sessions"][1]["attempts"].clear()
+        result = assess(capture, COMMIT, IMAGE)
+        self.assertEqual(result["status"], "unverified")
+        for summary in result["sessions"][:2]:
+            self.assertIsNone(summary["barcode"]["window_us"])
+            self.assertIsNone(summary["barcode"]["throughput_per_second"])
+        self.assertEqual(result["sessions"][0]["barcode"]["error_rate"], 0)
+        for metric in ("p50_us", "p95_us", "p99_us", "error_rate"):
+            self.assertIsNone(result["sessions"][1]["barcode"][metric])
+
     def test_exact_limits_and_nearest_rank(self):
         capture = fixture()
         attempts = capture["sessions"][0]["attempts"]

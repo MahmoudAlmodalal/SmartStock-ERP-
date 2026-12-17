@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Reconciliation from "./Reconciliation.vue";
+import DailyReceipts from "./DailyReceipts.vue";
 import {computed,watch} from "vue";
 import type {CommerceSettings,BatchSummary} from "./api";
 import LocalDate from "./LocalDate.vue";
@@ -54,6 +55,13 @@ watch([start,end,format,settings],()=>{preview.value=undefined;choices.value={};
 function preset(){
   Object.assign(settings.value!,{country:"PS",provider:"generic",currencies:["ILS","USD","EUR"],sales_currency:"ILS",purchase_currency:"USD"});
   if(setup.value)setup.value.open=true;
+}
+function germanPreset() {
+  Object.assign(settings.value!, {
+    country: "DE", provider: "datev", currencies: ["EUR"],
+    sales_currency: "EUR", purchase_currency: "EUR",
+  });
+  if (setup.value) setup.value.open = true;
 }
 const save=()=>run(async()=>{
   const {templates,base_currency,...body}=settings.value!;
@@ -111,6 +119,8 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
             <option value="legacy">{{ t("exportLegacy") }}</option>
           </select>
         </label>
+        <button v-if="settings.base_currency === 'EUR' && !settings.tax_template && (!settings.country || settings.country === 'DE')"
+          type="button" class="action" data-test="export-de" @click="germanPreset">{{ t("exportDE") }}</button>
         <button type="button" class="action" @click="preset">{{ t("exportPS") }}</button>
         <span>{{ t("exportBase") }} · <strong>{{ settings.base_currency }}</strong></span>
       </div>
@@ -164,5 +174,6 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
         </div>
       </li>
     </ul>
+    <DailyReceipts v-if="loaded" :company-id="companyId" :key="companyId" />
   </section>
 </template>

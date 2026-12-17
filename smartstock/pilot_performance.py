@@ -47,10 +47,32 @@ def _candidate_format(commit, image):
             and isinstance(image, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", image))
 
 
-def _p95(values):
-    if not values:
+def _nearest_rank(ordered, percentile):
+    if not ordered:
         return None
-    return sorted(values)[(95 * len(values) + 99) // 100 - 1]
+    return ordered[(percentile * len(ordered) + 99) // 100 - 1]
+
+
+def _action_metrics(group, budget):
+    cold, warm = group["cold"], group["warm"]
+    ordered = sorted(cold + warm)
+    count = len(ordered)
+    failures = group["failures"]
+    p95 = _nearest_rank(ordered, 95)
+    # Use wall time, including idle gaps, without double-counting overlapping requests.
+    windows = group["windows"]
+    duration = None
+    if count and len(windows) == count:
+        duration = max(end for _, end in windows) - min(start for start, _ in windows)
+    return {
+        "budget_ms": budget, "attempts": count, "failures": failures,
+        "cold_attempts": len(cold), "warm_attempts": len(warm),
+        "p50_us": _nearest_rank(ordered, 50), "p95_us": p95, "p99_us": _nearest_rank(ordered, 99),
+        "over_budget": p95 is not None and p95 > budget * 1000,
+        "error_rate": failures / count if count else None,
+        "window_us": duration,
+        "throughput_per_second": (count - failures) * 1_000_000 / duration if duration else None,
+    }
 
 
 def _activity_ranges(windows):
@@ -120,7 +142,7 @@ def assess(capture, commit, image):
         if not isinstance(attempts, list) or len(attempts) > MAX_ATTEMPTS:
             raise InvalidCapture
         session_ids.add(key)
-        samples = {name: {"warm": [], "cold": [], "failures": 0} for name in BUDGET_MS}
+        samples = {name: {"warm": [], "cold": [], "failures": 0, "windows": []} for name in BUDGET_MS}
         for attempt in attempts:
             attempt_fields = ("action", "start", "elapsed_us", "ok")
             extras = tuple(key for key in ("started_us", "first_post") if isinstance(attempt, dict) and key in attempt)
@@ -150,22 +172,16 @@ def assess(capture, commit, image):
                     continue
             samples[action][start].append(elapsed)
             samples[action]["failures"] += not ok
+            if started is not None:
+                samples[action]["windows"].append((started, started + elapsed))
 
         summary = {}
         for action, budget in BUDGET_MS.items():
-            group = samples[action]
-            cold, warm = group["cold"], group["warm"]
-            observed = cold + warm
-            p95 = _p95(observed)
-            enough = len(observed) >= MIN_SAMPLES and bool(cold and warm)
-            if not enough:
-                if "insufficient_samples_or_start_mix" not in gaps:
-                    gaps.append("insufficient_samples_or_start_mix")
-            summary[action] = {
-                "budget_ms": budget, "attempts": len(observed), "failures": group["failures"],
-                "cold_attempts": len(cold), "warm_attempts": len(warm),
-                "p95_us": p95, "over_budget": p95 is not None and p95 > budget * 1000,
-            }
+            metrics = _action_metrics(samples[action], budget)
+            summary[action] = metrics
+            enough = metrics["attempts"] >= MIN_SAMPLES and metrics["cold_attempts"] and metrics["warm_attempts"]
+            if not enough and "insufficient_samples_or_start_mix" not in gaps:
+                gaps.append("insufficient_samples_or_start_mix")
         summaries.append(summary)
     if unclassified_writes:
         gaps.append("unclassified_write_attempts")

@@ -2,6 +2,7 @@
 # Start the mock API and Vite, run the browser checks, stop both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export CHROME="${CHROME:-/usr/bin/google-chrome}"
 export SMARTSTOCK_MOCK_PORT="${SMARTSTOCK_MOCK_PORT:-8787}"
 vite_port="${SMARTSTOCK_E2E_PORT:-5173}"
 export SMARTSTOCK_API="http://127.0.0.1:$SMARTSTOCK_MOCK_PORT"
@@ -16,8 +17,12 @@ for _ in $(seq 30); do
     node e2e/company-currency.mjs
     node e2e/pc-operations.mjs
     node e2e/rtl.mjs
+    node e2e/quick-order-layout.mjs
+    node e2e/portal-layout.mjs
     node e2e/receiving.mjs
     node e2e/putaway-demo.mjs
+    # This check starts its own Vite process with an independent fixture.
+    node e2e/repair-layout.mjs chromium
     exit
   fi
   sleep 0.5

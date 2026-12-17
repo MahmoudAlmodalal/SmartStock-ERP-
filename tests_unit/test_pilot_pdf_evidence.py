@@ -13,6 +13,15 @@ VERIFIER = runpy.run_path(str(Path(__file__).resolve().parents[1] / "runtime" / 
 
 
 class TestPilotPDFEvidence(unittest.TestCase):
+    def test_payment_status_and_three_invoice_amounts_are_independent(self):
+        matches = VERIFIER["_invoice_amounts_match"]
+        summary = "\n10.0  EUR   الصافي\n1.9  EUR   الضريبة\n11.90  EUR   الإجمالي"
+        self.assertTrue(matches("المدفوع · \u200b0.00 EURالمتبقي \u200b11.90 EUR" + summary, "assembled"))
+        self.assertFalse(matches("Paid 0.00 EUR · Due 10.00 EUR" + summary, "assembled"))
+        self.assertFalse(matches("Paid 1.90 EUR · Due 11.90 EUR" + summary, "assembled"))
+        self.assertFalse(matches("Paid 0.00 EUR · Due 11.90 EUR" + summary + "\n0 EUR", "assembled"))
+        self.assertFalse(matches(summary, "assembled"))
+
     def test_invoice_amounts_use_eur_and_keep_summary_row_order_in_either_direction(self):
         amounts = VERIFIER["_summary_amounts"]
         expected = VERIFIER["INVOICE_SUMMARIES"]["stocked"]
@@ -43,7 +52,7 @@ class TestPilotPDFEvidence(unittest.TestCase):
                     net, vat, total = VERIFIER["INVOICE_SUMMARIES"][flow]
                     if (flow, language) == ("assembled", "ar"):
                         vat += 1
-                    text += f"\n{net}  EUR\n{vat}  EUR\n{total}  EUR"
+                    text += f"\nPaid 0.00 EUR · Outstanding {total} EUR\n{net}  EUR\n{vat}  EUR\n{total}  EUR"
                 return text
 
             with patch.dict(verify.__globals__, {"_extract": extract}), redirect_stdout(StringIO()):

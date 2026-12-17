@@ -52,7 +52,9 @@ class TestNotifications(IntegrationTestCase):
 
     def test_opting_in_queues_one_company_scoped_message_at_dispatch_and_the_scan_sends_it_once(self):
         set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})
-        _order, rows = self.dispatched("N-2")
+        order, rows = self.dispatched("N-2")
+        display_code = frappe.db.get_value("SmartStock Order", order, "portal_reference")
+        self.assertRegex(display_code, r"^SO-\d{4}-\d{4,}$")
         (key,) = rows
         self.assertEqual(frappe.db.get_value(NOTIFICATION, key, "status"), "pending")
         self.assertGreaterEqual(scan()["sent"], 1)
@@ -60,7 +62,7 @@ class TestNotifications(IntegrationTestCase):
         self.assertEqual(scan()["sent"], 0)
         self.assertEqual(deliver(key), "skipped")
         mine = [m for k, _r, m in SENT if k == key]
-        self.assertEqual(mine, ["Order N-2 was dispatched."])
+        self.assertEqual(mine, [f"Order {display_code} was dispatched."])
 
     def test_no_contact_email_queues_nothing(self):
         set_notifications({"company_id": COMPANY_A, "notify_dispatch": True})

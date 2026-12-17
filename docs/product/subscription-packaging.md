@@ -1,5 +1,7 @@
 # Subscription packaging and monetization
 
+**17 December 2026 update.** [ADR-0007](../adr/0007-german-retail.md) selects German retail and managed subscriptions for the first launch. The following Starter prices, limits and exclusions are historical hypotheses. The [operator guide](../market-readiness/MANAGED_SUBSCRIPTIONS.md) explains the implemented register and warehouse expansion limit. No production price or trial is implied.
+
 [Decision #13](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/13) sets the first hosted Starter experiment. Other tiers, add-ons and trial mechanics below remain proposals.
 
 ## Starter price test

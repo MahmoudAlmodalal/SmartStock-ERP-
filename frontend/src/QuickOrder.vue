@@ -120,7 +120,7 @@ async function save(){
       <label>{{ t("quickCurrency") }}<select v-model="currency" class="field" :disabled="!!lines.length" data-test="quick-currency"><option v-for="c in config?.currencies" :key="c">{{ c }}</option></select></label>
       <div class="col-span-full">
         <label>{{ t("quickProduct") }}<input ref="sku" v-model="query" class="field" data-test="quick-sku" autocomplete="off" @keydown.enter.prevent="add(products[0])"></label>
-        <button v-for="p in products" :key="p.product_id" type="button" class="action w-full flex-wrap justify-between" data-test="quick-add" @click="add(p)">
+        <button v-for="p in products" :key="p.product_id" type="button" class="action w-full flex flex-wrap gap-x-4 gap-y-1 justify-between text-start" data-test="quick-add" @click="add(p)">
           <bdi>{{ p.sku }} · {{ p.name }}</bdi>
           <span>{{ t("quickAvailable") }} · {{ p.shelves.map(s=>s.warehouse+" / "+s.code+" × "+s.available).join(" · ")||"0" }}</span>
           <bdi>{{ p.unit_price }} {{ currency }}</bdi>
@@ -138,7 +138,7 @@ async function save(){
         <p v-if="rate && config?.base_currency!==currency"><bdi>{{ (total*Number(rate)).toFixed(2) }} {{ config?.base_currency }} · × {{ rate }}</bdi></p>
       </div>
       <button v-if="changedRate" type="button" class="action self-end" @click="rate=changedRate;changedRate='';error='';query=''">{{ t("quickCurrency") }} · {{ currency }} × {{ changedRate }} → {{ config?.base_currency }}</button>
-      <button v-else class="action primary self-end whitespace-nowrap" data-test="quick-save" :disabled="!lines.length||!rate">{{ t("quickSave") }}</button>
+      <button v-else class="action primary self-end" data-test="quick-save" :disabled="!lines.length||!rate">{{ t("quickSave") }}</button>
     </fieldset>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status" data-test="quick-result">{{ notice }}</p>
@@ -148,7 +148,5 @@ async function save(){
 label,.field {display:block;width:100%;min-width:0}
 .field {margin-top:.25rem}
 fieldset,fieldset>* {min-width:0}
-@media (min-width:1024px) {
-  fieldset:has([data-test=quick-save]) { grid-template-columns:repeat(3,minmax(0,1fr)) minmax(max-content,1fr); }
-}
+form fieldset button.action { white-space:normal; overflow-wrap:anywhere; }
 </style>

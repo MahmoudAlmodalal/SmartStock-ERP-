@@ -1,5 +1,7 @@
 # Architecture decision records
 
+The [German retail release decision](../adr/0007-german-retail.md) updates the release boundaries of ADR-0004 and ADR-0005. The technical ownership of stock, accounting and tenant data remains unchanged.
+
 These decisions were accepted during the planning discussion on 7 December 2026. Acceptance establishes the design direction. Implementation and release gates are tracked separately.
 
 ## ADR-0001 — Use Frappe and ERPNext for the target application

@@ -7,6 +7,7 @@ import frappe
 
 from smartstock.access import (
     COMPANY,
+    FULFILLMENT_GRANTS,
     MEMBERSHIP,
     ROLE_CAPABILITIES,
     AccessError,
@@ -15,7 +16,8 @@ from smartstock.access import (
 )
 
 AUDIT = "SmartStock Membership Audit"
-ALLOWED = {"company_id", "user", "role", "active", "can_receive", "configure_pc", "assemble_pc"}
+FLAGS = ("active", "can_receive", "configure_pc", "assemble_pc", *FULFILLMENT_GRANTS)
+ALLOWED = {"company_id", "user", "role", *FLAGS}
 
 
 def _manager(company_id: str):
@@ -35,6 +37,7 @@ def _row(row) -> dict[str, Any]:
         "can_receive": bool(row.can_receive),
         "enabled": bool(row.enabled),
         "configure_pc": bool(row.configure_pc), "assemble_pc": bool(row.assemble_pc),
+        **{key: bool(row[key]) for key in FULFILLMENT_GRANTS},
     }
 
 
@@ -42,7 +45,7 @@ def _members(company_id: str, user: str | None = None, for_update: bool = False)
     table = frappe.qb.DocType(MEMBERSHIP)
     query = (
         frappe.qb.from_(table)
-        .select(table.name, table.user, table.role, table.active, table.can_receive, table.configure_pc, table.assemble_pc)
+        .select(table.name, table.user, table.role, *(getattr(table, key) for key in FLAGS))
         .where(table.company == company_id)
         .orderby(table.user)
     )
@@ -96,7 +99,7 @@ def update_member(payload: dict[str, Any]) -> dict[str, Any]:
                 "validation_error", 400, "Invalid request.", {"role": "Unknown role."}
             )
         changes["role"] = payload["role"]
-    for flag in ("active", "can_receive", "configure_pc", "assemble_pc"):
+    for flag in FLAGS:
         if flag in payload:
             changes[flag] = _flag(payload[flag], flag)
     if not changes:
@@ -118,10 +121,17 @@ def update_member(payload: dict[str, Any]) -> dict[str, Any]:
     target = next((r for r in rows if r.user == user), None)
     if target is None:
         raise AccessError("member_not_found", 404, "The member was not found in this company.")
-    before = {k: target[k] for k in ("role", "active", "can_receive", "configure_pc", "assemble_pc")}
+    before = {k: target[k] for k in ("role", *FLAGS)}
     after = {**before, **changes}
     if not full and "Owner" in (before["role"], after["role"]):
         raise AccessError("permission_denied", 403, "Only an owner can change owner assignments.")
+    for key in FULFILLMENT_GRANTS:
+        if not after["active"] or after["role"] in ("Administrator", "Viewer"):
+            if changes.get(key):
+                raise AccessError("validation_error", 400, "Invalid request.", {key: "Choose an active operator."})
+            after[key] = 0
+        elif before["role"] != after["role"] and key not in changes:
+            after[key] = 0
 
     if before["role"] == "Owner" and before["active"] and not (
         after["role"] == "Owner" and after["active"]
@@ -174,8 +184,8 @@ def transfer_ownership(payload: dict[str, Any]) -> dict[str, Any]:
     if target.user == me.user or not target.active or not target.enabled:
         raise AccessError("member_not_active", 409, "Choose another active member.")
     for row, role in ((target, "Owner"), (me, "Administrator")):
-        before = {k: row[k] for k in ("role", "active", "can_receive", "configure_pc", "assemble_pc")}
-        after = {**before, "role": role}
+        before = {k: row[k] for k in ("role", *FLAGS)}
+        after = {**before, "role": role, **dict.fromkeys(FULFILLMENT_GRANTS, 0)}
         frappe.db.set_value(MEMBERSHIP, row.name, after, update_modified=True)
         _record_audit(company_id, row.name, row.user, me.user, "transfer_ownership", before, after)
     return {"company_id": company_id, "owner": target.user, "previous_owner": me.user}

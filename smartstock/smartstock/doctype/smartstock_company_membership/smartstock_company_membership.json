@@ -10,6 +10,8 @@
     "role",
     "active",
     "can_receive",
+    "pick_orders",
+    "dispatch_orders",
     "dashboard_view"
   ],
   "fields": [
@@ -51,6 +53,8 @@
       "label": "Can Receive",
       "default": "0"
     },
+    {"fieldname": "pick_orders", "fieldtype": "Check", "label": "Pick assigned warehouse orders", "default": "0"},
+    {"fieldname": "dispatch_orders", "fieldtype": "Check", "label": "Dispatch assigned warehouse orders", "default": "0"},
     {
       "fieldname": "dashboard_view",
       "fieldtype": "Data",

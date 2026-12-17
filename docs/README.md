@@ -1,6 +1,6 @@
 # SmartStock ERP documentation
 
-SmartStock is a warehouse and fulfillment application for electronics businesses. The approved target is a branded Vue application on Frappe and ERPNext. The first release goes from imported order through stock picking, assembly when needed, shipping, and invoicing.
+SmartStock is a warehouse and fulfillment application for electronics businesses. The approved target is a branded Vue application on Frappe and ERPNext. See [German retail release readiness](market-readiness/RELEASE_READINESS.md) for the expanded commercial scope and the current verification record.
 
 Start with the [project state](phase0/project-state.md) for verified progress, the [product requirements](product/requirements.md) for release scope, and the [roadmap](roadmap.md) for dependencies and acceptance gates. The warehouse example uses shelf `40-10-2`. Business terms are defined in the [glossary](../GLOSSARY.md).
 

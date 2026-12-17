@@ -4,6 +4,8 @@ SmartStock ERP is a warehouse and fulfillment workspace for electronics business
 
 ## Explore the project
 
+The [German retail release review](docs/market-readiness/RELEASE_READINESS.md) tracks the current commercial scope and evidence. The earlier one-warehouse pilot remains a regression scenario.
+
 - Use the [project state](docs/phase0/project-state.md) to see what has been verified and what is still planned.
 - [Seed the Arabic Palestine pilot](docs/pilot/demo.md) on an empty Frappe site for screenshots and live demos.
 - Use the frontend's local mock API to preview the interface with fixture data. The mock is not a running ERPNext instance.

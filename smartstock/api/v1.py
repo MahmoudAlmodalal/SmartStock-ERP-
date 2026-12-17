@@ -435,6 +435,11 @@ def cancel_order():
     return _guard(lambda: orders.cancel_order(_body()))
 
 
+@frappe.whitelist(methods=["GET"])
+def assigned_pick_list(company_id: str, reference: str):
+    return _guard(lambda: picking.assigned_pick_list(company_id, reference))
+
+
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_pick_list(company_id: str, order_id: str):
     return _guard(lambda: picking.get_pick_list(company_id, order_id))
@@ -763,12 +768,12 @@ def count_stock():
     return _guard(lambda: stock_count.count_stock(_body()))
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_counts(company_id: str, location_id: str | None = None):
     return _guard(lambda: stock_count.list_counts(company_id, location_id))
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def stock_report_csv(company_id: str):
     return _guard(lambda: stock_report.stock_report(company_id))
 
@@ -841,6 +846,13 @@ def preview_supplier_bill():
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_invoice():
     return _guard(lambda: suppliers.record_supplier_invoice(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def daily_receipts(company_id: str, day: str):
+    from smartstock.receivables import daily_receipts as read
+
+    return _guard(lambda: read(company_id, day))
 
 
 @frappe.whitelist(methods=["POST"])

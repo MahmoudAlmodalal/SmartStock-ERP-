@@ -9,7 +9,7 @@ from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, PRODUCT_A
 from smartstock.invoice import get_invoice, issue_invoice
 from smartstock.orders import _as_erpnext, cancel_order, list_orders
 from smartstock.picking import confirm_pick, dispatch_order
-from smartstock.receivables import record_customer_payment
+from smartstock.receivables import daily_receipts, record_customer_payment
 from smartstock.test_direct_sales import request
 from smartstock.test_orders import code, put_stock
 from smartstock.test_receiving import signed_in_as
@@ -46,6 +46,7 @@ class TestCustomerPayments(IntegrationTestCase):
             ("cash", "Cash"),
             ("check", "Bank"),
             ("bank_transfer", "Bank"),
+            ("card_terminal", "Bank"),
         ]:
             parent = frappe.db.get_value(
                 "Account",
@@ -182,6 +183,70 @@ class TestCustomerPayments(IntegrationTestCase):
     def test_usd(self):
         self.lifecycle("USD", 0.9)
 
+    def test_terminal_requires_a_billed_balance_and_distinct_confirmation(self):
+        with signed_in_as(ADMINISTRATOR), self.prepare("USD", 0.9):
+            payment = dict(
+                self.base,
+                operation_reference=str(uuid4()),
+                amount="249.99",
+                payment_method="card_terminal",
+                reference_number="T1-TX-0045",
+                terminal_confirmed=True,
+            )
+            self.assertNotIn("terminal_due", self.card())
+            self.assertEqual(code(self, lambda: record_customer_payment(payment)), "validation_error")
+            confirm_pick(self.base)
+            dispatch_order(self.base)
+            issue_invoice(dict(self.base, operation_reference="invoice"))
+            self.assertEqual(self.card()["terminal_due"], "1000.00")
+            for bad in [{"terminal_confirmed": False}, {"reference_number": ""}, {"reference_number": "1111-2222-3333-4444"}]:
+                self.assertEqual(
+                    code(self, lambda bad=bad: record_customer_payment({**payment, **bad})),
+                    "validation_error",
+                )
+            posted = record_customer_payment(payment)
+            self.check_balance(posted, "249.99", "750.01", "partial")
+            self.assertEqual(posted["terminal_due"], "750.01")
+            self.assertEqual(record_customer_payment(payment), posted)
+            entry = frappe.get_doc("Payment Entry", posted["payment_entry"])
+            self.assertEqual((entry.docstatus, entry.reference_no), (1, payment["reference_number"]))
+            self.assertEqual([row.reference_doctype for row in entry.references], ["Sales Invoice"])
+            duplicate = dict(payment, operation_reference=str(uuid4()), reference_number="t1-tx-0045")
+            self.assertEqual(code(self, lambda: record_customer_payment(duplicate)), "terminal_duplicate")
+            paid = record_customer_payment(dict(
+                self.base, operation_reference=str(uuid4()), payment_method="cash", amount="750.01"
+            ))
+            self.check_balance(paid, "1000.00", "0.00", "paid")
+            self.assertNotIn("terminal_due", paid)
+            self.assertEqual(record_customer_payment(payment)["payment_entry"], posted["payment_entry"])
+            report = daily_receipts(self.base["company_id"], str(entry.posting_date))
+            self.assertEqual(report["totals"], [
+                {"method": "card_terminal", "currency": "USD", "amount": "249.99", "count": 1, "exceptions": 0},
+                {"method": "cash", "currency": "USD", "amount": "750.01", "count": 1, "exceptions": 0},
+            ])
+            self.assertEqual(code(self, lambda: daily_receipts(self.base["company_id"], "2999-01-01")), "validation_error")
+            self.assertEqual(code(self, lambda: daily_receipts(self.base["company_id"], "2026-02-29")), "validation_error")
+
+    def test_terminal_cannot_advance_the_unbilled_order_remainder(self):
+        from smartstock.picking import shipment_options
+
+        with signed_in_as(ADMINISTRATOR), self.prepare("ILS", 0.25):
+            confirm_pick(self.base)
+            item = shipment_options(**self.base)["lines"][0]["item_code"]
+            shipment = dispatch_order(dict(
+                self.base, operation_reference=str(uuid4()), lines=[{"item_code": item, "quantity": 1}]
+            ))
+            issue_invoice(dict(self.base, shipment_id=shipment["shipment_id"], operation_reference="first"))
+            self.assertEqual(self.card()["terminal_due"], "500.00")
+            payment = dict(
+                self.base, operation_reference=str(uuid4()), amount="500.01", payment_method="card_terminal",
+                reference_number="T2-TX-0046", terminal_confirmed=True,
+            )
+            self.assertEqual(code(self, lambda: record_customer_payment(payment)), "validation_error")
+            paid = record_customer_payment(dict(payment, amount="500"))
+            self.check_balance(paid, "500.00", "500.00", "partial")
+            self.assertNotIn("terminal_due", paid)
+
     def test_split_shipment(self):
         from smartstock.picking import print_delivery_note, shipment_options
 
@@ -234,6 +299,7 @@ class TestCustomerPayments(IntegrationTestCase):
         from smartstock.test_invitations import acting_as
 
         with acting_as(VIEWER):
+            self.assertEqual(code(self, lambda: daily_receipts(COMPANY_A, frappe.utils.nowdate())), "permission_denied")
             self.assertEqual(
                 code(self, lambda: record_customer_payment({"company_id": COMPANY_A})),
                 "permission_denied",

@@ -751,7 +751,13 @@ function searchRepairs(clear = false) {
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
       <li v-for="repair in rows.repairs" :key="repair.repair_id" data-test="repair-row">
         <button type="button" :class="button" :disabled="busy" :aria-pressed="detail?.repair_id === repair.repair_id" @click="openRepair(repair)">
-          <bdi dir="ltr" class="code">{{ repair.display_code }}</bdi> {{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ nameOf(repair.customer_id) }} · <span class="stage">{{ t("repairStatus." + repair.status) }}</span>
+          <span class="min-w-0 flex-1 basis-60">
+            <bdi dir="ltr" class="code">{{ repair.display_code }}</bdi> <bdi>{{ repair.device }}</bdi>
+            <span class="block font-normal">
+              <bdi dir="ltr" class="code">{{ repair.serial_number }}</bdi> · <bdi>{{ nameOf(repair.customer_id) }}</bdi>
+            </span>
+          </span>
+          <span class="stage">{{ t("repairStatus." + repair.status) }}</span>
         </button>
       </li>
       <li class="flex gap-2">

@@ -20,7 +20,10 @@ READY = "/api/method/smartstock.runtime.ready"
 READ = {"view_catalog", "view_stock"}
 OWNER_CAPABILITIES = READ | {"manage_company_profile", "manage_memberships", "manage_owner_assignments",
                              "review_supplier_price_proposals"}
-ADMIN_CAPABILITIES = READ | {"manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations", "manage_orders", "manage_invoices", "manage_stock_counts"}
+ADMIN_CAPABILITIES = READ | {
+    "manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations",
+    "manage_orders", "manage_invoices", "manage_stock_counts", "configure_pc", "assemble_pc",
+}
 
 
 def require(condition, message):
@@ -92,7 +95,9 @@ def check_memberships(result, user, expected):
 
 
 def check_selected(result, company, capabilities):
-    require(result["company_id"] == company and set(result["capabilities"]) == capabilities,
+    actual = result.get("capabilities")
+    require(result.get("company_id") == company and isinstance(actual, list)
+            and len(actual) == len(capabilities) and set(actual) == capabilities,
             "Selected company or capabilities differ from the fixture")
 
 

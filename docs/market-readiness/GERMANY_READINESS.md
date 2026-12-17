@@ -1,0 +1,41 @@
+# Germany launch controls
+
+**17 December 2026 · Commercial release on hold.** This is an engineering assessment for German electronics retailers operating multiple warehouses, repair desks and checkout stations. A German tax professional, the operator and a privacy reviewer must confirm applicability and acceptance. The review covers public sources available on the date above. It does not certify SmartStock or a provider.
+
+## Evidence required before customer use
+
+| Area | Current evidence | Required acceptance |
+|---|---|---|
+| Sales and VAT | ERPNext invoicing, company billing rules and DATEV formatter exist. Local tests exercise example tax and credit rows | Accountant verifies German B2C and B2B prices, applicable VAT, partial deliveries, mixed baskets, discounts, freight, rounding, credit notes, tax adjustments and actual DATEV import |
+| Structured invoices | No end-to-end XRechnung or ZUGFeRD qualification established | Generate, validate, transmit, receive, reconcile and retrieve approved examples, including corrections and rejected inputs |
+| Checkout | The launch decision calls for cloud TSE, cash and standalone terminals. No fiscal transaction or device test demonstrated here | Qualify each register and provider configuration, signed transactions, receipts, returns, daily totals, loss recovery, DSFinV-K and TSE export |
+| Accounting handoff | DATEV sales and credits have local control tests | Complete the [sales reconciliation](FINANCIAL_RECONCILIATION.md) and reconcile cash, cards, supplier documents, fees and refunds separately |
+| Retention and privacy | Tenant boundaries and audit records exist in the application | Demonstrate restricted access, documented retention, archive retrieval, data rights, legal holds, backup recovery and export in hosted and installed deployments |
+| German workday | German resources exist | Review actual workflows, keyboard navigation, decimal entry, EUR display, business dates across Europe/Berlin daylight-saving transitions, thermal receipts, labels, A4 and PDF documents on the candidate |
+
+## Domestic e-invoice boundaries
+
+German domestic businesses generally need to be able to receive structured e-invoices from 1 January 2025. An email inbox may receive a file. Processing, preservation and later retrieval still need evidence. For transactions within scope, the general issuance transition runs through 2026. An extension through 2027 applies to qualifying issuers with prior-year turnover of at most EUR 800,000. A separate EDI transition also exists. Have Finance classify issuer, recipient, supply date, exceptions and any consent condition per case. Treat B2G procurement rules separately. See [UStG §14](https://www.gesetze-im-internet.de/ustg_1980/__14.html), [UStG §27](https://www.gesetze-im-internet.de/ustg_1980/__27.html) and the [BMF e-invoice FAQ](https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html).
+
+Use an EN 16931-compatible profile. For the acceptance set include current XRechnung and a qualifying ZUGFeRD profile. The [BMF guidance](https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.htm) excludes MINIMUM and BASIC-WL from the cited ZUGFeRD profiles. Validate schema, business rules, identifiers, tax subtotals, payable amount and original invoice references. Check that human-readable and structured content agree. Keep the original structured payload and validation result. A PDF-only or DATEV bookkeeping file does not prove structured invoice delivery.
+
+For supplier intake, isolate incoming files by tenant and company. Validate the sender, supplier and reference before matching order, receipt and invoice. A duplicate file or retransmission must not create another payable. Quarantine malformed, duplicate or inconsistent inputs for review. Test retrieval from a restored archive.
+
+## Register and fiscal controls
+
+For an electronic register in scope, evaluate the exact certified TSE configuration, including lifecycle, transaction protection, receipt issuance and device reporting. [AO §146a](https://www.gesetze-im-internet.de/ao_1977/__146a.html) sets the recording and reporting framework. [KassenSichV §2](https://www.gesetze-im-internet.de/kassensichv/__2.html) covers transaction timing and protected fields. [KassenSichV §6](https://www.gesetze-im-internet.de/kassensichv/__6.html) specifies receipt content.
+
+1. Bind each cash register to its branch, warehouse, operator, session, fiscal client and TSE. Record the exact version and certificate evidence. Evaluate [fiskaly SIGN DE and DSFinV-K](https://workspace.fiskaly.com/api/) only in an authorized test organization. Verify environment and credentials independently because some test and live API base URLs coincide. No service purchase or production setup is authorized.
+2. Identify the first recordable event with the provider and tax adviser. Start the fiscal transaction at that event. Exercise completion, cancellation and return with a persistent business reference. An interrupted response must recover the original provider status before a retry. Keep unposted work separate from fiscal records. Test provider and network outages under an approved procedure.
+3. Inspect printed and digital receipts against the statutory fields, including seller details, transaction timing, lines, tax, tender, serials and TSE verification data. Verify one financial posting and one stock effect per completed sale. Test duplicate clicks, lost responses, refunds, interrupted sessions and reprints.
+4. Compare counted cash with opening float plus cash sales and paid-ins less cash refunds and paid-outs. Compare terminal totals with confirmed card payments less card refunds. Reconcile settlement delays, fees and chargebacks separately. Store approved terminal references without card details. Require an attributed decision for discrepancies.
+5. Export the same date range from the TSE and the DSFinV-K cash point records. Reconcile register IDs, counts, amounts, payment types and cancellations to the ERP. Verify archive retrieval independently. Follow the [BMF cash-register FAQ](https://www.bundesfinanzministerium.de/Content/DE/FAQ/FAQ-steuergerechtigkeit-belegpflicht.html) and [BSI technical guidance](https://www.bsi.bund.de/SharedDocs/Downloads/DE/BSI/Publikationen/TechnischeRichtlinien/TR03153/TR-03153-1_Version1-1-1.pdf?__blob=publicationFile&v=3).
+6. Assign operator responsibility for register reporting. Verify a sample acquisition and decommissioning through the approved process without submitting test records to authorities. For new in-scope systems, review the one-month reporting window and establishment-level records against the [BMF filing notice](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Weitere_Steuerthemen/Abgabenordnung/2024-06-28-mitteilungsverpflichtung-nach-AO.pdf?__blob=publicationFile&v=7).
+
+## Data handling and sign-off
+
+Use a reviewed retention schedule per record class. [UStG §14b](https://www.gesetze-im-internet.de/ustg_1980/__14b.html) provides an eight-year invoice rule subject to applicable conditions. Check other retention duties, audit holds and start dates before deletion. Preserve original records, traceable corrections, readable exports and documented processing under the [GoBD amendments](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Weitere_Steuerthemen/Abgabenordnung/2025-07-14-GoBD-2-aenderung.pdf?__blob=publicationFile&v=2).
+
+For each deployment model, document controller and processor roles, hosting and support access, subprocessors, data transfers, lawful purposes, minimization, deletion and incident handling. Include repair labels, device serials, addresses and customer portal records in the access review. Test rights requests without deleting records under an active retention duty. See [GDPR Articles 5, 6, 17, 28 and 32](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+
+Record candidate SHA and image digest, legal review date, product and service versions, test case IDs, unresolved exceptions and signed decisions. Keep private evidence outside Git. Re-evaluate at release and after changes to the fiscal provider, register software, tax profiles or legal requirements.

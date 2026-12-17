@@ -3,6 +3,7 @@
 // Env: SITE (fixture-ci-a.smartstock.localhost), PORT (gateway port), SMOKE_USER, PASSWORD_FILE,
 //      CHROME, SHOTS (SMOKE_USER optional). Synthetic fixture data only; the receipt posts to a disposable site.
 import { chromium } from "playwright-core";
+import { promises as dns } from "node:dns";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { execSync as runCommand, execFileSync } from "node:child_process";
@@ -12,6 +13,12 @@ import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mj
 
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
+assert.match(SITE, /^fixture-[a-z0-9][a-z0-9-]{0,39}-a\.smartstock\.localhost$/);
+assert.match(PORT ?? "", /^\d{1,5}$/);
+// route.fetch runs in Node, outside Chromium's host resolver. Pin just the
+// disposable tenant to the same loopback gateway without changing /etc/hosts.
+const lookup = dns.lookup;
+dns.lookup = (host, ...args) => lookup(host === SITE ? "127.0.0.1" : host, ...args);
 const USER = process.env.SMOKE_USER ?? "both-receiver@smartstock.example.com";
 const PASSWORD = readFileSync(process.env.PASSWORD_FILE, "utf8").trim();
 const SHOTS = process.env.SHOTS ?? "/tmp";
@@ -344,6 +351,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const two = admin.locator('[data-test="supplier-order"]').last();
     check("real: a two-line supplier order is created", ((await two.innerText()).match(/×/g) ?? []).length === 2);
     await admin.reload();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 45000 });
     const savedPrices = await two.locator('[data-test="supplier-saved-agreement"]').innerText();
     check("real: Finance can reopen the exact saved prices without repricing the supplier draft",
@@ -1345,11 +1353,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       replay.count.count_id === first.count.count_id && replay.count.stock_entry === first.count.stock_entry);
     await admin.waitForFunction((n) => document.querySelectorAll('[data-test="count-row"]').length === n + 1, before, { timeout: 45000 });
     check("real: a stock count is posted and listed", (await admin.locator('[data-test="count-row"]').first().innerText()).includes("499") || (await admin.locator('[data-test="count-row"]').last().innerText()).includes("499"));
-    const panel = admin.locator('[data-test="replenishment"]');
-    await panel.getByRole("button", { name: "Stock replenishment", exact: true }).click();
     await admin.selectOption('[data-test="count-product"]', first.body.product_id);
     await admin.selectOption('[data-test="count-shelf"]', first.body.location_id);
     const sku = (await admin.locator('[data-test="count-product"] option:checked').textContent()).split(" · ")[0];
+    await admin.click('[data-test="catalog-tab-orders"]');
+    const panel = admin.locator('[data-test="replenishment"]');
+    await panel.getByRole("button", { name: "Stock replenishment", exact: true }).click();
     await panel.getByRole("combobox").nth(0).selectOption(first.body.product_id);
     await panel.getByRole("combobox").nth(1).selectOption({ label: "Smoke Supplier" });
     await panel.getByLabel("Minimum stock").fill("500");
@@ -1358,13 +1367,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const coverage = panel.getByRole("button", { name: sku, exact: true }).locator("..").locator('[data-test="replenishment-coverage"]');
     const availableBefore = Number((await coverage.innerText()).match(/Available: (-?[\d.]+)/)?.[1]);
     assert.ok(Number.isFinite(availableBefore));
+    await admin.click('[data-test="catalog-tab-count"]');
     await admin.fill('[data-test="count-qty"]', "500");
     const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
     await admin.locator('[data-test="count-history-error"]').waitFor();
     const availableAfter = availableBefore + finalCount.count.difference;
+    const savedCount = await admin.locator('[data-test="count-saved"]').isVisible();
+    await admin.click('[data-test="catalog-tab-orders"]');
     await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
     check("real: a saved count refreshes open replenishment independently of count history",
-      finalCount.count.difference === 1 && await admin.locator('[data-test="count-saved"]').isVisible());
+      finalCount.count.difference === 1 && savedCount);
+    await admin.click('[data-test="catalog-tab-count"]');
     await admin.click('[data-test="count-history-refresh"]');
     await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
     await stage("real-stock-count");
@@ -1519,9 +1532,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const [delivery] = await Promise.all([ctx.waitForEvent("page", { timeout: 30000 }), order.locator('[data-test="order-print-delivery"]').click()]);
     await delivery.getByRole("heading", { name: "Delivery note", exact: true }).waitFor();
     const deliveryCells = await delivery.locator("tbody tr").filter({ hasText: device }).locator("td").allTextContents();
+    const publicNumber = (await order.locator('[data-test="order-ref"]').innerText()).trim();
+    assert.match(publicNumber, /^SO-\d{4}-\d{4,}$/);
     check("real: the assembled device dispatches with a matching delivery note",
       sent.order_id === started.order_id && sent.status === "dispatched" && !!sent.delivery_note &&
-      (await delivery.locator("body").innerText()).includes(ref) && deliveryCells[0]?.trim() === device && deliveryCells[2]?.trim() === "1");
+      (await delivery.locator("body").innerText()).includes(publicNumber) && deliveryCells[0]?.trim() === device && deliveryCells[2]?.trim() === "1");
     await delivery.close();
     await admin.screenshot({ path: `${SHOTS}/real-assembly-dispatched.png`, fullPage: true });
     // The isolated fixture has no live accounting destination. Verify the ERPNext invoice and its print.
@@ -1781,8 +1796,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(pageTwo, listing.orders.map(order => order.external_order_id).filter(ref => !/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(ref)));
     const number = value => new Intl.NumberFormat("en").format(value);
     const range = admin.locator('[data-test="orders-range"]');
-    const expectedRange = pageTwo.length === 1 ? `Showing order 101 of ${number(listing.total)}` :
-      `Showing 101 to ${number(100 + pageTwo.length)} of ${number(listing.total)} orders`;
+    // An internal UUID has no external-reference badge but still occupies a row.
+    assert.equal(await admin.locator('[data-test="order"]').count(), listing.orders.length);
+    const expectedRange = listing.orders.length === 1 ? `Showing order 101 of ${number(listing.total)}` :
+      `Showing 101 to ${number(100 + listing.orders.length)} of ${number(listing.total)} orders`;
     check("real: the result count matches the total across pages", (await range.innerText()).trim() === expectedRange);
     const imported = new Set(refs);
     const seen = [...pageOne, ...pageTwo].filter(ref => imported.has(ref));
@@ -2325,6 +2342,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally { admin.off("request", observeReplacement); }
 
     await admin.click('[data-test="nav-catalog"]');
+    await admin.click('[data-test="catalog-tab-trace"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
     await catalogTrace.locator('[data-test="trace-sku-search"]').fill(hostSku);
     await catalogTrace.locator('[data-test="trace-product"]').selectOption(hostProduct);
@@ -2577,6 +2595,7 @@ function setCompanyBFixtureMembership(enabled) {
     const visit = await fixturePostReply(admin, "receive_repair", () => repair.locator('[data-test="repair-intake-submit"]').click());
     assert.equal(visit.body.company_id, company);
     await admin.click('[data-test="nav-catalog"]');
+    await admin.click('[data-test="catalog-tab-trace"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
     await catalogTrace.locator('[data-test="trace-product"]').selectOption(product);
     const identity = catalogTrace.locator('[data-test="trace-identifier"]');
@@ -2743,15 +2762,29 @@ if (results.every(([, ok]) => ok)) {
     await finance.fill('[data-test="pwd"]', PASSWORD);
     await finance.click('[data-test="signin-submit"]');
     await finance.waitForURL(`**#/${fixtureCompany}/home`);
+    await finance.click('[data-test="nav-finance"]');
+    const daily = finance.locator('[data-test="daily-receipts"]');
+    await daily.locator('[data-test="receipt-day"]').fill("2020-01-01");
+    const [gross] = await Promise.all([
+      finance.waitForResponse(response => new URL(response.url()).pathname.endsWith(".daily_receipts")),
+      daily.locator("button[type=submit]").click(),
+    ]);
+    assert.equal(gross.status(), 200);
+    assert.deepEqual((await gross.json()).message, { day: "2020-01-01", totals: [] });
+    await daily.locator('[role="status"]').waitFor();
+    check("real: an empty posting day has no invented cash or terminal receipts", true);
     await finance.click('[data-test="nav-catalog"]');
+    await finance.click('[data-test="catalog-tab-suppliers"]');
     await finance.fill('[data-test="supplier-name"]', "Restore Check Supplier");
     const added = await fixturePostReply(finance, "add_supplier", () => finance.click('[data-test="supplier-add"]'));
     // Use a dedicated SKU so earlier receipts, quarantines, or blind-count holds cannot affect this rehearsal.
     const restoreSku = "RESTORE-BILL-LOT";
+    await finance.click('[data-test="catalog-tab-add"]');
     await finance.fill('[data-test="product-sku"]', restoreSku);
     await finance.fill('[data-test="product-name"]', "Restore bill lot fixture");
     const created = await fixturePostReply(finance, "create_product", () => finance.click('[data-test="product-add"]'));
     assert.equal(created.data.sku, restoreSku);
+    await finance.click('[data-test="catalog-tab-orders"]');
     await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
     await finance.locator('[data-test="supplier-agreement-mode"]').check();
     await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
@@ -2826,6 +2859,7 @@ if (results.every(([, ok]) => ok)) {
 }
 
 await browser.close();
+dns.lookup = lookup;
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} real-backend checks passed`);
 if (failed.length) process.exit(1);

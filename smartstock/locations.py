@@ -7,6 +7,7 @@ import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
 from smartstock.members import _record_audit
+from smartstock.subscriptions import require_warehouse_expansion
 
 WAREHOUSE = "SmartStock Warehouse"
 LOCATION = "SmartStock Location"
@@ -100,6 +101,7 @@ def create_warehouse(payload: dict[str, Any]) -> dict[str, Any]:
     abbr = frappe.db.get_value("Company", access.erpnext_company, "abbr")
     if frappe.db.exists("Warehouse", f"{name} - {abbr}"):
         raise AccessError("duplicate_location", 409, "Already used in this company.", {"name": "Already used in this company."})
+    require_warehouse_expansion()
     erp = frappe.get_doc(
         {"doctype": "Warehouse", "company": access.erpnext_company, "warehouse_name": name, "parent_warehouse": parent, "is_group": 1, "disabled": 0}
     ).insert(ignore_permissions=True)

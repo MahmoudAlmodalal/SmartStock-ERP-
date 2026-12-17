@@ -251,7 +251,7 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
     by_order = {}
     for row in shipments.list_for_orders(access.company_id, names):
         by_order.setdefault(row.order, []).append(row)
-    payments = receivables.balances(access.erpnext_company, rows, by_order)
+    payments = receivables.balances(access.erpnext_company, rows, by_order, company_id=access.company_id)
     customers = {row.sales_customer for row in rows if row.sales_customer and not row.customer_phone}
     phones = dict(frappe.get_all("SmartStock Sales Customer",
                   {"company": access.company_id, "name": ["in", list(customers)]},

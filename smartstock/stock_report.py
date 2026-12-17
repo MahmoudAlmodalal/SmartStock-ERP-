@@ -9,7 +9,7 @@ import frappe
 
 from smartstock.access import public_uuid
 from smartstock.receipt_rules import format_quantity
-from smartstock.stock_reads import LOCATION, PRODUCT, QUARANTINE, WAREHOUSE, _assigned_warehouses, _require, quarantine_stock
+from smartstock.stock_reads import QUARANTINE, _require
 
 HEADER = ["warehouse", "shelf", "sku", "unit", "on_hand", "reserved", "available", "unavailable", "stock_value", "currency"]
 
@@ -20,36 +20,73 @@ def _cell(value: Any) -> str:
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
+# The summary and export share exactly the same scope. EXISTS keeps duplicate
+# assignments from multiplying quantities. Only catalog managers see quarantine.
+_STOCK = """
+    SELECT facility.warehouse_name AS warehouse, shelf.location_code AS shelf,
+           p.sku, p.unit_code, b.actual_qty AS on_hand, COALESCE(b.reserved_stock, 0) AS reserved,
+           0 AS unavailable, COALESCE(b.stock_value, 0) AS stock_value
+    FROM `tabSmartStock Warehouse` w
+    JOIN `tabWarehouse` facility ON facility.name = w.warehouse AND facility.company = %(erp_company)s
+    JOIN `tabSmartStock Location` shelf ON shelf.warehouse = w.name
+    JOIN `tabBin` b ON b.warehouse = shelf.erpnext_warehouse
+    JOIN `tabSmartStock Company Product` p ON p.item = b.item_code AND p.company = w.company
+    WHERE w.company = %(company)s AND (b.actual_qty <> 0 OR b.reserved_stock <> 0)
+      AND (%(all_warehouses)s = 1 OR EXISTS (
+          SELECT 1 FROM `tabSmartStock Warehouse Assignment` a
+          WHERE a.membership = %(membership)s AND a.warehouse = w.name
+      ))
+    UNION ALL
+    SELECT q.warehouse_name, '', p.sku, p.unit_code, b.actual_qty, 0, b.actual_qty, COALESCE(b.stock_value, 0)
+    FROM `tabWarehouse` q
+    JOIN `tabBin` b ON b.warehouse = q.name
+    JOIN `tabSmartStock Company Product` p ON p.item = b.item_code AND p.company = %(company)s
+    WHERE %(all_warehouses)s = 1 AND q.company = %(erp_company)s
+      AND q.warehouse_name = %(quarantine)s AND q.is_group = 0 AND b.actual_qty > 0
+"""
+
+
+def _scope(company):
+    return {
+        "company": company.company_id, "erp_company": company.erpnext_company,
+        "membership": company.membership, "all_warehouses": int("manage_catalog" in company.capabilities),
+        "quarantine": QUARANTINE,
+    }
+
+
+def _can_view_value(company):
+    return bool({"manage_catalog", "manage_memberships"}.intersection(company.capabilities))
+
+
+def _currency(company):
+    return frappe.get_cached_value("Company", company.erpnext_company, "default_currency") if _can_view_value(company) else ""
+
+
+def stock_totals(company_id: str) -> dict[str, Any]:
+    company = _require(public_uuid(company_id, "company_id"), "view_stock")
+    totals = frappe.db.sql(
+        "SELECT SUM(on_hand), SUM(reserved), SUM(unavailable), SUM(stock_value) FROM (" + _STOCK + ") stock",
+        _scope(company),
+    )[0]
+    on_hand, reserved, unavailable, value = [format_quantity(Decimal(str(n or 0))) for n in totals]
+    return {
+        "on_hand": on_hand, "reserved": reserved, "unavailable": unavailable,
+        "value": value if _can_view_value(company) else None, "currency": _currency(company),
+    }
+
+
 def stock_report(company_id: str) -> dict[str, Any]:
     company = _require(public_uuid(company_id, "company_id"), "view_stock")
-    can_view_value = "manage_catalog" in company.capabilities or "manage_memberships" in company.capabilities
-    assigned = _assigned_warehouses(company)
-    # Whoever manages the catalog (Administrators) sees the whole company. Everyone else sees assigned warehouses only.
-    if "manage_catalog" in company.capabilities:
-        scope = frappe.get_all(WAREHOUSE, {"company": company.company_id}, pluck="name")
-    else:
-        scope = list(assigned)
-    names = {w.name: frappe.db.get_value("Warehouse", w.warehouse, "warehouse_name") for w in frappe.get_all(WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"])}
-    shelves = {s.erpnext_warehouse: s for s in frappe.get_all(LOCATION, {"warehouse": ["in", scope or [""]]}, ["name", "warehouse", "location_code", "erpnext_warehouse"])}
-    products = {p.item: p for p in frappe.get_all(PRODUCT, {"company": company.company_id}, ["name", "sku", "item", "unit_code"])}
-    bins = frappe.get_all("Bin", {"warehouse": ["in", list(shelves) or [""]], "item_code": ["in", list(products) or [""]]}, ["item_code", "warehouse", "actual_qty", "reserved_stock", "stock_value"]) if shelves and products else []
+    can_view_value = _can_view_value(company)
     lines = []
-    for b in bins:
-        on_hand, reserved = Decimal(str(b.actual_qty)), Decimal(str(b.reserved_stock or 0))
-        if not on_hand and not reserved:
-            continue
-        shelf, product = shelves[b.warehouse], products[b.item_code]
-        lines.append((names[shelf.warehouse], shelf.location_code, product.sku, product.unit_code, on_hand, reserved, on_hand - reserved, Decimal(0), Decimal(str(b.stock_value or 0))))
-    for row in quarantine_stock(company):
-        product = products.get(row.item_code)
-        if product:
-            quantity = Decimal(str(row.actual_qty))
-            lines.append((QUARANTINE, "", product.sku, product.unit_code, quantity, Decimal(0), Decimal(0), quantity, Decimal(str(row.stock_value or 0))))
+    for warehouse, shelf, sku, unit, *values in frappe.db.sql(_STOCK, _scope(company)):
+        on_hand, reserved, unavailable, value = (Decimal(str(v)) for v in values)
+        lines.append((warehouse, shelf, sku, unit, on_hand, reserved, on_hand - reserved - unavailable, unavailable, value))
     lines.sort(key=lambda r: (r[0], r[1], r[2]))
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(HEADER)
-    currency = frappe.get_cached_value("Company", company.erpnext_company, "default_currency") if can_view_value else ""
+    currency = _currency(company)
     for r in lines:
         writer.writerow([
             *(_cell(value) for value in r[:4]), *(format_quantity(value) for value in r[4:8]),
