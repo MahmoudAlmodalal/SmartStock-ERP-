@@ -1839,8 +1839,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("scanning the pick list submits the selected serials", submittedSerials.join(",") === "SCAN-001,SCAN-002,SCAN-003");
   await split.locator('[data-test="shipment-select"]').click();
   const shipmentForm = split.locator('[data-test="shipment-quantities"]');
-  await shipmentForm.getByRole("spinbutton").fill("1");
-  await shipmentForm.locator('button:not([type])').click();
+  const shipmentQuantity = shipmentForm.locator('[data-test="shipment-line-quantity"]');
+  const submitShipment = shipmentForm.locator('button:not([type])');
+  await shipmentQuantity.fill("١٫٥");
+  assert(await submitShipment.isDisabled());
+  await shipmentQuantity.fill("۱");
+  const splitShipment = await fixturePostReply(admin, "dispatch_order", () => submitShipment.click());
+  assert.deepEqual(splitShipment.body.lines.map(line => line.quantity), [1]);
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
   const firstShipment = split.locator('[data-test="order-shipment"]').first();
   await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click();

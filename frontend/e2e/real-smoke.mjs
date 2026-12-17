@@ -1516,8 +1516,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await split.locator('[data-test="order-pick"]').click();
     await split.locator('[data-test="shipment-select"]').click();
     const splitForm = split.locator('[data-test="shipment-quantities"]');
-    await splitForm.getByRole("spinbutton").fill("1");
-    const submitSplit = () => splitForm.locator('button:not([type])').click();
+    const splitQuantity = splitForm.locator('[data-test="shipment-line-quantity"]');
+    const submitSplitButton = splitForm.locator('button:not([type])');
+    for (const invalid of ["١٫٥", "٣"]) {
+      await splitQuantity.fill(invalid);
+      assert(await submitSplitButton.isDisabled());
+    }
+    await splitQuantity.fill("١");
+    const submitSplit = () => submitSplitButton.click();
     const sent = await fixturePostReply(admin, "dispatch_order", submitSplit, { loseReply: true });
     await split.locator('[data-status="partially_dispatched"]').waitFor();
     await admin.locator('[data-test="shipment-pending"]').waitFor();
@@ -1530,8 +1536,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => admin.locator('[data-test="shipment-retry"]').click());
     await admin.locator('[data-test="shipment-pending"]').waitFor({ state: "hidden" });
     const shipmentRows = split.locator('[data-test="order-shipment"]');
-    check("real: replay of the split shipment returns the same delivery note and leaves one shipment",
-      !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
+    check("real: Arabic keypad split shipment sends one unit and replay returns the same delivery note",
+      sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 && !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
       replayed.data.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
     assert.deepEqual(replayed.body, sent.body);
     const final = await fixturePostReply(admin, "dispatch_order", () => remaining.click());

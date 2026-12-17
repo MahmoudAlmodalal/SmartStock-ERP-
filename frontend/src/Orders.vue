@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
 import { wholeUnitQuantity } from "./unit-quantity";
+import { chosenShipmentQuantities, shipmentLimit, shipmentUnitQuantity, type ShipmentQuantityChoice } from "./shipment-quantity";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
@@ -452,7 +453,7 @@ function retryTransfer() {
     data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
   });
 }
-type QuantityChoice = Pick<ReturnOption, "item_code" | "sku" | "quantity"> & { selected: number | string };
+type QuantityChoice = ShipmentQuantityChoice & Pick<ReturnOption, "sku">;
 type ReturnChoice = ReturnOption & { selected: number | string; selectedSerials: string[]; lotQuantities: Record<string, number> };
 const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: ReturnChoice[] } | null>(null);
 const returnKey = returnAttemptKey(props.companyId, props.userLogin);
@@ -541,8 +542,6 @@ const retryReturnReceipt = () => run(async () => {
   if (returnSettled.value) { clearReturnAttempt(attempt); return READ_ONLY_ORDER_ACTION; }
   await postReturnReceipt(attempt, true);
 });
-const chosenQuantities = (lines: QuantityChoice[]) => lines.filter((line) => Number(line.selected) > 0)
-  .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
 function chosenReturns(lines: ReturnChoice[]): ReturnLine[] {
   return lines.map((line) => {
     if (line.tracking === "serial") {
@@ -912,6 +911,12 @@ const shipmentKey = "smartstock:pending-shipment:" + JSON.stringify([props.compa
 const pendingShipment = ref<DispatchAttempt | null>(readPendingShipment());
 const shipmentStorageError = ref(false);
 const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
+const selectedShipmentLines = computed(() => chosenShipmentQuantities(dispatchSelection.value?.lines ?? []));
+function submitSelectedShipment(o: Order) {
+  const lines = selectedShipmentLines.value;
+  if (actionsBlocked.value || pendingShipment.value || dispatchSelection.value?.orderId !== o.order_id || !lines?.length) return;
+  void dispatchShipment(o, lines);
+}
 
 function validShipmentLines(lines: unknown): lines is ShipmentLine[] {
   return Array.isArray(lines) && lines.length >= 1 && lines.length <= 100 &&
@@ -988,7 +993,7 @@ const dispatch = (o: Order) => run(async () => {
 const chooseShipment = (o: Order) => run(async () => {
   if (pendingShipment.value) return;
   const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
-  dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
+  dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: "0" })) };
 });
 const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
   if (pendingShipment.value) return;
@@ -1265,12 +1270,17 @@ onMounted(() => {
             <AssemblyInspectionStatus v-if="o.work_order && inspectionTarget === o.order_id"
               :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
-            <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
-              <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
-                <span><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
-                <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
+            <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="submitSelectedShipment(o)">
+              <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex flex-wrap items-center gap-2">
+                <span><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("shipmentMaximum") }} {{ shipmentLimit(line.quantity) }}</span>
+                <input v-model="line.selected" :class="[input, 'max-w-24']" type="text" inputmode="numeric" dir="ltr"
+                  :aria-invalid="shipmentUnitQuantity(line.selected, line.quantity) === null"
+                  required data-test="shipment-line-quantity">
+                <span v-if="shipmentUnitQuantity(line.selected, line.quantity) === null" class="text-sm text-red-800 dark:text-red-300">
+                  {{ t("pickInvalidQuantity", { maximum: shipmentLimit(line.quantity) }) }}
+                </span>
               </label>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !selectedShipmentLines?.length">{{ t("orderDispatch") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="dispatchSelection = null">{{ t("cancel") }}</button>
             </form>
             <ul v-if="o.shipments?.length" class="mt-3 space-y-2">
