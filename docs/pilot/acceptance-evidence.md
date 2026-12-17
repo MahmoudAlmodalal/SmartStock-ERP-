@@ -67,6 +67,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50069128642) recorded exactly 30 minutes from Arabic keypad input. Fractional, zero, and over-limit entries were blocked. When the save response was hidden, retry returned the original activity with no extra labor cost or stock movement. All 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time on an Arabic keyboard](runbook.md#record-repair-time-on-an-arabic-keyboard).
 
+### Arabic keypad gross limit for repair consent
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50090285976) sent exactly 96.50, read back the same gross limit, and did not create an invoice or a new stock issue. A parts-only warranty approval recorded zero, and ambiguous grouping and overprecision were refused. All 352 Frappe tests, 261 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering the amount authorized by the customer](runbook.md#record-the-customer-approved-repair-limit-on-an-arabic-keyboard).
+
 ### Arabic keypad hourly costs for repair labor
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50087826653) recorded an hourly cost of 62.50 and an internal labor total of exactly 31.25 for 30 minutes. After the response was interrupted, retry returned the original activity without another charge or stock movement. All 352 Frappe tests, 260 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time and its hourly cost](runbook.md#record-repair-time-on-an-arabic-keyboard).
