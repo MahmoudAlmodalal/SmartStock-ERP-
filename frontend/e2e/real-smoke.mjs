@@ -3096,6 +3096,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: an unsent price list edit stays for review without claiming that another price was saved",
       blockedBeforeSend === 1 && await priceName.inputValue() === beforeUnsent &&
       (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50"));
+    const unavailableKey = "smartstock:pending-price-list:" + JSON.stringify([company, process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com"]);
+    await admin.evaluate(({ key, id }) => sessionStorage.setItem(key, id),
+      { key: unavailableKey, id: keypadPrice.data.price_list_id });
+    await admin.reload();
+    await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+    await admin.route(url => url.pathname.endsWith(".get_sales_price_list"),
+      route => route.fulfill({ status: 404, json: { error: { code: "quote_not_found" } } }), { times: 1 });
+    let unavailableWrites = 0;
+    const countUnavailableWrite = request => {
+      if (isFixturePost(request, "save_sales_price_list")) unavailableWrites++;
+    };
+    admin.on("request", countUnavailableWrite);
+    try {
+      await admin.locator('[data-test="price-list-check-save"]').click();
+      await admin.locator('[data-test="price-list-discard-unavailable"]').waitFor();
+      assert.equal(await admin.evaluate(key => sessionStorage.getItem(key), unavailableKey), keypadPrice.data.price_list_id);
+      await admin.locator('[data-test="price-list-check-save"]').click();
+      await admin.locator('[data-test="price-list-save-review"]').waitFor();
+      check("real: an unavailable price-list reference can be checked again with no price write",
+        unavailableWrites === 0 && await admin.evaluate(key => sessionStorage.getItem(key), unavailableKey) === null &&
+        (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50"));
+    } finally { admin.off("request", countUnavailableWrite); }
     const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
       const query = new URLSearchParams({ company_id: company, page_size: "10" });
       const read = async method => {

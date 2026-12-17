@@ -373,3 +373,42 @@ it("reloads an interrupted price-list save using only the opaque list reference"
     expect(root.querySelector('[data-test="quote-price-lines"]')?.textContent).toContain("17.50");
   } finally { app.unmount(); }
 });
+
+it("lets the operator discard only the local reference after an exact unavailable-list read", async () => {
+  const removed = { price_list_id: "one", title: "Unavailable", revision: "a", prices: { sku: "15.50" } };
+  const other = { ...removed, price_list_id: "two", title: "Still available" };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [removed, other], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  const exactRead = vi.spyOn(api, "salesPriceList").mockRejectedValueOnce(new ApiError("permission_denied", 403, "Denied"))
+    .mockRejectedValueOnce(new ApiError("quote_not_found", 404, "Missing"));
+  const save = vi.spyOn(api, "saveSalesPriceList");
+  const key = "smartstock:pending-price-list:" + JSON.stringify(["company", "operator"]);
+  sessionStorage.setItem(key, "one");
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company", userLogin: "operator" }) });
+  app.mount(root);
+  const flush = async () => { for (let i = 0; i < 6; ++i) await Promise.resolve(); await nextTick(); };
+  const pick = () => root.querySelector<HTMLSelectElement>('[data-test="quote-select-price-list"]')!;
+  const button = (which: string) => root.querySelector<HTMLButtonElement>(`[data-test="${which}"]`)!;
+  try {
+    await flush();
+    pick().value = "one";
+    pick().dispatchEvent(new Event("change"));
+    button("price-list-check-save").click();
+    await flush();
+    expect(button("price-list-discard-unavailable")).toBeNull();
+    expect(sessionStorage.getItem(key)).toBe("one");
+    button("price-list-check-save").click();
+    await flush();
+    expect(exactRead).toHaveBeenNthCalledWith(2, "company", "one");
+    expect(pick().value).toBe("one");
+    expect(root.querySelector('[data-test="quote-list-unavailable"]')).not.toBeNull();
+    expect(button("quote-create").disabled).toBe(true);
+    expect(sessionStorage.getItem(key)).toBe("one");
+    button("price-list-discard-unavailable").click();
+    await flush();
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    expect(Array.from(pick().options).map(option => option.value)).toEqual(["one", "", "two"]);
+  } finally { app.unmount(); }
+});

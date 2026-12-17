@@ -27,6 +27,7 @@ const priceListId = ref("");
 const priceListRevision = ref<string>();
 const priceListConflict = ref(false);
 const priceListReadMismatch = ref(false);
+const priceListReadUnavailable = ref(false);
 type PriceSaveAttempt = { id: string; title?: string; prices?: Record<string, string> };
 const pendingPriceSave = ref<PriceSaveAttempt | null>(null);
 const priceSaveKey = "smartstock:pending-price-list:" + JSON.stringify([props.companyId, props.userLogin ?? ""]);
@@ -223,7 +224,19 @@ const checkPriceSave = () => {
   const attempt = pendingPriceSave.value;
   if (!attempt || busy.value) return;
   return run(async () => {
-    const latest = await api.salesPriceList(props.companyId, attempt.id);
+    priceListReadUnavailable.value = false;
+    let latest: SalesPriceList;
+    try {
+      latest = await api.salesPriceList(props.companyId, attempt.id);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404 && failure.code === "quote_not_found") {
+        priceListReadUnavailable.value = true;
+        // Remove the stale choice without silently changing an open quote draft.
+        data.value!.price_lists = data.value!.price_lists.filter(row => row.price_list_id !== attempt.id);
+        return;
+      }
+      throw failure;
+    }
     if (latest.price_list_id !== attempt.id || !latest.revision) throw new ApiError("unknown", 500, "Unexpected price list.");
     if (!clearPriceSaveMarker()) return;
     if (attempt.prices && (latest.title !== attempt.title || priceFingerprint(latest.prices) !== priceFingerprint(attempt.prices))) {
@@ -232,11 +245,19 @@ const checkPriceSave = () => {
       priceListConflict.value = true;
       return;
     }
-    data.value!.price_lists = data.value!.price_lists.map(row => row.price_list_id === attempt.id ? latest : row);
+    data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== attempt.id), latest];
     pendingPriceSave.value = null;
     selectPriceList(latest);
     priceListReadAfterReload.value = !attempt.prices;
   });
+};
+
+const discardUnavailablePriceSave = () => {
+  if (busy.value || !pendingPriceSave.value || !priceListReadUnavailable.value) return;
+  if (!clearPriceSaveMarker()) return;
+  pendingPriceSave.value = null;
+  priceListReadUnavailable.value = false;
+  selectPriceList();
 };
 
 const reloadPriceList = () => {
@@ -259,7 +280,9 @@ function addLine() {
   quoteQuantity.value = 1;
 }
 
-const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && !!quoteCustomer.value && !!lines.value.length
+const unavailableQuoteList = computed(() => !!quoteList.value && !!data.value &&
+  !data.value.price_lists.some(list => list.price_list_id === quoteList.value));
+const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && !unavailableQuoteList.value && !!quoteCustomer.value && !!lines.value.length
   && !!today.value && !!validUntil.value && validUntil.value >= today.value);
 
 function clearPendingQuote(attempt: PendingQuote) {
@@ -429,7 +452,8 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
         <h3 id="quotePriceLists" tabindex="-1" class="font-semibold">{{ t("quotePriceLists") }}</h3>
         <p v-if="priceSaveStorageError" role="alert" data-test="price-list-save-storage">{{ t("priceListSaveStorage") }}</p>
         <p v-if="priceListReadAfterReload" role="status" data-test="price-list-save-review">{{ t("priceListSaveReview") }}</p>
-        <p v-if="pendingPriceSave" role="alert" data-test="price-list-save-pending">{{ t("priceListSavePending") }}</p>
+        <p v-if="pendingPriceSave" role="alert" data-test="price-list-save-pending">{{ t(priceListReadUnavailable ? "priceListReadUnavailable" : "priceListSavePending") }}</p>
+        <button v-if="pendingPriceSave && priceListReadUnavailable" type="button" :class="button" :disabled="busy" data-test="price-list-discard-unavailable" @click="discardUnavailablePriceSave">{{ t("priceListDiscardUnavailable") }}</button>
         <button v-if="pendingPriceSave" type="button" :class="button" :disabled="busy" data-test="price-list-check-save" @click="checkPriceSave">{{ t("priceListCheckSave") }}</button>
         <fieldset class="min-w-0 space-y-2" aria-labelledby="quotePriceLists" :disabled="busy || !!pendingPriceSave" :aria-busy="busy" data-test="quote-price-fieldset">
           <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
@@ -480,7 +504,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
         <template v-else>
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
-          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
+          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option v-if="unavailableQuoteList" :value="quoteList" disabled>{{ t("quoteListUnavailable") }}</option><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
           <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input" data-test="quote-valid-until"></label>
         </div>
         <ActiveSkuPicker v-model="quoteProduct" :company-id="companyId" :products="products"
@@ -495,6 +519,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
         <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <p v-if="unavailableQuoteList" role="alert" data-test="quote-list-unavailable">{{ t("quoteListUnavailableHelp") }}</p>
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
         </template>
       </div>
