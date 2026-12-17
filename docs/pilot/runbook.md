@@ -289,6 +289,10 @@ In **Quotes**, select the exact SKU and enter a whole quantity, such as **٢**, 
 
 On the disposable repair fixture, type whole units such as **١**, or **1**, when adding a part to the customer's recorded approval. Adding that line and saving the approval do not move stock. To issue an approved part, select its shelf and enter only the quantity being issued, within the remaining approval. Serialized issues still require the exact part label and one unit. **Use part** posts the issue; it does not record installation or change the approved amount. If a posted issue is pending after a lost reply, retry its saved reference rather than issuing the part again.
 
+## Record repair time on an Arabic keyboard
+
+In an in-progress repair, enter the actual time as whole minutes from 1 to 10,080. Arabic and Persian keypad entries such as `٣٠` and `۳۰` both record 30 minutes. Blank, zero, fractional, and above-limit values cannot be saved. Enter the agreed hourly cost separately. If the save reply is interrupted, retry the saved activity rather than recording the time again; confirm its entry and labor total before continuing.
+
 ## Serialized repair replacement rehearsal
 
 Run this on an isolated site with a synthetic visit and an exact, traceable manufactured device. These steps are for training and evidence. They do not open repair posting or billing for the real pilot. Keep the real site diagnosis-only until the [repair consent gate](acceptance-evidence.md#repair-consent-release-gate) is signed off.
