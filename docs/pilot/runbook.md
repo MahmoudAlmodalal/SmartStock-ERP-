@@ -187,6 +187,10 @@ This message confirms a draft-line change, not a stock posting. If the save itse
 
 In the order's pick list, enter the quantity actually collected from each shelf. When a line asks for a quantity instead of serial labels, Arabic keypad digits such as **٣**, or **3**, both mean three units. Use **٠** or **0** for a line you did not collect. At least one line must have a positive quantity and no line can exceed its reservation. Do not round a fraction. Scan serial labels as usual for tracked lines. **Confirm collected** records the pick; it is not shipment dispatch.
 
+## Enter split-shipment quantities on an Arabic keyboard
+
+Choose **Select shipment quantities** and enter whole units such as **١**, or **1**, for the items in this parcel. Enter **٠** for a line you intend to leave out. A blank, fractional, or above-maximum line blocks dispatch of the entire selection. Review the quantities before choosing **Dispatch**. If a saved shipment reference is pending after a lost reply, retry that shipment before starting the remainder.
+
 ## Recheck assigned pick shelves on the fixture phone
 
 The assigned-pick preview is a read-only exercise on the disposable fixture. After leaving and returning to the screen, wait for SmartStock to finish checking the current pick shelves. Do not use a shelf you saw before leaving the screen. Continue the exercise only when the refreshed list appears.
