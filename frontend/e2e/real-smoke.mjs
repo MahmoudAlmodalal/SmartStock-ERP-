@@ -2610,7 +2610,35 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.selectOption('[data-test="quote-product"]', ram);
     await admin.fill('[data-test="quote-quantity"]', "2");
     await admin.click('[data-test="quote-line-add"]');
+    const search = admin.locator('[data-test="quote-sku-search"]');
+    const quotePicker = admin.locator('[data-test="quote-product"]');
+    const matchesSearch = (response, query) => {
+      const url = new URL(response.url());
+      return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_products") &&
+        url.searchParams.get("search") === query && url.searchParams.get("active") === "1";
+    };
+    const [matched] = await Promise.all([
+      admin.waitForResponse(response => matchesSearch(response, "RAM-001"), { timeout: 30000 }),
+      search.fill("RAM-001"),
+    ]);
+    const { message: products } = await matched.json();
+    const excludedMatch = admin.locator('[data-test="quote-search-not-selectable"]');
+    await excludedMatch.waitFor({ timeout: 30000 });
+    assert.deepEqual(products.products.map(product => product.product_id), [ram]);
+    assert.deepEqual(await quotePicker.locator("option").evaluateAll(options => options.map(option => option.value)), [""]);
+    assert.match(await excludedMatch.innerText(), /matching products cannot be selected here/i);
+    const absent = "no-quote-sku-" + randomPrefix;
+    const [unmatched] = await Promise.all([
+      admin.waitForResponse(response => matchesSearch(response, absent), { timeout: 30000 }),
+      search.fill(absent),
+    ]);
+    const { message: empty } = await unmatched.json();
+    await admin.locator('[data-test="quote-search-empty"]').waitFor({ timeout: 30000 });
+    assert.equal(empty.total, 0);
+    assert.equal(await excludedMatch.count(), 0);
     const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+    check("real: an already staged native SKU is distinguished from an empty search and remains a single quote line",
+      sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);
     const quotePending = admin.locator('[data-test="quote-pending"]');
     await quotePending.waitFor();
     await admin.reload();
