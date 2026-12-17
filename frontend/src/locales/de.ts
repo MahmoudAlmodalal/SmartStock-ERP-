@@ -789,6 +789,7 @@ const de: typeof en = {
   supplierOrderRefreshError: "Lieferantenbestellungen konnten nicht geladen werden. Aktualisieren Sie nur die Liste.",
   supplierDraftConflict: "Diese Referenz gehört zu einem anderen Entwurf. Prüfen Sie die Bestellliste, bevor Sie einen neuen Entwurf anlegen.",
   activeSkuSearch: "Aktives Produkt nach SKU suchen",
+  skuSearchNotSelectable: "Die passenden Produkte können hier nicht ausgewählt werden.",
   activeSkuSearchFailed: "Aktive Produkte konnten nicht gesucht werden.",
   supplierDraftPending: "Dieser Entwurf wurde möglicherweise bereits gespeichert. Erneut versuchen, um das zu bestätigen.",
   supplierDraftSaved: "Lieferantenentwurf gespeichert.",

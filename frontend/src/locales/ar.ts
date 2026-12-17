@@ -789,6 +789,7 @@ const ar: typeof en = {
   supplierOrderRefreshError: "تعذّر تحديث طلبات الموردين. أعد تحديث القائمة من دون تسجيل استلام جديد.",
   supplierDraftConflict: "هذا المرجع يخص مسودة مختلفة. راجع قائمة الطلبات قبل إنشاء مسودة جديدة.",
   activeSkuSearch: "ابحث عن منتج نشط برمزه",
+  skuSearchNotSelectable: "المنتجات المطابقة ما بتقدر تختارها هون.",
   activeSkuSearchFailed: "تعذّر البحث عن المنتجات النشطة.",
   supplierDraftPending: "قد تكون المسودة محفوظة بالفعل. أعد المحاولة بنفس المسودة للتأكد.",
   supplierDraftSaved: "تم حفظ مسودة طلب المورد.",

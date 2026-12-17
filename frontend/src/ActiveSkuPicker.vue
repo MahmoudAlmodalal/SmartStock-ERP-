@@ -34,11 +34,13 @@ const failed = ref(false);
 
 const eligible = (product: Product) => props.tracked
   ? !!product.tracking && product.tracking !== "none" : product.active && (!props.ordinaryPieces || ((product.tracking ?? "none") === "none" && product.unit_code === "pcs"));
+const isExcluded = (id: string) => props.excludedIds?.includes(id) === true;
+const candidates = computed(() => (query.value ? matches.value : props.products.filter(eligible))
+  .filter(row => !isExcluded(row.product_id)));
 const choices = computed(() => {
-  const rows = (query.value ? matches.value : props.products.filter(eligible))
-    .filter(row => !props.excludedIds?.includes(row.product_id));
+  const rows = candidates.value;
   const picked = selected.value;
-  return picked && !rows.some(row => row.product_id === picked.product_id) ? [picked, ...rows] : rows;
+  return picked && !isExcluded(picked.product_id) && !rows.some(row => row.product_id === picked.product_id) ? [picked, ...rows] : rows;
 });
 const selectedId = computed({
   get: () => selected.value?.product_id ?? "",
@@ -72,6 +74,9 @@ function searchSku(debounce: boolean) {
   else void run();
 }
 watch(query, () => searchSku(true), { flush: "sync" });
+watch(() => !!selected.value && isExcluded(selected.value.product_id), (excluded) => {
+  if (excluded) selected.value = null;
+}, { immediate: true });
 onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
 </script>
 
@@ -89,6 +94,8 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
   <p v-else-if="truncated" class="text-sm">{{ t("catalogSearchRefine") }}</p>
   <p v-else-if="query && !matches.length" class="text-sm" role="status"
     :data-test="searchTest + '-search-empty'">{{ t("catalogSearchEmpty") }}</p>
+  <p v-else-if="query && !candidates.length" class="text-sm" role="status"
+    :data-test="searchTest + '-search-not-selectable'">{{ t("skuSearchNotSelectable") }}</p>
   <label class="block"><span class="font-medium">{{ t("product") }}</span>
     <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required"
       :aria-invalid="invalid || undefined" :aria-describedby="describedBy">

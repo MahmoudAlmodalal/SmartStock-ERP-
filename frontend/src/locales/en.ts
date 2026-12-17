@@ -787,6 +787,7 @@ export default {
   supplierOrderRefreshError: "Could not refresh supplier orders. Retry the list refresh without sending stock again.",
   supplierDraftConflict: "This reference belongs to a different draft. Review the order list before creating a new draft.",
   activeSkuSearch: "Find an active product by SKU",
+  skuSearchNotSelectable: "The matching products cannot be selected here.",
   activeSkuSearchFailed: "Could not search active products.",
   supplierDraftPending: "This supplier draft may already be saved. Retry the same draft to confirm.",
   supplierDraftSaved: "Supplier draft saved.",
