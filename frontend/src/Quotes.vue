@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { wholeUnitQuantity } from "./unit-quantity";
 import { useDraft } from "./useDraft";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
@@ -36,7 +37,22 @@ const quoteList = ref("");
 const draftExpiry = ref("");
 const validUntil = computed({ get: () => draftExpiry.value || today.value, set: (value: string) => { draftExpiry.value = value; } });
 const quoteProduct = ref<SkuSelection | null>(null);
+// Keep existing workspace drafts numeric. An invalid edit is saved as zero
+// so a restored form asks for re-entry instead of guessing a quantity.
 const quoteQuantity = ref(1);
+const quantityEdit = ref<{ raw: string; units: number } | null>(null);
+const quoteQuantityText = computed({
+  get: () => quantityEdit.value?.units === quoteQuantity.value
+    ? quantityEdit.value.raw : quoteQuantity.value > 0 ? String(quoteQuantity.value) : "",
+  set: (raw: string) => {
+    const value = wholeUnitQuantity(raw);
+    const units = value !== null && value >= 1 && value <= 999999 ? value : 0;
+    quantityEdit.value = { raw, units };
+    quoteQuantity.value = units;
+  },
+});
+const validQuoteQuantity = computed(() => Number.isInteger(quoteQuantity.value) &&
+  quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
 const lookupReference = ref("");
 const searchedQuote = ref<SalesQuote | null>();
 const visibleQuotes = computed(() => searchedQuote.value === undefined ? data.value?.quotes ?? []
@@ -62,7 +78,7 @@ function readPendingQuote(): PendingQuote | null {
 const stagedIds = computed(() => lines.value.map(line => line.product_id));
 const canAddLine = computed(() => !!quoteProduct.value && lines.value.length < 20
   && !stagedIds.value.includes(quoteProduct.value.product_id)
-  && Number.isInteger(quoteQuantity.value) && quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
+  && validQuoteQuantity.value);
 const skuOf = (id: string) => priceSkus.value[id] ?? products.value.find(p => p.product_id === id)?.sku ?? id;
 const customerOf = (id: string) => data.value?.customers.find(row => row.customer_id === id)?.display_name ?? "";
 async function loadPortalContacts() {
@@ -142,6 +158,7 @@ function addLine() {
   if (busy.value || !product || !canAddLine.value) return;
   lines.value.push({ product_id: product.product_id, sku: product.sku, quantity: quoteQuantity.value });
   quoteProduct.value = null;
+  quantityEdit.value = null;
   quoteQuantity.value = 1;
 }
 
@@ -360,7 +377,11 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           :excluded-ids="stagedIds" search-test="quote" select-test="quote-product"
           :input-class="input" :button-class="button" />
         <div class="flex flex-wrap items-end gap-2">
-          <label>{{ t("quantity") }}<input v-model.number="quoteQuantity" type="number" min="1" max="999999" :class="input" data-test="quote-quantity"></label>
+          <label>{{ t("quantity") }}
+            <input v-model="quoteQuantityText" type="text" inputmode="numeric" dir="ltr" :class="input"
+              :aria-invalid="!validQuoteQuantity" data-test="quote-quantity">
+            <span v-if="!validQuoteQuantity" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteWholeQuantity") }}</span>
+          </label>
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
         <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>

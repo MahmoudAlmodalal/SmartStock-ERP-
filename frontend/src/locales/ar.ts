@@ -954,6 +954,7 @@ const ar: typeof en = {
   quoteShowRecent: "اعرض أحدث العروض",
   quoteLookupEmpty: "ما في عرض سعر مطابق لهذا المرجع.",
   quoteValidUntil: "صالح لغاية",
+  quoteWholeQuantity: "أدخل كمية صحيحة من ١ إلى ٩٩٩٬٩٩٩.",
   quoteAddLine: "إضافة بند",
   quotePending: "عرض السعر لسه بانتظار تأكيد الحفظ. أعد محاولة حفظ نفس العرض قبل ما تنشئ عرض جديد.",
   quoteRetry: "أعد محاولة حفظ العرض",

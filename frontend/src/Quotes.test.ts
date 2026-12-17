@@ -35,11 +35,14 @@ it("stages a searched active SKU once and makes it selectable again when removed
     expect(options()).toEqual(["", "off-page"]);
     picker.value = "off-page";
     picker.dispatchEvent(new Event("change"));
-    quantity.value = "1.5";
-    quantity.dispatchEvent(new Event("input"));
-    await nextTick();
-    expect(add.disabled).toBe(true);
-    quantity.value = "3";
+    for (const invalid of ["١٫٥", "٠", "١٬٠٠٠", "١٠٠٠٠٠٠"]) {
+      quantity.value = invalid;
+      quantity.dispatchEvent(new Event("input"));
+      await nextTick();
+      expect(add.disabled).toBe(true);
+      expect(quantity.value).toBe(invalid);
+    }
+    quantity.value = "۳";
     quantity.dispatchEvent(new Event("input"));
     await nextTick();
     add.click();
