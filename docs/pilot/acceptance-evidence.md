@@ -107,6 +107,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50064516433) rejected a fractional and an excessive shipment quantity, then dispatched exactly one unit from **١**. After losing the response, retry returned the same delivery note. The next delivery contained only the one remaining unit. All 258 browser checks and the second-site restore passed. See [the split-shipment quantity steps](runbook.md#enter-split-shipment-quantities-on-an-arabic-keyboard).
 
+### Acknowledged supplier draft and a delayed order list
+
+The frontend regression delays an older supplier-list response until a new draft is acknowledged and visible. Before the fix the delayed response removed the row. With the fix it leaves the original draft and current purchasing options intact without repeating the creation request. [The disposable ERPNext regression suite](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50084914904) passed all 352 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore. It also confirmed that a retry returned the original supplier draft and verified the existing receipt and return paths. The forced response-order check is local; the native suite exercises normal supplier creation, receipt and return.
+
 ### Arabic keypad measurements in a carrier quote
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50082258724) confirmed that the server sent the exact four measurements and their units to a fake quote adapter without making a label purchase or requesting a transaction. A measurement with too many decimals was rejected before reaching the adapter. All 352 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock browser check submitted a quote for 1.5 kg and verified no purchase request. This is not live-provider acceptance. See [entering parcel measurements](runbook.md#enter-parcel-measurements-on-an-arabic-keyboard).
