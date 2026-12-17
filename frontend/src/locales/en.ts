@@ -315,6 +315,7 @@ export default {
   profileAddress: "Address",
   profileNotifyDispatch: "Email the contact address when an order is dispatched",
   profileOrderLimit: "Maximum pieces per order line",
+  profileInvalidOrderLimit: "Enter a whole number from 0 to 100,000. No profile changes are saved until this is corrected.",
   profileOrderLimitHint: "0 means no limit. Lines over the limit go to review at import.",
   profileSave: "Save profile",
   profileSaved: "Profile saved.",

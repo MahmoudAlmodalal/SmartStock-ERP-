@@ -19,8 +19,8 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
   const company = { company_id: "A", name: "Fixture", legal_name: "Old Company", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 };
   const profile = vi.spyOn(api, "profile").mockResolvedValue(company);
   const save = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...company, legal_name: "New Company" });
-  vi.spyOn(api, "setNotifications").mockResolvedValue({ notify_dispatch: false });
-  vi.spyOn(api, "setOrderLimit").mockResolvedValue({ max_line_quantity: 0 });
+  const saveNotifications = vi.spyOn(api, "setNotifications").mockResolvedValue({ notify_dispatch: false });
+  const saveLimit = vi.spyOn(api, "setOrderLimit").mockResolvedValue({ max_line_quantity: 25 });
   const root = document.createElement("div");
   const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
   try {
@@ -34,8 +34,22 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
     expect(root.querySelector('[data-test="invitation"]')).toBeNull();
     expect(input.value).toBe("New Company");
     expect(profile).toHaveBeenCalledTimes(1);
-    root.querySelector('[data-test="profile"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    const limit = root.querySelector<HTMLInputElement>('[data-test="profile-order-limit"]')!;
+    const setLimit = (raw: string) => { limit.value = raw; limit.dispatchEvent(new Event("input")); };
+    const submit = () => root.querySelector('[data-test="profile"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    for (const invalid of ["٢٫٥", "", "١٠٠٠٠١", "-١"]) {
+      setLimit(invalid);
+      await flush();
+      expect(root.querySelector<HTMLButtonElement>('[data-test="profile-save"]')!.disabled).toBe(true);
+      submit();
+      expect(save).not.toHaveBeenCalled();
+      expect(saveNotifications).not.toHaveBeenCalled();
+      expect(saveLimit).not.toHaveBeenCalled();
+    }
+    setLimit("۲٥");
+    submit();
     await flush();
+    expect(saveLimit).toHaveBeenCalledExactlyOnceWith({ company_id: "A", max_line_quantity: 25 });
     expect(save).toHaveBeenCalledWith({ company_id: "A", legal_name: "New Company", contact_email: "", address: "" });
     expect(root.querySelector('[data-test="profile-saved"]')).not.toBeNull();
   } finally {

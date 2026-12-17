@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { api, ApiError, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
+import { wholeUnitQuantity } from "./unit-quantity";
 
 import SupplierPriceReviewPanel from "./SupplierPriceReview.vue";
 
@@ -18,7 +19,11 @@ const email = ref("");
 const role = ref("Warehouse Employee");
 const profile = ref({ legal_name: "", contact_email: "", address: "" });
 const notifyDispatch = ref(false);
-const orderLimit = ref(0);
+const orderLimit = ref("0");
+const validatedOrderLimit = computed(() => {
+  const limit = wholeUnitQuantity(orderLimit.value);
+  return limit !== null && limit <= 100000 ? limit : null;
+});
 const profileSaved = ref(false);
 const loadingProfile = ref(false);
 const newOwner = ref("");
@@ -35,6 +40,7 @@ const input = "field";
 const button = "action";
 
 const profileState=()=>JSON.stringify([profile.value,notifyDispatch.value,orderLimit.value]);
+watch(profileState, () => { profileSaved.value = false; }, { flush: "sync" });
 let initial="";
 function unsaved(){return !!initial && initial!==profileState();}
 function warn(e:BeforeUnloadEvent){ if(unsaved()){e.preventDefault();e.returnValue=true;} }
@@ -53,7 +59,7 @@ async function loadProfile() {
     if (!props.canEditProfile) return;
     profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
     notifyDispatch.value = p.notify_dispatch;
-    orderLimit.value = p.max_line_quantity;
+    orderLimit.value = String(p.max_line_quantity);
     initial=profileState();
   } finally {
     loadingProfile.value = false;
@@ -114,11 +120,13 @@ async function sendInvite() {
 }
 
 async function saveProfile() {
-  if (busy.value || loadingProfile.value || !props.canEditProfile) return;
+  const maxLineQuantity = validatedOrderLimit.value;
+  // Do not start any of the profile writes if the order limit is invalid.
+  if (busy.value || loadingProfile.value || !props.canEditProfile || maxLineQuantity === null) return;
   profileSaved.value = false;
   const body = { company_id: props.companyId, ...profile.value };
   const notifications = { company_id: props.companyId, notify_dispatch: notifyDispatch.value };
-  const limit = { company_id: props.companyId, max_line_quantity: orderLimit.value };
+  const limit = { company_id: props.companyId, max_line_quantity: maxLineQuantity };
   await run(async () => {
     await api.saveProfile(body);
     await api.setNotifications(notifications);
@@ -230,8 +238,15 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
         <label class="block"><span class="font-medium">{{ t("profileEmail") }}</span><input v-model="profile.contact_email" type="email" :class="input" data-test="profile-email" /></label>
         <label class="block"><span class="font-medium">{{ t("profileAddress") }}</span><textarea v-model="profile.address" rows="3" :class="input" data-test="profile-address"></textarea></label>
         <label class="flex items-center gap-2"><input v-model="notifyDispatch" type="checkbox" class="h-5 w-5" data-test="profile-notify-dispatch" /><span class="font-medium">{{ t("profileNotifyDispatch") }}</span></label>
-        <label class="block"><span class="font-medium">{{ t("profileOrderLimit") }}</span><input v-model.number="orderLimit" type="number" min="0" max="100000" step="1" :class="input" data-test="profile-order-limit" /><span class="block text-sm text-slate-600 dark:text-slate-300">{{ t("profileOrderLimitHint") }}</span></label>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="profile-save">{{ t("profileSave") }}</button>
+        <label class="block"><span class="font-medium">{{ t("profileOrderLimit") }}</span>
+          <input v-model="orderLimit" type="text" inputmode="numeric" dir="ltr" :class="input"
+            :aria-invalid="validatedOrderLimit === null" data-test="profile-order-limit" />
+          <span class="block text-sm text-slate-600 dark:text-slate-300">{{ t("profileOrderLimitHint") }}</span>
+          <span v-if="validatedOrderLimit === null" class="block text-sm text-red-800 dark:text-red-300" data-test="profile-order-limit-error">
+            {{ t("profileInvalidOrderLimit") }}
+          </span>
+        </label>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || validatedOrderLimit === null" data-test="profile-save">{{ t("profileSave") }}</button>
       </fieldset>
       <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
     </form>

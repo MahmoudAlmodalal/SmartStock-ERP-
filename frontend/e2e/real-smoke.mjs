@@ -1898,8 +1898,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="profile-email"]', "office@example.invalid");
     await admin.fill('[data-test="profile-address"]', "1 Example Street, 10115 Berlin");
     await admin.check('[data-test="profile-notify-dispatch"]');
-    await admin.fill('[data-test="profile-order-limit"]', "500");
-    await admin.click('[data-test="profile-save"]');
+    const limit = admin.locator('[data-test="profile-order-limit"]');
+    const saveProfile = admin.locator('[data-test="profile-save"]');
+    await limit.fill("٥٫٥");
+    assert(await saveProfile.isDisabled());
+    await limit.fill("٥٠٠");
+    const savedLimit = await fixturePostReply(admin, "set_order_limit", () => saveProfile.click());
+    assert.equal(savedLimit.body.max_line_quantity, 500);
     await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
@@ -1910,7 +1915,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     });
     check("real: the company profile is saved and still there after a reload", true);
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-order-limit"]')?.value === "500" && document.querySelector('[data-test="profile-notify-dispatch"]')?.checked === true, null, { timeout: 30000 });
-    check("real: the dispatch notification setting and the order line limit are kept after a reload", true);
+    check("real: the dispatch setting and Arabic keypad order line limit are kept after a reload", true);
     await stage("real-members-profile");
     // A member whose role may be changed (not the signed-in administrator): change role, deactivate, reload, then restore.
     const rows = admin.locator('[data-test="member"]');
