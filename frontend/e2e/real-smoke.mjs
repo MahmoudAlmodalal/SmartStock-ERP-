@@ -2378,7 +2378,27 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       if (!(await orderAlerts.isChecked())) await setOrders();
     }
     await alert.waitFor({ timeout: 30000 });
-    await inbox.locator("header button").click();
+    assert.ok(sample.record && sample.source, "The native order alert must identify its record and seller context");
+    const exactAlert = inbox.getByText(sample.label, { exact: true }).locator("..")
+      .filter({ has: admin.getByText(sample.source, { exact: true }) }).first();
+    await exactAlert.waitFor({ timeout: 30000 });
+    const [followed] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.ok() && response.request().method() === "GET" &&
+          url.pathname.endsWith(".list_orders") && url.searchParams.get("order_id") === sample.record;
+      }, { timeout: 30000 }),
+      exactAlert.click(),
+    ]);
+    const alertQuery = new URL(followed.url()).searchParams;
+    const { orders: alertOrders } = (await followed.json()).message;
+    const alertRows = admin.locator('[data-test="order"]');
+    await alertRows.first().waitFor({ timeout: 30000 });
+    check("real: a seller-labelled alert opens its exact native order without broadening the search",
+      alertQuery.get("company_id") === previewCompany && !alertQuery.has("search") && !alertQuery.has("order_reference") &&
+      alertOrders.length === 1 && alertOrders[0].order_id === sample.record &&
+      [alertOrders[0].seller_account, alertOrders[0].marketplace].filter(Boolean).join(" · ") === sample.source &&
+      (await alertRows.count()) === 1 && (await alertRows.locator('[data-test="order-ref"]').innerText()) === sample.label);
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
