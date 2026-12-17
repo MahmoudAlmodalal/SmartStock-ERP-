@@ -4613,12 +4613,35 @@ if (results.every(([, ok]) => ok)) {
     await finance.selectOption('[data-test="order-product"]', { label: `${restoreSku} · Restore bill lot fixture` });
     await finance.fill('[data-test="order-qty"]', "1");
     await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
-    const returnDraft = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
+    // The write acknowledgement can arrive before Catalog replaces its supplier list.
+    // Verify the refreshed exact draft before interacting with its shelf controls.
+    const [refreshedList, returnDraft] = await Promise.all([
+      finance.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && response.ok()
+          && url.pathname.endsWith(".list_supplier_orders")
+          && url.searchParams.get("company_id") === fixtureCompany
+          && !url.searchParams.has("order_id");
+      }, { timeout: 45000 }),
+      fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]')),
+    ]);
     assert.notEqual(returnDraft.data.order_id, drafted.data.order_id);
+    const { message: refreshedOrders } = await refreshedList.json();
+    assert.equal(refreshedOrders.orders.find(order => order.order_id === returnDraft.data.order_id)?.status, "draft",
+      "The refreshed supplier order list must include the exact new draft");
     await finance.fill('[data-test="supplier-order-search"]', returnDraft.data.order_id);
-    const returnRow = finance.locator('[data-test="supplier-order"]');
-    await returnRow.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
-    await fixturePostReply(finance, "receive_supplier_order", () => returnRow.locator('[data-test="order-receive"]').click());
+    const returnRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
+    const returnShelf = returnRow.locator('[data-test="order-shelf"]');
+    const firstShelf = returnShelf.locator("option").filter({ hasText: /^A-01$/ });
+    await firstShelf.waitFor({ state: "attached" });
+    const firstShelfId = await firstShelf.getAttribute("value");
+    assert.equal(firstShelfId, part.body.location_id, "The new draft must show the same fixture shelf used earlier");
+    await returnShelf.selectOption(firstShelfId);
+    const receiveReturn = returnRow.locator('[data-test="order-receive"]:enabled');
+    await receiveReturn.waitFor();
+    const receipt = await fixturePostReply(finance, "receive_supplier_order", () => receiveReturn.click());
+    assert.equal(receipt.body.order_id, returnDraft.data.order_id);
+    assert.equal(receipt.body.location_id, firstShelfId);
     await returnRow.locator('[data-test="invoice-amount"]').fill("5");
     await returnRow.locator('[data-test="invoice-ref"]').fill("NATIVE-RETURN-BILL-1");
     const returnBill = await fixturePostReply(finance, "record_supplier_invoice",
@@ -4646,7 +4669,7 @@ if (results.every(([, ok]) => ok)) {
     assert.ok(!(await returned.innerText()).includes("supplier credit not verified"));
     check("real: lost supplier return recovers the original stock issue and linked native credit without a second return", true);
   } catch (error) {
-    console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
+    console.log("native backup evidence fixture failed:", String(error).slice(0, 1500));
     check("real: native supplier evidence for backup", false);
   } finally {
     await financeContext.close();
