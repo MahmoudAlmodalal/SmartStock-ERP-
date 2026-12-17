@@ -588,6 +588,7 @@ const de: typeof en = {
   repairHandOver: "Gerät zurückgeben",
   repairFee: "Servicepreis",
   repairStatus: {"received":"Angenommen","in_repair":"In Reparatur","ready":"Abholbereit","returned":"Zurückgegeben"},
+  portalRecordsReadFailed: "Bestellungen und Reparaturen konnten nicht geladen werden. Versuchen Sie es erneut.",
   portalNoAccess: "Diesem Login ist kein Kundenkonto zugeordnet.",
   portalAccount: "Kundenkonto",
   portalDownloadDelivery: "Lieferschein herunterladen",

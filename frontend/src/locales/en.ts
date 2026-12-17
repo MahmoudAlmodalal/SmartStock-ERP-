@@ -586,6 +586,7 @@ export default {
   repairHandOver: "Hand device back",
   repairFee: "Service fee",
   repairStatus: {"received":"Received","in_repair":"In repair","ready":"Ready for pickup","returned":"Returned"},
+  portalRecordsReadFailed: "Could not load orders and repairs. Try again.",
   portalNoAccess: "No customer account is assigned to this sign-in.",
   portalAccount: "Customer account",
   portalDownloadDelivery: "Download delivery note",

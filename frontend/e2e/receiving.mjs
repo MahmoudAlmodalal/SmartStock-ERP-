@@ -2340,14 +2340,42 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await portalSearch.fill("portal-fixture");
     const bothRequested = portalPage.waitForRequest(req => searchedRepairs(new URL(req.url())));
     await portalSearchButton.click();
-    await bothRequested;
+    const incompleteRead = await bothRequested;
     await portalPage.getByRole("alert").waitFor();
     const delayedRepairs = portalPage.waitForResponse(response => searchedRepairs(new URL(response.url())));
     releasePortalRepairs();
     await (await delayedRepairs).finished();
     await portalPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const readError = portalPage.locator('[data-test="portal-records-error"]');
     check("a failed portal search does not display just the late repairs from that search",
       await incompleteDevice.count() === 0 && await portalOrder.count() === 0);
+    assert.match(await readError.innerText(), /Could not load orders and repairs/);
+    const retry = readError.locator('[data-test="portal-records-retry"]');
+    await portalSearch.fill("new unsubmitted search");
+    assert.equal(await retry.count(), 0);
+    await portalSearch.fill("portal-fixture");
+    const retryReads = [], writes = [];
+    const collectRetry = request => {
+      const url = new URL(request.url());
+      if (searchedOrders(url) || searchedRepairs(url)) retryReads.push([request.method(), url.pathname, url.search]);
+      if (request.method() === "POST" && url.pathname.startsWith("/api/method/")) writes.push(request.method());
+    };
+    portalPage.on("request", collectRetry);
+    try {
+      await Promise.all([
+        portalPage.waitForResponse(response => response.ok() && searchedRepairs(new URL(response.url()))),
+        portalPage.waitForResponse(response => response.ok() && searchedOrders(new URL(response.url()))),
+        retry.click(),
+      ]);
+      await readError.waitFor({ state: "detached" });
+      const account = new URL(incompleteRead.url()).searchParams.get("account_id");
+      check("retrying the failed portal search reads orders and repairs for the same account and term without writes",
+        !!account && retryReads.length === 2 && new Set(retryReads.map(([, path]) => path)).size === 2 &&
+        retryReads.every(([method, , search]) => method === "GET" && new URLSearchParams(search).get("account_id") === account)
+        && writes.length === 0 && await incompleteDevice.count() === 0);
+    } finally {
+      portalPage.off("request", collectRetry);
+    }
     await portalSearch.fill("");
     await portalSearchButton.click();
     await portalOrder.getByText(/RAM-001 × 2/).waitFor();

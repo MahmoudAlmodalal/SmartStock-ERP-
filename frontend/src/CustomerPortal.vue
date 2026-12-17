@@ -19,6 +19,7 @@ const error = ref<ApiError | null>(null);
 const signIn = ref(false);
 const busy = ref(false);
 const documentBusy = ref(false);
+const failedRecordRead = ref<{ account: string; query: string } | null>(null);
 const acknowledgedReturn = ref<{ page: number; delivery: string } | null>(null);
 const uncertainReturn = ref<{ account: string; orderId: string; delivery: string; known: string[]; reason: string; page: number; locationMissing?: boolean } | null>(null);
 let documentRevision = 0;
@@ -51,6 +52,7 @@ function handleError(e: unknown) {
     returned.value = devices.value = null;
     acknowledgedReturn.value = null;
     uncertainReturn.value = null;
+    failedRecordRead.value = null;
     signIn.value = true;
   } else error.value = failure;
 }
@@ -75,20 +77,37 @@ async function load(page: number) {
 }
 
 async function loadRecords() {
+  const account = accountId.value, query = applied.value;
+  failedRecordRead.value = null;
   invalidateDocument();
   acknowledgedReturn.value = null;
   uncertainReturn.value = null;
   view.value = repairs.value = null;
   returned.value = devices.value = null;
-  if (!accountId.value) return;
+  if (!account) return;
   // Replace both panels together; a late part of a failed search is not a result.
-  const [nextOrders, nextRepairs] = await Promise.all([
-    api.portalOrders(accountId.value, 1, applied.value),
-    api.portalRepairs(accountId.value, 1, applied.value),
-  ]);
-  view.value = nextOrders;
-  repairs.value = nextRepairs;
+  try {
+    const [nextOrders, nextRepairs] = await Promise.all([
+      api.portalOrders(account, 1, query),
+      api.portalRepairs(account, 1, query),
+    ]);
+    view.value = nextOrders;
+    repairs.value = nextRepairs;
+  } catch (failure) {
+    if (!(failure instanceof ApiError) || !(failure.uncertain || failure.status >= 500)
+      || failure.code === "authentication_required" || failure.code === "permission_denied") throw failure;
+    failedRecordRead.value = { account, query };
+  }
 }
+
+function canRetryRecords() {
+  const failed = failedRecordRead.value;
+  return !!failed && failed.account === accountId.value && failed.query === applied.value && failed.query === search.value.trim();
+}
+
+const retryRecords = () => run(async () => {
+  if (canRetryRecords()) await loadRecords();
+});
 
 onMounted(() => run(async () => {
   accounts.value = (await api.portalAccounts()).accounts;
@@ -255,6 +274,11 @@ function selectLanguage(event: Event) {
         <label class="grow">{{ t("recordSearch") }}<input type="search" class="field" v-model="search" maxlength="140"/></label>
         <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
       </form>
+      <div v-if="failedRecordRead" :class="[card, 'space-y-2']" data-test="portal-records-error">
+        <p role="alert">{{ t("portalRecordsReadFailed") }}</p>
+        <button v-if="canRetryRecords()" type="button" :class="button" :disabled="busy"
+          data-test="portal-records-retry" @click="retryRecords">{{ t("retry") }}</button>
+      </div>
       <template v-if="view">
         <SectionLinks v-if="repairs?.repairs.length" :sections="['ordersTitle','navRepairs']" />
         <h2 id="ordersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("ordersTitle") }}</h2>
