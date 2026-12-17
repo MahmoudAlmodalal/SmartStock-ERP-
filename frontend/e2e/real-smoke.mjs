@@ -3926,6 +3926,42 @@ try {
       await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
       assert.equal(releases, 1);
       check("real: a released work order survives a failed planning read and reopens without another release", true);
+
+      try {
+        // Keep the recovered native work order labelled with its exact dates if
+        // reading a different period fails. The next request is read-only.
+        const shown = plan.locator('[data-test="planning-applied-period"] bdi');
+        assert.equal(await shown.innerText(), future + " – " + future);
+        const nextDay = new Date(Date.parse(future) + 86400000).toISOString().slice(0, 10);
+        const nextPeriod = url => overview(url) && url.searchParams.get("period_start") === nextDay
+          && url.searchParams.get("period_end") === nextDay;
+        await admin.route(nextPeriod, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+        await dates.fill(nextDay);
+        await plan.locator('[data-test="planning-period-start"]').fill(nextDay);
+        const apply = plan.getByRole("button", { name: "Apply period", exact: true });
+        const [failed] = await Promise.all([
+          admin.waitForResponse(response => nextPeriod(new URL(response.url())) && response.status() === 503),
+          apply.click(),
+        ]);
+        await plan.getByRole("alert").waitFor();
+        assert.equal(failed.request().method(), "GET");
+        assert.equal(new URL(failed.url()).searchParams.get("company_id"), query.get("company_id"));
+        assert.equal(await shown.innerText(), future + " – " + future);
+        assert((await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).isVisible()));
+        const [newPeriod] = await Promise.all([
+          admin.waitForResponse(response => nextPeriod(new URL(response.url())) && response.ok()),
+          apply.click(),
+        ]);
+        assert.equal(newPeriod.request().method(), "GET");
+        await shown.filter({ hasText: nextDay + " – " + nextDay }).waitFor();
+        check("real: manufacturing results keep their last verified period until the new native read succeeds",
+          (await plan.getByText(id, { exact: true }).count()) === 1 &&
+          !(await plan.locator("button").filter({ hasText: id }).count()) &&
+          (await shown.innerText()) === nextDay + " – " + nextDay && releases === 1);
+      } catch (error) {
+        console.log("real manufacturing displayed period failed:", String(error).slice(0, 450));
+        check("real: manufacturing results keep their last verified period until the new native read succeeds", false);
+      }
     } finally { admin.off("request", countRelease); }
   } catch (error) {
     console.log("real manufacturing plan readback failed:", String(error).slice(0, 450));
