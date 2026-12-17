@@ -33,6 +33,10 @@ The accepted-only native receipt check compares the full received count with the
 
 These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
+### Report summary after a failed read
+
+[The disposable ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50005473997) loaded the report, then simulated two responses in the browser without changing permissions. A temporary error kept the previous period and figures visible. An explicit refusal cleared the summary and removed the ageing export control. All 249 browser checks and the second-site restore passed. See [how to check the reporting period after a read failure](runbook.md#check-the-reporting-period-after-a-read-failure).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
