@@ -167,6 +167,12 @@ The [disposable ERPNext rehearsal](https://github.com/MahmoudAlmodalal/SmartStoc
 
 Use only a simulated carrier for this rehearsal. If the purchase result is unclear, choose **Check label status** in the same shipment. If the status read fails, retry that read rather than buying again or starting a new quote. If the label is ready, compare the tracking number to the shipment. If the result still needs review, reconcile against the existing transaction reference; a network error does not mean the purchase was rejected.
 
+## Retry a serial or batch lookup after an interrupted read
+
+In **Catalog**, open inventory tracing, select the exact SKU and enter the full serial or batch identifier. If the first read fails because the service is temporarily unavailable, use **Retry** to read the same identifier without scanning it again. No stock movement is sent. If you edit the SKU, tracing mode or identifier, the previous result or read error no longer applies.
+
+If access is refused, check the selected company and ask the warehouse lead to verify the assignment; changing or retrying the identifier does not grant access. A failed read is not evidence that the device or batch is absent from inventory. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49941783223) recovered the original serial result after an interrupted first read with the same company, SKU and identifier.
+
 ## Serialized repair replacement rehearsal
 
 Run this on an isolated site with a synthetic visit and an exact, traceable manufactured device. These steps are for training and evidence. They do not open repair posting or billing for the real pilot. Keep the real site diagnosis-only until the [repair consent gate](acceptance-evidence.md#repair-consent-release-gate) is signed off.
