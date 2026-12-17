@@ -137,6 +137,8 @@ If the portal cannot load orders and repairs for a search, neither partial list 
 
 This is separate from **Check return status**, which you should use if the result of submitting a return is uncertain. If the portal refuses access or asks you to sign in, verify the account or session instead of repeating the search.
 
+If a later page of repair results is empty, use **Previous** in the repair panel. It returns to the preceding repairs page for the same account and search without reloading the orders panel. An empty orders page is not an instruction to import a seller file.
+
 ## Check the reporting period after a read failure
 
 After a temporary report error, the summary still shows the last loaded period. Read its displayed dates before using the figures. When the connection recovers, apply the intended period again. A report read does not post inventory or accounting entries.
