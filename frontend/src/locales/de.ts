@@ -764,6 +764,7 @@ const de: typeof en = {
   syncNotPosted: "Nicht gebucht",
   syncPosted: "Gebucht",
   syncRetry: "Erneut senden",
+  syncStateUnverified: "Der Buchungsstatus für diese Rechnung konnte nicht geprüft werden. Prüfen Sie den Status vor einer erneuten Übertragung.",
   syncRefresh: "Übertragungsstatus aktualisieren",
   suppliersTitle: "Lieferanten",
   suppliersEmpty: "Noch keine Lieferanten.",

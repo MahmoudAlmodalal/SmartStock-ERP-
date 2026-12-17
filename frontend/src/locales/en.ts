@@ -762,6 +762,7 @@ export default {
   syncNotPosted: "Not posted",
   syncPosted: "Posted",
   syncRetry: "Send again",
+  syncStateUnverified: "The accounting status could not be verified for this invoice. Check the status again before retrying the transfer.",
   syncRefresh: "Refresh transfer status",
   suppliersTitle: "Suppliers",
   suppliersEmpty: "No suppliers yet.",

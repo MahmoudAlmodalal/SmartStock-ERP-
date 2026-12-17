@@ -764,6 +764,7 @@ const ar: typeof en = {
   syncNotPosted: "ما انحجزت",
   syncPosted: "انحجزت",
   syncRetry: "ابعت مرة تانية",
+  syncStateUnverified: "تعذّر التحقّق من حالة الترحيل لهذه الفاتورة. تحقّق من الحالة مرة ثانية قبل إعادة الترحيل.",
   syncRefresh: "حدّث حالة التحويل",
   suppliersTitle: "الموردون",
   suppliersEmpty: "لا يوجد موردون بعد.",

@@ -525,25 +525,54 @@ function confirmInvoice(order: Order, billing: BillingDetails) {
 }
 const showInvoice = (o: Order, shipmentId?: string) =>
   run(async () => {
-    invoicePanel.value = invoicePanel.value?.order_id === o.order_id && invoicePanel.value.shipmentId === shipmentId
-      ? null : { order_id: o.order_id, shipmentId, data: await api.getInvoice(props.companyId, o.order_id, shipmentId) };
+    if (invoicePanel.value?.order_id === o.order_id && invoicePanel.value.shipmentId === shipmentId) {
+      invoicePanel.value = null;
+      return READ_ONLY_ORDER_ACTION;
+    }
+    const shipment = shipmentId ? o.shipments?.find(row => row.shipment_id === shipmentId) : undefined;
+    const expectedInvoice = shipmentId ? shipment?.sales_invoice : o.sales_invoice;
+    const data = exactInvoice(await api.getInvoice(props.companyId, o.order_id, shipmentId), {
+      orderId: o.order_id, shipmentId, deliveryNote: shipment?.delivery_note,
+    });
+    if (expectedInvoice && data.invoice !== expectedInvoice) {
+      throw new ApiError("server", 502, "The reply identifies a different invoice.");
+    }
+    invoicePanel.value = { order_id: o.order_id, shipmentId, data };
+    return READ_ONLY_ORDER_ACTION;
   });
-const refreshInvoiceStatus = () => run(async () => {
-  const panel = invoicePanel.value;
-  if (!panel) return;
-  const data = await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId);
-  if (invoicePanel.value === panel) panel.data.synchronization = data.synchronization;
-});
 const earlier = ref<"" | "posted" | "not_posted">("");
 const earlierRef = ref("");
+const invoiceStatusUnverified = ref(false);
+const refreshInvoiceStatus = () => run(async () => {
+  const panel = invoicePanel.value;
+  if (!panel) return READ_ONLY_ORDER_ACTION;
+  try {
+    const data = exactInvoice(await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId), {
+      orderId: panel.order_id, shipmentId: panel.shipmentId, deliveryNote: panel.data.delivery_note,
+    });
+    if (invoicePanel.value !== panel) return READ_ONLY_ORDER_ACTION;
+    if (data.invoice !== panel.data.invoice) throw new ApiError("server", 502, "The reply identifies a different invoice.");
+    panel.data.synchronization = data.synchronization;
+    invoiceStatusUnverified.value = false;
+  } catch (failure) {
+    if (invoicePanel.value === panel) {
+      invoiceStatusUnverified.value = true;
+      earlier.value = "";
+      earlierRef.value = "";
+    }
+    if (failure instanceof ApiError && ["authentication_required", "permission_denied"].includes(failure.code)) throw failure;
+  }
+  return READ_ONLY_ORDER_ACTION;
+});
 const transferStatus = computed(() => invoicePanel.value?.data.synchronization.status);
 watch([invoicePanel, transferStatus], () => {
   earlier.value = "";
   earlierRef.value = "";
 });
+watch(invoicePanel, () => { invoiceStatusUnverified.value = false; });
 const canRetryTransfer = computed(() => {
   const sync = invoicePanel.value?.data.synchronization;
-  return !!sync && sync.destination !== "DATEV" && (
+  return !invoiceStatusUnverified.value && !!sync && sync.destination !== "DATEV" && (
     sync.status === "pending" || (sync.status === "needs_reconciliation" &&
       (earlier.value === "not_posted" || (earlier.value === "posted" && !!earlierRef.value.trim())))
   );
@@ -1516,6 +1545,9 @@ onMounted(() => {
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
               <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="actionsBlocked" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
+              <p v-if="invoiceStatusUnverified" role="alert" data-test="transfer-unverified">
+                {{ t("syncStateUnverified") }}
+              </p>
               <div v-if="invoicePanel.data.synchronization.destination !== 'DATEV' && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
                 <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
                   <label class="me-2">{{ t("syncEarlier") }}

@@ -1944,6 +1944,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const secondInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   check("two shipments list separate invoices for their shipped quantities", secondInvoice !== firstInvoice);
   const refreshInvoice = "**/api/method/smartstock.api.v1.get_invoice?*";
+  await admin.route(refreshInvoice, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.message.invoice = firstInvoice;
+    body.message.synchronization = { status: "confirmed", destination: "default", external_reference: "WRONG-INVOICE-REF" };
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await invoicePanel.locator('[data-test="transfer-refresh"]').click();
+  await invoicePanel.locator('[data-test="transfer-unverified"]').waitFor();
+  check("an accounting refresh from a different invoice is not applied to the open shipment",
+    (await invoicePanel.locator('[data-test="invoice-number"]').innerText()) === secondInvoice &&
+    (await invoicePanel.locator('[data-test="invoice-external"]').count()) === 0 &&
+    await invoicePanel.locator('[data-test="transfer-retry"]').isDisabled());
   await admin.route(refreshInvoice, async (route) => {
     const response = await route.fetch();
     const body = await response.json();

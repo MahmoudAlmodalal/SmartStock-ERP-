@@ -1406,6 +1406,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     try {
       // Read the stored state while the background worker processes the transfer.
       const invoiceNumber = await ord.locator('[data-test="invoice-number"]').innerText();
+      await admin.route(url => url.pathname.endsWith(".get_invoice"), async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.invoice = "FIXTURE-DIFFERENT-INVOICE";
+        body.message.synchronization = { status: "confirmed", destination: "default", external_reference: "FIXTURE-WRONG-REF" };
+        await route.fulfill({ response, json: body });
+      }, { times: 1 });
+      await ord.locator('[data-test="transfer-refresh"]').click();
+      await ord.locator('[data-test="transfer-unverified"]').waitFor();
+      check("real: a simulated wrong-invoice status reply cannot change the visible invoice transfer state",
+        (await ord.locator('[data-test="invoice-number"]').innerText()) === invoiceNumber &&
+        (await ord.locator('[data-test="invoice-external"]').count()) === 0);
       for (let i = 0; i < 6; i++) {
         if (i > 0) await admin.waitForTimeout(3000);
         const [response] = await Promise.all([
