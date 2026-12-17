@@ -2850,6 +2850,71 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       afterConversion.auditTotal === beforeConversion.auditTotal + 1
         && beforeConversion.quoteAudits === 0 && afterConversion.quoteAudits === 1
         && afterConversion.movements === beforeConversion.movements);
+
+    // Use only the exact synthetic direct order just created on the disposable site.
+    const portalLogin = "viewer@smartstock.example.com";
+    const contacts = admin.locator('[data-test="portal-contacts"]');
+    await contacts.getByRole("combobox").selectOption({ label: buyer });
+    await contacts.locator('input[type="email"]').fill(portalLogin);
+    const grant = await fixturePostReply(admin, "set_portal_access", () =>
+      contacts.getByRole("button", { name: "Grant portal access", exact: true }).click());
+    assert.ok(grant.data.grant_id && grant.data.active);
+    const contact = contacts.locator("li").filter({ hasText: portalLogin });
+    const portalCtx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 390, height: 844 } });
+    try {
+      const portal = await portalCtx.newPage();
+      await portal.goto(BASE + "/smartstock/#/customer-portal");
+      await portal.fill('[data-test="usr"]', portalLogin);
+      await portal.fill('[data-test="pwd"]', PASSWORD);
+      await portal.click('[data-test="signin-submit"]');
+      const portalOrder = portal.locator('[data-test="portal-order"]');
+      await portalOrder.getByText(/RAM-001 × 2/).waitFor();
+      const visibleOrder = await portalOrder.innerText();
+      const trialSearch = (url, method) => url.pathname.endsWith("." + method)
+        && url.searchParams.get("account_id") === grant.data.grant_id
+        && url.searchParams.get("search") === converted.order_id;
+      const searchOrders = url => trialSearch(url, "portal_orders");
+      const searchRepairs = url => trialSearch(url, "portal_repairs");
+      await portal.route(searchOrders, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+      await portal.getByRole("searchbox").fill(converted.order_id);
+      await Promise.all([
+        portal.waitForResponse(response => searchOrders(new URL(response.url())) && response.status() === 503),
+        portal.getByRole("button", { name: "Search", exact: true }).click(),
+      ]);
+      const issue = portal.locator('[data-test="portal-records-error"]');
+      await issue.getByRole("alert").waitFor();
+      assert.match(await issue.innerText(), /Could not load orders and repairs/);
+      assert.equal(await portalOrder.count(), 0);
+      assert.equal(await portal.locator("#navRepairs").count(), 0);
+      const requests = [];
+      const observe = request => {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith("/api/method/smartstock.api.v1.")) requests.push([request.method(), url]);
+      };
+      portal.on("request", observe);
+      try {
+        const [orderRead] = await Promise.all([
+          portal.waitForResponse(response => searchOrders(new URL(response.url())) && response.ok()),
+          portal.waitForResponse(response => searchRepairs(new URL(response.url())) && response.ok()),
+          issue.locator('[data-test="portal-records-retry"]').click(),
+        ]);
+        assert.deepEqual((await orderRead.json()).message.orders.map(row => row.order_id), [converted.order_id]);
+        await portalOrder.getByText(/RAM-001 × 2/).waitFor();
+        assert.equal(await portalOrder.innerText(), visibleOrder);
+        assert.equal(await issue.count(), 0);
+        assert.equal(requests.filter(([method, url]) => method === "GET" && (searchOrders(url) || searchRepairs(url))).length, 2);
+        assert.equal(requests.filter(([method]) => method === "POST").length, 0);
+        check("real: the customer portal retries the same order and repair search without writing or showing a partial result", true);
+      } finally {
+        portal.off("request", observe);
+      }
+    } finally {
+      await portalCtx.close();
+      const revoked = await fixturePostReply(admin, "set_portal_access", () =>
+        contact.getByRole("button", { name: "Revoke access", exact: true }).click());
+      assert.equal(revoked.data.grant_id, grant.data.grant_id);
+      assert.equal(revoked.data.active, false);
+    }
     await admin.click('[data-test="nav-orders"]');
     const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
     const header = "order-id\torder-item-id\tpurchase-date\tsku\tquantity-purchased";
