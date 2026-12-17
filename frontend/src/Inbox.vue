@@ -101,7 +101,7 @@ onBeforeUnmount(()=>clearInterval(timer));
       <button v-if="unread.length" :disabled="!canSave" data-test="inbox-mark-all" @click="save(unread.map(e=>e.id))">{{ t("seenAll") }}</button>
       <p v-if="!busy && !failed && !(onlyNew?unread:enabled).length">{{ t("emptyInbox") }}</p>
       <button v-for="event in (onlyNew?unread:enabled)" :key="event.id" :disabled="busy" @click="follow(event)">
-        <b v-if="!read.includes(event.id)">●</b> {{ label(event.view) }} <span class="break-all">{{ event.label }}</span> <small>{{ event.time }}</small>
+        <b v-if="!read.includes(event.id)">●</b> {{ label(event.view) }} <span class="break-all">{{ event.label }}</span> <small v-if="event.source"><bdi>{{ event.source }}</bdi></small> <small>{{ event.time }}</small>
       </button>
     </section>
   </dialog>

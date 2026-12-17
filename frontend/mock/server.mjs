@@ -1375,7 +1375,7 @@ createServer(async (req, res) => {
       if(u.role==="Administrator" && companyId===A) {
         const time=new Date().toISOString();
         for(const o of state.orders.filter(o=>["shortage","confirmed","picking","picked","imported"].includes(o.status)))
-          events.push({id:o.order_id+o.status,view:"orders",label:o.external_order_id,time});
+          events.push({id:o.order_id+o.status,view:"orders",record:o.order_id,label:o.external_order_id,time,source:[o.seller_account,o.marketplace].filter(Boolean).join(" · ")});
         for(const r of (state.repairs??[]).filter(r=>r.status==="ready"))
           events.push({id:r.repair_id,view:"repairs",label:r.device,query:r.repair_id,time});
         for(const p of state.supplierOrders.filter(o=>["partial","draft"].includes(o.status)))

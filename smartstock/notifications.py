@@ -154,10 +154,11 @@ def inbox(company_id):
     events = []
     if "manage_orders" in access.capabilities:
         for row in frappe.get_all(ORDER, {"company": access.company_id, "status": ["in", list(WAITING)]},
-                                  ["name", "external_order_id", "status", "modified"],
+                                  ["name", "external_order_id", "seller_account", "marketplace", "status", "modified"],
                                   order_by="modified desc", limit_page_length=50):
             events.append({"id": row.name + ":" + row.status, "view": "orders",
-                           "label": row.external_order_id, "time": str(row.modified)})
+                           "record": row.name, "label": row.external_order_id, "time": str(row.modified),
+                           "source": " · ".join(part for part in (row.seller_account, row.marketplace) if part)})
     if "manage_orders" in access.capabilities:
         from smartstock.repairs import REPAIR
         for row in frappe.get_all(REPAIR, {"company": access.company_id, "status": "ready"},

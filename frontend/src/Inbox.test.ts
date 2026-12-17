@@ -115,3 +115,33 @@ it("only updates a notification checkbox after the saved setting is confirmed", 
     vi.restoreAllMocks();
   }
 });
+
+it("opens the selected order ID when two alerts have the same order reference", async () => {
+  const ids = ["a0000000-0000-4000-8000-000000000021", "a0000000-0000-4000-8000-000000000022"];
+  vi.spyOn(api, "inbox").mockResolvedValue(ids.map((record, index) => ({
+    id: record + ":imported", view: "orders", record, label: "SAME-ORDER", time: "2027-01-01",
+    source: index ? "Seller B · DE" : "Seller A · DE",
+  })));
+  vi.spyOn(api, "preference").mockResolvedValue({ revision: 1, value: { read: [], muted: [] } });
+  const saved = vi.spyOn(api, "savePreference").mockResolvedValue({ revision: 2, value: {} });
+  const root = document.createElement("div");
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const app = createApp(Inbox, { company, views: ["orders"] });
+  const start = location.href;
+  try {
+    app.mount(root);
+    await flush();
+    Object.defineProperty(root.querySelector("dialog"), "close", { value: vi.fn(), configurable: true });
+    const choices = [...root.querySelectorAll<HTMLButtonElement>("dialog button")].filter(button => button.textContent?.includes("SAME-ORDER"));
+    expect(choices).toHaveLength(2);
+    expect(choices[0].textContent).toContain("Seller A · DE");
+    choices.find(button => button.textContent?.includes("Seller B · DE"))!.click();
+    await flush();
+    expect(location.hash).toBe(`#/${company}/orders?record=${ids[1]}`);
+    expect(saved).toHaveBeenCalledExactlyOnceWith(company, "alerts", 1, { read: [ids[1] + ":imported"], muted: [] });
+  } finally {
+    history.replaceState(null, "", start);
+    app.unmount();
+    vi.restoreAllMocks();
+  }
+});

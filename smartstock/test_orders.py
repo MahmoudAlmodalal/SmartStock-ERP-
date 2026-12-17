@@ -426,5 +426,15 @@ class TestOrders(IntegrationTestCase):
             same_reference = list_orders(COMPANY_A, order_reference="A-77")["orders"]
             self.assertEqual({order["seller_account"] for order in same_reference}, {"Seller A", "Seller Second"})
             self.assertEqual(list_orders(COMPANY_A, order_id=a[0]["order_id"])["orders"], a)
+            from smartstock.notifications import inbox
+            expected_a_ids = {order["order_id"] for order in same_reference}
+            events_a = [event for event in inbox(COMPANY_A)["events"]
+                        if event["view"] == "orders" and event["label"] == "A-77"]
+            events_b = [event for event in inbox(COMPANY_B)["events"]
+                        if event["view"] == "orders" and event["label"] == "A-77"]
+            self.assertEqual({event["record"] for event in events_a}, expected_a_ids)
+            self.assertEqual({event["record"] for event in events_b}, {b[0]["order_id"]})
+            self.assertEqual({event["source"] for event in events_a}, {"Seller A · DE", "Seller Second · DE"})
+            self.assertEqual(len(events_a), 2)
             # An order of company A cannot be confirmed through company B.
             self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")

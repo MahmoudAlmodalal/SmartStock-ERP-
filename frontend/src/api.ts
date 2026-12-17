@@ -552,7 +552,7 @@ async function requestReset(user: string): Promise<void> {
 export interface Preference { revision:number; value:Record<string,unknown> }
 export const api = {
   inbox: (company_id:string) =>
-    call<{events:{id:string;view:"receiving"|"orders"|"catalog"|"repairs"|"finance";label:string;time:string;shelf?:string;record?:string;query?:string}[]}>("GET","inbox",{company_id}).then(r=>r.data.events),
+    call<{events:{id:string;view:"receiving"|"orders"|"catalog"|"repairs"|"finance";label:string;time:string;shelf?:string;record?:string;query?:string;source?:string}[]}>("GET","inbox",{company_id}).then(r=>r.data.events),
   preference: (company_id:string,category:string) =>
     call<Preference>("GET","workspace_preference",{company_id,category}).then(r=>r.data),
   savePreference: (company_id:string,category:string,revision:number,value:Record<string,unknown>) =>
