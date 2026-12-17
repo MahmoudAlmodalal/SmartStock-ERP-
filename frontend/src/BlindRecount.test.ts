@@ -26,7 +26,7 @@ afterEach(() => { unmount(); sessionStorage.clear(); vi.restoreAllMocks(); });
 
 describe("blind recount", () => {
   it("starts blank and replays the exact saved recount even after the server shows recorded", async () => {
-    const readiness = vi.spyOn(api, "blindRecountStatus").mockResolvedValueOnce({ state: "required", scope })
+    vi.spyOn(api, "blindRecountStatus").mockResolvedValueOnce({ state: "required", scope })
       .mockResolvedValue({ state: "recorded" });
     vi.spyOn(crypto, "randomUUID").mockReturnValue(reference);
     const save = vi.spyOn(api, "saveBlindRecount").mockRejectedValueOnce(new ApiError("network", 0, "Lost acknowledgement"))
@@ -44,13 +44,6 @@ describe("blind recount", () => {
     host.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     expect(clear).toHaveBeenLastCalledWith(false);
-    window.dispatchEvent(new Event("pagehide"));
-    window.dispatchEvent(new Event("pageshow"));
-    document.dispatchEvent(new Event("visibilitychange"));
-    await flush();
-    expect(readiness).toHaveBeenCalledExactlyOnceWith(refScope);
-    expect(save).toHaveBeenCalledOnce();
-    expect(target("retry")).not.toBeNull();
     unmount();
     mount("another");
     await flush();
@@ -68,52 +61,6 @@ describe("blind recount", () => {
     expect(clearRecovered).toHaveBeenLastCalledWith(true);
     expect(loadBlindRecountDraft(sessionStorage, blindRecountDraftKey(companyId, "counter", baselineId)))
       .toEqual({ observed: "", attempt_id: receipt });
-  });
-
-  it("checks current recount readiness on return without losing observations or sending a save", async () => {
-    let finish!: (result: { state: "required"; scope: typeof scope }) => void;
-    const pending = new Promise<{ state: "required"; scope: typeof scope }>(resolve => { finish = resolve; });
-    const read = vi.spyOn(api, "blindRecountStatus").mockResolvedValueOnce({ state: "required", scope })
-      .mockReturnValueOnce(pending).mockResolvedValueOnce({ state: "changed" });
-    const save = vi.spyOn(api, "saveBlindRecount");
-    let hidden = false;
-    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
-    mount();
-    await flush();
-    target("begin")!.click();
-    await flush();
-    const input = target<HTMLInputElement>("observed")!;
-    input.value = "٣";
-    input.dispatchEvent(new Event("input"));
-
-    const leave = async () => {
-      hidden = true;
-      document.dispatchEvent(new Event("visibilitychange"));
-      window.dispatchEvent(new Event("pagehide"));
-      await flush();
-      expect(target("observed")).toBeNull();
-    };
-    const enter = async () => {
-      hidden = false;
-      window.dispatchEvent(new Event("pageshow"));
-      document.dispatchEvent(new Event("visibilitychange"));
-      await flush();
-    };
-    await leave();
-    await enter();
-    expect(target("save")).toBeNull();
-    expect(read.mock.calls).toEqual([[refScope], [refScope]]);
-    finish({ state: "required", scope });
-    await flush();
-    expect(target<HTMLInputElement>("observed")?.value).toBe("٣");
-    expect(target("save")).not.toBeNull();
-    await leave();
-    await enter();
-    expect(read.mock.calls).toEqual([[refScope], [refScope], [refScope]]);
-    expect(target("save")).toBeNull();
-    expect(loadBlindRecountDraft(sessionStorage, blindRecountDraftKey(companyId, "counter", baselineId)))
-      .toEqual({ observed: "٣" });
-    expect(save).not.toHaveBeenCalled();
   });
 
   it("never opens a recount form when the first count matched or its private baseline changed", async () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import BlindCountScopeCard from "./BlindCountScopeCard.vue";
 import { api, ApiError, type BlindRecountReadiness } from "./api";
 import { blindRecountDraftKey, isBlindCountId, loadBlindRecountDraft, observedUnits, type BlindRecountDraft } from "./blind-count-draft";
@@ -19,7 +19,6 @@ const confirmedHere = ref("");
 const checking = ref(false);
 let active = true;
 let revision = 0;
-let recheckOnReturn = false;
 const quantity = computed(() => observedUnits(draft.value?.observed ?? ""));
 const receipt = computed(() => confirmedHere.value || draft.value?.attempt_id);
 const canClear = computed(() => !busy.value && !storageError.value && !draft.value?.pending &&
@@ -45,7 +44,7 @@ function report(e: unknown) {
 }
 
 async function refresh() {
-  if (!active || busy.value || checking.value || receipt.value || document.hidden) return;
+  if (!active || busy.value || receipt.value) return;
   const epoch = ++revision;
   checking.value = true;
   readiness.value = null;
@@ -115,51 +114,16 @@ async function save() {
   }
 }
 
-function suspendReadiness() {
-  if (!active || busy.value || receipt.value || draft.value?.pending) return;
-  recheckOnReturn = true;
-  ++revision;
-  readiness.value = null;
-  checking.value = false;
-  error.value = "";
-}
-
-async function resumeReadiness() {
-  if (!active || !recheckOnReturn || document.hidden) return;
-  const epoch = revision;
-  // Parent scope changes settle before we reuse the retained recount.
-  await nextTick();
-  if (!active || !recheckOnReturn || epoch !== revision || document.hidden
-    || busy.value || receipt.value || draft.value?.pending) return;
-  recheckOnReturn = false;
-  void refresh();
-}
-
-function checkVisibility() {
-  if (document.hidden) suspendReadiness();
-  else void resumeReadiness();
-}
-
 onMounted(() => {
   try {
     draft.value = loadBlindRecountDraft(sessionStorage, key);
   } catch {
     storageError.value = true;
   }
-  document.addEventListener("visibilitychange", checkVisibility);
-  window.addEventListener("pagehide", suspendReadiness);
-  window.addEventListener("pageshow", resumeReadiness);
-  if (document.hidden) suspendReadiness();
-  else void refresh();
+  void refresh();
 });
 
-onBeforeUnmount(() => {
-  active = false;
-  ++revision;
-  document.removeEventListener("visibilitychange", checkVisibility);
-  window.removeEventListener("pagehide", suspendReadiness);
-  window.removeEventListener("pageshow", resumeReadiness);
-});
+onBeforeUnmount(() => { active = false; ++revision; });
 </script>
 
 <template>

@@ -84,6 +84,60 @@ describe("blind start recovery", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it("authenticates one mobile return before reopening the same unsent recount", async () => {
+    const refScope = { company_id: company, baseline_id: baseline };
+    const recount = vi.spyOn(api, "blindRecountStatus").mockResolvedValueOnce({ state: "required", scope })
+      .mockResolvedValueOnce({ state: "required", scope }).mockResolvedValueOnce({ state: "changed" });
+    const save = vi.spyOn(api, "saveBlindRecount");
+    let finish!: (value: Awaited<ReturnType<typeof api.context>>) => void;
+    const currentSession = { user: { login: "counter", name: "Counter" }, companies: [],
+      company_id: company, blind_count_workspace: true };
+    const auth = vi.spyOn(api, "context").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(currentSession);
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    sessionStorage.setItem(blindRecountHandoffKey(company, "counter"), baseline);
+    mount("counter");
+    await settle();
+    button("blind-recount-begin")!.click();
+    await settle();
+    const observed = () => host.querySelector<HTMLInputElement>('[data-test="blind-recount-observed"]');
+    observed()!.value = "٣";
+    observed()!.dispatchEvent(new Event("input"));
+    const leave = async () => {
+      hidden = true;
+      window.dispatchEvent(new Event("pagehide"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await settle();
+      expect(observed()).toBeNull();
+    };
+    const enter = async () => {
+      hidden = false;
+      window.dispatchEvent(new Event("pageshow"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+    };
+
+    await leave();
+    await enter();
+    expect(auth).toHaveBeenCalledExactlyOnceWith(company);
+    expect(recount).toHaveBeenCalledExactlyOnceWith(refScope);
+    expect(observed()).toBeNull();
+    finish(currentSession);
+    await settle();
+    expect(recount.mock.calls).toEqual([[refScope], [refScope]]);
+    expect(observed()?.value).toBe("٣");
+
+    await leave();
+    await enter();
+    expect(auth.mock.calls).toEqual([[company], [company]]);
+    expect(recount.mock.calls).toEqual([[refScope], [refScope], [refScope]]);
+    expect(observed()).toBeNull();
+    expect(button("blind-recount-save")).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("does not send when the draft cannot be stored", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(token);
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
