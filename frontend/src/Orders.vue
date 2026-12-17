@@ -172,6 +172,7 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
     }
     const nextPage = list.page ?? page;
     const viewChanged = nextPage !== orderPage.value || query !== appliedOrderQuery.value || status !== appliedOrderStatus.value;
+    const openingLinkedOrder = !!id && !loaded.value && list.orders.length === 1;
     if (viewChanged) closeOrderPanels();
     appliedOrderQuery.value = query;
     appliedOrderStatus.value = status;
@@ -181,9 +182,11 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
     orders.value = list.orders;
     refreshError.value = null;
     loaded.value = true;
-    if (viewChanged) {
+    if (viewChanged || openingLinkedOrder) {
       await nextTick();
-      orderHeading.value?.focus();
+      const heading = orderHeading.value;
+      if (!openingLinkedOrder || document.activeElement === document.body ||
+        heading?.closest('[data-test="orders"]')?.contains(document.activeElement)) heading?.focus();
     }
   } catch (e) {
     refreshError.value = e as ApiError;

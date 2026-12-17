@@ -19,8 +19,9 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount(initialOrderId?: string) {
+async function mount(initialOrderId?: string, attach = false) {
   root = document.createElement("div");
+  if (attach) document.body.appendChild(root);
   app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId });
   app.mount(root);
   await flush();
@@ -46,6 +47,7 @@ describe("order pick list selection", () => {
   });
   afterEach(() => {
     app?.unmount();
+    root?.remove();
     app = undefined;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -69,6 +71,24 @@ describe("order pick list selection", () => {
     expect(root.querySelector('[data-test="orders-search"]')).toBeNull();
     expect(exact.mock.calls).toEqual([["fixture-company", id], ["fixture-company", id]]);
     expect(api.orders).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("moves focus on the first confirmed link only if the user has not moved outside the orders screen (%s)", async outside => {
+    const id = "a0000000-0000-4000-8000-000000000010";
+    let open!: (value: { orders: Order[]; total: number }) => void;
+    vi.spyOn(api, "orderById").mockReturnValueOnce(new Promise(done => { open = done; }));
+    const otherControl = document.createElement("button");
+    document.body.appendChild(otherControl);
+    try {
+      await mount(id, true);
+      if (outside) otherControl.focus();
+      open({ orders: [order(id)], total: 1 });
+      await flush();
+      await nextTick();
+      expect(document.activeElement).toBe(outside ? otherControl : root.querySelector("#ordersTitle"));
+    } finally {
+      otherControl.remove();
+    }
   });
 
   it("keeps an unavailable linked order empty instead of falling back to all orders", async () => {
