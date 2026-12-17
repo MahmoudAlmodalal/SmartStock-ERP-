@@ -309,6 +309,10 @@ On the disposable repair fixture, type whole units such as **١**, or **1**, whe
 
 Record the amount the customer actually authorized, including tax. Arabic and Persian entries using a dot or the Arabic decimal sign preserve the exact amount; for example, `٩٦٫٥٠` becomes 96.50. Do not use grouping or a comma. Use zero only when documenting an approval for specific parts with no approved charge. Recording the consent does not issue a part or create an invoice.
 
+## Enter a repair service fee on an Arabic keyboard
+
+For a repair ready for pickup or already handed back, an authorized user can enter a positive service fee with up to two decimal places and no grouping. `٨٠٫٢٥` means 80.25. Check the customer's approved total including tax before issuing the invoice. The service fee is separate from the internal hourly labor cost. The invoice does not issue parts or record payment.
+
 ## Record repair time on an Arabic keyboard
 
 In an in-progress repair, enter the actual time as whole minutes from 1 to 10,080. Arabic and Persian keypad entries such as `٣٠` and `۳۰` both record 30 minutes. Blank, zero, fractional, and above-limit values cannot be saved. Enter the agreed positive hourly cost separately, using up to two decimal places and no thousands separators. For example, `٦٢٫٥٠` with 30 minutes records an internal labor cost of 31.25; it does not issue an invoice. If the save reply is interrupted, retry the saved activity rather than recording the time again; confirm its entry and labor total before continuing.
