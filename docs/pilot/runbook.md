@@ -131,6 +131,12 @@ In the same browser tab, reselect the original seller, marketplace and file if y
 
 If any order is still missing, changed or in review, the original draft stays visible and saving remains paused. Keep the original source in its approved location and have the Operations lead reconcile the order references before any retry. When eligible order references are missing, the preview shows up to 25 of them and states the total. Rows already in review are listed separately. The [synthetic ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49844578262) showed that the list includes the missing reference but not the identical order already recorded. A preview is not evidence that the earlier request failed. The tab stores only a matching fingerprint; it does not store the original file. If you close the tab or cannot recover the original file, ask the Operations lead to reconcile before attempting another save. The [same-tab ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49851232866) rejected a different file without sending it and previewed the original without repeating the save.
 
+## Refresh the member list after an interrupted read
+
+If the member list fails to refresh, membership and invitation controls stay disabled. Use **Retry** to reload both lists. Retry does not send the last change again. Check the member's current role, receiving permission or active status before deciding whether another change is needed.
+
+If the list cannot be reloaded or access is refused, stop making membership changes. Ask the company Owner or the authorized administrator to verify the active company and the recorded state. Do not remove or re-invite a user based on rows that may be out of date.
+
 ## Open the right order when references repeat
 
 On the Dashboard or in Notifications, compare the seller account and marketplace before opening an order. A link opens the specific order within the active company, not a search for all orders with that reference. Reloading keeps the order selected. Choose **View all orders** to return to the list.
