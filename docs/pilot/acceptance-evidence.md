@@ -75,6 +75,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50112477354) saved **١٥٫٥٠** as 15.50 and used that exact rate in a two-unit quote totaling 31.00. The browser refused fractional cents, ambiguous grouping, and zero. It passed 352 Frappe tests, all 265 browser checks, 20 synthetic PDFs, and the isolated restore. See [entering a price list rate](runbook.md#enter-a-price-list-rate-on-an-arabic-keyboard). These are synthetic prices, not an approved retailer price list.
 
+### Enter agreed supplier rates with an Arabic keypad
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50114959485) saved exact 10.00 and 5.00 unit rates for different SKUs. It entered **١١** as a price proposal for three outstanding units only; the existing rate stayed in place until approval, and the original partial receipt retained its posted rate after approval. All 352 Frappe tests, 265 browser checks, 20 synthetic PDF checks and the isolated restore passed. Local parser checks also preserved four decimal places without rounding and rejected extra precision, zero, and ambiguous grouping. See [entering a supplier rate](runbook.md#enter-agreed-supplier-rates-on-an-arabic-keyboard). No supplier was contacted and no funds were transferred.
+
 ### Recover a supplier payment entry after an interrupted reply
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50101978162) registered a 1.25 allocation against a synthetic 5.00 purchase invoice, then hid the accepted response. An exact order read found the original payment entry and 3.75 outstanding without recording another entry. No funds were transferred. All 352 Frappe tests, 264 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The local test also verified that only the exact reference, amount and invoice can confirm the original allocation. See [checking a supplier payment entry](runbook.md#check-a-supplier-payment-entry-after-an-interrupted-reply).
