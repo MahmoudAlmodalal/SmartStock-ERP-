@@ -495,8 +495,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
 // 8. Members and invitations (mock only; the server rules are proven in CI on ERPNext).
 {
   const page = await open("owner");
+  const getProfile = url => url.pathname.endsWith(".get_company_profile");
+  let openingCompany;
+  await page.route(getProfile, route => {
+    openingCompany = new URL(route.request().url()).searchParams.get("company_id");
+    return route.abort("failed");
+  }, { times: 1 });
   await page.click('[data-test="nav-members"]');
   await page.waitForSelector('[data-test="member"]');
+  const profileRetry = page.locator('[data-test="profile-read-retry"]');
+  await profileRetry.waitFor();
+  assert.equal(await page.locator('[data-test="profile-save"]').count(), 0);
+  const [restored] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === "GET" && response.ok() && getProfile(new URL(response.url()))),
+    profileRetry.click(),
+  ]);
+  const { message: profile } = await restored.json();
+  await page.locator('[data-test="profile-save"]').waitFor();
+  check("profile editing opens after a read-only retry of the intended company",
+    !!openingCompany && profile.company_id === openingCompany &&
+      await page.locator('[data-test="profile-order-limit"]').inputValue() === String(profile.max_line_quantity));
   check("owner sees four members", (await page.locator('[data-test="member"]').count()) === 4);
   await page.locator('[data-test="member"][data-user^="owner@"] [data-test="toggle-active"]').click();
   await page.waitForSelector('[data-test="members-error"]');

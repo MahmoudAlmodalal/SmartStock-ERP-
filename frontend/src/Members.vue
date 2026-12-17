@@ -26,6 +26,9 @@ const validatedOrderLimit = computed(() => {
 });
 const profileSaved = ref(false);
 const loadingProfile = ref(false);
+const profileReady = ref(false);
+const profileReadIssue = ref<ApiError | null>(null);
+let profileReadRevision = 0;
 const newOwner = ref("");
 const transferred = ref(false);
 const reviewingOwner = ref(false);
@@ -50,19 +53,30 @@ function leave(e:MouseEvent){
   }
 }
 onMounted(()=>{window.addEventListener("beforeunload",warn);document.addEventListener("click",leave,true);});
-onBeforeUnmount(()=>{window.removeEventListener("beforeunload",warn);document.removeEventListener("click",leave,true);});
+onBeforeUnmount(()=>{
+  ++profileReadRevision;
+  window.removeEventListener("beforeunload",warn);
+  document.removeEventListener("click",leave,true);
+});
 async function loadProfile() {
-  if (loadingProfile.value) return;
+  if (loadingProfile.value || !props.canEditProfile || profileReady.value) return;
+  const revision = ++profileReadRevision;
   loadingProfile.value = true;
+  profileReadIssue.value = null;
   try {
     const p = await api.profile(props.companyId);
-    if (!props.canEditProfile) return;
+    if (revision !== profileReadRevision || !props.canEditProfile) return;
     profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
     notifyDispatch.value = p.notify_dispatch;
     orderLimit.value = String(p.max_line_quantity);
     initial=profileState();
+    profileReady.value = true;
+  } catch (failure) {
+    if (revision === profileReadRevision && props.canEditProfile) {
+      profileReadIssue.value = failure instanceof ApiError ? failure : new ApiError("unknown", 0, "Could not read the profile.");
+    }
   } finally {
-    loadingProfile.value = false;
+    if (revision === profileReadRevision) loadingProfile.value = false;
   }
 }
 
@@ -85,9 +99,7 @@ async function load(includeProfile = false) {
   } finally {
     loaded.value = true;
   }
-  if (includeProfile && props.canEditProfile) {
-    try { await loadProfile(); } catch (e) { error.value = e as ApiError; }
-  }
+  if (includeProfile && props.canEditProfile) await loadProfile();
 }
 
 async function run(action: () => Promise<unknown>, refreshMembers = true) {
@@ -122,7 +134,7 @@ async function sendInvite() {
 async function saveProfile() {
   const maxLineQuantity = validatedOrderLimit.value;
   // Do not start any of the profile writes if the order limit is invalid.
-  if (busy.value || loadingProfile.value || !props.canEditProfile || maxLineQuantity === null) return;
+  if (busy.value || !profileReady.value || !props.canEditProfile || maxLineQuantity === null) return;
   profileSaved.value = false;
   const body = { company_id: props.companyId, ...profile.value,
     notify_dispatch: notifyDispatch.value, max_line_quantity: maxLineQuantity };
@@ -152,9 +164,14 @@ const revoke = (i: Invitation) => run(() => api.revokeInvitation({ company_id: p
 const day = (value: string) => dateFormat.value.format(new Date(value.replace(" ", "T") + "Z"));
 onMounted(() => load(true));
 // The capabilities can arrive after this screen opens (for example after a reload): fetch the profile then.
-watch(() => props.canEditProfile, async (can) => {
-  if (!can) return;
-  try { await loadProfile(); } catch (e) { error.value = e as ApiError; }
+watch(() => props.canEditProfile, (can) => {
+  if (can) { void loadProfile(); return; }
+  ++profileReadRevision;
+  loadingProfile.value = false;
+  profileReady.value = false;
+  profileReadIssue.value = null;
+  profileSaved.value = false;
+  initial = "";
 });
 const managing = ref("");
 const assignments = ref<Awaited<ReturnType<typeof api.supervisors>>>([]);
@@ -231,7 +248,14 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
       </p>
     </form>
 
-    <form v-if="loaded && members.length && canEditProfile" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="profile" @submit.prevent="saveProfile">
+    <section v-if="loaded && members.length && canEditProfile && !profileReady" class="panel space-y-2" data-test="profile-read-gate">
+      <h2 class="text-lg font-semibold">{{ t("profileTitle") }}</h2>
+      <p v-if="profileReadIssue" role="alert">{{ t(profileReadIssue.uncertain ? "profileReadRetryHint" : "errors." + profileReadIssue.code) }}</p>
+      <p v-else role="status">{{ t("loading") }}</p>
+      <button v-if="profileReadIssue?.uncertain" type="button" :class="button" :disabled="busy"
+        data-test="profile-read-retry" @click="loadProfile">{{ t("retry") }}</button>
+    </section>
+    <form v-if="loaded && members.length && canEditProfile && profileReady" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="profile" @submit.prevent="saveProfile">
       <h2 class="text-lg font-semibold">{{ t("profileTitle") }}</h2>
       <fieldset :disabled="busy || loadingProfile" class="space-y-3">
         <label class="block"><span class="font-medium">{{ t("profileLegalName") }}</span><input v-model="profile.legal_name" maxlength="140" :class="input" data-test="profile-legal-name" /></label>

@@ -97,3 +97,33 @@ it("requires a fresh directory before editing again and reloads without repeatin
     vi.restoreAllMocks();
   }
 });
+
+it("does not expose blank company settings when the first read fails", async () => {
+  vi.spyOn(api, "members").mockResolvedValue({
+    members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
+  });
+  vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
+  const profile = { company_id: "A", name: "Fixture", legal_name: "Recorded company", contact_email: "shop@example.invalid",
+    address: "", notify_dispatch: true, max_line_quantity: 42 };
+  const read = vi.spyOn(api, "profile").mockRejectedValueOnce(new ApiError("server", 503, "Temporary read failure")).mockResolvedValueOnce(profile);
+  const save = vi.spyOn(api, "saveProfile");
+  const root = document.createElement("div");
+  const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
+  try {
+    app.mount(root);
+    await flush();
+    expect(root.querySelector('[data-test="profile"]')).toBeNull();
+    expect(root.querySelector('[data-test="member"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="profile-read-retry"]')!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([["A"], ["A"]]);
+    expect(save).not.toHaveBeenCalled();
+    expect(root.querySelector('[data-test="profile-read-gate"]')).toBeNull();
+    expect(root.querySelector<HTMLInputElement>('[data-test="profile-legal-name"]')?.value).toBe(profile.legal_name);
+    expect(root.querySelector<HTMLInputElement>('[data-test="profile-notify-dispatch"]')?.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-test="profile-order-limit"]')?.value).toBe("42");
+  } finally {
+    app.unmount();
+    vi.restoreAllMocks();
+  }
+});

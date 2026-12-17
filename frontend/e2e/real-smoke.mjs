@@ -1881,9 +1881,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       trace.push(`${new Date().toISOString().slice(11, 23)} ${r.request().method()} ${u.split("/").pop().split("?")[0]} ${r.status()} ${note}`);
     });
     await admin.waitForSelector('[data-test="nav-members"]', { timeout: 45000 });
+    const matchProfile = url => url.pathname.endsWith(".get_company_profile");
+    let failedCompany = "";
+    await admin.route(matchProfile, async route => {
+      const request = route.request();
+      assert.equal(request.method(), "GET");
+      failedCompany = new URL(request.url()).searchParams.get("company_id");
+      await route.abort("failed");
+    }, { times: 1 });
     await admin.click('[data-test="nav-members"]');
     await admin.waitForSelector('[data-test="member"]', { timeout: 30000 });
     check("real: members are listed", (await admin.locator('[data-test="member"]').count()) >= 1);
+    const profileRetry = admin.locator('[data-test="profile-read-retry"]');
+    await profileRetry.waitFor();
+    assert.equal(await admin.locator('[data-test="profile-save"]').count(), 0);
+    const [recoveredProfile] = await Promise.all([
+      admin.waitForResponse(response => response.request().method() === "GET" && response.ok() && matchProfile(new URL(response.url()))),
+      profileRetry.click(),
+    ]);
+    await admin.locator('[data-test="profile-save"]').waitFor();
+    const restoredProfile = (await recoveredProfile.json()).message;
+    check("real: a failed initial company profile read hides editing until the exact profile is reloaded",
+      !!failedCompany && restoredProfile.company_id === failedCompany &&
+        await admin.locator('[data-test="profile-order-limit"]').inputValue() === String(restoredProfile.max_line_quantity) &&
+        !trace.some(row => row.includes(" POST ")));
     await admin.fill('[data-test="invite-email"]', "smoke.invitee@example.invalid");
     await admin.selectOption('[data-test="invite-role"]', "Viewer");
     await admin.click('[data-test="invite-send"]');

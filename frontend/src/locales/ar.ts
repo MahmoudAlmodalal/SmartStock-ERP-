@@ -317,6 +317,7 @@ const ar: typeof en = {
   profileAddress: "العنوان",
   profileNotifyDispatch: "مراسلة بريد التواصل عند إرسال الطلب",
   profileOrderLimit: "أقصى عدد قطع في سطر الطلب",
+  profileReadRetryHint: "تعذّر تحميل ملف الشركة. أعد تحميله قبل تغيير هذه الإعدادات.",
   profileInvalidOrderLimit: "أدخل عددًا صحيحًا من ٠ إلى ١٠٠٬٠٠٠. لن تُحفظ تغييرات الملف قبل تصحيح هذا الحقل.",
   profileOrderLimitHint: "صفر يعني بلا حد. الأسطر فوق الحد تذهب إلى المراجعة عند الاستيراد.",
   profileSave: "حفظ الملف",
