@@ -215,7 +215,9 @@ def create_quote(payload):
     for product_id, quantity in requested:
         product = products.get(product_id)
         if not product:
-            raise _invalid("lines", "Use distinct active company products and positive whole quantities.")
+            # Echo only the submitted ID; never resolve another company's SKU.
+            raise AccessError("validation_error", 400, "A selected product is not available.",
+                              {"lines": "Use active company products.", "product_id": product_id})
         rate = prices.get(product_id, product.sales_rate)
         if not rate:
             raise AccessError("invoice_rate_missing", 409, "Set a net selling price for every quoted product.", {"sku": product.sku})

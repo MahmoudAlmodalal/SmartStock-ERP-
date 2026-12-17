@@ -90,6 +90,11 @@ const portalContacts = ref<PortalContact[]>([]);
 type DraftLine = { product_id: string; sku: string; quantity: number };
 type PendingQuote = { request: QuoteSubmission & { operation_ref: string }; draft: DraftLine[] };
 const lines = ref<DraftLine[]>([]);
+const unavailableDraftSku = computed(() => {
+  const failure = error.value;
+  if (failure?.code !== "validation_error" || !failure.fields?.lines || !failure.fields.product_id) return undefined;
+  return lines.value.find(line => line.product_id === failure.fields?.product_id)?.sku;
+});
 const lineEdit = ref<{ productId: string; raw: string }>();
 const lineEditUnits = computed(() => {
   const units = wholeUnitQuantity(lineEdit.value?.raw ?? "");
@@ -455,6 +460,9 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
     <h2 class="text-xl font-semibold">{{ t("navQuotes") }}</h2>
     <p v-if="error?.code === 'invoice_rate_missing'" role="alert" class="rounded border border-red-600 p-3" data-test="quote-missing-sales-price">
       {{ error.fields?.sku ? t("quoteMissingSalesPriceSku", { sku: error.fields.sku }) : t("quoteMissingSalesPrice") }}
+    </p>
+    <p v-else-if="unavailableDraftSku" role="alert" class="rounded border border-red-600 p-3" data-test="quote-unavailable-draft-sku">
+      {{ t("quoteUnavailableDraftSku", { sku: unavailableDraftSku }) }}
     </p>
     <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
     <template v-if="data">

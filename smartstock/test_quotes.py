@@ -7,6 +7,7 @@ from uuid import uuid4
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from smartstock.access import AccessError
 from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.invoice import issue_invoice
@@ -139,6 +140,23 @@ class TestQuotes(IntegrationTestCase):
             new_quote = create_quote({**request, "operation_ref": str(uuid4())})
             self.assertNotEqual(new_quote["quote_id"], original["quote_id"])
             self.assertEqual(new_quote["total"], "64.00")
+
+    def test_quote_identifies_submitted_unavailable_product_without_creating_quote(self):
+        with signed_in_as(ADMINISTRATOR):
+            customer = self.customer()
+            before = frappe.db.count(QUOTE, {"company": COMPANY_A})
+            product = create_product({"company_id": COMPANY_A, "sku": "QUOTE-ARCHIVE",
+                                      "name": "Synthetic archive case", "unit_code": "pcs"})
+            update_product({"company_id": COMPANY_A, "product_id": product["product_id"], "active": 0})
+            for unavailable_id in (product["product_id"], PRODUCT_B):
+                with self.assertRaises(AccessError) as captured:
+                    create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                  "valid_until": frappe.utils.getdate().isoformat(),
+                                  "lines": [{"product_id": unavailable_id, "quantity": 2}]})
+                self.assertEqual(captured.exception.code, "validation_error")
+                self.assertEqual(captured.exception.fields,
+                                 {"lines": "Use active company products.", "product_id": unavailable_id})
+            self.assertEqual(frappe.db.count(QUOTE, {"company": COMPANY_A}), before)
 
     def test_quote_refuses_cross_company_products_expiry_and_viewer(self):
         with signed_in_as(ADMINISTRATOR):

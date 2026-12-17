@@ -1002,6 +1002,7 @@ const de: typeof en = {
   quoteRemove: "Entfernen",
   quoteNew: "Neues Angebot",
   quoteCustomer: "Kunde",
+  quoteUnavailableDraftSku: "{sku} ist für dieses Angebot nicht mehr verfügbar. Entfernen oder ersetzen Sie den Artikel, bevor Sie es erneut versuchen.",
   quoteMissingSalesPrice: "Ein Artikel im Entwurf hat keinen Verkaufspreis. Legen Sie einen Preis fest oder entfernen Sie den Artikel vor dem Erstellen des Angebots.",
   quoteMissingSalesPriceSku: "{sku} hat keinen Verkaufspreis. Legen Sie einen Preis fest oder entfernen Sie den Artikel vor dem Erstellen des Angebots.",
   quoteLineListPrice: "Sonderpreis aus Preisliste",
