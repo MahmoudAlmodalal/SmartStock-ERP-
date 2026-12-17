@@ -1082,6 +1082,7 @@ export default {
     order_state: "This order cannot take that change in its current state.",
     shipment_not_found: "Choose a shipment of this order.",
     carrier_configuration: "Check the company’s shipping carrier configuration.",
+    carrier_quote_expired: "This shipping quote has expired. Request a new quote before buying a label.",
     carrier_unavailable: "A shipping quote or label is unavailable. Refresh the quote and try again.",
     carrier_review: "Check the existing purchase in Shippo before continuing.",
     tracking_setup: "Activate serial and batch numbers in ERPNext Stock Settings.",

@@ -131,3 +131,43 @@ describe("carrier quote status after an uncertain reply", () => {
     expect(host.querySelector('[data-test="carrier-quote-readback"]')).not.toBeNull();
   });
 });
+
+describe("expired shipping quotes", () => {
+  beforeEach(() => {
+    host = document.createElement("div");
+    app = createApp(Label, { companyId: "company", orderId: "order", shipmentId: "shipment", input: "", button: "" });
+  });
+  afterEach(() => { app.unmount(); vi.restoreAllMocks(); });
+
+  it("shows an already expired quote without offering to buy it", async () => {
+    vi.spyOn(api, "carrierLabel").mockResolvedValue(view({ ...quoted, quote_expired: true }));
+    const purchase = vi.spyOn(api, "purchaseCarrierLabel").mockResolvedValue(quoted);
+    const quote = vi.spyOn(api, "quoteCarrierLabel").mockResolvedValue(quoted);
+    app.mount(host);
+    await flush();
+    expect(host.querySelector('[data-test="carrier-quote-expired"]')).not.toBeNull();
+    expect(buy()).toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-test="carrier-new-quote"]')!.click();
+    await flush();
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(purchase).not.toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+  });
+
+  it("handles expiry between loading and clicking without treating it as an uncertain purchase", async () => {
+    const read = vi.spyOn(api, "carrierLabel").mockResolvedValue(view(quoted));
+    const purchase = vi.spyOn(api, "purchaseCarrierLabel").mockRejectedValueOnce(
+      new ApiError("carrier_quote_expired", 409, "Expired")
+    );
+    app.mount(host);
+    await flush();
+    buy()!.click();
+    await flush();
+    expect(host.querySelector('[data-test="carrier-quote-expired"]')).not.toBeNull();
+    expect(buy()).toBeNull();
+    expect(refresh()).toBeNull();
+    expect(host.querySelector('[data-test="carrier-new-quote"]')).not.toBeNull();
+    expect(purchase).toHaveBeenCalledExactlyOnceWith({ ...scope, rate_id: "rate-a" });
+    expect(read).toHaveBeenCalledOnce();
+  });
+});

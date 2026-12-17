@@ -83,7 +83,7 @@ const quote = () => run(async () => {
   }
 });
 const purchase = () => run(async () => {
-  if (statusNeeded.value || openedQuote.value || label.value?.status !== "quoted") return;
+  if (statusNeeded.value || openedQuote.value || label.value?.status !== "quoted" || label.value.quote_expired) return;
   const rate = label.value.rate_id;
   quoteReadback.value = null;
   try {
@@ -93,6 +93,10 @@ const purchase = () => run(async () => {
     }
     label.value = result;
   } catch (e) {
+    if (e instanceof ApiError && e.code === "carrier_quote_expired" && label.value?.rate_id === rate) {
+      label.value = { ...label.value, quote_expired: true };
+      return;
+    }
     label.value = null;
     openedQuote.value = false;
     statusNeeded.value = true;
@@ -122,8 +126,10 @@ const reconcile = () => run(async () => {
     <div v-if="label" aria-live="polite" class="space-y-2">
       <p>{{ label.carrier }} · {{ label.service }} · {{ label.amount }} {{ label.currency }} · {{ t("carrierStatus." + label.status) }}</p>
       <p v-if="label.tracking_number">{{ t("carrierTracking") }} <span class="code">{{ label.tracking_number }}</span></p>
-      <button v-if="label.status === 'quoted' && !openedQuote" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="carrier-purchase" @click="purchase">{{ t("carrierPurchase") }}</button>
-      <button v-if="['quoted', 'rejected'].includes(label.status) && !openedQuote" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="openedQuote = true">{{ t("carrierNewQuote") }}</button>
+      <p v-if="label.status === 'quoted' && label.quote_expired && !openedQuote" role="status"
+        data-test="carrier-quote-expired">{{ t("errors.carrier_quote_expired") }}</p>
+      <button v-if="label.status === 'quoted' && !label.quote_expired && !openedQuote" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="busy" data-test="carrier-purchase" @click="purchase">{{ t("carrierPurchase") }}</button>
+      <button v-if="['quoted', 'rejected'].includes(label.status) && !openedQuote" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="carrier-new-quote" @click="openedQuote = true; quoteReadback = null">{{ t("carrierNewQuote") }}</button>
       <div v-if="['needs_review', 'requesting'].includes(label.status)" class="space-y-2">
         <p>{{ t("carrierCheckReference") }} <span class="code">{{ label.reference }}</span></p>
         <label v-if="!label.transaction_id">{{ t("carrierTransaction") }}<input v-model="transaction" maxlength="32" :class="input"></label>

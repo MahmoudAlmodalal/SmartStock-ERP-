@@ -34,6 +34,7 @@ export type ApiErrorCode =
   | "order_state"
   | "shipment_not_found"
   | "carrier_configuration"
+  | "carrier_quote_expired"
   | "carrier_unavailable"
   | "carrier_review"
   | "tracking_setup"
@@ -114,6 +115,7 @@ const KNOWN: ApiErrorCode[] = [
   "order_state",
   "shipment_not_found",
   "carrier_configuration",
+  "carrier_quote_expired",
   "carrier_unavailable",
   "carrier_review",
   "tracking_setup",
@@ -395,7 +397,7 @@ type ComponentAction = BuildRequest & { item_code: string; serial: string; opera
 
 export interface Order { order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
-export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
+export interface CarrierLabel { carrier: string; quote_expired?: boolean; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
 export interface ReturnLine { item_code: string; quantity: number; serial_numbers?: string[]; batches?: Record<string, number> }
 export interface ReturnOption {

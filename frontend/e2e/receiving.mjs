@@ -1940,6 +1940,19 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     && (await carrier.locator('[data-test="carrier-purchase"]').count()) === 1);
   const labelPurchase = url => url.pathname.endsWith(".purchase_carrier_label");
   const labelStatus = url => url.pathname.endsWith(".carrier_label");
+  await admin.route(labelPurchase, route => route.fulfill({
+    status: 409, json: { error: { code: "carrier_quote_expired" } },
+  }), { times: 1 });
+  await carrier.locator('[data-test="carrier-purchase"]').click();
+  await carrier.locator('[data-test="carrier-quote-expired"]').waitFor();
+  check("a shipping quote that expired since viewing can only be replaced, not purchased again",
+    await carrier.locator('[data-test="carrier-purchase"]').count() === 0
+    && await carrier.locator('[data-test="carrier-purchase-unclear"]').count() === 0
+    && await carrier.locator('[data-test="carrier-new-quote"]').isEnabled());
+  await carrier.locator('[data-test="carrier-new-quote"]').click();
+  assert.equal(await carrier.getByLabel("Weight (kg)", { exact: true }).inputValue(), "١٫٥");
+  const freshParcelQuote = await fixturePostReply(admin, "quote_carrier_label", () => quoteButton.click());
+  assert.equal(freshParcelQuote.data.status, "quoted");
   let carrierPurchases = 0;
   const countLabelPurchase = request => {
     if (labelPurchase(new URL(request.url())) && request.method() === "POST") carrierPurchases++;

@@ -78,6 +78,24 @@ class TestCarrierLabels(IntegrationTestCase):
             self.assertIsNone(quote["transaction_id"])
             self.assertEqual(self.buy_requests, 0)
 
+    def test_expired_quote_is_identified_without_contacting_the_carrier_to_buy(self):
+        request = {**self.base, "carrier": "DHL", "recipient": ADDRESS,
+                   "parcel": {"length": 20, "width": 15, "height": 10, "weight": "1.25"}}
+        with patch.object(carrier_labels, "_request", side_effect=self.provider) as provider:
+            quote = carrier_labels.quote(request)
+            self.assertFalse(quote["quote_expired"])
+            name = frappe.db.get_value(carrier_labels.LABEL, {"company": COMPANY_A, "delivery_note": self.delivery}, "name")
+            frappe.db.set_value(carrier_labels.LABEL, name, "quoted_at",
+                                frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-16))
+            saved = carrier_labels.info(**self.base)["label"]
+            self.assertTrue(saved["quote_expired"])
+            self.assertEqual(saved["rate_id"], quote["rate_id"])
+            self.assertEqual(code(self, lambda: carrier_labels.purchase({**self.base, "rate_id": quote["rate_id"]})),
+                             "carrier_quote_expired")
+            provider.assert_called_once()
+            self.assertEqual(self.buy_requests, 0)
+            self.assertIsNone(carrier_labels.info(**self.base)["label"]["transaction_id"])
+
     def test_lost_purchase_reply_is_reconciled_without_buying_twice(self):
         with patch.object(carrier_labels, "_request", side_effect=self.provider):
             fresh = carrier_labels.info(**self.base)

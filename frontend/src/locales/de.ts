@@ -1084,6 +1084,7 @@ const de: typeof en = {
     order_state: "Diese Bestellung kann in ihrem Zustand nicht so geändert werden.",
     shipment_not_found: "Wählen Sie eine Sendung dieses Auftrags.",
     carrier_configuration: "Prüfen Sie die Versandkonfiguration des Unternehmens.",
+    carrier_quote_expired: "Dieses Versandangebot ist abgelaufen. Holen Sie vor dem Etikettenkauf ein neues Angebot ein.",
     carrier_unavailable: "Versandpreis oder Etikett nicht verfügbar. Rufen Sie ein aktuelles Angebot ab.",
     carrier_review: "Prüfen Sie den bestehenden Kauf in Shippo, bevor Sie fortfahren.",
     tracking_setup: "Aktivieren Sie Serien- und Chargennummern in den ERPNext-Lagereinstellungen.",
