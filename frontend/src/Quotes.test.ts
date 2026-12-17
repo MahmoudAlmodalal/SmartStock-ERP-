@@ -159,3 +159,42 @@ it("marks archived rates and saves only after the user removes the archived entr
     app.unmount();
   }
 });
+
+it("keeps a stale price-list draft unsaved and only reloads the exact list on request", async () => {
+  const original = { price_list_id: "one", title: "Spring", revision: "a", prices: { sku: "15.50" } };
+  const latest = { ...original, revision: "b", prices: { sku: "17.50" } };
+  const sales = vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14",
+    customers: [], price_lists: [original], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  const read = vi.spyOn(api, "salesPriceList").mockResolvedValue(latest);
+  const save = vi.spyOn(api, "saveSalesPriceList").mockRejectedValueOnce(new ApiError("idempotency_conflict", 409, "Changed"));
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => {
+    for (let i = 0; i < 6; ++i) await Promise.resolve();
+    await nextTick();
+  };
+  const button = (key: string) => root.querySelector<HTMLButtonElement>(`[data-test="${key}"]`)!;
+  try {
+    await flush();
+    Array.from(root.querySelectorAll("button")).find(b => b.textContent?.trim() === "Spring")!.click();
+    await flush();
+    const name = root.querySelector<HTMLInputElement>('[data-test="quote-price-list-name"]')!;
+    name.value = "Draft name";
+    name.dispatchEvent(new Event("input"));
+    await flush();
+    button("quote-price-list-save").click();
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ price_list_id: "one", expected_revision: "a", title: "Draft name" }));
+    expect(name.value).toBe("Draft name");
+    expect(button("quote-price-list-save").disabled).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    button("price-list-reload").click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", "one");
+    expect(sales).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="quote-price-lines"]')?.textContent).toContain("17.50");
+    expect(name.value).toBe("Spring");
+  } finally { app.unmount(); }
+});

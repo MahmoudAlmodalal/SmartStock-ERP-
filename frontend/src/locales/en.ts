@@ -981,6 +981,7 @@ export default {
   quotePriceLists: "Price lists",
   quoteNewPriceList: "New price list",
   quotePriceListName: "Price list name",
+  priceListConflict: "Someone saved a newer price list. Your changes were not saved.",
   quoteInvalidPrice: "Enter a positive unit price with up to two decimal places and no thousands separators.",
   quoteSetPrice: "Set price",
   quoteRemove: "Remove",

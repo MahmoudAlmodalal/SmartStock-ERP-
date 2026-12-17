@@ -266,6 +266,7 @@ createServer(async (req, res) => {
     }
     case "list_sales":
     case "get_sales_quote":
+    case "get_sales_price_list":
     case "print_sales_quote":
     case "create_sales_customer":
     case "save_sales_price_list":
@@ -277,12 +278,18 @@ createServer(async (req, res) => {
         const term=(q.get("search")??"").toLowerCase();
       if (m[1] === "list_sales") return send(res, 200, { message: {
         ...sales, quotes: sales.quotes.filter(row => row.company_id === companyId && [row.quote_id,row.order_id,sales.customers.find(c=>c.customer_id===row.customer_id)?.display_name].some(v=>String(v??"").toLowerCase().includes(term))).slice(0, 100),
-        price_lists: sales.price_lists.map(row => ({
+        price_lists: sales.price_lists.filter(row => row.company_id === companyId).map(row => ({
           ...row, archived_product_ids: Object.keys(row.prices).filter(id =>
             (state.pOver[id]?.active ?? state.catalog.find(product => product.product_id === id)?.active) === false),
         })),
         business_date: new Date().toISOString().slice(0, 10),
       } });
+      if (m[1] === "get_sales_price_list") {
+        const row = sales.price_lists.find(p => p.company_id === companyId && p.price_list_id === q.get("price_list_id"));
+        if (!row) return fail(res, 404, "quote_not_found", "Price list not found.");
+        return send(res, 200, { message: { ...row, archived_product_ids: Object.keys(row.prices).filter(id =>
+          (state.pOver[id]?.active ?? state.catalog.find(product => product.product_id === id)?.active) === false) } });
+      }
       if (["get_sales_quote", "print_sales_quote"].includes(m[1])) {
         const id = q.get("quote_id")?.toLowerCase();
         const quote = sales.quotes.find(row => row.company_id === companyId && row.quote_id === id);
@@ -298,10 +305,15 @@ createServer(async (req, res) => {
         return send(res, 200, { message: customer });
       }
       if (m[1] === "save_sales_price_list") {
+        if (body.price_list_id) {
+          const earlier = sales.price_lists.find(row => row.company_id === companyId && row.price_list_id === body.price_list_id);
+          if (!earlier) return fail(res, 404, "quote_not_found", "Price list not found.");
+          if (earlier.revision !== body.expected_revision) return fail(res, 409, "idempotency_conflict", "Price list changed.");
+        }
         const product_skus = Object.fromEntries(Object.keys(body.prices).map(id => [
           id, PRODUCTS[id]?.sku ?? state.catalog.find(product => product.product_id === id)?.sku,
         ]).filter(([, sku]) => sku));
-        const prices = { price_list_id: body.price_list_id ?? randomUUID(), title: body.title, prices: body.prices, product_skus, archived_product_ids: [] };
+        const prices = { price_list_id: body.price_list_id ?? randomUUID(), company_id: companyId, revision: randomUUID(), title: body.title, prices: body.prices, product_skus, archived_product_ids: [] };
         sales.price_lists = [...sales.price_lists.filter(row => row.price_list_id !== prices.price_list_id), prices];
         return send(res, 200, { message: prices });
       }

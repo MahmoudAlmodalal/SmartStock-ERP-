@@ -603,6 +603,11 @@ def list_sales(company_id: str, search=None):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
+def get_sales_price_list(company_id: str, price_list_id: str):
+    return _guard(lambda: quotes.get_price_list(company_id, price_list_id))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
 def get_sales_quote(company_id: str, quote_id: str):
     return _guard(lambda: quotes.get_quote(company_id, quote_id))
 

@@ -24,13 +24,15 @@ const address = ref("");
 const country = ref("");
 const buyerType = ref<"b2b" | "b2c">("b2b");
 const priceListId = ref("");
+const priceListRevision = ref<string>();
+const priceListConflict = ref(false);
 const priceListName = ref("");
 const prices = ref<Record<string, string>>({});
 const priceProduct = ref<SkuSelection | null>(null);
 const priceSkus = ref<Record<string, string>>({});
 const archivedPriceIds = ref<string[]>([]);
 const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id => id in prices.value)));
-const canSavePrices = computed(() => !busy.value && !!priceListName.value.trim()
+const canSavePrices = computed(() => !busy.value && !priceListConflict.value && !!priceListName.value.trim()
   && !!Object.keys(prices.value).length && !archivedPrices.value.size);
 const price = ref("");
 const normalizedPrice = computed(() => salesPriceInput(price.value));
@@ -128,6 +130,8 @@ const addCustomer = () => run(async () => {
 
 function selectPriceList(existing?: SalesPriceList) {
   priceListId.value = existing?.price_list_id ?? "";
+  priceListRevision.value = existing?.revision;
+  priceListConflict.value = false;
   priceListName.value = existing?.title ?? "";
   prices.value = { ...existing?.prices };
   priceSkus.value = { ...existing?.product_skus };
@@ -149,10 +153,27 @@ function addPrice() {
 const savePrices = () => {
   if (!canSavePrices.value) return;
   return run(async () => {
-    const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value, price_list_id: priceListId.value || undefined, prices: prices.value });
-    data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
-    quoteList.value = submitted.price_list_id;
-    selectPriceList(submitted);
+    try {
+      const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value,
+        price_list_id: priceListId.value || undefined, expected_revision: priceListRevision.value, prices: prices.value });
+      data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
+      quoteList.value = submitted.price_list_id;
+      selectPriceList(submitted);
+    } catch (failure) {
+      if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
+      priceListConflict.value = true;
+    }
+  });
+};
+
+const reloadPriceList = () => {
+  const listId = priceListId.value;
+  if (!listId || busy.value || !priceListConflict.value) return;
+  return run(async () => {
+    const latest = await api.salesPriceList(props.companyId, listId);
+    if (latest.price_list_id !== listId || !latest.revision) throw new ApiError("unknown", 500, "Unexpected price list.");
+    data.value!.price_lists = data.value!.price_lists.map(row => row.price_list_id === listId ? latest : row);
+    selectPriceList(latest);
   });
 };
 
@@ -337,6 +358,8 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
           <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
         </div>
+        <p v-if="priceListConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="price-list-conflict">{{ t("priceListConflict") }}</p>
+        <button v-if="priceListConflict" type="button" :class="button" :disabled="busy" data-test="price-list-reload" @click="reloadPriceList">{{ t("productEditLoadLatest") }}</button>
         <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
         <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
           search-test="quote-price" select-test="quote-price-product"

@@ -348,7 +348,7 @@ export interface RepairReplacement {
 export type RepairDetail = Repair & { replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { customer_id: string; display_name: string; destination_country: string }
-export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
+export interface SalesPriceList { price_list_id: string; revision?: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
 export type QuoteSubmission = {
   company_id: string;
   customer_id: string;
@@ -667,7 +667,9 @@ export const api = {
     call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
-  saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; prices: Record<string, string> }) =>
+  salesPriceList: (company_id: string, price_list_id: string) =>
+    call<SalesPriceList>("GET", "get_sales_price_list", { company_id, price_list_id }).then((r) => r.data),
+  saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; expected_revision?: string; prices: Record<string, string> }) =>
     call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
   createSalesQuote: (body: QuoteSubmission) =>
     call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),

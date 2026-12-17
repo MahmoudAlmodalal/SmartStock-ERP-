@@ -2991,6 +2991,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await quote.waitFor();
     check("real: retry returns the original quote without a duplicate",
       (await admin.locator('[data-test="quote-result"]').filter({ hasText: buyer }).count()) === 1 && savedQuote.total === "31.00");
+    const priceName = admin.locator('[data-test="quote-price-list-name"]');
+    await admin.getByRole("button", { name: priceList, exact: true }).click();
+    const otherPriceEditor = await ctx.newPage();
+    try {
+      await otherPriceEditor.goto(admin.url());
+      await otherPriceEditor.getByRole("button", { name: priceList, exact: true }).click();
+      await otherPriceEditor.locator('[data-test="quote-price-sku-search"]').fill("RAM-001");
+      await otherPriceEditor.locator('[data-test="quote-price-product"]').selectOption(ram);
+      await otherPriceEditor.locator('[data-test="quote-price-value"]').fill("17.50");
+      await otherPriceEditor.locator('[data-test="quote-price-add"]').click();
+      const current = await fixturePostReply(otherPriceEditor, "save_sales_price_list",
+        () => otherPriceEditor.locator('[data-test="quote-price-list-save"]').click());
+      assert.equal(current.data.prices[ram], "17.50");
+      await priceName.fill(priceList + " stale draft");
+      const [stale] = await Promise.all([
+        admin.waitForResponse(response => isFixturePost(response.request(), "save_sales_price_list")),
+        admin.locator('[data-test="quote-price-list-save"]').click(),
+      ]);
+      assert.equal(stale.status(), 409);
+      await admin.locator('[data-test="price-list-conflict"]').waitFor();
+      assert.equal(await priceName.inputValue(), priceList + " stale draft");
+      assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
+      const [exact] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".get_sales_price_list")
+            && url.searchParams.get("price_list_id") === current.data.price_list_id;
+        }),
+        admin.locator('[data-test="price-list-reload"]').click(),
+      ]);
+      const { message: latest } = await exact.json();
+      await admin.locator('[data-test="price-list-conflict"]').waitFor({ state: "detached" });
+      check("real: a stale sales price list cannot overwrite the latest rate or reprice a saved quote",
+        current.body.expected_revision === stale.request().postDataJSON().expected_revision &&
+        latest.prices[ram] === "17.50" && await priceName.inputValue() === priceList &&
+        (await quote.innerText()).includes("31.00"));
+    } finally { await otherPriceEditor.close(); }
     const company = new URL(admin.url()).hash.split("/")[1];
     const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
       const query = new URLSearchParams({ company_id: company, page_size: "10" });
