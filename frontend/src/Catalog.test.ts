@@ -50,6 +50,50 @@ describe("catalog product editor", () => {
     vi.restoreAllMocks();
   });
 
+  it("saves exact keypad product rates and rejects ambiguous or overprecision amounts", async () => {
+    vi.spyOn(api, "product").mockResolvedValue({ ...detail(0), approved_rate: "10.00", sales_rate: "20.00" });
+    const update = vi.spyOn(api, "updateProduct").mockResolvedValue(products[0]);
+    await openEdit(0);
+    const set = (key: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="edit-${key}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+      return field;
+    };
+    const submit = () => root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    const receipt = set("rate", "");
+    await flush();
+    submit();
+    expect(receipt.getAttribute("aria-invalid")).toBe("true");
+    const sales = set("sales-rate", "١٥٬٥٠");
+    set("rate", "٩٫٢٥");
+    await flush();
+    submit();
+    expect(sales.getAttribute("aria-invalid")).toBe("true");
+    set("sales-rate", "١٥٫٥٠١");
+    submit();
+    expect(update).not.toHaveBeenCalled();
+    set("sales-rate", "۱۵٫۵۰");
+    submit();
+    await flush();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0]).toMatchObject({ product_id: "A", approved_rate: "9.25", sales_rate: "15.50" });
+  });
+
+  it("allows a product name change without inventing an optional receipt rate", async () => {
+    vi.spyOn(api, "product").mockResolvedValue(detail(0));
+    const update = vi.spyOn(api, "updateProduct").mockResolvedValue(products[0]);
+    await openEdit(0);
+    const name = root.querySelector<HTMLInputElement>('[data-test="edit-name"]')!;
+    name.value = "New name";
+    name.dispatchEvent(new Event("input"));
+    root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    await flush();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0]).toMatchObject({ product_id: "A", name: "New name" });
+    expect(update.mock.calls[0][0]).not.toHaveProperty("approved_rate");
+  });
+
   it("requires an explicit agreed price and replays that same priced draft after reload", async () => {
     expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
     vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [], pricing_currency: "EUR" });

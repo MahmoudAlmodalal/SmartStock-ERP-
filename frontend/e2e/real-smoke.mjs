@@ -437,7 +437,24 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="product-add"]');
     await admin.waitForFunction(() => document.body.innerText.includes("SMOKE-2"), null, { timeout: 30000 });
     check("real: a second product is added", true);
-    setRateSafe({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
+    const skuEditor = admin.locator('[data-test="product"]').filter({ hasText: "SMOKE-2" })
+      .locator('[data-test="edit-product"]');
+    await skuEditor.click();
+    const editProduct = admin.locator('[data-test="edit-form"]');
+    await editProduct.locator('[data-test="edit-rate"]').fill("٥٫٠٠");
+    const salesRate = editProduct.locator('[data-test="edit-sales-rate"]');
+    await salesRate.fill("١٥٬٥٠");
+    assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
+    await salesRate.fill("۱۵٫۵۰");
+    const savedRates = await fixturePostReply(admin, "update_product", () => editProduct.locator('[data-test="edit-save"]').click());
+    await editProduct.waitFor({ state: "hidden" });
+    await skuEditor.click();
+    await editProduct.waitFor();
+    check("real: catalog keypad receipt and sales rates reopen at their exact cents",
+      savedRates.body.approved_rate === "5.00" && savedRates.body.sales_rate === "15.50" &&
+      await editProduct.locator('[data-test="edit-rate"]').inputValue() === "5.00" &&
+      await editProduct.locator('[data-test="edit-sales-rate"]').inputValue() === "15.50");
+    await editProduct.locator('[data-test="edit-cancel"]').click();
     setRateSafe("a0000000-0000-4000-8002-000000000001", 10);
     // A reload must bring the suppliers and the earlier order back (they were only loaded after adding one).
     await admin.reload();

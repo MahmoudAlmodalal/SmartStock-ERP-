@@ -3,6 +3,7 @@ import { agreedRateFromKeypad, isUnitRate as validAgreedRate } from "./supplier-
 import { matchSupplierBill, supplierInvoiceAmountInput, type SupplierBillAttempt } from "./supplier-invoice-readback";
 import { matchSupplierPayment, type SupplierPaymentAttempt } from "./supplier-payment-readback";
 import { readSupplierReturn, readSupplierReturnHolds, persistSupplierReturnHold, supplierReturnHoldKey, type SupplierReturnTarget } from "./supplier-return-readback";
+import { salesPriceInput } from "./sales-price-keypad";
 import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
@@ -935,7 +936,12 @@ function saveCount() {
 function retryCount() {
   if (pendingCount.value) return postCount(pendingCount.value, true);
 }
-const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string } | null>(null);
+const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean } | null>(null);
+const productReceiptRate = computed(() => salesPriceInput(editing.value?.rate ?? ""));
+const productSalesRate = computed(() => salesPriceInput(editing.value?.salesRate ?? ""));
+const invalidReceiptRate = computed(() => !!editing.value
+  && (editing.value.hadApprovedRate || !!editing.value.rate.trim()) && productReceiptRate.value === null);
+const invalidSalesRate = computed(() => !!editing.value?.salesRate.trim() && productSalesRate.value === null);
 const loadingProduct = ref(false);
 let editRevision = 0;
 onBeforeUnmount(() => { ++editRevision; });
@@ -997,7 +1003,7 @@ async function edit(p: Product) {
   try {
     const full = await api.product(props.companyId, p.product_id);
     if (request !== editRevision) return;
-    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "" };
+    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null };
   } catch (e) {
     if (request === editRevision) error.value = e as ApiError;
   } finally {
@@ -1006,9 +1012,12 @@ async function edit(p: Product) {
 }
 function saveEdit() {
   const e = editing.value;
-  if (!e || busy.value) return;
+  if (!e || busy.value || invalidReceiptRate.value || invalidSalesRate.value) return;
+  const approvedRate = productReceiptRate.value;
+  const salesRate = productSalesRate.value ?? "";
   return run(async () => {
-    await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name, barcode: e.barcode.trim(), approved_rate: e.rate.trim(), sales_rate: e.salesRate.trim() });
+    await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name,
+      barcode: e.barcode.trim(), ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: salesRate });
     editing.value = null;
   });
 }
@@ -1098,10 +1107,10 @@ const catalogColumns=computed(()=>[
         <h2 class="text-lg font-semibold">{{ t("edit") }} <span class="code">{{ editing.sku }}</span></h2>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="editing.name" autocomplete="off" :class="input" data-test="edit-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
-        <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-rate" /></label>
-        <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" data-test="edit-sales-rate" /></label>
+        <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidReceiptRate" data-test="edit-rate" /><span v-if="invalidReceiptRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
+        <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidSalesRate" data-test="edit-sales-rate" /><span v-if="invalidSalesRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
         <div class="flex gap-2">
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="edit-save">{{ t("save") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
         </div>
       </form>

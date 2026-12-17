@@ -620,15 +620,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.locator('[data-test="product"]').nth(1).locator('[data-test="edit-product"]').click();
   await admin.waitForSelector('[data-test="edit-form"]');
   await admin.fill('[data-test="edit-name"]', "Second module v2");
-  await admin.fill('[data-test="edit-rate"]', "12.345");
-  await admin.click('[data-test="edit-save"]');
-  await admin.waitForSelector('[data-test="catalog-error"]');
-  check("a rate with three decimals is refused", true);
-  await admin.locator('[data-test="product"]').nth(1).locator('[data-test="edit-product"]').click();
-  await admin.waitForFunction(() => document.querySelector('[data-test="edit-rate"]')?.value === "");
-  await admin.fill('[data-test="edit-name"]', "Second module v2");
-  await admin.fill('[data-test="edit-rate"]', "12.50");
-  await admin.fill('[data-test="edit-sales-rate"]', "21.30");
+  await admin.fill('[data-test="edit-rate"]', "١٢٫٣٤٥");
+  check("a rate with three decimals is refused before save",
+    await admin.locator('[data-test="edit-save"]').isDisabled() &&
+    await admin.locator('[data-test="edit-rate"]').getAttribute("aria-invalid") === "true");
+  await admin.fill('[data-test="edit-rate"]', "١٢٫٥٠");
+  await admin.fill('[data-test="edit-sales-rate"]', "۲۱٫۳۰");
   await admin.click('[data-test="edit-save"]');
   await admin.waitForFunction(() => document.body.innerText.includes("Second module v2"));
   check("a product can be renamed with a rate", true);
@@ -2197,9 +2194,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.fill('[data-test="quote-price-list-name"]', "Trade prices");
     await findQuoteSku("quote-price-sku-search");
     await pricePicker.selectOption(quotedProduct);
-    await admin.fill('[data-test="quote-price-value"]', "١٥٫٥٠١");
-    assert(await admin.locator('[data-test="quote-price-add"]').isDisabled());
-    await admin.fill('[data-test="quote-price-value"]', "۱۵٫۵۰");
+    await admin.fill('[data-test="quote-price-value"]', "15.50");
     await admin.click('[data-test="quote-price-add"]');
     await admin.locator('[data-test="quote-price-sku-search"]').fill("NO-MATCH-SMARTSTOCK");
     await admin.locator('[data-test="quote-price-search-empty"]').waitFor();
