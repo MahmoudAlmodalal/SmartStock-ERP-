@@ -155,6 +155,10 @@ The development API records a failed test or a separate retest for a staged sing
 
 All 199 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and the restore to a second disposable site passed. This confirms fixture recovery after an interrupted read; it does not establish production recovery times, customer data accuracy, or operator or Finance acceptance.
 
+[Development-branch ERPNext run 49949572386](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49949572386) added an audit access-refusal case at `c986f69`. After the first page displayed records read from ERPNext, the browser received a synthetic permission denial on the same company's second-page request. SmartStock cleared the prior audit rows, removed the page controls, and showed the access message without offering an audit retry. The already loaded operations summary remained usable. This differs from a temporary interruption, which keeps the last verified audit page and offers a read-only retry.
+
+The run passed 238 of 238 browser checks, 349 Frappe tests, and 20 synthetic PDF checks. Restore to a second disposable site passed. The refusal was simulated; no real role assignments or production data changed.
+
 ## Dashboard: recover saved layout and waiting orders independently
 
 [Development-branch ERPNext run 49705345478](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49705345478) tested commit `0acd19b` on a disposable site. After a one-time failure, retrying dashboard layout read both saved layouts without saving settings or fetching the summary or stock figures again. Separately, retrying the waiting-order preview issued one read for up to five waiting orders, matched the returned references, and kept the preview open. The separate full Orders screen still uses its normal page size.
