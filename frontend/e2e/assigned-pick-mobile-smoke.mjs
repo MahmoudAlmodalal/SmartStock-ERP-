@@ -174,18 +174,36 @@ async function run() {
         if (req.method() === "GET" && new URL(req.url()).pathname === READ_REFERENCE) returnReads++;
       };
       worker.on("request", countRead);
+      const exactRoute = target => target.origin === url.origin && target.pathname === READ_REFERENCE;
+      let releaseRead;
+      const holdRead = new Promise(resolve => { releaseRead = resolve; });
+      await worker.route(exactRoute, async route => {
+        if (route.request().method() !== "GET") return route.fallback();
+        await holdRead;
+        return route.fallback();
+      }, { times: 1 });
       const pending = worker.waitForResponse(r => new URL(r.url()).pathname === READ_REFERENCE && r.request().method() === "GET");
-      await worker.evaluate(() => {
-        window.dispatchEvent(new Event("pageshow"));
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
+      const status = panel.locator('[data-test="assigned-pick-read-status"][role="status"]');
+      try {
+        await worker.evaluate(() => {
+          window.dispatchEvent(new Event("pageshow"));
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await status.getByText("جارٍ التحقق من رفوف التجهيز…", { exact: true }).waitFor();
+        if (await line.count() || !await panel.locator('[data-test="assigned-pick-open"]').isDisabled()) {
+          throw new Error("A pending recheck must show progress without showing stale shelves or accepting another read.");
+        }
+      } finally {
+        releaseRead();
+      }
       const rechecked = await pending;
       await line.getByText(SKU, { exact: true }).waitFor();
-      if (!rechecked.ok() || returnReads !== 1 || await field.inputValue() !== shortCode) {
+      if (!rechecked.ok() || returnReads !== 1 || await field.inputValue() !== shortCode
+          || (await status.textContent()).trim()) {
         throw new Error("Returning to the active page must recheck the same code once.");
       }
       worker.off("request", countRead);
-      console.log("PASS assigned fixture preview: hidden on page exit and rechecked once on return");
+      console.log("PASS assigned fixture preview: Arabic waiting feedback with hidden shelves, one same-code read on return");
     }
     if (handoff) {
       stage = "unknown_reference_clears_preview";

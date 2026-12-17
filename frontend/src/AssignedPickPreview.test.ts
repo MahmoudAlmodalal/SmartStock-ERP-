@@ -143,6 +143,43 @@ describe("assigned pick preview", () => {
     expect(host.querySelector('[data-test="assigned-pick-line"]')).toBeNull();
   });
 
+  it("announces the current read without showing stale shelves or repeating it", async () => {
+    let finish!: (value: PickResult) => void;
+    const lookup = vi.spyOn(api, "assignedPickPreview")
+      .mockResolvedValueOnce(fixture(first, "PREVIOUS"))
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const write = vi.spyOn(api, "confirmPick");
+    mount();
+    const status = host.querySelector('[data-test="assigned-pick-read-status"][role="status"]')!;
+    const openButton = host.querySelector<HTMLButtonElement>('[data-test="assigned-pick-open"]')!;
+    expect(status.textContent?.trim()).toBe("");
+    type(first);
+    open();
+    await settle();
+    expect(host.textContent).toContain("PREVIOUS");
+
+    window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    expect(host.textContent).not.toContain("PREVIOUS");
+    window.dispatchEvent(new Event("pageshow"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(status.textContent?.trim()).toBe(t("assignedPickChecking"));
+    expect(host.textContent).not.toContain("PREVIOUS");
+    expect(openButton.disabled).toBe(true);
+    open();
+    expect(lookup).toHaveBeenNthCalledWith(2, company, first);
+    expect(lookup).toHaveBeenCalledTimes(2);
+
+    finish(fixture(first, "CURRENT"));
+    await settle();
+    expect(status.textContent?.trim()).toBe("");
+    expect(host.textContent).toContain("CURRENT");
+    expect(host.textContent).not.toContain("PREVIOUS");
+    expect(openButton.disabled).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("hides stale shelves while away and accepts a new code after the retained code expires", async () => {
     const unavailable = new ApiError("unknown", 404, "No fresh assigned pick was found.");
     const lookup = vi.spyOn(api, "assignedPickByReference")

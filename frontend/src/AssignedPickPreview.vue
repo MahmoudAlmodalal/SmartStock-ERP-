@@ -131,6 +131,9 @@ async function lookup() {
       </label>
       <button class="action" :disabled="busy" :aria-busy="busy" data-test="assigned-pick-open">{{ t("assignedPickOpen") }}</button>
     </form>
+    <div role="status" aria-atomic="true" data-test="assigned-pick-read-status">
+      <span v-if="busy" class="block text-sm">{{ t("assignedPickChecking") }}</span>
+    </div>
     <p v-if="error" role="alert" class="text-sm font-medium" data-test="assigned-pick-error">
       {{ t(error === "invalid" ? "assignedPickInvalid" : error === "unavailable" ? "assignedPickUnavailable" : "assignedPickFailed") }}
     </p>

@@ -77,6 +77,7 @@ export default {
   assignedPickOpen: "Show assigned pick",
   assignedPickInvalid: "Enter the pick code or internal order reference.",
   assignedPickUnavailable: "No assigned pick is available. Check the code or ask your supervisor to verify the assignment and code.",
+  assignedPickChecking: "Checking the current pick shelves…",
   assignedPickFailed: "The pick could not be shown. Try again.",
   assignedPickHandoffTitle: "Share a read-only pick code",
   assignedPickHandoffScope: "Test site only. Share this code with an assigned warehouse employee. It does not give them access or record a pick.",
