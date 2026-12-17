@@ -58,6 +58,34 @@ describe("shared receiving draft identity", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it("acknowledges a saved line and retries only reading before more changes", async () => {
+    const load = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: false, lines: [] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] });
+    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+    app.mount(host);
+    await flush();
+    change("product", "plain", "change");
+    await flush();
+    submit();
+    await flush();
+    expect(save).toHaveBeenCalledOnce();
+    expect(field("saved-readback")).not.toBeNull();
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    expect(field<HTMLSelectElement>("product").disabled).toBe(true);
+    change("product", "plain", "change");
+    await flush();
+    submit();
+    expect(save).toHaveBeenCalledOnce();
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(load.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(save).toHaveBeenCalledOnce();
+    expect(field("saved-readback")).toBeNull();
+    expect(field<HTMLSelectElement>("product").disabled).toBe(false);
+    expect(host.querySelector("article")?.textContent).toContain("tracked-a");
+  });
+
   it("discards serials and batch when a different product or shelf is selected", async () => {
     vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
     const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);

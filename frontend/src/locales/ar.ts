@@ -56,6 +56,7 @@ const ar: typeof en = {
   publishLayout: "نشر قالب الشركة",
   resetLayout: "إعادة تعيين التخطيط",
   wideMetric: "عريض",
+  deliverySavedReadback: "تم حفظ تعديل البند. أعد تحميل التسليم قبل إجراء تعديل آخر.",
   sharedReceiving: "استلام مشترك",
   newDelivery: "شحنة جديدة",
   deliveryId: "معرّف الشحنة",

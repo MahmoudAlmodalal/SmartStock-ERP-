@@ -54,6 +54,7 @@ export default {
   publishLayout: "Publish company template",
   resetLayout: "Reset layout",
   wideMetric: "Wide",
+  deliverySavedReadback: "The line change was saved. Retry to reload the delivery before making another change.",
   sharedReceiving: "Shared receiving",
   newDelivery: "New delivery",
   deliveryId: "Delivery ID",

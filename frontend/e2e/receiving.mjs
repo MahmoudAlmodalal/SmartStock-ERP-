@@ -3581,6 +3581,43 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.close();
 }
 {
+  await scenario({ reset: true });
+  const page = await open("single", "en", false);
+  const panel = page.locator(".delivery");
+  const readRoute = url => url.pathname.endsWith(".delivery_lines");
+  const reads = [];
+  let writes = 0, dropped = false;
+  page.on("request", req => {
+    const url = new URL(req.url());
+    if (req.method() === "POST" && url.pathname.endsWith(".change_delivery_line")) writes++;
+    if (req.method() === "GET" && readRoute(url)) reads.push(url.search);
+  });
+  await page.route(readRoute, route => {
+    if (writes === 1 && !dropped) {
+      dropped = true;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.continue();
+  });
+  await panel.locator("summary").click();
+  await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  const product = panel.locator('[data-test="delivery-product"]');
+  await product.selectOption({ label: "RAM-001 · Fixture memory module" });
+  await panel.locator('[data-test="delivery-save"]').click();
+  const saved = panel.locator('[data-test="delivery-saved-readback"]');
+  await saved.getByText("The line change was saved.", { exact: false }).waitFor();
+  assert(await product.isDisabled());
+  assert(await panel.locator('[data-test="delivery-confirm-mine"]').isDisabled());
+  await saved.locator('[data-test="delivery-saved-read-retry"]').click();
+  const row = panel.locator("article");
+  await row.getByText(/RAM-001/).waitFor();
+  check("shared receiving shows a saved draft after a failed refresh and retries reading without repeating the write",
+    dropped && reads.length === 3 && reads.every(value => value === reads[0]) && writes === 1 &&
+    (await saved.count()) === 0 && (await row.count()) === 1 && await product.isEnabled());
+  await page.close();
+}
+{
   await scenario({ reset: true, user: "admin" });
   const items = [];
   for (const sku of ["TRACK-SHARED-A", "TRACK-SHARED-B"]) {

@@ -29,6 +29,7 @@ const scope = ref<DeliveryScope>();
 const scopeReady = ref(false);
 const readBusy = ref(false);
 const firstReadError = ref("");
+const readbackRequired = ref(false);
 const lines = ref<DeliveryLine[]>([]);
 const supervisor = ref(false);
 const busy = ref(false);
@@ -38,7 +39,7 @@ const serialsRequired = computed(() => chosen.value?.tracking?.includes("serial"
 const scannedSerials = computed(() => serials.value.split(/[\n,]+/).map(value => value.trim()).filter(Boolean));
 const serialCountMatches = computed(() => scannedSerials.value.length === quantity.value
   && new Set(scannedSerials.value.map(value => value.toLowerCase())).size === quantity.value);
-const canSave = computed(() => !!chosen.value && !!scope.value && scopeReady.value && !!location.value?.active
+const canSave = computed(() => !!chosen.value && !!scope.value && scopeReady.value && !readbackRequired.value && !!location.value?.active
   && location.value.warehouse_id === scope.value.warehouse && !busy.value
   && Number.isInteger(quantity.value) && quantity.value >= 1 && quantity.value <= 999999
   && (!batchRequired.value || !!batch.value.trim())
@@ -65,17 +66,18 @@ async function refresh() {
   const active = scope.value;
   if (!active) return;
   const firstRead = !scopeReady.value;
-  if (firstRead && readBusy.value) return;
+  const readback = readbackRequired.value;
+  const trackedRead = firstRead || readback;
+  if (trackedRead && readBusy.value) return;
   const id = ++revision;
-  if (firstRead) {
-    readBusy.value = true;
-    firstReadError.value = "";
-  }
+  if (trackedRead) readBusy.value = true;
+  if (firstRead) firstReadError.value = "";
   try {
     const data = await api.delivery(active);
     if (id !== revision) return;
     lines.value = data.lines;
     supervisor.value = data.supervisor;
+    if (readback) readbackRequired.value = false;
     if (firstRead) {
       scopeReady.value = true;
       watchDelivery(active);
@@ -86,9 +88,9 @@ async function refresh() {
       close();vault=undefined;pending.value=[];storeVersion++;
       error.value = message(e);
     } else if (firstRead) firstReadError.value = message(e);
-    else error.value = message(e);
+    else if (!readback) error.value = message(e);
   } finally {
-    if (firstRead && id === revision) readBusy.value = false;
+    if (trackedRead && id === revision) readBusy.value = false;
   }
 }
 function close() {
@@ -100,6 +102,7 @@ function close() {
   scopeReady.value = false;
   readBusy.value = false;
   firstReadError.value = "";
+  readbackRequired.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
   quantity.value = 1;
@@ -119,12 +122,15 @@ function watchDelivery(current: DeliveryScope) {
   const site=document.getElementById("app")?.dataset.site;
   if(site){
     socket=io(window.location.origin+"/"+site,{withCredentials:true,reconnectionAttempts:3});
-    socket.on("connect",()=>{ if(!busy.value) void refresh(); });
+    socket.on("connect",()=>{ if(canRefreshInBackground()) void refresh(); });
     socket.on("smartstock_delivery_changed",(event:{delivery:string})=>{
-      if(event?.delivery===current.delivery && !busy.value) void refresh();
+      if(event?.delivery===current.delivery && canRefreshInBackground()) void refresh();
     });
   }
-  timer = setInterval(() => { if (!busy.value && !document.hidden) refresh(); },3000);
+  timer = setInterval(() => { if (canRefreshInBackground() && !document.hidden) refresh(); },3000);
+}
+function canRefreshInBackground() {
+  return !busy.value && !readbackRequired.value;
 }
 let storeVersion=0;
 let syncing=false;
@@ -145,7 +151,7 @@ watch(()=>location.value?.warehouse_id,async warehouse=>{
 },{immediate:true});
 async function syncLocal(entries:Entry[],discard=false){
   const db=vault;
-  if(!db || busy.value || syncing || (!discard && !navigator.onLine)) return;
+  if(!db || busy.value || syncing || (!discard && (!navigator.onLine || readbackRequired.value))) return;
   if(discard && !window.confirm(t("discardLocal"))) return;
   syncing=busy.value=true;
   try{
@@ -155,7 +161,7 @@ async function syncLocal(entries:Entry[],discard=false){
       await db.remove(entry.id);
       if(db===vault) pending.value=pending.value.filter(e=>e.id!==entry.id);
     }
-    await refresh();
+    if (!readbackRequired.value) await refresh();
   }catch(e){error.value=message(e);}
   finally{syncing=busy.value=false;}
 }
@@ -174,7 +180,7 @@ watch(location, value=>{
 },{immediate:true});
 onBeforeUnmount(close);
 async function change(body: Record<string,unknown>) {
-  if (!scope.value || !scopeReady.value || busy.value) return;
+  if (!scope.value || !scopeReady.value || busy.value || readbackRequired.value) return;
   if(!navigator.onLine) {error.value=t("offlineMode");return;}
   const active = scope.value;
   busy.value = true;
@@ -182,6 +188,7 @@ async function change(body: Record<string,unknown>) {
   try {
     await api.changeLine(active, {...body,expected_actor:props.login});
     if (active !== scope.value) return;
+    readbackRequired.value = true;
     await refresh();
     return true;
   } catch (e) { error.value = message(e); }
@@ -226,7 +233,7 @@ async function save() {
 async function confirmMine() {
   const active = scope.value;
   const selectedLines = [...mine.value];
-  if (!active || !scopeReady.value || !selectedLines.length || product.value || edit.value || pending.value.length
+  if (!active || !scopeReady.value || readbackRequired.value || !selectedLines.length || product.value || edit.value || pending.value.length
     || !navigator.onLine || busy.value || props.blocked || !window.confirm(t("confirmMine")+" · "+selectedLines.length+"?")) return;
   busy.value = true;
   failures.value = {};
@@ -251,7 +258,7 @@ function scan(code: string, stillActive?: () => boolean) {
   const active = scope.value;
   const current = () => !!active && active === scope.value && (stillActive?.() ?? true);
   queue = queue.then(async () => {
-    if (!active || !scopeReady.value || !current() || busy.value) return;
+    if (!active || !scopeReady.value || !current() || busy.value || readbackRequired.value) return;
     error.value = "";
     const local=items.value.filter(p=>p.sku===code.toUpperCase() || p.barcode===code);
     const matches = navigator.onLine ? await api.products(props.company,code,true) : {total:local.length,products:local};
@@ -270,7 +277,7 @@ function scan(code: string, stillActive?: () => boolean) {
     if (product.value && product.value !== p.product_id) {
       if (edit.value || (!navigator.onLine && !vault)) { error.value = t("addDelivery"); return; }
       await save();
-      if (product.value || !current()) return;
+      if (product.value || !current() || readbackRequired.value) return;
     }
     if (product.value === p.product_id) quantity.value++;
     else { product.value = p.product_id; quantity.value = 1; }
@@ -292,7 +299,7 @@ function scan(code: string, stillActive?: () => boolean) {
       <h3>{{ t("queuedScans") }} ({{ pending.length }})</h3>
       <article v-for="item in pending" :key="item.id" class="py-2 break-all">
         <p>{{ item.scope.delivery }} · {{ items.find(p=>p.product_id===item.body.request.product_id)?.sku ?? item.body.request.product_id }} × {{ item.body.request.quantity }}</p>
-        <button class="action" :disabled="busy || !online" @click="syncLocal([item])">{{ t("retryDraft") }}</button>
+        <button class="action" :disabled="busy || !online || readbackRequired" @click="syncLocal([item])">{{ t("retryDraft") }}</button>
         <button class="action" :disabled="busy" @click="syncLocal([item],true)">{{ t("cancel") }}</button>
       </article>
     </section>
@@ -307,21 +314,25 @@ function scan(code: string, stillActive?: () => boolean) {
       {{ firstReadError }}
       <button type="button" class="action" data-test="delivery-read-retry" @click="refresh">{{ t("retry") }}</button>
     </div>
+    <div v-if="scope && readbackRequired && !readBusy" role="status" data-test="delivery-saved-readback">
+      {{ t("deliverySavedReadback") }}
+      <button type="button" class="action" :disabled="!online || busy" data-test="delivery-saved-read-retry" @click="refresh">{{ t("retry") }}</button>
+    </div>
     <template v-if="scope && scopeReady">
       <p aria-live="polite">{{ t("quantity") }} · {{ lines.reduce((n,l)=>n+Number(l.request.quantity),0) }} · {{ login }} × {{ mine.reduce((n,l)=>n+Number(l.request.quantity),0) }}</p>
-      <Scanner @scan="scan"/>
+      <Scanner v-if="!readbackRequired" @scan="scan"/>
       <div class="flex gap-2 flex-wrap">
         <button v-if="product" class="action" @click="product=batch=serials='';quantity=1;edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
       </div>
       <form @submit.prevent="save" class="space-y-3">
-        <label>{{ t("product") }}<select v-model="product" class="field" required :disabled="busy" data-test="delivery-product" @change="changeProduct">
+        <label>{{ t("product") }}<select v-model="product" class="field" required :disabled="busy || readbackRequired" data-test="delivery-product" @change="changeProduct">
           <option value="">–</option><option v-for="p in items" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
         </select></label>
-        <label>{{ t("quantity") }}<input v-model.number="quantity" type="number" min="1" max="999999" required class="field"/></label>
-        <label v-if="batchRequired">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field" required :disabled="busy" data-test="delivery-batch"/></label>
-        <label v-if="serialsRequired">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field" required :disabled="busy" aria-describedby="delivery-serial-guide" data-test="delivery-serials"/></label>
+        <label>{{ t("quantity") }}<input v-model.number="quantity" type="number" min="1" max="999999" required class="field" :disabled="readbackRequired"/></label>
+        <label v-if="batchRequired">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field" required :disabled="busy || readbackRequired" data-test="delivery-batch"/></label>
+        <label v-if="serialsRequired">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field" required :disabled="busy || readbackRequired" aria-describedby="delivery-serial-guide" data-test="delivery-serials"/></label>
         <p v-if="serialsRequired" id="delivery-serial-guide" class="text-sm">{{ t("deliverySerialGuide") }}</p>
-        <button class="action" type="button" :disabled="quantity<=1" @click="quantity--">{{ t("undoScan") }}</button>
+        <button class="action" type="button" :disabled="quantity<=1 || readbackRequired" @click="quantity--">{{ t("undoScan") }}</button>
         <button class="action primary" :disabled="!canSave" data-test="delivery-save">{{ t(edit?'save':'addDelivery') }}</button>
       </form>
       <article v-for="l in lines" :key="l.id" class="border-t py-3">
@@ -330,8 +341,8 @@ function scan(code: string, stillActive?: () => boolean) {
         <span class="stage">{{ t(l.result?'postedLine':'waitingLine') }}</span>
         <p v-if="failures[l.id]" role="alert">{{ failures[l.id] }}</p>
         <div v-if="!l.result" class="flex gap-2">
-          <button v-if="l.assignee === login" class="action" :disabled="busy" @click="fill(l)">{{ t('edit') }}</button>
-          <button v-if="l.assignee === login || supervisor" class="action" :disabled="busy" @click="transfer=l;target=reason=''">{{ t("handOver") }}</button>
+          <button v-if="l.assignee === login" class="action" :disabled="busy || readbackRequired" @click="fill(l)">{{ t('edit') }}</button>
+          <button v-if="l.assignee === login || supervisor" class="action" :disabled="busy || readbackRequired" @click="transfer=l;target=reason=''">{{ t("handOver") }}</button>
         </div>
         <details v-if="l.history.length"><summary>{{ t("reportAudit") }}</summary>
           <p v-for="h in l.history" :key="h.time">{{ h.time }} · {{ h.actor }} → {{ h.target }} · {{ h.reason }}</p>
@@ -340,9 +351,9 @@ function scan(code: string, stillActive?: () => boolean) {
       <form v-if="transfer" class="space-y-3" @submit.prevent="change({action:'transfer',id:transfer.id,revision:transfer.revision,target,reason}).then(ok=>{if(ok) transfer=undefined})">
         <label>{{ t("memberUser") }}<input class="field" v-model.trim="target" required/></label>
         <label>{{ t("handReason") }}<input class="field" v-model.trim="reason" required/></label>
-        <button class="action" :disabled="busy">{{ t("handOver") }}</button>
+        <button class="action" :disabled="busy || readbackRequired">{{ t("handOver") }}</button>
       </form>
-      <button class="action primary" :disabled="busy || !online || blocked || pending.length>0 || !mine.length || !!product || !!edit" data-test="delivery-confirm-mine" @click="confirmMine">{{ t("confirmMine") }} ({{ mine.length }})</button>
+      <button class="action primary" :disabled="busy || !online || blocked || readbackRequired || pending.length>0 || !mine.length || !!product || !!edit" data-test="delivery-confirm-mine" @click="confirmMine">{{ t("confirmMine") }} ({{ mine.length }})</button>
     </template>
   </details>
 </template>
