@@ -19,6 +19,12 @@ const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
 const validIdentifier = (value: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(value);
 const invalidIdentifier = computed(() => !!identifier.value && !validIdentifier(identifier.value));
+const canRetryLookup = computed(() => {
+  const failure = error.value;
+  return !!failure && !result.value && !!productId.value && validIdentifier(identifier.value) &&
+    (failure.code === "network" || failure.status === 429 || failure.status >= 500) &&
+    !["permission_denied", "authentication_required", "company_inactive"].includes(failure.code);
+});
 let searchRevision = 0;
 watch(productId, () => {
   identity.value = "";
@@ -113,6 +119,8 @@ async function search(page?: number) {
         @click="search()">{{ t("trackingRestart") }}</button>
       <button v-else-if="failedPage !== null" type="button" :class="button" data-test="trace-retry-page"
         @click="search(failedPage)">{{ t("retry") }}</button>
+      <button v-else-if="canRetryLookup" type="button" :class="button" data-test="trace-retry-lookup"
+        @click="search()">{{ t("retry") }}</button>
     </div>
     <p role="status" aria-atomic="true" data-test="trace-confirmed-page" :class="result ? 'text-sm font-medium' : 'sr-only'">
       {{ result ? t("trackingMovementPage", { page: numberFormat.format(result.page) }) : "" }}

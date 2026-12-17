@@ -81,6 +81,40 @@ describe("inventory trace search", () => {
     expect(result()).toBe("TRACE-101 · LOT-101");
   });
 
+  it("retries an interrupted first trace read with the same item and serial", async () => {
+    const read = vi.spyOn(api, "traceInventory")
+      .mockRejectedValueOnce(new ApiError("network", 0, "Fixture connection interrupted"))
+      .mockResolvedValueOnce(trace("SER/001"));
+    await setup();
+    await edit(" SER/001 ");
+    await submit();
+    expect(result()).toBeUndefined();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-lookup"]')!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([
+      ["company", "product", "serial", "SER/001", 1],
+      ["company", "product", "serial", "SER/001", 1],
+    ]);
+    expect(result()).toContain("SER/001");
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).toBeNull();
+  });
+
+  it("does not offer a retry for a refused read and removes a failed lookup on edit", async () => {
+    vi.spyOn(api, "traceInventory")
+      .mockRejectedValueOnce(new ApiError("permission_denied", 403, "Fixture unassigned"))
+      .mockRejectedValueOnce(new ApiError("network", 0, "Fixture connection interrupted"));
+    await setup();
+    await edit("FIRST");
+    await submit();
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).toBeNull();
+    await edit("SECOND");
+    await submit();
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).not.toBeNull();
+    await edit("THIRD");
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).toBeNull();
+    expect(result()).toBeUndefined();
+  });
+
   it("ignores a delayed serial result after the operator changes the lookup", async () => {
     const old = pending();
     const current = pending();
