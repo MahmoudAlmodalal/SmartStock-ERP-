@@ -121,6 +121,10 @@ Use the same signed-in company and browser tab. If the receipt response is lost,
 
 In rehearsal, interrupt the receipt response on a disposable site, reload the tab, and check that inspection remains unavailable until the receipt is recovered. After retry, verify one quarantine receipt, the original tracked identifiers where applicable, and no restock, scrap or credit at this step. Receiving into quarantine does not approve an inspection. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49810034789) recovered the original quarantine voucher after reload without posting another receipt. If the receipt remains unconfirmed or the tab is gone, have the lead reconcile the original shipment's return history before another receipt is attempted.
 
+## Enter selected return quantities on an Arabic keyboard
+
+In the return selection, enter a whole number such as **١**, or **1**, for the units you have received back. For batch-tracked products, enter the amount from each actual batch. For serialized products, select the exact serial labels instead. Quantities cannot exceed the returnable amount or the amount in the selected batch. An invalid line blocks the whole request. The receipt places units in quarantine for inspection; it does not release them into saleable stock.
+
 ## Unconfirmed inspection after quarantine receipt
 
 This is not a retry of the receipt into quarantine. Check inspection status for the exact return. If a disposition is recorded, compare the quarantine voucher and any stock or credit voucher before moving the goods. If the return still appears quarantined or the outcome cannot be confirmed, keep the goods on hold. Do not restock, scrap, or approve it again from that result alone.
