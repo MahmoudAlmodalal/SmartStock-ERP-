@@ -26,6 +26,9 @@ const extra = ref<Product[]>([]);
 const items = computed(() => [...props.products,...extra.value.filter(x=>!props.products.some(y=>y.product_id===x.product_id))]);
 const location = computed(() => props.locations.find(l => l.location_id === shelf.value));
 const scope = ref<DeliveryScope>();
+const scopeReady = ref(false);
+const readBusy = ref(false);
+const firstReadError = ref("");
 const lines = ref<DeliveryLine[]>([]);
 const supervisor = ref(false);
 const busy = ref(false);
@@ -35,7 +38,7 @@ const serialsRequired = computed(() => chosen.value?.tracking?.includes("serial"
 const scannedSerials = computed(() => serials.value.split(/[\n,]+/).map(value => value.trim()).filter(Boolean));
 const serialCountMatches = computed(() => scannedSerials.value.length === quantity.value
   && new Set(scannedSerials.value.map(value => value.toLowerCase())).size === quantity.value);
-const canSave = computed(() => !!chosen.value && !!scope.value && !!location.value?.active
+const canSave = computed(() => !!chosen.value && !!scope.value && scopeReady.value && !!location.value?.active
   && location.value.warehouse_id === scope.value.warehouse && !busy.value
   && Number.isInteger(quantity.value) && quantity.value >= 1 && quantity.value <= 999999
   && (!batchRequired.value || !!batch.value.trim())
@@ -59,17 +62,33 @@ let timer: ReturnType<typeof setInterval>;
 let socket:Socket|undefined;
 let revision = 0;
 async function refresh() {
-  if (!scope.value) return;
+  const active = scope.value;
+  if (!active) return;
+  const firstRead = !scopeReady.value;
+  if (firstRead && readBusy.value) return;
   const id = ++revision;
+  if (firstRead) {
+    readBusy.value = true;
+    firstReadError.value = "";
+  }
   try {
-    const data = await api.delivery(scope.value);
+    const data = await api.delivery(active);
     if (id !== revision) return;
     lines.value = data.lines;
     supervisor.value = data.supervisor;
+    if (firstRead) {
+      scopeReady.value = true;
+      watchDelivery(active);
+    }
   } catch (e) {
     if (id !== revision) return;
-    error.value = message(e);
-    if (e instanceof ApiError && [401,403].includes(e.status)) {close();vault=undefined;pending.value=[];storeVersion++;}
+    if (e instanceof ApiError && [401,403].includes(e.status)) {
+      close();vault=undefined;pending.value=[];storeVersion++;
+      error.value = message(e);
+    } else if (firstRead) firstReadError.value = message(e);
+    else error.value = message(e);
+  } finally {
+    if (firstRead && id === revision) readBusy.value = false;
   }
 }
 function close() {
@@ -78,6 +97,9 @@ function close() {
   socket=undefined;
   revision++;
   scope.value = undefined;
+  scopeReady.value = false;
+  readBusy.value = false;
+  firstReadError.value = "";
   reference = createId();
   product.value = batch.value = serials.value = "";
   quantity.value = 1;
@@ -91,9 +113,9 @@ async function open() {
   close();
   scope.value = { company_id:props.company, warehouse:location.value.warehouse_id, delivery:draft.value.trim() };
   error.value = "";
-  const current=scope.value;
   await refresh();
-  if (scope.value!==current) return;
+}
+function watchDelivery(current: DeliveryScope) {
   const site=document.getElementById("app")?.dataset.site;
   if(site){
     socket=io(window.location.origin+"/"+site,{withCredentials:true,reconnectionAttempts:3});
@@ -152,7 +174,7 @@ watch(location, value=>{
 },{immediate:true});
 onBeforeUnmount(close);
 async function change(body: Record<string,unknown>) {
-  if (!scope.value || busy.value) return;
+  if (!scope.value || !scopeReady.value || busy.value) return;
   if(!navigator.onLine) {error.value=t("offlineMode");return;}
   const active = scope.value;
   busy.value = true;
@@ -204,7 +226,7 @@ async function save() {
 async function confirmMine() {
   const active = scope.value;
   const selectedLines = [...mine.value];
-  if (!active || !selectedLines.length || product.value || edit.value || pending.value.length
+  if (!active || !scopeReady.value || !selectedLines.length || product.value || edit.value || pending.value.length
     || !navigator.onLine || busy.value || props.blocked || !window.confirm(t("confirmMine")+" · "+selectedLines.length+"?")) return;
   busy.value = true;
   failures.value = {};
@@ -229,7 +251,7 @@ function scan(code: string, stillActive?: () => boolean) {
   const active = scope.value;
   const current = () => !!active && active === scope.value && (stillActive?.() ?? true);
   queue = queue.then(async () => {
-    if (!active || !current() || busy.value) return;
+    if (!active || !scopeReady.value || !current() || busy.value) return;
     error.value = "";
     const local=items.value.filter(p=>p.sku===code.toUpperCase() || p.barcode===code);
     const matches = navigator.onLine ? await api.products(props.company,code,true) : {total:local.length,products:local};
@@ -280,7 +302,12 @@ function scan(code: string, stillActive?: () => boolean) {
       <button v-if="!scope" class="action" :disabled="busy || !location || !draft" @click="open">{{ t("openDelivery") }}</button>
       <button v-else class="action" :disabled="busy" @click="close">{{ t("cancel") }}</button>
     </div>
-    <template v-if="scope">
+    <p v-if="scope && readBusy" role="status">{{ t("loading") }}</p>
+    <div v-if="scope && firstReadError" role="alert">
+      {{ firstReadError }}
+      <button type="button" class="action" data-test="delivery-read-retry" @click="refresh">{{ t("retry") }}</button>
+    </div>
+    <template v-if="scope && scopeReady">
       <p aria-live="polite">{{ t("quantity") }} · {{ lines.reduce((n,l)=>n+Number(l.request.quantity),0) }} · {{ login }} × {{ mine.reduce((n,l)=>n+Number(l.request.quantity),0) }}</p>
       <Scanner @scan="scan"/>
       <div class="flex gap-2 flex-wrap">

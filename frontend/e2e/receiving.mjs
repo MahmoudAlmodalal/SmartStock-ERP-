@@ -3553,6 +3553,34 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("unit conflict leaves draft", (await change({action:"confirm",id:invalid.message.id,revision:1})).status===409 && !(await read())[1].result);
 }
 {
+  await scenario({ reset: true });
+  const page = await open("single", "en", false);
+  const panel = page.locator(".delivery");
+  let savedLines = 0;
+  const reads = [];
+  const readRoute = url => url.pathname.endsWith(".delivery_lines");
+  page.on("request", req => {
+    const url = new URL(req.url());
+    if (req.method() === "POST" && url.pathname.endsWith(".change_delivery_line")) savedLines++;
+    if (req.method() === "GET" && readRoute(url)) reads.push(url.search);
+  });
+  await page.route(readRoute, route => route.fulfill({ status: 503, json: { message: {} } }), { times: 1 });
+  await panel.locator("summary").click();
+  await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  const retry = panel.locator('[data-test="delivery-read-retry"]');
+  const product = panel.locator('[data-test="delivery-product"]');
+  await retry.waitFor();
+  assert.equal(await product.count(), 0);
+  assert.equal(await panel.locator('[data-test="delivery-confirm-mine"]').count(), 0);
+  await retry.click();
+  await product.waitFor();
+  assert.equal(await retry.count(), 0);
+  check("shared receiving retries the exact delivery read before enabling editing and sends no write",
+    reads.length === 2 && reads[0] === reads[1] && savedLines === 0);
+  await page.close();
+}
+{
   await scenario({ reset: true, user: "admin" });
   const items = [];
   for (const sku of ["TRACK-SHARED-A", "TRACK-SHARED-B"]) {

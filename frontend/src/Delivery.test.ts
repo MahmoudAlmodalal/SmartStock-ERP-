@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, type DeliveryLine, type Location, type Product } from "./api";
+import { api, ApiError, type DeliveryLine, type Location, type Product } from "./api";
 import Delivery from "./Delivery.vue";
 
 vi.mock("./draftQueue", () => ({ draftQueue: async () => ({ list: async () => [] }) }));
@@ -38,6 +38,25 @@ describe("shared receiving draft identity", () => {
       login: caller, products, locations, blocked: false });
   });
   afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); });
+
+  it("keeps line editing closed until the selected delivery is read successfully", async () => {
+    const load = vi.spyOn(api, "delivery")
+      .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] });
+    const save = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+    expect(load).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(field("product")).toBeNull();
+    expect(field("confirm-mine")).toBeNull();
+    field<HTMLButtonElement>("read-retry").click();
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenLastCalledWith(scope);
+    expect(field("product")).not.toBeNull();
+    expect(field("confirm-mine")).not.toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  });
 
   it("discards serials and batch when a different product or shelf is selected", async () => {
     vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
