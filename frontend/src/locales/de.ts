@@ -989,6 +989,7 @@ const de: typeof en = {
   priceListSaveReview: "Dies ist die aktuell gespeicherte Liste. Der alte Entwurf wurde beim Neuladen nicht behalten; prüfen Sie die Preise vor einer Änderung.",
   priceListSavePending: "Das Speichern der Preisliste konnte nicht bestätigt werden. Prüfen Sie die gespeicherte Liste vor einer weiteren Änderung.",
   priceListCheckSave: "Gespeicherte Preisliste prüfen",
+  priceListReadMismatch: "Die gespeicherte Preisliste entspricht nicht den Änderungen, die Sie speichern wollten. Prüfen Sie die aktuelle Liste vor einer weiteren Änderung.",
   priceListConflict: "Eine neuere Preisliste wurde gespeichert. Ihre Änderungen wurden nicht gespeichert.",
   quoteInvalidPrice: "Geben Sie einen positiven Stückpreis mit höchstens zwei Dezimalstellen und ohne Tausendertrennzeichen ein.",
   quoteSetPrice: "Preis festlegen",

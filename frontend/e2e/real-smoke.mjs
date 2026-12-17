@@ -3078,6 +3078,24 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         (await quote.innerText()).includes("31.00"));
     } finally { admin.off("request", countPriceWrites); }
     const company = new URL(admin.url()).hash.split("/")[1];
+    const beforeUnsent = await priceName.inputValue();
+    const interceptedListSave = url => url.pathname.endsWith(".save_sales_price_list");
+    let blockedBeforeSend = 0;
+    await admin.route(interceptedListSave, route => { blockedBeforeSend++; return route.abort("failed"); }, { times: 1 });
+    await priceName.fill(beforeUnsent + " unsent draft");
+    await admin.locator('[data-test="quote-price-list-save"]').click();
+    await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+    await admin.locator('[data-test="price-list-check-save"]').click();
+    const mismatch = admin.locator('[data-test="price-list-conflict"]');
+    await mismatch.waitFor();
+    assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
+    assert.equal(await priceName.inputValue(), beforeUnsent + " unsent draft");
+    assert.match(await mismatch.innerText(), /does not match the changes you tried to save/);
+    await admin.locator('[data-test="price-list-reload"]').click();
+    await mismatch.waitFor({ state: "detached" });
+    check("real: an unsent price list edit stays for review without claiming that another price was saved",
+      blockedBeforeSend === 1 && await priceName.inputValue() === beforeUnsent &&
+      (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50"));
     const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
       const query = new URLSearchParams({ company_id: company, page_size: "10" });
       const read = async method => {

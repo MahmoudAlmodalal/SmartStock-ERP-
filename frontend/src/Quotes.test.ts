@@ -329,6 +329,7 @@ it.each([true, false])("checks an interrupted price-list edit without resending 
     expect(save).toHaveBeenCalledTimes(1);
     expect(root.querySelector('[data-test="price-list-save-pending"]')).toBeNull();
     expect(!!root.querySelector('[data-test="price-list-conflict"]')).toBe(!matches);
+    if (!matches) expect(root.querySelector('[data-test="price-list-conflict"]')?.textContent).toBe(t("priceListReadMismatch"));
     expect(input.value).toBe("New title");
   } finally { app.unmount(); }
 });

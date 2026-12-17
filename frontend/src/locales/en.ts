@@ -987,6 +987,7 @@ export default {
   priceListSaveReview: "This is the currently saved list. The old draft was not kept after reload; review these prices before making changes.",
   priceListSavePending: "The price list save could not be confirmed. Check the saved list before trying another edit.",
   priceListCheckSave: "Check saved price list",
+  priceListReadMismatch: "The saved list does not match the changes you tried to save. Review the current list before editing again.",
   priceListConflict: "Someone saved a newer price list. Your changes were not saved.",
   quoteInvalidPrice: "Enter a positive unit price with up to two decimal places and no thousands separators.",
   quoteSetPrice: "Set price",

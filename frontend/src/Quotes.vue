@@ -26,6 +26,7 @@ const buyerType = ref<"b2b" | "b2c">("b2b");
 const priceListId = ref("");
 const priceListRevision = ref<string>();
 const priceListConflict = ref(false);
+const priceListReadMismatch = ref(false);
 type PriceSaveAttempt = { id: string; title?: string; prices?: Record<string, string> };
 const pendingPriceSave = ref<PriceSaveAttempt | null>(null);
 const priceSaveKey = "smartstock:pending-price-list:" + JSON.stringify([props.companyId, props.userLogin ?? ""]);
@@ -157,6 +158,7 @@ function selectPriceList(existing?: SalesPriceList) {
   priceListId.value = existing?.price_list_id ?? "";
   priceListRevision.value = existing?.revision;
   priceListConflict.value = false;
+  priceListReadMismatch.value = false;
   priceListName.value = existing?.title ?? "";
   prices.value = { ...existing?.prices };
   priceSkus.value = { ...existing?.product_skus };
@@ -226,6 +228,7 @@ const checkPriceSave = () => {
     if (!clearPriceSaveMarker()) return;
     if (attempt.prices && (latest.title !== attempt.title || priceFingerprint(latest.prices) !== priceFingerprint(attempt.prices))) {
       pendingPriceSave.value = null;
+      priceListReadMismatch.value = true;
       priceListConflict.value = true;
       return;
     }
@@ -433,7 +436,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
             <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
             <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
           </div>
-          <p v-if="priceListConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="price-list-conflict">{{ t("priceListConflict") }}</p>
+          <p v-if="priceListConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="price-list-conflict">{{ t(priceListReadMismatch ? "priceListReadMismatch" : "priceListConflict") }}</p>
           <button v-if="priceListConflict" type="button" :class="button" :disabled="busy" data-test="price-list-reload" @click="reloadPriceList">{{ t("productEditLoadLatest") }}</button>
           <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
           <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
