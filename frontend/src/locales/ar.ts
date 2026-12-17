@@ -985,6 +985,8 @@ const ar: typeof en = {
   quotePriceListName: "اسم قائمة الأسعار",
   priceListCount: "{count} من {limit} أسعار مخصّصة",
   priceListLimit: "لإضافة صنف جديد، أزل سعرًا مخصّصًا أولًا. يمكنك تعديل الأسعار الموجودة في القائمة.",
+  priceListSavePending: "تعذّر تأكيد حفظ قائمة الأسعار. تحقّق من القائمة المحفوظة قبل تعديلها مرة أخرى.",
+  priceListCheckSave: "تحقّق من القائمة المحفوظة",
   priceListConflict: "حُفظت نسخة أحدث من قائمة الأسعار. لم تُحفظ تعديلاتك.",
   quoteInvalidPrice: "أدخل سعر وحدة أكبر من الصفر، بمنزلتين عشريتين على الأكثر ومن دون فواصل الآلاف.",
   quoteSetPrice: "تحديد السعر",

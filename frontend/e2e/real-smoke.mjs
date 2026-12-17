@@ -3032,6 +3032,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         latest.prices[ram] === "17.50" && await priceName.inputValue() === priceList &&
         (await quote.innerText()).includes("31.00"));
     } finally { await otherPriceEditor.close(); }
+    const reviewedTitle = priceList + " checked";
+    let priceWrites = 0;
+    const countPriceWrites = request => { if (isFixturePost(request, "save_sales_price_list")) priceWrites++; };
+    admin.on("request", countPriceWrites);
+    try {
+      await priceName.fill(reviewedTitle);
+      const posted = await fixturePostReply(admin, "save_sales_price_list",
+        () => admin.locator('[data-test="quote-price-list-save"]').click(), { loseReply: true });
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+      assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
+      const [checked] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".get_sales_price_list")
+            && url.searchParams.get("price_list_id") === posted.data.price_list_id;
+        }),
+        admin.locator('[data-test="price-list-check-save"]').click(),
+      ]);
+      const { message: recoveredList } = await checked.json();
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor({ state: "detached" });
+      check("real: an interrupted existing price list save reads exact saved rates without another write",
+        priceWrites === 1 && recoveredList.revision === posted.data.revision && recoveredList.title === reviewedTitle &&
+        recoveredList.prices[ram] === "17.50" && (await quote.innerText()).includes("31.00"));
+    } finally { admin.off("request", countPriceWrites); }
     const company = new URL(admin.url()).hash.split("/")[1];
     const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
       const query = new URLSearchParams({ company_id: company, page_size: "10" });

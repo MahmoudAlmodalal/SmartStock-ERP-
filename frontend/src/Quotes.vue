@@ -26,6 +26,7 @@ const buyerType = ref<"b2b" | "b2c">("b2b");
 const priceListId = ref("");
 const priceListRevision = ref<string>();
 const priceListConflict = ref(false);
+const pendingPriceSave = ref<{ id: string; title: string; prices: Record<string, string> } | null>(null);
 const priceListName = ref("");
 const prices = ref<Record<string, string>>({});
 const priceProduct = ref<SkuSelection | null>(null);
@@ -35,7 +36,7 @@ const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id =
 // Match the server's existing limit for distinct price overrides, not the catalog size.
 const PRICE_LIST_LIMIT = 200;
 const priceCount = computed(() => Object.keys(prices.value).length);
-const canSavePrices = computed(() => !busy.value && !priceListConflict.value && !!priceListName.value.trim()
+const canSavePrices = computed(() => !busy.value && !pendingPriceSave.value && !priceListConflict.value && !!priceListName.value.trim()
   && priceCount.value > 0 && priceCount.value <= PRICE_LIST_LIMIT && !archivedPrices.value.size);
 const price = ref("");
 const normalizedPrice = computed(() => salesPriceInput(price.value));
@@ -157,16 +158,49 @@ function addPrice() {
 
 const savePrices = () => {
   if (!canSavePrices.value) return;
+  const attempt = { id: priceListId.value, title: priceListName.value.trim(), prices: { ...prices.value } };
   return run(async () => {
     try {
-      const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value,
-        price_list_id: priceListId.value || undefined, expected_revision: priceListRevision.value, prices: prices.value });
+      const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: attempt.title,
+        price_list_id: attempt.id || undefined, expected_revision: priceListRevision.value, prices: attempt.prices });
       data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
       selectPriceList(submitted);
     } catch (failure) {
+      if (attempt.id && failure instanceof ApiError && failure.uncertain) {
+        pendingPriceSave.value = attempt;
+        return;
+      }
       if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
       priceListConflict.value = true;
     }
+  });
+};
+
+// Compare normalized decimal strings, never binary floats. The operator can
+// review a different saved list, but this read never sends another write.
+function priceFingerprint(prices: Record<string, string>) {
+  return JSON.stringify(Object.keys(prices).sort().map(id => {
+    const exact = salesPriceInput(prices[id]);
+    if (exact === null) return [id, null];
+    const [whole, cents = ""] = exact.split(".");
+    return [id, whole.replace(/^0+(?=\d)/, "") + "." + cents.padEnd(2, "0")];
+  }));
+}
+
+const checkPriceSave = () => {
+  const attempt = pendingPriceSave.value;
+  if (!attempt || busy.value) return;
+  return run(async () => {
+    const latest = await api.salesPriceList(props.companyId, attempt.id);
+    if (latest.price_list_id !== attempt.id || !latest.revision) throw new ApiError("unknown", 500, "Unexpected price list.");
+    if (latest.title !== attempt.title || priceFingerprint(latest.prices) !== priceFingerprint(attempt.prices)) {
+      pendingPriceSave.value = null;
+      priceListConflict.value = true;
+      return;
+    }
+    data.value!.price_lists = data.value!.price_lists.map(row => row.price_list_id === attempt.id ? latest : row);
+    pendingPriceSave.value = null;
+    selectPriceList(latest);
   });
 };
 
@@ -358,7 +392,9 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
 
       <div :class="card">
         <h3 id="quotePriceLists" tabindex="-1" class="font-semibold">{{ t("quotePriceLists") }}</h3>
-        <fieldset class="min-w-0 space-y-2" aria-labelledby="quotePriceLists" :disabled="busy" :aria-busy="busy" data-test="quote-price-fieldset">
+        <p v-if="pendingPriceSave" role="alert" data-test="price-list-save-pending">{{ t("priceListSavePending") }}</p>
+        <button v-if="pendingPriceSave" type="button" :class="button" :disabled="busy" data-test="price-list-check-save" @click="checkPriceSave">{{ t("priceListCheckSave") }}</button>
+        <fieldset class="min-w-0 space-y-2" aria-labelledby="quotePriceLists" :disabled="busy || !!pendingPriceSave" :aria-busy="busy" data-test="quote-price-fieldset">
           <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
             <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
             <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>

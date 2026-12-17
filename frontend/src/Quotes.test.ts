@@ -295,3 +295,40 @@ it("isolates a price list save from the selected list on the current quote", asy
     expect(input.value).toBe("Retail revised");
   } finally { app.unmount(); }
 });
+
+it.each([true, false])("checks an interrupted price-list edit without resending (match %s)", async (matches) => {
+  const original = { price_list_id: "one", title: "Original", revision: "a", prices: { sku: "15.50" } };
+  const latest = { ...original, revision: "b", title: matches ? "New title" : "Changed elsewhere" };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [original], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  const read = vi.spyOn(api, "salesPriceList").mockRejectedValueOnce(new ApiError("network", 0, "offline")).mockResolvedValueOnce(latest);
+  const save = vi.spyOn(api, "saveSalesPriceList").mockRejectedValueOnce(new ApiError("network", 0, "reply lost"));
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => { for (let i = 0; i < 6; ++i) await Promise.resolve(); await nextTick(); };
+  const button = (key: string) => root.querySelector<HTMLButtonElement>(`[data-test="${key}"]`)!;
+  try {
+    await flush();
+    Array.from(root.querySelectorAll("button")).find(b => b.textContent?.trim() === "Original")!.click();
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-test="quote-price-list-name"]')!;
+    input.value = "New title";
+    input.dispatchEvent(new Event("input"));
+    await flush();
+    button("quote-price-list-save").click();
+    await flush();
+    expect(button("quote-price-list-save").disabled).toBe(true);
+    expect(input.matches(":disabled")).toBe(true);
+    button("price-list-check-save").click();
+    await flush();
+    expect(input.matches(":disabled")).toBe(true);
+    button("price-list-check-save").click();
+    await flush();
+    expect(read).toHaveBeenNthCalledWith(2, "company", "one");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="price-list-save-pending"]')).toBeNull();
+    expect(!!root.querySelector('[data-test="price-list-conflict"]')).toBe(!matches);
+    expect(input.value).toBe("New title");
+  } finally { app.unmount(); }
+});
