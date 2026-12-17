@@ -612,6 +612,21 @@ def seed_browser_assembly(profile="untracked") -> str:
     return bom.name
 
 
+def seed_browser_repair_invoice_item() -> str:
+    """Create a non-stock service item only on the isolated browser fixture."""
+    _require_browser_fixture()
+    company = frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company")
+    if company != "Fixture Company A":
+        raise ValueError("The exact synthetic company is required for the repair service item.")
+    item = "SS-BROWSER-REPAIR-SERVICE"
+    if not frappe.db.exists("Item", item):
+        group = frappe.db.get_value("Item Group", {"is_group": 0})
+        _record("Item", item, item_code=item, item_name="Synthetic browser repair service", item_group=group,
+                stock_uom="Nos", is_stock_item=0, is_sales_item=1, disabled=0)
+        frappe.db.commit()
+    return item
+
+
 def seed_browser_repair_serials() -> str:
     """Put two synthetic, individually tracked repair parts on a fixture shelf."""
     _require_browser_fixture()

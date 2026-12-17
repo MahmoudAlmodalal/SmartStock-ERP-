@@ -3708,6 +3708,39 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: Arabic keypad hourly cost preserves cents and yields exactly 31.25 for 30 minutes",
       sentLabor.body.hourly_cost === "62.50" && (await recordedLabor.innerText()).includes("62.5"));
 
+    await detail.getByLabel("Diagnosis and work performed", { exact: true }).fill("Completed the synthetic inspection.");
+    await detail.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    await detail.locator('[data-test="repair-service-fee"]').fill("٨٠٫٢٥");
+    const issueInvoice = detail.getByRole("button", { name: "Issue invoice", exact: true });
+    const invoicePending = panel.locator('[data-test="repair-invoice-pending"]');
+    let invoiceWrites = 0;
+    const observeInvoice = request => { if (isFixturePost(request, "issue_repair_invoice")) invoiceWrites++; };
+    admin.on("request", observeInvoice);
+    try {
+      const issued = await fixturePostReply(admin, "issue_repair_invoice", () => issueInvoice.click(), { loseReply: true });
+      assert.equal(issued.body.repair_id, ticket.repair_id);
+      assert.equal(issued.body.fee, "80.25");
+      assert.equal(Number(issued.data.net_total), 80.25);
+      assert.equal(issued.data.lines.length, 1);
+      assert.equal(issued.data.lines[0].item_code, "SS-BROWSER-REPAIR-SERVICE");
+      await invoicePending.getByText(ticket.repair_id, { exact: true }).waitFor();
+      assert(await issueInvoice.isDisabled());
+      const [invoiceRead] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && response.ok() && url.pathname.endsWith(".repair_detail")
+            && url.searchParams.get("repair_id") === ticket.repair_id && url.searchParams.get("company_id") === intake.company_id;
+        }),
+        invoicePending.locator('[data-test="repair-invoice-check"]').click(),
+      ]);
+      const { message: checkedInvoice } = await invoiceRead.json();
+      await panel.locator('[data-test="repair-invoice-confirmed"]').getByText(issued.data.invoice, { exact: true }).waitFor();
+      await invoicePending.waitFor({ state: "detached" });
+      check("real: a lost repair invoice reply recovers the same exact-cent invoice using only an exact visit read",
+        checkedInvoice.repair_id === ticket.repair_id && checkedInvoice.invoice === issued.data.invoice
+          && invoiceWrites === 1 && (await readShelf()).quantity === afterLabor.quantity);
+    } finally { admin.off("request", observeInvoice); }
+
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
     await catalogTrace.locator('[data-test="trace-sku-search"]').fill(hostSku);

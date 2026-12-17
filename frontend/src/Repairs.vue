@@ -301,6 +301,10 @@ function retryReplacement() {
 
 const confirmedInvoices = ref<Record<string, string>>({});
 const lastInvoice = ref("");
+type RepairInvoiceRequest = Parameters<typeof api.issueRepairInvoice>[0];
+// Retain this request only in the open Repairs view. Billing details are never written to browser storage.
+const pendingInvoice = ref<RepairInvoiceRequest | null>(null);
+const invoiceNotFound = ref(false);
 const invoiceNumber = computed(() => detail.value
   ? (detail.value.invoice || confirmedInvoices.value[detail.value.repair_id] || "") : "");
 
@@ -632,23 +636,63 @@ function retryActivityHistory() {
   const repairId = historyNeedsRefresh.value;
   return run(() => refreshActivityHistory(repairId));
 }
+function confirmRepairInvoice(repairId: string, invoiceId: string) {
+  confirmedInvoices.value[repairId] = invoiceId;
+  lastInvoice.value = invoiceId;
+  if (detail.value?.repair_id === repairId) fee.value = "";
+  pendingInvoice.value = null;
+  invoiceNotFound.value = false;
+}
+
+const issueRepairInvoice = (request: RepairInvoiceRequest, retry: boolean) => run(async () => {
+  invoiceNotFound.value = false;
+  let posted;
+  try {
+    posted = await api.issueRepairInvoice(request);
+    if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
+  } catch (failure) {
+    if (!retry && failure instanceof ApiError && !failure.uncertain) pendingInvoice.value = null;
+    throw failure;
+  }
+  confirmRepairInvoice(request.repair_id, posted.invoice);
+  if (detail.value?.repair_id === request.repair_id) await refreshActivityHistory(request.repair_id);
+});
+
 function invoice() {
   const repair = detail.value;
   const amount = serviceFee.value;
-  if (amount === null || !repair || !canIssueInvoice.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
-    || pendingActivity.value?.request.repair_id === repair.repair_id || !["ready", "returned"].includes(repair.status)) return;
+  if (amount === null || !repair || !canIssueInvoice.value || busy.value || pendingInvoice.value || invoiceNumber.value
+    || historyNeedsRefresh.value === repair.repair_id || pendingActivity.value?.request.repair_id === repair.repair_id
+    || !["ready", "returned"].includes(repair.status)) return;
+  const { name, buyer_type, country } = billing.value;
+  const details = buyer_type === "b2b" ? { ...billing.value } : { name, buyer_type, country };
+  const request = { ...company, repair_id: repair.repair_id, fee: amount, billing: props.billingRequired ? details : undefined };
+  pendingInvoice.value = request;
+  return issueRepairInvoice(request, false);
+}
+
+function checkRepairInvoice() {
+  const request = pendingInvoice.value;
+  if (!request || busy.value) return;
   return run(async () => {
-    const { name, buyer_type, country } = billing.value;
-    const details = buyer_type === "b2b" ? billing.value : { name, buyer_type, country };
-    const posted = await api.issueRepairInvoice({
-      ...company, repair_id: repair.repair_id, fee: amount, billing: props.billingRequired ? details : undefined,
-    });
-    if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
-    confirmedInvoices.value[repair.repair_id] = posted.invoice;
-    lastInvoice.value = posted.invoice;
-    fee.value = "";
-    await refreshActivityHistory(repair.repair_id);
+    invoiceNotFound.value = false;
+    const result = await api.repairDetail(request.company_id, request.repair_id);
+    if (result?.repair_id !== request.repair_id || (result.invoice !== null && !result.invoice?.trim())) {
+      throw new ApiError("server", 502, "Missing exact repair invoice status.");
+    }
+    if (result.invoice) {
+      if (detail.value?.repair_id === request.repair_id) detail.value = result;
+      confirmRepairInvoice(request.repair_id, result.invoice);
+    } else {
+      // An absent result does not prove the first request could not still finish.
+      invoiceNotFound.value = true;
+    }
   });
+}
+
+function retryExactRepairInvoice() {
+  if (busy.value || !pendingInvoice.value || !invoiceNotFound.value) return;
+  return issueRepairInvoice(pendingInvoice.value, true);
 }
 async function print(repairId: string) {
   if (busy.value || printing.value || props.printingAllowed === false || detail.value?.repair_id !== repairId) return;
@@ -753,6 +797,11 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
       <button type="button" :class="button" @click="retryApproval" data-test="repair-approval-retry">{{ t("repairApprovalRetry") }}</button>
     </div>
     <p v-if="savedApproval" role="status" data-test="repair-approval-saved">{{ t("repairApprovalSaved") }} <bdi>{{ savedApproval }}</bdi></p>
+    <div v-if="pendingInvoice && !busy" :class="[card, 'space-y-2']" data-test="repair-invoice-pending">
+      <p role="status">{{ t(invoiceNotFound ? "repairInvoiceNotFound" : "repairInvoicePending") }} <bdi>{{ pendingInvoice.repair_id }}</bdi></p>
+      <button type="button" :class="button" @click="checkRepairInvoice" data-test="repair-invoice-check">{{ t("repairInvoiceCheck") }}</button>
+      <button v-if="invoiceNotFound" type="button" :class="button" @click="retryExactRepairInvoice" data-test="repair-invoice-exact-retry">{{ t("repairInvoiceExactRetry") }}</button>
+    </div>
     <p v-if="lastInvoice" role="status" data-test="repair-invoice-confirmed">
       {{ t("repairInvoiceConfirmed") }} <bdi>{{ lastInvoice }}</bdi>
     </p>
@@ -1006,7 +1055,7 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
             <label>{{ t("billingVerification") }}<input v-model="billing.verification_reference" maxlength="140" :class="input"></label>
           </template>
         </template>
-        <button :class="button" :disabled="serviceFee === null || busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
+        <button :class="button" :disabled="serviceFee === null || !!pendingInvoice || busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
       </form>
     </article>
     <RepairComponentCheck :company-id="companyId" :user-login="userLogin" :repair="detail" :products="products"

@@ -3115,6 +3115,55 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         && (await intakeSaved.innerText()).includes(sent.data.repair_id));
   } finally { admin.off("request", trackIntake); }
 
+  const uncertainInvoice = repairsPanel.locator('[data-test="repair-invoice-pending"]');
+  const checkInvoice = uncertainInvoice.locator('[data-test="repair-invoice-check"]');
+  const retryInvoice = uncertainInvoice.locator('[data-test="repair-invoice-exact-retry"]');
+  const issueCurrentInvoice = repair.getByRole("button", { name: "Issue invoice", exact: true });
+  const invoiceRequests = [];
+  const trackInvoice = request => { if (isFixturePost(request, "issue_repair_invoice")) invoiceRequests.push(request.postDataJSON()); };
+  async function readyForInvoice(serial, amount) {
+    await fillIntake(serial);
+    const intake = await fixturePostReply(admin, "receive_repair", () => intakeSubmit.click());
+    await repair.getByRole("heading", { name: new RegExp(serial) }).waitFor();
+    await repair.getByRole("button", { name: "Start repair", exact: true }).click();
+    await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Inspected synthetic device.");
+    await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    await repair.locator('[data-test="repair-service-fee"]').fill(amount);
+    return intake.data.repair_id;
+  }
+  admin.on("request", trackInvoice);
+  try {
+    const repairId = await readyForInvoice("INVOICE-ACK-LOST", "٧٢٫٥٠");
+    const lostInvoice = await fixturePostReply(admin, "issue_repair_invoice", () => issueCurrentInvoice.click(), { loseReply: true });
+    await uncertainInvoice.getByText(repairId, { exact: true }).waitFor();
+    assert(await issueCurrentInvoice.isDisabled());
+    assert.equal(await retryInvoice.count(), 0);
+    const readPostedInvoice = admin.waitForRequest(request => {
+      const url = new URL(request.url());
+      return request.method() === "GET" && url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === repairId;
+    });
+    await checkInvoice.click();
+    await readPostedInvoice;
+    await repairsPanel.locator('[data-test="repair-invoice-confirmed"]').getByText(lostInvoice.data.invoice, { exact: true }).waitFor();
+    check("repair invoice status recovers the original invoice using only an exact visit read",
+      invoiceRequests.length === 1 && await uncertainInvoice.count() === 0
+        && await repair.locator('[data-test="repair-invoice-print"]').isVisible());
+
+    const unsentRepairId = await readyForInvoice("INVOICE-REQUEST-LOST", "٧٣٫١٥");
+    await admin.route(url => url.pathname.endsWith(".issue_repair_invoice"), route => route.abort(), { times: 1 });
+    await issueCurrentInvoice.click();
+    await uncertainInvoice.getByText(unsentRepairId, { exact: true }).waitFor();
+    await checkInvoice.click();
+    await retryInvoice.waitFor();
+    assert.equal(invoiceRequests.length, 2);
+    assert(await issueCurrentInvoice.isDisabled());
+    const originalRetry = await fixturePostReply(admin, "issue_repair_invoice", () => retryInvoice.click());
+    await repair.locator('[data-test="repair-invoice-print"]').waitFor();
+    check("a missing repair invoice does not resend automatically and retry preserves the exact original request",
+      invoiceRequests.length === 3 && JSON.stringify(originalRetry.body) === JSON.stringify(invoiceRequests[1])
+        && originalRetry.body.repair_id === unsentRepairId && originalRetry.body.fee === "73.15");
+  } finally { admin.off("request", trackInvoice); }
+
   const repairList = url => url.pathname.endsWith(".list_repairs");
   await admin.route(repairList, async route => {
     const response = await route.fetch();

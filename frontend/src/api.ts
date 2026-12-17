@@ -564,7 +564,7 @@ export const api = {
   repairs: (company_id: string, page = 1, serial_number = "", search?:string) =>
     call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number, search }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>
-    call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
+    call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }, "no-store").then((r) => r.data),
   repairIntakeResult: (company_id: string, operation_reference: string) =>
     call<{ repair_id: string | null }>("GET", "repair_intake_result", { company_id, operation_reference }).then((r) => r.data),
   receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>
