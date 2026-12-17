@@ -3156,9 +3156,28 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   admin.on("request", trackInvoice);
   try {
     const repairId = await readyForInvoice("INVOICE-ACK-LOST", "٧٢٫٥٠");
+    const invoicePrefix = "smartstock:pending-repair-invoice:";
+    const readInvoiceSlots = () => admin.evaluate(prefix =>
+      Object.keys(sessionStorage).filter(key => key.startsWith(prefix)).map(key => sessionStorage.getItem(key)), invoicePrefix);
+    await admin.evaluate(prefix => {
+      const set = Storage.prototype.setItem;
+      window.restoreInvoiceSet = () => { Storage.prototype.setItem = set; };
+      Storage.prototype.setItem = function (key, value) {
+        if (this === sessionStorage && key.startsWith(prefix)) throw new Error("Fixture: invoice reference blocked");
+        return set.call(this, key, value);
+      };
+    }, invoicePrefix);
+    await issueCurrentInvoice.click();
+    await repairsPanel.locator('[data-test="repair-invoice-storage-error"]').waitFor();
+    check("repair invoice sends no request when the opaque visit reference cannot be stored", invoiceRequests.length === 0);
+    await admin.evaluate(() => window.restoreInvoiceSet());
     const lostInvoice = await fixturePostReply(admin, "issue_repair_invoice", () => issueCurrentInvoice.click(), { loseReply: true });
     await uncertainInvoice.getByText(repairId, { exact: true }).waitFor();
     assert(await issueCurrentInvoice.isDisabled());
+    assert.equal(await retryInvoice.count(), 0);
+    assert.deepEqual(await readInvoiceSlots(), [repairId]);
+    await admin.reload();
+    await uncertainInvoice.getByText(repairId, { exact: true }).waitFor();
     assert.equal(await retryInvoice.count(), 0);
     const readPostedInvoice = admin.waitForRequest(request => {
       const url = new URL(request.url());
@@ -3167,9 +3186,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await checkInvoice.click();
     await readPostedInvoice;
     await repairsPanel.locator('[data-test="repair-invoice-confirmed"]').getByText(lostInvoice.data.invoice, { exact: true }).waitFor();
-    check("repair invoice status recovers the original invoice using only an exact visit read",
+    check("repair invoice status recovers the original invoice after reload with one exact read and no billing data in storage",
       invoiceRequests.length === 1 && await uncertainInvoice.count() === 0
-        && await repair.locator('[data-test="repair-invoice-print"]').isVisible());
+        && await repair.locator('[data-test="repair-invoice-print"]').isVisible() && (await readInvoiceSlots()).length === 0);
 
     const unsentRepairId = await readyForInvoice("INVOICE-REQUEST-LOST", "٧٣٫١٥");
     await admin.route(url => url.pathname.endsWith(".issue_repair_invoice"), route => route.abort(), { times: 1 });
@@ -3184,6 +3203,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("a missing repair invoice does not resend automatically and retry preserves the exact original request",
       invoiceRequests.length === 3 && JSON.stringify(originalRetry.body) === JSON.stringify(invoiceRequests[1])
         && originalRetry.body.repair_id === unsentRepairId && originalRetry.body.fee === "73.15");
+
+    const missingAfterReload = await readyForInvoice("INVOICE-NOT-SENT-RELOAD", "٧٤٫٢٠");
+    await admin.route(url => url.pathname.endsWith(".issue_repair_invoice"), route => route.abort(), { times: 1 });
+    await issueCurrentInvoice.click();
+    await uncertainInvoice.getByText(missingAfterReload, { exact: true }).waitFor();
+    await admin.reload();
+    await uncertainInvoice.getByText(missingAfterReload, { exact: true }).waitFor();
+    await checkInvoice.click();
+    const reviewDraft = uncertainInvoice.locator('[data-test="repair-invoice-review-draft"]');
+    await reviewDraft.waitFor();
+    assert.equal(await retryInvoice.count(), 0);
+    await reviewDraft.click();
+    await uncertainInvoice.waitFor({ state: "detached" });
+    check("reloading an unsent repair invoice requires reviewing a blank fee without sending another request",
+      invoiceRequests.length === 4 && (await readInvoiceSlots()).length === 0
+        && (await repair.locator('[data-test="repair-service-fee"]').inputValue()) === ""
+        && await issueCurrentInvoice.isDisabled());
   } finally { admin.off("request", trackInvoice); }
 
   const repairList = url => url.pathname.endsWith(".list_repairs");

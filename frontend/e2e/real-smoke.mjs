@@ -3725,6 +3725,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(issued.data.lines[0].item_code, "SS-BROWSER-REPAIR-SERVICE");
       await invoicePending.getByText(ticket.repair_id, { exact: true }).waitFor();
       assert(await issueInvoice.isDisabled());
+      const readOpaqueInvoiceVisit = () => admin.evaluate(() =>
+        Object.keys(sessionStorage).filter(key => key.startsWith("smartstock:pending-repair-invoice:"))
+          .map(key => sessionStorage.getItem(key)));
+      assert.deepEqual(await readOpaqueInvoiceVisit(), [ticket.repair_id]);
+      await admin.reload();
+      await invoicePending.getByText(ticket.repair_id, { exact: true }).waitFor();
       const [invoiceRead] = await Promise.all([
         admin.waitForResponse(response => {
           const url = new URL(response.url());
@@ -3736,9 +3742,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       const { message: checkedInvoice } = await invoiceRead.json();
       await panel.locator('[data-test="repair-invoice-confirmed"]').getByText(issued.data.invoice, { exact: true }).waitFor();
       await invoicePending.waitFor({ state: "detached" });
-      check("real: a lost repair invoice reply recovers the same exact-cent invoice using only an exact visit read",
+      check("real: a lost repair invoice reply survives reload with only its visit reference and one exact read",
         checkedInvoice.repair_id === ticket.repair_id && checkedInvoice.invoice === issued.data.invoice
-          && invoiceWrites === 1 && (await readShelf()).quantity === afterLabor.quantity);
+          && invoiceWrites === 1 && (await readOpaqueInvoiceVisit()).length === 0 && (await readShelf()).quantity === afterLabor.quantity);
     } finally { admin.off("request", observeInvoice); }
 
     await admin.click('[data-test="nav-catalog"]');
