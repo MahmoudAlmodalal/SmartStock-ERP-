@@ -309,6 +309,10 @@ On the disposable repair fixture, type whole units such as **١**, or **1**, whe
 
 Record the amount the customer actually authorized, including tax. Arabic and Persian entries using a dot or the Arabic decimal sign preserve the exact amount; for example, `٩٦٫٥٠` becomes 96.50. Do not use grouping or a comma. Use zero only when documenting an approval for specific parts with no approved charge. Recording the consent does not issue a part or create an invoice.
 
+## Check a supplier payment entry after an interrupted reply
+
+The payment form records a payment that has already taken place; it does not send money. If recording was interrupted, use **Check payment entry** while Catalog is open. It reads the exact supplier invoice and matches the original payment reference and amount before showing the recorded entry. If no match is visible, check again or retry only the original request. A conflicting result needs a review of the original invoice and allocation, not a second payment. A return on that order stays blocked while its payment result is uncertain.
+
 ## Check a supplier invoice after an interrupted reply
 
 While Catalog is still open, use **Check supplier invoice** before trying to record the bill again. The check reads the exact order and compares the original amount and reference. It distinguishes a recorded reference from an actual ERPNext purchase invoice. If no invoice is visible, check again or explicitly retry the original request. If a different bill is shown or the check fails, review the order; do not record a substitute invoice. This does not record a payment or move stock.
