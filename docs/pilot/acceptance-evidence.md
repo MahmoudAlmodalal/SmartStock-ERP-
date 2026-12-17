@@ -75,6 +75,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50101978162) registered a 1.25 allocation against a synthetic 5.00 purchase invoice, then hid the accepted response. An exact order read found the original payment entry and 3.75 outstanding without recording another entry. No funds were transferred. All 352 Frappe tests, 264 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The local test also verified that only the exact reference, amount and invoice can confirm the original allocation. See [checking a supplier payment entry](runbook.md#check-a-supplier-payment-entry-after-an-interrupted-reply).
 
+### Match posted supplier allocations after restoring a backup
+
+[The disposable ERPNext restore](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50108858712) matched one posted test allocation against its original supplier order and purchase invoice. It passed 352 Frappe tests, all 264 browser checks against ERPNext, and 20 test PDF checks. Matching allocation counts or payment totals alone are not enough: the check compares a fingerprint of the original invoice and order links, allocation amount, and payment record. It logs only the number of matched allocations, not payment details. No real payments were made.
+
 ### Recover a supplier invoice after an interrupted reply
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50098630359) submitted one 5.00 synthetic supplier bill from Arabic keypad input and hid the accepted response. An exact order read recovered the original ERPNext Purchase Invoice without a second bill or a payment. All 352 Frappe tests, 263 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock covered the reference-only outcome: one exact read recovered the original reference without another write. See [checking a supplier invoice after an interruption](runbook.md#check-a-supplier-invoice-after-an-interrupted-reply).
