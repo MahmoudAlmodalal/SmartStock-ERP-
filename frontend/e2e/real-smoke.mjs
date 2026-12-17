@@ -2243,6 +2243,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         dashboardReads.push(request);
       }
     };
+    let previewOrder;
+    let previewCompany;
     admin.on("request", recordDashboardRead);
     try {
       const [reloaded] = await Promise.all([
@@ -2250,6 +2252,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         retryWaiting.click(),
       ]);
       const { orders } = (await reloaded.json()).message;
+      [previewOrder] = orders;
+      previewCompany = new URL(reloaded.url()).searchParams.get("company_id");
       const displayed = waitingPreview.locator("a.dash-row b");
       const ready = orders.length ? displayed.first() : waitingPreview.getByText("No orders yet. Import a seller file above.", { exact: true });
       await ready.waitFor({ timeout: 30000 });
@@ -2262,6 +2266,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       admin.off("request", recordDashboardRead);
     }
     await stage("real-dashboard-waiting-retry");
+
+    assert.ok(previewOrder && previewCompany, "The disposable Dashboard fixture needs one waiting order");
+    const exactOrderReply = response => {
+      const url = new URL(response.url());
+      return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_orders") &&
+        url.searchParams.get("order_id") === previewOrder.order_id;
+    };
+    const matching = await waitingPreview.locator("a.dash-row").first().getAttribute("href");
+    assert.equal(new URL(matching, admin.url()).hash.split("?")[1], "record=" + previewOrder.order_id);
+    const [linked] = await Promise.all([
+      admin.waitForResponse(exactOrderReply, { timeout: 30000 }),
+      waitingPreview.locator("a.dash-row").first().click(),
+    ]);
+    const scope = new URL(linked.url()).searchParams;
+    const visibleOrders = admin.locator('[data-test="order"]');
+    const linkRow = visibleOrders.locator('[data-test="order-ref"]').filter({ hasText: previewOrder.external_order_id });
+    await linkRow.waitFor({ timeout: 30000 });
+    assert.equal(scope.get("company_id"), previewCompany);
+    assert.equal(scope.get("page_size"), "1");
+    assert.equal(scope.has("search") || scope.has("order_reference"), false);
+    assert.deepEqual((await linked.json()).message.orders.map(order => order.order_id), [previewOrder.order_id]);
+    assert.equal(await visibleOrders.count(), 1);
+    const [reopened] = await Promise.all([
+      admin.waitForResponse(exactOrderReply, { timeout: 30000 }),
+      admin.reload(),
+    ]);
+    const nativeOrders = (await reopened.json()).message.orders;
+    await linkRow.waitFor({ timeout: 30000 });
+    const allOrders = admin.locator('[data-test="orders-open-all"]');
+    check("real: a waiting Dashboard link opens one native order and retains its ID after reload",
+      nativeOrders.length === 1 && nativeOrders[0].order_id === previewOrder.order_id &&
+      new URL(reopened.url()).searchParams.get("company_id") === previewCompany &&
+      (await visibleOrders.count()) === 1 && (await allOrders.isVisible()));
+    await allOrders.click();
+    await admin.locator('[data-test="orders-search"]').waitFor({ timeout: 30000 });
+    await admin.click('[data-test="nav-home"]');
+    await dashboard.waitFor({ timeout: 30000 });
 
     const bell = admin.getByRole("button", { name: /^Notifications [0-9]+$/ });
     const inbox = admin.getByRole("dialog", { name: "Notifications", exact: true });
