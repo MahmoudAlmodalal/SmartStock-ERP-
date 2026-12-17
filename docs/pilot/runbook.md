@@ -131,6 +131,12 @@ In the same browser tab, reselect the original seller, marketplace and file if y
 
 If any order is still missing, changed or in review, the original draft stays visible and saving remains paused. Keep the original source in its approved location and have the Operations lead reconcile the order references before any retry. When eligible order references are missing, the preview shows up to 25 of them and states the total. Rows already in review are listed separately. The [synthetic ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49844578262) showed that the list includes the missing reference but not the identical order already recorded. A preview is not evidence that the earlier request failed. The tab stores only a matching fingerprint; it does not store the original file. If you close the tab or cannot recover the original file, ask the Operations lead to reconcile before attempting another save. The [same-tab ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49851232866) rejected a different file without sending it and previewed the original without repeating the save.
 
+## Retry the first read of a shared delivery
+
+When Shared Receiving cannot load the selected delivery, the line editor, scanner and confirmation controls stay closed. Use **Retry** to read the same delivery in the selected warehouse. Retry does not save any lines, confirm stock or create a delivery voucher. Wait for the delivery lines to appear before editing.
+
+If access is refused, check the active company and warehouse assignment with the authorized supervisor. Do not open a new delivery as a substitute for checking the intended one. This covers opening the panel, not reconciling an earlier confirmation with an uncertain result.
+
 ## Recheck assigned pick shelves on the fixture phone
 
 The assigned-pick preview is a read-only exercise on the disposable fixture. After leaving and returning to the screen, wait for SmartStock to finish checking the current pick shelves. Do not use a shelf you saw before leaving the screen. Continue the exercise only when the refreshed list appears.
