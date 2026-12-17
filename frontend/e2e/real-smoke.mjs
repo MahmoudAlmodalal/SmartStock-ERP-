@@ -454,7 +454,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       savedRates.body.approved_rate === "5.00" && savedRates.body.sales_rate === "15.50" &&
       await editProduct.locator('[data-test="edit-rate"]').inputValue() === "5.00" &&
       await editProduct.locator('[data-test="edit-sales-rate"]').inputValue() === "15.50");
-    const otherEditor = await ctx.newPage();
+    const otherEditor = await admin.context().newPage();
     try {
       await otherEditor.goto(admin.url());
       await otherEditor.locator('[data-test="product"]').filter({ hasText: "SMOKE-2" })
