@@ -2,6 +2,7 @@
 import { useDraft } from "./useDraft";
 import { wholeUnitQuantity } from "./unit-quantity";
 import { repairHourlyRate } from "./repair-hourly-rate";
+import { repairApprovalAmount } from "./repair-approval-amount";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
@@ -104,6 +105,7 @@ const pendingLabor = computed(() => pendingActivity.value && isLabor(pendingActi
 const emptyApproval = () => ({ approved_at: "", channel: "" as RepairApprovalRequest["channel"] | "",
   evidence_reference: "", max_gross: "", confirmed: false });
 const approvalDraft = ref(emptyApproval());
+const approvedAmount = computed(() => repairApprovalAmount(approvalDraft.value.max_gross));
 const approvalSku = ref<SkuSelection | null>(null);
 const approvalQty = ref("1");
 const approvalQuantity = computed(() => wholeUnitQuantity(approvalQty.value));
@@ -120,8 +122,8 @@ const validApproval = computed(() => {
   return !!draft.channel && draft.confirmed && !approvalSku.value
     && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(draft.approved_at)
     && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(draft.evidence_reference)
-    && /^[0-9]{1,9}(?:\.[0-9]{1,6})?$/.test(draft.max_gross)
-    && (Number(draft.max_gross) > 0 || approvalParts.value.length > 0);
+    && approvedAmount.value !== null
+    && (Number(approvedAmount.value) > 0 || approvalParts.value.length > 0);
 });
 const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number; serial?: string } | null>(null);
 const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null);
@@ -501,8 +503,9 @@ function retryApproval() {
 
 function recordApproval() {
   const repair = detail.value;
-  const { approved_at, channel, evidence_reference, max_gross } = approvalDraft.value;
-  if (!repair?.requires_approval || repair.status === "returned" || repair.invoice || !channel || busy.value
+  const { approved_at, channel, evidence_reference } = approvalDraft.value;
+  const max_gross = approvedAmount.value;
+  if (max_gross === null || !repair?.requires_approval || repair.status === "returned" || repair.invoice || !channel || busy.value
     || historyNeedsRefresh.value || pendingApproval.value || !validApproval.value) return;
   const attempt = { ...company, repair_id: repair.repair_id, currency: repair.currency,
     operation_reference: crypto.randomUUID(), channel, approved_at, evidence_reference, max_gross,
@@ -838,8 +841,9 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
                   data-test="repair-approval-evidence">
               </label>
               <label>{{ t("repairApprovalAmount") }} ({{ detail.currency }})
-                <input v-model.trim="approvalDraft.max_gross" :class="input" inputmode="decimal" required maxlength="16"
-                  data-test="repair-approval-amount">
+                <input v-model.trim="approvalDraft.max_gross" :class="input" inputmode="decimal" dir="ltr" required maxlength="16"
+                  :aria-invalid="approvalDraft.max_gross !== '' && approvedAmount === null" data-test="repair-approval-amount">
+                <span v-if="approvalDraft.max_gross !== '' && approvedAmount === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairApprovalInvalidAmount") }}</span>
               </label>
             </div>
             <ActiveSkuPicker :key="detail.repair_id + '-approval'" v-model="approvalSku" :company-id="companyId" :products="products"

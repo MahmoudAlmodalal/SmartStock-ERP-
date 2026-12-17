@@ -500,6 +500,7 @@ const ar: typeof en = {
   repairApprovalChannel: "طريقة استلام الموافقة",
   repairApprovalEvidence: "مرجع الإثبات",
   repairApprovalAmount: "المبلغ الموافق عليه شامل الضريبة",
+  repairApprovalInvalidAmount: "اكتب المبلغ الموافق عليه باستخدام الفاصل العشري «٫» أو النقطة، ومن دون فواصل الآلاف.",
   repairApprovalAddPart: "أضف قطعة موافق عليها",
   repairApprovalRemovePart: "احذف القطعة",
   repairApprovalAttest: "تأكدت إن الزبون وافق على هالقطع والتكاليف.",

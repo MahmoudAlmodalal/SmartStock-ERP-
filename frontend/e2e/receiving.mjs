@@ -3196,7 +3196,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await form.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
       await form.locator('[data-test="repair-approval-channel"]').selectOption({ label: "Written" });
       await form.locator('[data-test="repair-approval-evidence"]').fill("FIXTURE-CONSENT-42");
-      await form.locator('[data-test="repair-approval-amount"]').fill("96.00");
+      const approvedAmount = form.locator('[data-test="repair-approval-amount"]');
+      await approvedAmount.fill("۹۶٫۰۰");
       await form.locator('[data-test="repair-approval-product"]').selectOption(ramId);
       const approvalQuantity = form.locator('[data-test="repair-approval-quantity"]');
       const addApprovedPart = form.locator('[data-test="repair-approval-add-part"]');
@@ -3206,6 +3207,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await addApprovedPart.click();
       check("recording approval requires the operator to attest the customer already approved", await save.isDisabled());
       await form.locator('[data-test="repair-approval-attest"]').check();
+      for (const invalid of ["٩٦٬٠٠", "96,000", "٩٦٫٠٠٠٠٠٠١"]) {
+        await approvedAmount.fill(invalid);
+        assert(await save.isDisabled());
+      }
+      assert.equal(writes.length, 0);
+      await approvedAmount.fill("۹۶٫۰۰");
       const lost = await fixturePostReply(admin, "record_repair_approval", () => save.click(), { loseReply: true });
       await pending.waitFor();
       check("a lost approval reply blocks editing until the same approval is retried",
@@ -3222,7 +3229,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await summary.getByText(lost.data.approval_id, { exact: true }).waitFor();
       await partPicker.selectOption(ramId);
       check("the repair shows the approved SKU, quantity and gross limit for the selected record without posting stock or an invoice",
-        (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
+        lost.body.max_gross === "96.00" && (await summary.innerText()).includes("96.00 EUR") && (await summary.innerText()).includes("RAM-001 × 1")
           && writes.length === 2 && writes.every(row => row.method === "record_repair_approval"));
       const remaining = summary.locator('[data-test="repair-approval-remaining"]');
       const qty = repair.locator('[data-test="repair-part-quantity"]');

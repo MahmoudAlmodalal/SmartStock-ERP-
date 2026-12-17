@@ -500,6 +500,7 @@ const de: typeof en = {
   repairApprovalChannel: "Kanal der Zustimmung",
   repairApprovalEvidence: "Nachweisreferenz",
   repairApprovalAmount: "Freigegebener Betrag einschließlich Steuern",
+  repairApprovalInvalidAmount: "Verwenden Sie für den freigegebenen Betrag einen Dezimalpunkt oder ٫ und keine Tausendertrennzeichen.",
   repairApprovalAddPart: "Freigegebenes Teil hinzufügen",
   repairApprovalRemovePart: "Teil entfernen",
   repairApprovalAttest: "Ich habe die Kundenfreigabe für diese Teile und Kosten geprüft.",

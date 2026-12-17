@@ -3320,7 +3320,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalForm.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
     await approvalForm.locator('[data-test="repair-approval-channel"]').selectOption("written");
     await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-${token}`);
-    await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
+    const approvedAmount = approvalForm.locator('[data-test="repair-approval-amount"]');
+    await approvedAmount.fill("٠٫٠٠");
     await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(receiptScope.product_id);
     const approvalQuantity = approvalForm.locator('[data-test="repair-approval-quantity"]');
     const addApprovedPart = approvalForm.locator('[data-test="repair-approval-add-part"]');
@@ -3355,7 +3356,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalSummary.getByText(firstApproval.data.approval_id, { exact: true }).waitFor();
     const afterApproval = await readShelf();
     check("real: recording a free warranty approval does not move stock or issue an invoice",
-      (await approvalSummary.innerText()).includes("RAM-001 × 1") && afterApproval.quantity === beforeRepair.quantity
+      firstApproval.body.max_gross === "0.00" && reviewedRepair.current_approval.max_gross === "0"
+        && (await approvalSummary.innerText()).includes("RAM-001 × 1") && afterApproval.quantity === beforeRepair.quantity
         && reviewedRepair.invoice === null && reviewedRepair.activities.length === 0);
     await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(receiptScope.location_id);
@@ -3425,13 +3427,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalForm.locator('[data-test="repair-approval-time"]').fill("2025-01-01T11:30:00+01:00");
     await approvalForm.locator('[data-test="repair-approval-channel"]').selectOption("written");
     await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-SCAN-${token}`);
-    await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
+    await approvedAmount.fill("۹۶٫۵۰");
     await approvalForm.locator('[data-test="repair-approval-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
     await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(trackedProduct);
     await approvalForm.locator('[data-test="repair-approval-add-part"]').click();
     await approvalForm.locator('[data-test="repair-approval-attest"]').check();
-    const trackedApproval = await fixturePostReply(admin, "record_repair_approval", () => saveApproval.click());
+    for (const invalid of ["٩٦٬٥٠", "96,500", "٩٦٫٥٠٠٠٠٠١"]) {
+      await approvedAmount.fill(invalid);
+      assert(await saveApproval.isDisabled());
+    }
+    await approvedAmount.fill("۹۶٫۵۰");
+    const [trackedApproval, approvalReadback] = await Promise.all([
+      fixturePostReply(admin, "record_repair_approval", () => saveApproval.click()),
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === ticket.repair_id && response.ok();
+      }),
+    ]);
+    const { message: trackedDetails } = await approvalReadback.json();
     await approvalSummary.getByText(trackedApproval.data.approval_id, { exact: true }).waitFor();
+    check("real: repair consent records the exact Arabic keypad approval limit without a new part or invoice write",
+      trackedApproval.body.max_gross === "96.50" && trackedDetails.current_approval.max_gross === "96.5"
+        && trackedDetails.invoice === null && trackedDetails.activities.length === 1
+        && trackedDetails.activities[0].stock_entry === sentPart.data.stock_entry);
     await detail.locator('[data-test="repair-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
     await detail.locator('[data-test="repair-part-product"]').selectOption(trackedProduct);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(trackedShelf);

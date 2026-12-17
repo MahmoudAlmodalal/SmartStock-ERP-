@@ -498,6 +498,7 @@ export default {
   repairApprovalChannel: "How approval was received",
   repairApprovalEvidence: "Evidence reference",
   repairApprovalAmount: "Approved amount including tax",
+  repairApprovalInvalidAmount: "Enter the approved amount using a decimal point or ٫, without any thousands separators.",
   repairApprovalAddPart: "Add approved part",
   repairApprovalRemovePart: "Remove part",
   repairApprovalAttest: "I verified the customer approved these parts and charges.",
