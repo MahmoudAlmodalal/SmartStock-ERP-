@@ -107,6 +107,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50064516433) rejected a fractional and an excessive shipment quantity, then dispatched exactly one unit from **١**. After losing the response, retry returned the same delivery note. The next delivery contained only the one remaining unit. All 258 browser checks and the second-site restore passed. See [the split-shipment quantity steps](runbook.md#enter-split-shipment-quantities-on-an-arabic-keyboard).
 
+### Arabic keypad quantity in a direct stock count
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50074521009) saved exactly 499 units for an SKU outside the first Catalog page. A blank or fractional count could not be submitted. Replay after the lost response returned the original count and ERPNext stock entry. After adjusting the independent supplier fixture to wait for its exact refreshed draft, all 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering a direct count on an Arabic keyboard](runbook.md#enter-a-direct-stock-count-on-an-arabic-keyboard). This is separate from blind counts, independent recount, and approval.
+
 ### Arabic keypad quantity in a selected return
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50066855464) posted exactly one selected unit to quarantine from Arabic keypad input. An invalid quantity blocked the whole submission; replay returned the original quarantine voucher. All 351 Frappe tests, 258 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [how to enter a selected return quantity](runbook.md#enter-selected-return-quantities-on-an-arabic-keyboard).
