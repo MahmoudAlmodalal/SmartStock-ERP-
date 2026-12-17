@@ -149,6 +149,43 @@ describe("catalog product editor", () => {
     expect(createOrder).toHaveBeenCalledTimes(1);
   });
 
+  it("checks an uncertain supplier payment by exact invoice and does not submit it twice", async () => {
+    const order: SupplierOrder = {
+      order_id: "pay-order", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 1,
+      status: "received", lines: [], location_id: null, stock_entry: "receipt-1",
+      invoice_amount: "40.00", invoice_reference: "BILL-1", purchase_invoice: "PINV-1", outstanding_amount: "40.00", payments: [],
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    const record = vi.spyOn(api, "recordSupplierPayment").mockRejectedValueOnce(new ApiError("network", 0, "reply interrupted"));
+    const read = vi.spyOn(api, "supplierOrderLookup").mockResolvedValue({ orders: [{ ...order, outstanding_amount: "24.75",
+      payments: [{ payment_entry: "PAY-1", amount: "15.25", reference: "FIXTURE-REF", posting_date: "2026-12-17" }],
+    }] });
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const amount = root.querySelector<HTMLInputElement>('[data-test="supplier-payment-amount"]')!;
+    amount.value = "١٥٫٢٥";
+    amount.dispatchEvent(new Event("input"));
+    const reference = root.querySelector<HTMLInputElement>('[data-test="supplier-payment-reference"]')!;
+    reference.value = "FIXTURE-REF";
+    reference.dispatchEvent(new Event("input"));
+    await flush();
+    const submit = root.querySelector<HTMLButtonElement>('[data-test="supplier-payment-submit"]')!;
+    submit.click();
+    await flush();
+    expect(submit.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="order-return"]')!.disabled).toBe(true);
+    expect(root.querySelector('[data-test="supplier-payment-pending"]')?.textContent).toContain("PINV-1");
+    expect(record).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: "pay-order", amount: "15.25", reference: "FIXTURE-REF" });
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-payment-check"]')!.click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", "pay-order");
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-payment-confirmed"]')?.textContent).toContain("PAY-1");
+    expect(root.querySelector('[data-test="supplier-outstanding"]')?.textContent).toContain("24.75");
+  });
+
   it("shows historical receipt value only when the response includes a verified posted cost", async () => {
     const listed: SupplierOrder = {
       order_id: "purchase-1", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 4,

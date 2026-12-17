@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { matchSupplierBill, supplierInvoiceAmountInput, type SupplierBillAttempt } from "./supplier-invoice-readback";
+import { matchSupplierPayment, type SupplierPaymentAttempt } from "./supplier-payment-readback";
 import { readSupplierReturn, readSupplierReturnHolds, persistSupplierReturnHold, supplierReturnHoldKey, type SupplierReturnTarget } from "./supplier-return-readback";
 import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
@@ -344,6 +345,9 @@ async function checkSupplierBill() {
 }
 const paymentAmount = ref<Record<string, string>>({});
 const paymentRef = ref<Record<string, string>>({});
+const pendingSupplierPayment = shallowRef<SupplierPaymentAttempt | null>(null);
+const supplierPaymentOutcome = ref<"absent" | "conflict" | "unavailable" | null>(null);
+const confirmedSupplierPayment = ref("");
 const countInvalid = ref(false);
 async function saveSupplier() {
   await run(async () => {
@@ -659,7 +663,7 @@ async function checkSupplierReturn(target: SupplierReturnTarget) {
   }
 }
 async function reviewReturn(order: SupplierOrder) {
-  if (returnStorageIssue.value || returnHeld(order.order_id)) return;
+  if (returnStorageIssue.value || returnHeld(order.order_id) || pendingSupplierPayment.value?.request.order_id === order.order_id) return;
   const review: ReturnReview = { order };
   returnReview.value = review;
   try {
@@ -692,7 +696,8 @@ function confirmReturn() {
   return reverseOrder(review.order, review);
 }
 async function reverseOrder(o: SupplierOrder, review?: ReturnReview) {
-  if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)) return;
+  if (busy.value || supplierOrdersRefreshing.value || supplierOrderRefreshError.value || pendingOrder(o.order_id)
+    || pendingSupplierPayment.value?.request.order_id === o.order_id) return;
   if (o.status !== "draft" && o.status !== "partial" && o.status !== "received") return;
   const expected = o.status;
   const target = expected !== "draft" && o.stock_entry ? {
@@ -776,14 +781,66 @@ function retryExactSupplierBill() {
   if (busy.value || !pendingSupplierBill.value || supplierBillOutcome.value !== "absent") return;
   return sendSupplierBill(pendingSupplierBill.value, true);
 }
-const recordPayment = (order: SupplierOrder) => run(async () => {
-  await api.recordSupplierPayment({
-    company_id: props.companyId, order_id: order.order_id,
-    amount: paymentAmount.value[order.order_id].trim(), reference: paymentRef.value[order.order_id].trim(),
-  });
+function confirmSupplierPayment(order: SupplierOrder, paymentEntry: string) {
+  rememberSupplierOrder(order);
+  confirmedSupplierPayment.value = paymentEntry;
   delete paymentAmount.value[order.order_id];
   delete paymentRef.value[order.order_id];
-});
+  pendingSupplierPayment.value = null;
+  supplierPaymentOutcome.value = null;
+}
+async function checkSupplierPayment() {
+  const attempt = pendingSupplierPayment.value;
+  if (!attempt || busy.value) return;
+  busy.value = true;
+  error.value = null;
+  supplierPaymentOutcome.value = null;
+  try {
+    const result = await api.supplierOrderLookup(attempt.request.company_id, attempt.request.order_id);
+    if (!returnViewActive) return;
+    const outcome = matchSupplierPayment(attempt, result.orders);
+    if (outcome.state === "found") confirmSupplierPayment(outcome.order, outcome.payment.payment_entry);
+    else supplierPaymentOutcome.value = outcome.state;
+  } catch {
+    if (returnViewActive) supplierPaymentOutcome.value = "unavailable";
+  } finally { busy.value = false; }
+}
+async function sendSupplierPayment(attempt: SupplierPaymentAttempt, retry: boolean) {
+  busy.value = true;
+  error.value = null;
+  supplierPaymentOutcome.value = null;
+  try {
+    const order = await api.recordSupplierPayment(attempt.request);
+    if (!returnViewActive) return;
+    const outcome = matchSupplierPayment(attempt, [order]);
+    if (outcome.state !== "found") throw new ApiError("server", 502, "Missing matching payment allocation.");
+    confirmSupplierPayment(outcome.order, outcome.payment.payment_entry);
+  } catch (failure) {
+    if (!returnViewActive) return;
+    const known = failure instanceof ApiError ? failure : new ApiError("server", 0, "Supplier payment result is unknown.");
+    if (!retry && !known.uncertain && known.code !== "idempotency_conflict") pendingSupplierPayment.value = null;
+    if (known.code === "idempotency_conflict") supplierPaymentOutcome.value = "conflict";
+    error.value = known;
+  } finally { busy.value = false; }
+}
+function recordPayment(order: SupplierOrder) {
+  if (busy.value || pendingSupplierPayment.value || !order.purchase_invoice) return;
+  const amount = supplierInvoiceAmountInput(paymentAmount.value[order.order_id] || "");
+  const reference = (paymentRef.value[order.order_id] || "").trim();
+  if (amount === null || !reference) {
+    error.value = new ApiError("validation_error", 400, "Enter a positive supplier payment amount and reference.");
+    return;
+  }
+  const attempt = { request: { company_id: props.companyId, order_id: order.order_id, amount, reference },
+    supplierId: order.supplier_id, invoiceId: order.purchase_invoice };
+  confirmedSupplierPayment.value = "";
+  pendingSupplierPayment.value = attempt;
+  return sendSupplierPayment(attempt, false);
+}
+function retryExactSupplierPayment() {
+  if (busy.value || !pendingSupplierPayment.value || supplierPaymentOutcome.value !== "absent") return;
+  return sendSupplierPayment(pendingSupplierPayment.value, true);
+}
 type CountRequest = Parameters<typeof api.countStock>[0];
 type CountAttempt = { request: CountRequest; sku: string; shelf: string };
 const countKey = "smartstock:pending-count:" + JSON.stringify([props.companyId, props.userLogin]);
@@ -1161,6 +1218,12 @@ const catalogColumns=computed(()=>[
           {{ t(confirmedSupplierBill.purchase_invoice ? "supplierBillNativeConfirmed" : "supplierBillReferenceConfirmed") }}
           <bdi>{{ confirmedSupplierBill.purchase_invoice || confirmedSupplierBill.invoice_reference }}</bdi>
         </p>
+        <div v-if="pendingSupplierPayment && !busy" :class="[card, 'space-y-2']" data-test="supplier-payment-pending">
+          <p role="status">{{ t(supplierPaymentOutcome === "absent" ? "supplierPaymentReadAbsent" : supplierPaymentOutcome === "conflict" ? "supplierPaymentReadConflict" : supplierPaymentOutcome === "unavailable" ? "supplierPaymentReadUnavailable" : "supplierPaymentReadPending") }} <bdi>{{ pendingSupplierPayment.invoiceId }}</bdi></p>
+          <button type="button" :class="button" @click="checkSupplierPayment" data-test="supplier-payment-check">{{ t("supplierPaymentReadCheck") }}</button>
+          <button v-if="supplierPaymentOutcome === 'absent'" type="button" :class="button" @click="retryExactSupplierPayment" data-test="supplier-payment-retry">{{ t("supplierPaymentReadRetry") }}</button>
+        </div>
+        <p v-if="confirmedSupplierPayment" role="status" data-test="supplier-payment-confirmed">{{ t("supplierPaymentConfirmed") }} <bdi>{{ confirmedSupplierPayment }}</bdi></p>
         <div v-for="hold in returnHolds" :key="hold.orderId" class="my-2" data-test="supplier-return-hold">
           <p role="status">{{ t("supplierReturnUnconfirmed") }} <bdi>{{ hold.orderId }}</bdi></p>
           <p v-if="returnReadState[hold.orderId]" role="status" data-test="supplier-return-read-result">
@@ -1202,7 +1265,7 @@ const catalogColumns=computed(()=>[
               <p v-if="partInputError[o.order_id]" class="basis-full text-red-800 dark:text-red-300" role="alert" data-test="part-input-error">{{ partErrorLabel(o, partInputError[o.order_id]) }}</p>
               <p v-else-if="hasReceiptDraft(o)" class="basis-full text-slate-600 dark:text-slate-300">{{ t("supplierPartDraftHelp") }}</p>
               <button v-if="o.status === 'draft'" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError" data-test="order-cancel" @click="reverseOrder(o)">{{ t("supplierOrderCancel") }}</button>
-              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+              <button v-else type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id) || pendingSupplierPayment?.request.order_id === o.order_id" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <span v-else-if="o.purchase_credit" data-test="supplier-credit-posted">
               {{ t("supplierCreditPosted") }} <bdi class="code">{{ o.purchase_credit }}</bdi>
@@ -1243,17 +1306,17 @@ const catalogColumns=computed(()=>[
                 </li>
               </ul>
               <template v-if="o.purchase_invoice && Number(o.outstanding_amount) > 0">
-                <label class="block">{{ t("supplierPaymentAmount") }}<input v-model="paymentAmount[o.order_id]" inputmode="decimal" :class="input"></label>
-                <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input"></label>
-                <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
+                <label class="block">{{ t("supplierPaymentAmount") }}<input v-model="paymentAmount[o.order_id]" inputmode="decimal" dir="ltr" :class="input" data-test="supplier-payment-amount"></label>
+                <label class="block">{{ t("supplierPaymentRef") }}<input v-model="paymentRef[o.order_id]" maxlength="64" :class="input" data-test="supplier-payment-reference"></label>
+                <button type="button" :class="[button, 'border border-slate-500']" :disabled="!!pendingSupplierPayment || busy || !paymentAmount[o.order_id]?.trim() || !paymentRef[o.order_id]?.trim()" data-test="supplier-payment-submit" @click="recordPayment(o)">{{ t("supplierPaymentRecord") }}</button>
               </template>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id) || pendingSupplierPayment?.request.order_id === o.order_id" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <template v-else>
               <input v-model="invoiceAmount[o.order_id]" inputmode="decimal" dir="ltr" autocomplete="off" :class="[input, 'w-28']" :placeholder="t('supplierInvoiceAmount')" :aria-label="t('supplierInvoiceAmount')" data-test="invoice-amount" />
               <input v-model="invoiceRef[o.order_id]" autocomplete="off" :class="[input, 'w-32']" :placeholder="t('supplierInvoiceRef')" :aria-label="t('supplierInvoiceRef')" data-test="invoice-ref" />
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!!pendingSupplierBill || busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id)" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id) || pendingSupplierPayment?.request.order_id === o.order_id" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
             <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
               <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>

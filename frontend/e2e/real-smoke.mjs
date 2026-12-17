@@ -4757,6 +4757,57 @@ if (results.every(([, ok]) => ok)) {
     assert.equal(returnPosts, 1);
     assert.ok(!(await returned.innerText()).includes("supplier credit not verified"));
     check("real: lost supplier return recovers the original stock issue and linked native credit without a second return", true);
+
+    // A separate, newly received order keeps the two backup evidence orders and
+    // the return rehearsal unchanged. The fixture Cash account is only a ledger.
+    await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
+    await finance.locator('[data-test="supplier-agreement-mode"]').check();
+    await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
+    await finance.selectOption('[data-test="order-product"]', { label: restoreSku + " · Restore bill lot fixture" });
+    await finance.fill('[data-test="order-qty"]', "1");
+    await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const paidDraft = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
+    await finance.locator('[data-test="supplier-draft-saved"]').waitFor();
+    await finance.reload();
+    await finance.fill('[data-test="supplier-order-search"]', paidDraft.data.order_id);
+    const paidRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
+    await paidRow.locator('[data-test="order-shelf"]').selectOption(part.body.location_id);
+    const paidReceipt = await fixturePostReply(finance, "receive_supplier_order", () => paidRow.locator('[data-test="order-receive"]').click());
+    assert.equal(paidReceipt.body.order_id, paidDraft.data.order_id);
+    await paidRow.locator('[data-test="invoice-amount"]').fill("5.00");
+    await paidRow.locator('[data-test="invoice-ref"]').fill("NATIVE-PAYMENT-BILL-1");
+    const paymentBill = await fixturePostReply(finance, "record_supplier_invoice", () => paidRow.locator('[data-test="invoice-save"]').click());
+    assert.ok(paymentBill.data.purchase_invoice && !paymentBill.data.payment_entry);
+
+    let paymentPosts = 0;
+    const observePayments = request => { if (isFixturePost(request, "record_supplier_payment")) ++paymentPosts; };
+    finance.on("request", observePayments);
+    try {
+      await paidRow.locator('[data-test="supplier-payment-amount"]').fill("١٫٢٥");
+      await paidRow.locator('[data-test="supplier-payment-reference"]').fill("FIXTURE-PAYMENT-1");
+      const payment = await fixturePostReply(finance, "record_supplier_payment",
+        () => paidRow.locator('[data-test="supplier-payment-submit"]').click(), { loseReply: true });
+      const holdPayment = finance.locator('[data-test="supplier-payment-pending"]');
+      await holdPayment.getByText(paymentBill.data.purchase_invoice, { exact: true }).waitFor();
+      assert(await paidRow.locator('[data-test="order-return"]').isDisabled());
+      const [paymentRead] = await Promise.all([
+        finance.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_supplier_orders")
+            && url.searchParams.get("company_id") === fixtureCompany && url.searchParams.get("order_id") === paidDraft.data.order_id;
+        }),
+        holdPayment.locator('[data-test="supplier-payment-check"]').click(),
+      ]);
+      const { message: paymentEvidence } = await paymentRead.json();
+      await finance.locator('[data-test="supplier-payment-confirmed"]').getByText(payment.data.payment_entry, { exact: true }).waitFor();
+      await holdPayment.waitFor({ state: "detached" });
+      check("real: a lost supplier payment reply recovers the original exact allocation without another ledger write",
+        payment.body.amount === "1.25" && paymentPosts === 1 && paymentEvidence.orders.length === 1
+          && paymentEvidence.orders[0].purchase_invoice === paymentBill.data.purchase_invoice
+          && paymentEvidence.orders[0].payments.length === 1
+          && paymentEvidence.orders[0].payments[0].payment_entry === payment.data.payment_entry
+          && Number(paymentEvidence.orders[0].outstanding_amount) === 3.75);
+    } finally { finance.off("request", observePayments); }
   } catch (error) {
     console.log("native backup evidence fixture failed:", String(error).slice(0, 1500));
     check("real: native supplier evidence for backup", false);

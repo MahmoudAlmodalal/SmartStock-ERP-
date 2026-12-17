@@ -53,9 +53,10 @@ def native_payables_profile(supplier_id):
     company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
     if supplier != "Restore Check Supplier" or company != "Fixture Company A":
         raise ValueError("The exact synthetic restore supplier and company are required.")
-    accounts = frappe.db.get_value("Company", company, ["stock_adjustment_account", "default_payable_account", "default_currency"], as_dict=True)
-    if not accounts or not accounts.stock_adjustment_account or not accounts.default_payable_account or accounts.default_currency != "EUR":
-        raise ValueError("The synthetic payable and clearing accounts are missing.")
+    accounts = frappe.db.get_value("Company", company, ["stock_adjustment_account", "default_payable_account", "default_currency", "default_cash_account"], as_dict=True)
+    if (not accounts or not accounts.stock_adjustment_account or not accounts.default_payable_account
+            or not accounts.default_cash_account or accounts.default_currency != "EUR"):
+        raise ValueError("The synthetic payable, clearing, or cash account is missing.")
     native_name = "SmartStock restore rehearsal native supplier"
     native = frappe.db.get_value("Supplier", {"supplier_name": native_name, "disabled": 0}, "name")
     if not native:
@@ -64,7 +65,7 @@ def native_payables_profile(supplier_id):
                                   "supplier_group": supplier_group}).insert(ignore_permissions=True).name
         frappe.db.commit()
     return {COMPANY_A: {"suppliers": {supplier_id: native}, "receipt_clearing_account": accounts.stock_adjustment_account,
-                        "payable_account": accounts.default_payable_account}}
+                        "payable_account": accounts.default_payable_account, "payment_account": accounts.default_cash_account}}
 
 
 def _attachment_filter(private, content):
