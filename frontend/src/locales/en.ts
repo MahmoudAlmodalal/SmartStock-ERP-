@@ -717,6 +717,7 @@ export default {
   returnReceiptCleanup: "The outcome is known but the browser could not remove the retry reference.",
   returnSelectLines: "Select items to return",
   returnRemaining: "Receive remaining items into quarantine",
+  returnInvalidSelection: "Use whole quantities within the allowed amount for each item and batch.",
   returnMaximum: "Maximum return quantity",
   returnHistory: "Return history",
   returnInspectionUnconfirmed: "Inspection isn’t confirmed. Check the recorded status before taking another action.",

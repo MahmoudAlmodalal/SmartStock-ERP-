@@ -1761,6 +1761,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await reconcile.click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-external"]')].some((e) => e.textContent.includes("EXT-OLD")));
   check("a posted earlier attempt is confirmed with its own reference", true);
+  await unclear.locator('[data-test="return-select-lines"]').click();
+  const keypadReturn = unclear.locator('[data-test="return-line-quantity"]');
+  const submitKeypadReturn = unclear.locator('[data-test="return-selected-submit"]');
+  await keypadReturn.fill("١٫٥");
+  assert(await submitKeypadReturn.isDisabled());
+  await keypadReturn.fill("۱");
+  const keypadReceipt = await fixturePostReply(admin, "return_shipment", () => submitKeypadReturn.click());
+  check("a keypad quantity posts exactly one selected return unit to quarantine",
+    keypadReceipt.body.lines.length === 1 && keypadReceipt.body.lines[0].quantity === 1 && !!keypadReceipt.data.delivery_return);
   await sold.locator('[data-test="return-select-lines"]').click();
   await sold.getByRole("checkbox", { name: "RETURN-MOCK-2" }).check();
   const importSeller = await admin.locator('[data-test="import-seller"]').inputValue();

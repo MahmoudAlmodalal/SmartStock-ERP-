@@ -719,6 +719,7 @@ const ar: typeof en = {
   returnReceiptCleanup: "النتيجة معروفة، لكن المتصفح لم يتمكن من حذف مرجع إعادة المحاولة.",
   returnSelectLines: "اختيار الأصناف المرتجعة",
   returnRemaining: "استلام الكمية المتبقية في العزل",
+  returnInvalidSelection: "أدخل كميات صحيحة ضمن الكمية المتاحة لكل صنف ودفعة.",
   returnMaximum: "أقصى كمية للمرتجع",
   returnHistory: "سجل المرتجعات",
   returnInspectionUnconfirmed: "ما تأكّد تسجيل فحص المرتجع. تحقّق من الحالة المسجّلة قبل إجراء أي خطوة ثانية.",

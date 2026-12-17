@@ -1384,8 +1384,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await bill.close();
     const returnSeller = await admin.locator('[data-test="import-seller"]').inputValue();
     const returnMarket = await admin.locator('[data-test="import-marketplace"]').inputValue();
+    await ord.locator('[data-test="return-select-lines"]').click();
+    const keypadReturn = ord.locator('[data-test="return-line-quantity"]');
+    const submitKeypadReturn = ord.locator('[data-test="return-selected-submit"]');
+    for (const invalid of ["١٫٥", "٢"]) {
+      await keypadReturn.fill(invalid);
+      assert(await submitKeypadReturn.isDisabled());
+    }
+    await keypadReturn.fill("١");
     const initialReturn = await fixturePostReply(admin, "return_shipment",
-      () => ord.locator('[data-test="shipment-return"]').click(), { loseReply: true });
+      () => submitKeypadReturn.click(), { loseReply: true });
     const pendingReceipt = admin.locator('[data-test="return-receipt-pending"]');
     await pendingReceipt.waitFor();
     await admin.reload();
@@ -1406,7 +1414,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }, initialReturn.body);
     assert.deepEqual(returnHistory.map(row => [row.delivery_return, row.disposition, row.credit_note]),
       [[voucher, null, null]]);
-    check("real: a return receipt survives reload and recovers one original quarantine voucher", true);
+    check("real: Arabic keypad return quantity posts one unit and the retry recovers its original quarantine voucher",
+      initialReturn.body.lines.length === 1 && initialReturn.body.lines[0].quantity === 1);
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
     check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
 

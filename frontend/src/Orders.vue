@@ -2,6 +2,7 @@
 import Pager from "./Pager.vue";
 import { wholeUnitQuantity } from "./unit-quantity";
 import { chosenShipmentQuantities, shipmentLimit, shipmentUnitQuantity, type ShipmentQuantityChoice } from "./shipment-quantity";
+import { chosenReturnQuantities, returnLotQuantity, type ReturnChoice } from "./return-quantity";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
@@ -454,8 +455,8 @@ function retryTransfer() {
   });
 }
 type QuantityChoice = ShipmentQuantityChoice & Pick<ReturnOption, "sku">;
-type ReturnChoice = ReturnOption & { selected: number | string; selectedSerials: string[]; lotQuantities: Record<string, number> };
 const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: ReturnChoice[] } | null>(null);
+const selectedReturnLines = computed(() => chosenReturnQuantities(returnSelection.value?.lines ?? []));
 const returnKey = returnAttemptKey(props.companyId, props.userLogin);
 const returnStorageError = ref(false);
 const returnSettled = ref(false);
@@ -480,7 +481,7 @@ const showReturnHistory = (o: Order, shipment?: OrderShipment) => run(async () =
 });
 const showReturnSelection = (o: Order, shipment?: OrderShipment) => run(async () => {
   const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
-  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: 0, selectedSerials: [], lotQuantities: {} })) };
+  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: "0", selectedSerials: [], lotQuantities: {} })) };
 });
 const returnShipment = (o: Order, lines?: ReturnLine[], shipment?: OrderShipment) => run(async () => {
   if (pendingReturn.value || returnStorageError.value) return READ_ONLY_ORDER_ACTION;
@@ -542,23 +543,11 @@ const retryReturnReceipt = () => run(async () => {
   if (returnSettled.value) { clearReturnAttempt(attempt); return READ_ONLY_ORDER_ACTION; }
   await postReturnReceipt(attempt, true);
 });
-function chosenReturns(lines: ReturnChoice[]): ReturnLine[] {
-  return lines.map((line) => {
-    if (line.tracking === "serial") {
-      return { item_code: line.item_code, quantity: line.selectedSerials.length, serial_numbers: [...line.selectedSerials].sort() };
-    }
-    if (line.tracking === "batch") {
-      const batches = Object.fromEntries(Object.entries(line.lotQuantities).filter(([, qty]) => qty > 0));
-      return { item_code: line.item_code, quantity: Object.values(batches).reduce((sum, qty) => sum + qty, 0), batches };
-    }
-    return { item_code: line.item_code, quantity: Number(line.selected) };
-  }).filter((line) => line.quantity > 0);
-}
 function submitReturnSelection(o: Order) {
   const selection = returnSelection.value;
-  if (!selection || returnBlocked.value) return;
-  const lines = chosenReturns(selection.lines);
-  if (lines.length) void returnShipment(o, lines, selection.shipment);
+  const lines = selectedReturnLines.value;
+  if (selection?.orderId !== o.order_id || returnBlocked.value || !lines?.length) return;
+  void returnShipment(o, lines, selection.shipment);
 }
 const inspectionKey = returnInspectionKey(props.companyId, props.userLogin);
 function restorePendingInspection(): ReturnInspectionScope | null {
@@ -1322,7 +1311,7 @@ onMounted(() => {
                 <button type="button" :class="[button, 'border border-slate-500']" @click="billingReview = null">{{ t("cancel") }}</button>
               </div>
             </form>
-            <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
+            <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" data-test="return-quantities" @submit.prevent="submitReturnSelection(o)">
               <p v-if="returnSelection.shipment" class="code">{{ returnSelection.shipment.delivery_note }}</p>
               <fieldset v-for="line in returnSelection.lines" :key="line.item_code" class="rounded border border-slate-300 p-2 dark:border-slate-600">
                 <legend class="px-1"><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
@@ -1335,12 +1324,18 @@ onMounted(() => {
                 <div v-else-if="line.tracking === 'batch'" class="flex flex-wrap gap-2">
                   <label v-for="lot in line.batches" :key="lot.batch_id">
                     <span class="code">{{ lot.batch_number }}</span> · {{ t("returnMaximum") }} {{ lot.quantity }}
-                    <input v-model.number="line.lotQuantities[lot.batch_id]" :class="[input, 'max-w-24']" type="number" min="0" :max="lot.quantity" step="1" placeholder="0">
+                    <input v-model="line.lotQuantities[lot.batch_id]" :class="[input, 'max-w-24']" type="text" inputmode="numeric"
+                      dir="ltr" placeholder="0" :aria-invalid="returnLotQuantity(line.lotQuantities[lot.batch_id], lot.quantity) === null"
+                      data-test="return-lot-quantity">
                   </label>
                 </div>
-                <label v-else>{{ t("quantity") }} <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required></label>
+                <label v-else>{{ t("quantity") }} <input v-model="line.selected" :class="[input, 'max-w-24']"
+                  type="text" inputmode="numeric" dir="ltr" :aria-invalid="shipmentUnitQuantity(line.selected, line.quantity) === null"
+                  required data-test="return-line-quantity"></label>
               </fieldset>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="returnBlocked || !chosenReturns(returnSelection.lines).length">{{ t("shipmentReturn") }}</button>
+              <p v-if="selectedReturnLines === null" class="text-sm text-red-800 dark:text-red-300">{{ t("returnInvalidSelection") }}</p>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="returnBlocked || !selectedReturnLines?.length"
+                data-test="return-selected-submit">{{ t("shipmentReturn") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="returnSelection = null">{{ t("cancel") }}</button>
             </form>
             <template v-for="shipment in (o.shipments?.length ? o.shipments : [undefined])" :key="shipment?.shipment_id ?? o.order_id">

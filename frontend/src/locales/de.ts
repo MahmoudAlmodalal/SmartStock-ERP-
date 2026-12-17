@@ -719,6 +719,7 @@ const de: typeof en = {
   returnReceiptCleanup: "Das Ergebnis steht fest, aber der Browser konnte den Wiederholungsbezug nicht löschen.",
   returnSelectLines: "Rücksendepositionen auswählen",
   returnRemaining: "Restmenge in Quarantäne annehmen",
+  returnInvalidSelection: "Geben Sie ganze Mengen innerhalb der verfügbaren Menge je Artikel und Charge ein.",
   returnMaximum: "Maximale Rücksendemenge",
   returnHistory: "Rücksendungsverlauf",
   returnInspectionUnconfirmed: "Die Prüfung ist nicht bestätigt. Prüfen Sie zuerst den gespeicherten Status.",
