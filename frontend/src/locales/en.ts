@@ -292,6 +292,8 @@ export default {
   noMembersAccess: "You do not have permission to manage members.",
   save: "Save",
   cancel: "Cancel",
+  productEditConflict: "Another change was saved for this product. Your changes were not saved.",
+  productEditLoadLatest: "Discard draft and load latest",
   productRate: "Approved receipt rate (optional)",
   navCatalog: "Catalog",
   catalogSearchSku: "Search by SKU",

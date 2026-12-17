@@ -454,6 +454,33 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       savedRates.body.approved_rate === "5.00" && savedRates.body.sales_rate === "15.50" &&
       await editProduct.locator('[data-test="edit-rate"]').inputValue() === "5.00" &&
       await editProduct.locator('[data-test="edit-sales-rate"]').inputValue() === "15.50");
+    const otherEditor = await ctx.newPage();
+    try {
+      await otherEditor.goto(admin.url());
+      await otherEditor.locator('[data-test="product"]').filter({ hasText: "SMOKE-2" })
+        .locator('[data-test="edit-product"]').click();
+      const otherForm = otherEditor.locator('[data-test="edit-form"]');
+      await otherForm.locator('[data-test="edit-sales-rate"]').fill("17.50");
+      const freshWrite = await fixturePostReply(otherEditor, "update_product",
+        () => otherForm.locator('[data-test="edit-save"]').click());
+      await salesRate.fill("99.00");
+      const [staleWrite] = await Promise.all([
+        admin.waitForResponse(r => isFixturePost(r.request(), "update_product")),
+        editProduct.locator('[data-test="edit-save"]').click(),
+      ]);
+      await editProduct.locator('[data-test="edit-product-conflict"]').waitFor();
+      assert.equal(staleWrite.status(), 409);
+      assert.equal(await salesRate.inputValue(), "99.00");
+      assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
+      await editProduct.locator('[data-test="edit-product-reload"]').click();
+      await editProduct.waitFor();
+      const staleRevision = staleWrite.request().postDataJSON().revision;
+      check("real: a stale catalog editor cannot replace the newer sales price from another tab",
+        !!staleRevision && freshWrite.body.revision === staleRevision &&
+        freshWrite.data.sales_rate === "17.50" && await salesRate.inputValue() === "17.50");
+    } finally {
+      await otherEditor.close();
+    }
     await editProduct.locator('[data-test="edit-cancel"]').click();
     setRateSafe("a0000000-0000-4000-8002-000000000001", 10);
     // A reload must bring the suppliers and the earlier order back (they were only loaded after adding one).

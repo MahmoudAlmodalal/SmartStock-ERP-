@@ -294,6 +294,8 @@ const ar: typeof en = {
   noMembersAccess: "ليس لديك صلاحية إدارة الأعضاء.",
   save: "حفظ",
   cancel: "إلغاء",
+  productEditConflict: "حُفظ تعديل آخر على هذا المنتج. لم تُحفظ تعديلاتك.",
+  productEditLoadLatest: "تجاهل المسودة وتحميل آخر نسخة",
   productRate: "سعر الاستلام المعتمد (اختياري)",
   navCatalog: "الكتالوج",
   catalogSearchSku: "ابحث برمز المنتج (SKU)",

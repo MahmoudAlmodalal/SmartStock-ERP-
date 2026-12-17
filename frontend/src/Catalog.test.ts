@@ -94,6 +94,38 @@ describe("catalog product editor", () => {
     expect(update.mock.calls[0][0]).not.toHaveProperty("approved_rate");
   });
 
+  it("blocks a stale product edit until the same product is explicitly reloaded", async () => {
+    const read = vi.spyOn(api, "product")
+      .mockResolvedValueOnce({ ...detail(0), sales_rate: "15.50", revision: "old" })
+      .mockResolvedValueOnce({ ...detail(0), sales_rate: "17.50", revision: "new" });
+    const update = vi.spyOn(api, "updateProduct")
+      .mockRejectedValueOnce(new ApiError("idempotency_conflict", 409, "Changed"))
+      .mockResolvedValueOnce(products[0]);
+    await openEdit(0);
+    const sales = () => root.querySelector<HTMLInputElement>('[data-test="edit-sales-rate"]')!;
+    sales().value = "99.00";
+    sales().dispatchEvent(new Event("input"));
+    const submit = () => root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    submit();
+    await flush();
+    expect(root.querySelector('[data-test="edit-product-conflict"]')).not.toBeNull();
+    expect(sales().value).toBe("99.00");
+    expect(update.mock.calls[0][0]).toMatchObject({ revision: "old", sales_rate: "99.00" });
+    submit();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    root.querySelector<HTMLButtonElement>('[data-test="edit-product-reload"]')!.click();
+    await flush();
+    expect(read).toHaveBeenNthCalledWith(2, "company", "A");
+    expect(root.querySelector('[data-test="edit-product-conflict"]')).toBeNull();
+    expect(sales().value).toBe("17.50");
+    sales().value = "18.00";
+    sales().dispatchEvent(new Event("input"));
+    submit();
+    await flush();
+    expect(update.mock.calls[1][0]).toMatchObject({ revision: "new", sales_rate: "18.00" });
+  });
+
   it("requires an explicit agreed price and replays that same priced draft after reload", async () => {
     expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
     vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [], pricing_currency: "EUR" });

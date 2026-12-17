@@ -1222,8 +1222,8 @@ createServer(async (req, res) => {
       if (body.revision && body.revision!==(o.revision??"initial")) return fail(res,409,"idempotency_conflict","Changed");
       if ("approved_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.approved_rate))) return fail(res, 400, "validation_error", "Invalid request.", { approved_rate: "Use a positive amount with at most two decimals." });
       if ("approved_rate" in body) o.approved_rate = Number(body.approved_rate).toFixed(2);
-      if ("sales_rate" in body && !/^\d+(\.\d{1,2})?$/.test(String(body.sales_rate))) return fail(res, 400, "validation_error", "Invalid selling price.");
-      if ("sales_rate" in body) o.sales_rate = Number(body.sales_rate).toFixed(2);
+      if ("sales_rate" in body && body.sales_rate !== "" && !/^\d+(\.\d{1,2})?$/.test(String(body.sales_rate))) return fail(res, 400, "validation_error", "Invalid selling price.");
+      if ("sales_rate" in body) o.sales_rate = body.sales_rate === "" ? null : Number(body.sales_rate).toFixed(2);
       if ("barcode" in body) o.barcode = body.barcode;
       if ("name" in body) o.name = body.name;
       if ("active" in body) o.active = !!Number(body.active);
@@ -1236,7 +1236,7 @@ createServer(async (req, res) => {
       const base = PRODUCTS[q.get("product_id")];
       const row = state.catalog.find((p) => p.product_id === q.get("product_id")) ?? (base && { product_id: q.get("product_id"), sku: base.sku, name: base.name, unit_code: base.unit, barcode: "", active: true });
       if (!row) return fail(res, 404, "product_not_found", "The product was not found in this company.");
-      return send(res, 200, { message: { approved_rate: null, ...row, ...(state.pOver[row.product_id] ?? {}) } });
+      return send(res, 200, { message: { approved_rate: null, revision: "initial", ...row, ...(state.pOver[row.product_id] ?? {}) } });
     }
     case "create_warehouse": {
       if (company(body.company_id) !== true) return;

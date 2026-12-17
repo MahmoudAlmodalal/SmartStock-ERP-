@@ -294,6 +294,8 @@ const de: typeof en = {
   noMembersAccess: "Sie dürfen Mitglieder nicht verwalten.",
   save: "Speichern",
   cancel: "Abbrechen",
+  productEditConflict: "Für dieses Produkt wurde eine andere Änderung gespeichert. Ihre Änderungen wurden nicht gespeichert.",
+  productEditLoadLatest: "Entwurf verwerfen und aktuellen Stand laden",
   productRate: "Freigegebener Wareneingangspreis (optional)",
   navCatalog: "Katalog",
   catalogSearchSku: "Nach SKU suchen",

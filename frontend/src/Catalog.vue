@@ -936,7 +936,8 @@ function saveCount() {
 function retryCount() {
   if (pendingCount.value) return postCount(pendingCount.value, true);
 }
-const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean } | null>(null);
+const editing = ref<{ product_id: string; sku: string; name: string; barcode: string; rate: string; salesRate: string; hadApprovedRate: boolean; revision?: string } | null>(null);
+const productEditConflict = ref(false);
 const productReceiptRate = computed(() => salesPriceInput(editing.value?.rate ?? ""));
 const productSalesRate = computed(() => salesPriceInput(editing.value?.salesRate ?? ""));
 const invalidReceiptRate = computed(() => !!editing.value
@@ -994,16 +995,17 @@ const addProduct = () =>
     sku.value = name.value = barcode.value = "";
     tracking.value = "none";
   });
-async function edit(p: Product) {
+async function edit(p: Pick<Product, "product_id" | "sku">) {
   if (busy.value) return;
   const request = ++editRevision;
   editing.value = null;
+  productEditConflict.value = false;
   loadingProduct.value = true;
   error.value = null;
   try {
     const full = await api.product(props.companyId, p.product_id);
     if (request !== editRevision) return;
-    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null };
+    editing.value = { product_id: p.product_id, sku: p.sku, name: full.name, barcode: full.barcode ?? "", rate: full.approved_rate ?? "", salesRate: full.sales_rate ?? "", hadApprovedRate: full.approved_rate != null, revision: full.revision };
   } catch (e) {
     if (request === editRevision) error.value = e as ApiError;
   } finally {
@@ -1012,13 +1014,19 @@ async function edit(p: Product) {
 }
 function saveEdit() {
   const e = editing.value;
-  if (!e || busy.value || invalidReceiptRate.value || invalidSalesRate.value) return;
+  if (!e || busy.value || productEditConflict.value || invalidReceiptRate.value || invalidSalesRate.value) return;
   const approvedRate = productReceiptRate.value;
   const salesRate = productSalesRate.value ?? "";
   return run(async () => {
-    await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name,
-      barcode: e.barcode.trim(), ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: salesRate });
-    editing.value = null;
+    try {
+      await api.updateProduct({ company_id: props.companyId, product_id: e.product_id, name: e.name,
+        revision: e.revision, barcode: e.barcode.trim(),
+        ...(approvedRate === null ? {} : { approved_rate: approvedRate }), sales_rate: salesRate });
+      editing.value = null;
+    } catch (failure) {
+      if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
+      productEditConflict.value = true;
+    }
   });
 }
 const toggleProduct = (p: Product) => run(() => api.updateProduct({ company_id: props.companyId, product_id: p.product_id, active: p.active ? 0 : 1 }));
@@ -1109,8 +1117,10 @@ const catalogColumns=computed(()=>[
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="editing.barcode" autocomplete="off" :class="input" data-test="edit-barcode" /></label>
         <label class="block"><span class="font-medium">{{ t("productRate") }}</span><input v-model="editing.rate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidReceiptRate" data-test="edit-rate" /><span v-if="invalidReceiptRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
         <label class="block"><span class="font-medium">{{ t("productSalesRate") }}</span><input v-model="editing.salesRate" inputmode="decimal" autocomplete="off" :class="input" dir="ltr" :aria-invalid="invalidSalesRate" data-test="edit-sales-rate" /><span v-if="invalidSalesRate" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span></label>
-        <div class="flex gap-2">
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
+        <p v-if="productEditConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="edit-product-conflict">{{ t("productEditConflict") }}</p>
+        <div class="flex flex-wrap gap-2">
+          <button v-if="productEditConflict" type="button" :class="button" :disabled="busy" data-test="edit-product-reload" @click="edit(editing)">{{ t("productEditLoadLatest") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || productEditConflict || invalidReceiptRate || invalidSalesRate" data-test="edit-save">{{ t("save") }}</button>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="edit-cancel" @click="editing = null">{{ t("cancel") }}</button>
         </div>
       </form>
