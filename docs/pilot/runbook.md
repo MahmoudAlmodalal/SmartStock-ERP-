@@ -313,6 +313,10 @@ On the disposable repair fixture, type whole units such as **١**, or **1**, whe
 
 Record the amount the customer actually authorized, including tax. Arabic and Persian entries using a dot or the Arabic decimal sign preserve the exact amount; for example, `٩٦٫٥٠` becomes 96.50. Do not use grouping or a comma. Use zero only when documenting an approval for specific parts with no approved charge. Recording the consent does not issue a part or create an invoice.
 
+## Enter receipt and selling rates in the Catalog
+
+The approved receipt rate and the selling rate are separate. On an Arabic or Persian keypad, use a dot or the Arabic decimal sign and at most two decimal places, without grouping or commas. For example, **٥٫٠٠** is an approved receipt rate of 5.00 and **۱۵٫۵۰** is a selling rate of 15.50. Leave the optional receipt rate blank for a product that has no approved receipt rate; do not clear an existing approved rate by erasing it. Use the saved product detail to confirm both values.
+
 ## Enter agreed supplier rates on an Arabic keyboard
 
 Enter the agreed unit rate for the selected supplier and SKU in the company's displayed currency. Use up to four decimal places, without grouping or commas. For example, **١٠٫٢٣٤٥** means 10.2345. If a supplier proposes a different rate after a partial receipt, enter it as a proposal for the remaining units. It does not change the current price until approval or reprice stock already received.
