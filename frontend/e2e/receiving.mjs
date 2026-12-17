@@ -786,11 +786,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForFunction(() => document.querySelector('[data-test="supplier-order"]')?.textContent?.toLowerCase().includes("received"));
   check("receiving a draft marks it received", (await admin.locator('[data-test="supplier-order"]').innerText()).toLowerCase().includes("received"));
   await shot(admin, "erp-catalog-supplier-received");
-  await admin.fill('[data-test="invoice-amount"]', "400");
+  await admin.fill('[data-test="invoice-amount"]', "٤٠٠٫٠٠");
   await admin.fill('[data-test="invoice-ref"]', "INV-100");
-  await admin.click('[data-test="invoice-save"]');
-  await admin.waitForSelector('[data-test="order-invoice"]');
-  check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
+  let supplierBillPosts = 0;
+  const countSupplierBillPosts = request => { if (isFixturePost(request, "record_supplier_invoice")) supplierBillPosts++; };
+  admin.on("request", countSupplierBillPosts);
+  try {
+    const recordedBill = await fixturePostReply(admin, "record_supplier_invoice",
+      () => admin.click('[data-test="invoice-save"]'), { loseReply: true });
+    const supplierBillPending = admin.locator('[data-test="supplier-bill-pending"]');
+    await supplierBillPending.getByText(recordedBill.body.order_id, { exact: true }).waitFor();
+    assert(await admin.locator('[data-test="invoice-save"]').isDisabled());
+    const [supplierBillStatus] = await Promise.all([
+      admin.waitForRequest(request => {
+        const url = new URL(request.url());
+        return request.method() === "GET" && url.pathname.endsWith(".list_supplier_orders")
+          && url.searchParams.get("order_id") === recordedBill.body.order_id
+          && url.searchParams.get("company_id") === recordedBill.body.company_id;
+      }),
+      supplierBillPending.locator('[data-test="supplier-bill-check"]').click(),
+    ]);
+    assert.equal(supplierBillStatus.method(), "GET");
+    await admin.locator('[data-test="supplier-bill-confirmed"]').getByText("INV-100", { exact: true }).waitFor();
+    await admin.waitForSelector('[data-test="order-invoice"]');
+    check("the supplier invoice is recorded and shown", (await admin.locator('[data-test="order-invoice"]').innerText()).includes("INV-100"));
+    check("a lost supplier bill reply recovers the exact reference by read without repeating the write",
+      recordedBill.body.amount === "400.00" && supplierBillPosts === 1 && (await admin.locator('[data-test="supplier-bill-confirmed"]').innerText()).includes("no ERPNext purchase invoice"));
+  } finally { admin.off("request", countSupplierBillPosts); }
   await shot(admin, "erp-catalog-supplier-invoiced");
   const billList = url => url.pathname.endsWith(".list_supplier_orders");
   const billEvidence = url => url.pathname.endsWith(".supplier_invoice_lot_evidence");

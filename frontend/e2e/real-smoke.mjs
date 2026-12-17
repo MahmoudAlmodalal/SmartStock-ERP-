@@ -4707,11 +4707,35 @@ if (results.every(([, ok]) => ok)) {
     const receipt = await fixturePostReply(finance, "receive_supplier_order", () => receiveReturn.click());
     assert.equal(receipt.body.order_id, returnDraft.data.order_id);
     assert.equal(receipt.body.location_id, firstShelfId);
-    await returnRow.locator('[data-test="invoice-amount"]').fill("5");
+    await returnRow.locator('[data-test="invoice-amount"]').fill("٥٫٠٠");
     await returnRow.locator('[data-test="invoice-ref"]').fill("NATIVE-RETURN-BILL-1");
-    const returnBill = await fixturePostReply(finance, "record_supplier_invoice",
-      () => returnRow.locator('[data-test="invoice-save"]').click());
-    assert.ok(returnBill.data.purchase_invoice && !returnBill.data.payment_entry);
+    let billPosts = 0;
+    const observeBill = request => { if (isFixturePost(request, "record_supplier_invoice")) ++billPosts; };
+    finance.on("request", observeBill);
+    let returnBill;
+    try {
+      returnBill = await fixturePostReply(finance, "record_supplier_invoice",
+        () => returnRow.locator('[data-test="invoice-save"]').click(), { loseReply: true });
+      assert.ok(returnBill.data.purchase_invoice && !returnBill.data.payment_entry);
+      const heldBill = finance.locator('[data-test="supplier-bill-pending"]');
+      await heldBill.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
+      const [billLookup] = await Promise.all([
+        finance.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && response.ok() && url.pathname.endsWith(".list_supplier_orders")
+            && url.searchParams.get("company_id") === fixtureCompany && url.searchParams.get("order_id") === returnDraft.data.order_id;
+        }),
+        heldBill.locator('[data-test="supplier-bill-check"]').click(),
+      ]);
+      const { message: checkedBill } = await billLookup.json();
+      const confirmed = finance.locator('[data-test="supplier-bill-confirmed"]');
+      await confirmed.getByText(returnBill.data.purchase_invoice, { exact: true }).waitFor();
+      await heldBill.waitFor({ state: "detached" });
+      await returnRow.locator('[data-test="order-invoice"]').filter({ hasText: "NATIVE-RETURN-BILL-1" }).waitFor();
+      check("real: a lost supplier bill reply recovers the original ERPNext invoice without a second bill or payment",
+        returnBill.body.amount === "5.00" && billPosts === 1 && checkedBill.orders.length === 1 && checkedBill.orders[0].purchase_invoice === returnBill.data.purchase_invoice
+          && checkedBill.orders[0].invoice_reference === "NATIVE-RETURN-BILL-1" && !checkedBill.orders[0].payment_entry);
+    } finally { finance.off("request", observeBill); }
     await returnRow.locator('[data-test="order-return"]').click();
     const confirmReturn = returnRow.locator('[data-test="supplier-return-confirm"]');
     await confirmReturn.waitFor();
