@@ -1002,6 +1002,7 @@ const ar: typeof en = {
   quoteRemove: "إزالة",
   quoteNew: "عرض سعر جديد",
   quoteCustomer: "العميل",
+  quoteUnavailableLine: "الصنف غير متاح",
   quoteUnavailableDraftSku: "الصنف {sku} غير متاح لهذا العرض. احذفه أو استبدله بصنف نشط قبل المحاولة مرة أخرى.",
   quoteMissingSalesPrice: "أحد أصناف المسودة ليس له سعر بيع. حدّد سعره أو احذفه قبل إنشاء عرض السعر.",
   quoteMissingSalesPriceSku: "الصنف {sku} ليس له سعر بيع. حدّد سعره أو احذفه قبل إنشاء عرض السعر.",

@@ -3,7 +3,7 @@ import { salesPriceInput } from "./sales-price-keypad";
 import { wholeUnitQuantity } from "./unit-quantity";
 import { useDraft } from "./useDraft";
 import SectionLinks from "./SectionLinks.vue";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
 import { t } from "./i18n";
@@ -90,11 +90,20 @@ const portalContacts = ref<PortalContact[]>([]);
 type DraftLine = { product_id: string; sku: string; quantity: number };
 type PendingQuote = { request: QuoteSubmission & { operation_ref: string }; draft: DraftLine[] };
 const lines = ref<DraftLine[]>([]);
-const unavailableDraftSku = computed(() => {
+const draftRows = ref<HTMLUListElement>();
+const unavailableDraftLine = computed(() => {
   const failure = error.value;
   if (failure?.code !== "validation_error" || !failure.fields?.lines || !failure.fields.product_id) return undefined;
-  return lines.value.find(line => line.product_id === failure.fields?.product_id)?.sku;
+  return lines.value.find(line => line.product_id === failure.fields?.product_id);
 });
+watch(unavailableDraftLine, line => {
+  if (line) draftRows.value?.querySelector<HTMLElement>('[data-test="quote-line-unavailable"]')?.focus();
+}, { flush: "post" });
+function removeDraftLine(line: DraftLine) {
+  if (busy.value || lineEdit.value || pendingQuote.value) return;
+  if (line.product_id === unavailableDraftLine.value?.product_id) error.value = undefined;
+  lines.value = lines.value.filter(row => row.product_id !== line.product_id);
+}
 const lineEdit = ref<{ productId: string; raw: string }>();
 const lineEditUnits = computed(() => {
   const units = wholeUnitQuantity(lineEdit.value?.raw ?? "");
@@ -461,8 +470,8 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
     <p v-if="error?.code === 'invoice_rate_missing'" role="alert" class="rounded border border-red-600 p-3" data-test="quote-missing-sales-price">
       {{ error.fields?.sku ? t("quoteMissingSalesPriceSku", { sku: error.fields.sku }) : t("quoteMissingSalesPrice") }}
     </p>
-    <p v-else-if="unavailableDraftSku" role="alert" class="rounded border border-red-600 p-3" data-test="quote-unavailable-draft-sku">
-      {{ t("quoteUnavailableDraftSku", { sku: unavailableDraftSku }) }}
+    <p v-else-if="unavailableDraftLine" role="alert" class="rounded border border-red-600 p-3" data-test="quote-unavailable-draft-sku">
+      {{ t("quoteUnavailableDraftSku", { sku: unavailableDraftLine.sku }) }}
     </p>
     <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
     <template v-if="data">
@@ -568,9 +577,15 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           </label>
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
-        <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines">
-          <li v-for="line in lines" :key="line.product_id">
+        <ul v-if="lines.length" ref="draftRows" class="space-y-1" data-test="quote-draft-lines">
+          <li v-for="line in lines" :key="line.product_id"
+            :tabindex="unavailableDraftLine?.product_id === line.product_id ? -1 : undefined"
+            :data-test="unavailableDraftLine?.product_id === line.product_id ? 'quote-line-unavailable' : undefined"
+            :class="{ 'rounded border border-red-600 p-2': unavailableDraftLine?.product_id === line.product_id }">
             {{ line.sku }} × {{ line.quantity }}
+            <span v-if="unavailableDraftLine?.product_id === line.product_id" class="text-sm font-semibold">
+              {{ t("quoteUnavailableLine") }}
+            </span>
             <span v-if="!unavailableQuoteList" class="text-sm" data-test="quote-line-price-source">
               {{ quoteLineUsesOverride(line.product_id) ? t("quoteLineListPrice") : t("quoteCatalogPrice") }}
             </span>
@@ -582,7 +597,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
               <button type="button" :class="button" data-test="quote-line-cancel-edit" @click="lineEdit = undefined">{{ t("cancel") }}</button>
             </div>
             <button v-else type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-edit" @click="editDraftLine(line)">{{ t("quoteEditQuantity") }}</button>
-            <button type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-remove" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button>
+            <button type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-remove" @click="removeDraftLine(line)">{{ t("quoteRemove") }}</button>
           </li>
         </ul>
         <p v-if="lines.length && selectedQuotePriceList" class="text-sm">{{ t("quoteCatalogFallback") }}</p>

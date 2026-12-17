@@ -1000,6 +1000,7 @@ export default {
   quoteRemove: "Remove",
   quoteNew: "New quote",
   quoteCustomer: "Customer",
+  quoteUnavailableLine: "Item unavailable",
   quoteUnavailableDraftSku: "{sku} is no longer available for this quote. Remove it or replace it with an active item before trying again.",
   quoteMissingSalesPrice: "A staged item has no selling price. Set a price or remove the item before creating the quote.",
   quoteMissingSalesPriceSku: "{sku} has no selling price. Set a price or remove it before creating the quote.",

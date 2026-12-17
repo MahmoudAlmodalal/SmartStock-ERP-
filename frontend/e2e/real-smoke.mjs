@@ -3016,6 +3016,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await quoteMissingPrice.innerText()).includes("RAM-001 has no selling price") &&
       (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
       await draftList.inputValue() === selectedSource && await admin.locator('[data-test="quote-create"]').isEnabled());
+    await admin.route(url => url.pathname.endsWith(".create_sales_quote"),
+      route => route.fulfill({ status: 400, json: { error: { code: "validation_error", fields: {
+        lines: "Use active company products.", product_id: ram,
+      } } } }), { times: 1 });
+    await admin.locator('[data-test="quote-create"]').click();
+    const unavailableQuoteLine = admin.locator('[data-test="quote-line-unavailable"]');
+    await unavailableQuoteLine.waitFor();
+    check("real: simulated unavailable quote product focuses the exact draft row without removing it",
+      (await unavailableQuoteLine.innerText()).includes("RAM-001 × 2") &&
+      (await unavailableQuoteLine.innerText()).includes("Item unavailable") &&
+      await unavailableQuoteLine.evaluate(row => row === document.activeElement) &&
+      await draftList.inputValue() === selectedSource);
     const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
     check("real: Arabic keypad quantity stages one native quote line with two units, even after a SKU search",
       sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);

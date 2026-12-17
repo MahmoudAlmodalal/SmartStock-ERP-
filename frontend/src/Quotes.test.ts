@@ -508,12 +508,14 @@ it("describes a missing selling price as a quote issue and keeps the selected li
 
 it("names the exact staged SKU when the product is no longer available", async () => {
   const item: Product = { product_id: "sku", sku: "SKU-001", name: "Fixture product", active: true, unit_code: "pcs" };
+  const other = { ...item, product_id: "other", sku: "SKU-002" };
   vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14",
     customers: [{ customer_id: "buyer", display_name: "Buyer", destination_country: "DE" }], price_lists: [], quotes: [] });
-  vi.spyOn(api, "catalog").mockResolvedValue({ products: [item], total: 1 });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [item, other], total: 2 });
   const post = vi.spyOn(api, "createSalesQuote").mockRejectedValueOnce(new ApiError("validation_error", 400, "Unavailable", { lines: "Use active company products.", product_id: item.product_id }));
   const root = document.createElement("div");
   const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  document.body.append(root);
   app.mount(root);
   const flush = async () => { for (let i = 0; i < 6; ++i) await Promise.resolve(); await nextTick(); };
   const button = (key: string) => root.querySelector<HTMLButtonElement>(`[data-test="${key}"]`)!;
@@ -525,6 +527,10 @@ it("names the exact staged SKU when the product is no longer available", async (
   try {
     await flush();
     choose("quote-select-customer", "buyer");
+    choose("quote-product", "other");
+    await flush();
+    button("quote-line-add").click();
+    await flush();
     choose("quote-product", "sku");
     await flush();
     button("quote-line-add").click();
@@ -535,5 +541,17 @@ it("names the exact staged SKU when the product is no longer available", async (
     expect(root.querySelector('[data-test="quote-unavailable-draft-sku"]')?.textContent?.trim()).toBe(t("quoteUnavailableDraftSku", { sku: item.sku }));
     expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU-001 × 1");
     expect(root.querySelector('[data-test="quote-pending"]')).toBeNull();
-  } finally { app.unmount(); }
+    const marked = root.querySelector<HTMLElement>('[data-test="quote-line-unavailable"]')!;
+    expect(marked.textContent).toContain("SKU-001");
+    expect(marked.textContent).not.toContain("SKU-002");
+    expect(marked.textContent).toContain(t("quoteUnavailableLine"));
+    expect(document.activeElement).toBe(marked);
+    expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU-002 × 1");
+    marked.querySelector<HTMLButtonElement>('[data-test="quote-line-remove"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="quote-unavailable-draft-sku"]')).toBeNull();
+    expect(root.querySelector('[data-test="quote-line-unavailable"]')).toBeNull();
+    expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU-002 × 1");
+    expect(post).toHaveBeenCalledTimes(1);
+  } finally { app.unmount(); root.remove(); }
 });
