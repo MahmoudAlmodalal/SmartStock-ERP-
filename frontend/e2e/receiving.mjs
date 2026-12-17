@@ -1005,10 +1005,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const replenishment = admin.locator("section").filter({ has: admin.getByRole("button", { name: "Stock replenishment", exact: true }) }).last();
   await replenishment.getByRole("combobox").nth(0).selectOption({ index: 1 });
   await replenishment.getByRole("combobox").nth(1).selectOption({ label: "Acme Parts" });
-  await replenishment.getByLabel("Minimum stock").fill("500");
-  await replenishment.getByLabel("Target stock").fill("600");
-  await replenishment.getByLabel("Supplier lead time in days").fill("5");
-  await replenishment.getByRole("button", { name: "Save", exact: true }).click();
+  await replenishment.getByLabel("Minimum stock").fill("٥٠٠");
+  await replenishment.getByLabel("Target stock").fill("٥٠٠");
+  const saveReorderRule = replenishment.locator('[data-test="reorder-save"]');
+  assert(await saveReorderRule.isDisabled());
+  await replenishment.getByLabel("Target stock").fill("٦٠٠");
+  await replenishment.getByLabel("Supplier lead time in days").fill("۵");
+  const savedThresholds = await fixturePostReply(admin, "set_reorder_rule", () => saveReorderRule.click());
+  assert.deepEqual([savedThresholds.body.minimum, savedThresholds.body.target, savedThresholds.body.lead_days], [500, 600, 5]);
   const reorderDraft = replenishment.getByRole("button", { name: /^Draft order for / });
   const readSuggestion = async () => Number((await reorderDraft.innerText()).match(/\d+$/)?.[0]);
   const coveredProduct = await replenishment.getByRole("combobox").nth(0).inputValue();

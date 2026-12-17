@@ -814,6 +814,7 @@ const de: typeof en = {
   reorderTitle: "Nachbestellung",
   reorderMinimum: "Mindestbestand",
   reorderTarget: "Zielbestand",
+  reorderInvalidThresholds: "Geben Sie ganze Zahlen ein: Mindestbestand 0 bis 999.999, Zielbestand über dem Mindestbestand und höchstens 1.000.000, Lieferzeit 0 bis 365 Tage.",
   reorderLead: "Lieferzeit in Tagen",
   reorderRemove: "Nachbestellregel entfernen",
   reorderSupplierInactive: "Lieferant inaktiv",

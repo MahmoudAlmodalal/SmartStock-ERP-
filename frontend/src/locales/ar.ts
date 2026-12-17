@@ -814,6 +814,7 @@ const ar: typeof en = {
   reorderTitle: "إعادة طلب المخزون",
   reorderMinimum: "الحد الأدنى",
   reorderTarget: "الكمية المستهدفة",
+  reorderInvalidThresholds: "أدخل أعدادًا صحيحة: الحد الأدنى من ٠ إلى ٩٩٩٬٩٩٩، والمخزون المستهدف أعلى من الحد الأدنى ولا يتجاوز ١٬٠٠٠٬٠٠٠، والمهلة من ٠ إلى ٣٦٥ يومًا.",
   reorderLead: "مهلة المورد بالأيام",
   reorderRemove: "إزالة إعداد إعادة الطلب",
   reorderSupplierInactive: "المورد غير نشط",

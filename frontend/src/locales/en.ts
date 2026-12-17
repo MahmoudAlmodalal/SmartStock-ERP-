@@ -812,6 +812,7 @@ export default {
   reorderTitle: "Stock replenishment",
   reorderMinimum: "Minimum stock",
   reorderTarget: "Target stock",
+  reorderInvalidThresholds: "Enter whole numbers: minimum 0 to 999,999, target above the minimum and at most 1,000,000, and lead time 0 to 365 days.",
   reorderLead: "Supplier lead time in days",
   reorderRemove: "Remove replenishment rule",
   reorderSupplierInactive: "Supplier inactive",

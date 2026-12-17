@@ -59,12 +59,20 @@ describe("replenishment coverage", () => {
       set(picker, "B");
       await flush();
       set(panel.root.querySelectorAll("select")[1], "supplier");
-      const fields = Array.from(panel.root.querySelectorAll<HTMLInputElement>('input[type="number"]'));
-      ["10", "22", "5"].forEach((value, i) => set(fields[i], value));
+      const fields = Array.from(panel.root.querySelectorAll<HTMLInputElement>('[data-test="reorder-minimum"], [data-test="reorder-target"], [data-test="reorder-lead"]'));
+      const submit = () => panel.root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      for (const values of [["١٠", "١٠", "٥"], ["١٠", "٢٢٫٥", "٥"], ["١٠", "٢٢", "٣٦٦"], ["", "٢٢", "٥"]]) {
+        values.forEach((value, i) => set(fields[i], value));
+        await flush();
+        expect(panel.root.querySelector<HTMLButtonElement>('[data-test="reorder-save"]')?.disabled).toBe(true);
+        submit();
+        expect(write).not.toHaveBeenCalled();
+      }
+      ["١٠", "۲۲", "٥"].forEach((value, i) => set(fields[i], value));
       await lookup("missing");
       expect(picker.value).toBe("B");
-      expect(fields.map(field => field.value)).toEqual(["10", "22", "5"]);
-      panel.root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      expect(fields.map(field => field.value)).toEqual(["١٠", "۲۲", "٥"]);
+      submit();
       await flush();
       expect(write).toHaveBeenCalledExactlyOnceWith({
         company_id: "company", product_id: "B", supplier_id: "supplier", minimum: 10, target: 22, lead_days: 5,
@@ -111,7 +119,7 @@ describe("replenishment coverage", () => {
       await flush();
       [...panel.root.querySelectorAll("button")].find(b => b.textContent?.trim() === "A")!.click();
       await flush();
-      const minimum = panel.root.querySelector<HTMLInputElement>('input[type="number"]')!;
+      const minimum = panel.root.querySelector<HTMLInputElement>('[data-test="reorder-minimum"]')!;
       minimum.value = "9";
       minimum.dispatchEvent(new Event("input"));
       await flush();
@@ -155,7 +163,7 @@ describe("replenishment coverage", () => {
       const button = (label: string) => [...panel.root.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
       button("A")!.click();
       await flush();
-      const values = () => [...panel.root.querySelectorAll<HTMLInputElement>('input[type="number"]')].map(input => input.value);
+      const values = () => [...panel.root.querySelectorAll<HTMLInputElement>('[data-test="reorder-minimum"], [data-test="reorder-target"], [data-test="reorder-lead"]')].map(input => input.value);
       const supplierSelect = panel.root.querySelectorAll("select")[1];
       expect(values()).toEqual(["8", "12", "3"]);
       expect(supplierSelect.value).toBe("supplier");

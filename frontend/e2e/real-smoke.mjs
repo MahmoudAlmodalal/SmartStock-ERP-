@@ -1040,9 +1040,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await rulePicker.selectOption(found.product_id);
       const supplierSelect = replenishment.getByRole("combobox").nth(1);
       await supplierSelect.selectOption({ label: "Smoke Supplier" });
-      await replenishment.getByLabel("Minimum stock").fill("11");
-      await replenishment.getByLabel("Target stock").fill("23");
-      await replenishment.getByLabel("Supplier lead time in days").fill("4");
+      await replenishment.getByLabel("Minimum stock").fill("١١");
+      const reorderTarget = replenishment.getByLabel("Target stock");
+      const reorderSave = replenishment.locator('[data-test="reorder-save"]');
+      await reorderTarget.fill("١١");
+      assert(await reorderSave.isDisabled());
+      await reorderTarget.fill("٢٣");
+      await replenishment.getByLabel("Supplier lead time in days").fill("۴");
       await ruleSearch.fill("no-matching-reorder-sku");
       await replenishment.locator('[data-test="reorder-search-empty"]').waitFor();
       assert.equal(await rulePicker.inputValue(), found.product_id);
@@ -1051,7 +1055,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         () => replenishment.getByRole("button", { name: "Save", exact: true }).click());
       const rules = (await (await rulesRead).json()).message.rules;
       const retrieved = rules.find(rule => rule.product_id === found.product_id);
-      check("real: replenishment saves and reloads thresholds for a SKU outside the first Catalog page",
+      check("real: Arabic keypad replenishment thresholds save and reload for a SKU outside the first Catalog page",
         savedRule.body.product_id === found.product_id && retrieved?.sku === "SMOKE-2" &&
         retrieved.supplier_id === savedRule.body.supplier_id && retrieved.minimum === 11 &&
         retrieved.target === 23 && retrieved.lead_days === 4);
