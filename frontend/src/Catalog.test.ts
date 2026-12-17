@@ -416,7 +416,7 @@ describe("catalog product editor", () => {
     await flush();
     const amount = root.querySelector<HTMLInputElement>('[data-test="supplier-bill-preview-quantity"]')!;
     const chosen = root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview-selected"]')!;
-    for (const invalid of ["3", "1.5", "0", "-1"]) {
+    for (const invalid of ["٣", "١٫٥", "۰", "-١", "١٬٠٠٠"]) {
       amount.value = invalid;
       amount.dispatchEvent(new Event("input"));
       chosen.click();
@@ -425,7 +425,7 @@ describe("catalog product editor", () => {
     }
     expect(preview).toHaveBeenCalledTimes(2);
     preview.mockResolvedValueOnce({ ...matched, receipt_subtotal: "10.00", lines: [{ ...matched.lines[0], quantity: 1, subtotal: "10.00" }] });
-    amount.value = "1";
+    amount.value = "۱";
     amount.dispatchEvent(new Event("input"));
     chosen.click();
     await flush();

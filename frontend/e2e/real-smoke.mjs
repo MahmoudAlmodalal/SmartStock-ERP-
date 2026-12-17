@@ -584,16 +584,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         JSON.stringify(previewPosts) === '["preview_supplier_bill"]');
       await previewLot.locator('[data-test="supplier-bill-preview-select"]').click();
       const quantity = previewLot.locator('[data-test="supplier-bill-preview-quantity"]');
-      await quantity.fill("3");
-      await previewLot.locator('[data-test="supplier-bill-preview-selected"]').click();
-      await previewLot.locator('[data-test="supplier-bill-preview-quantity-error"]').waitFor();
-      assert.equal(previewPosts.length, 1);
-      await quantity.fill("1");
+      for (const invalid of ["٣", "١٫٥", "٠"]) {
+        await quantity.fill(invalid);
+        await previewLot.locator('[data-test="supplier-bill-preview-selected"]').click();
+        await previewLot.locator('[data-test="supplier-bill-preview-quantity-error"]').waitFor();
+        assert.equal(previewPosts.length, 1);
+      }
+      await quantity.fill("١");
       const selected = await fixturePostReply(admin, "preview_supplier_bill",
         () => previewLot.locator('[data-test="supplier-bill-preview-selected"]').click());
       const selectedSubtotal = await previewLot.locator('[data-test="supplier-bill-preview-total"]').innerText();
       const selectedLine = await previewLot.locator('[data-test="supplier-bill-preview-result-line"] bdi').allInnerTexts();
-      check("real: Finance can preview one unit of a two-unit supplier receipt without posting a bill",
+      check("real: Arabic keypad quantity previews one received supplier unit without posting a bill",
+        selected.body.lines.length === 1 && selected.body.lines[0].quantity === 1 &&
         selected.data.posted === false && selected.data.lines[0].quantity === 1 && selected.data.receipt_subtotal === "10.00" &&
         selectedSubtotal === "10.00 EUR" && JSON.stringify(previewPosts) === '["preview_supplier_bill","preview_supplier_bill"]');
       check("real: supplier bill preview displays the exact SKU, selected quantity, original rate, and line subtotal",

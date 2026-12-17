@@ -16,7 +16,7 @@ import SupplierPriceProposal from "./SupplierPriceProposal.vue";
 import { t } from "./i18n";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
-import { directCountQuantity, normalizeUnitDigits } from "./unit-quantity";
+import { directCountQuantity, normalizeUnitDigits, wholeUnitQuantity } from "./unit-quantity";
 
 const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
@@ -189,8 +189,8 @@ function previewSelectedQuantities(orderId: string, receipt: SupplierReceipt) {
   for (const line of receipt.bill_preview_lines ?? []) {
     const entered = choice.quantities[line.receipt_line_id]?.trim();
     if (!entered) continue;
-    const qty = Number(entered);
-    if (!/^\d+$/.test(entered) || !Number.isSafeInteger(qty) || qty < 1 || qty > line.quantity) {
+    const qty = wholeUnitQuantity(entered);
+    if (qty === null || qty < 1 || qty > line.quantity) {
       choice.invalid = true;
       return;
     }
