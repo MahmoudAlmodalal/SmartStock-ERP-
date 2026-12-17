@@ -137,6 +137,12 @@ When Shared Receiving cannot load the selected delivery, the line editor, scanne
 
 If access is refused, check the active company and warehouse assignment with the authorized supervisor. Do not open a new delivery as a substitute for checking the intended one. This covers opening the panel, not reconciling an earlier confirmation with an uncertain result.
 
+## Reload a shared delivery after the line was saved
+
+If SmartStock says a line change was saved but the list cannot be refreshed, do not add or hand over the line again. Select **Retry** to load the same delivery. Editing and confirmation stay disabled until the fresh list appears. Check the saved line and its current assignee before continuing.
+
+This message confirms a draft-line change, not a stock posting. If the save itself was not acknowledged, or a stock confirmation is uncertain, stop and reconcile the delivery with the authorized supervisor before sending anything again.
+
 ## Recheck assigned pick shelves on the fixture phone
 
 The assigned-pick preview is a read-only exercise on the disposable fixture. After leaving and returning to the screen, wait for SmartStock to finish checking the current pick shelves. Do not use a shelf you saw before leaving the screen. Continue the exercise only when the refreshed list appears.

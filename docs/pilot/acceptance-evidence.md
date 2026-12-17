@@ -37,6 +37,10 @@ These are engineering checks, not pilot sign-offs. See also the [incoming hold a
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
 
+### Reloading an acknowledged shared receiving draft
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49999759490) saved a serialized draft line, then interrupted the list read. SmartStock showed that the change was saved and kept editing and stock confirmation disabled. **Retry** loaded the same delivery, showed exactly one draft line and did not repeat the save or change either shelf's stock ledger. All 248 browser checks and the second-site restore passed. See [the runbook for an acknowledged save](runbook.md#reload-a-shared-delivery-after-the-line-was-saved).
+
 ### Recovering a saved product draft
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49982407169) interrupted the read of a saved product draft. **Reload saved draft** read the same company's workspace and restored the saved SKU without creating a product or writing a workspace preference during the retry. All 246 browser checks and the second-site restore passed. A separate local browser check with a mock API verified that newer form edits and a different saved draft are both preserved without a write. See [draft recovery in the runbook](runbook.md#recover-a-workspace-draft-after-a-failed-read).
