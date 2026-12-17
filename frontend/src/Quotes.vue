@@ -90,6 +90,22 @@ const portalContacts = ref<PortalContact[]>([]);
 type DraftLine = { product_id: string; sku: string; quantity: number };
 type PendingQuote = { request: QuoteSubmission & { operation_ref: string }; draft: DraftLine[] };
 const lines = ref<DraftLine[]>([]);
+const lineEdit = ref<{ productId: string; raw: string }>();
+const lineEditUnits = computed(() => {
+  const units = wholeUnitQuantity(lineEdit.value?.raw ?? "");
+  return units !== null && units >= 1 && units <= 999999 ? units : null;
+});
+function editDraftLine(line: DraftLine) {
+  if (busy.value || pendingQuote.value || lineEdit.value) return;
+  lineEdit.value = { productId: line.product_id, raw: String(line.quantity) };
+}
+function confirmLineEdit() {
+  const edit = lineEdit.value;
+  const units = lineEditUnits.value;
+  if (busy.value || pendingQuote.value || !edit || units === null) return;
+  lines.value = lines.value.map(line => line.product_id === edit.productId ? { ...line, quantity: units } : line);
+  lineEdit.value = undefined;
+}
 const pendingQuote = ref<PendingQuote | null>(null);
 const quoteStorageError = ref<"blocked" | "cleanup" | null>(null);
 const resolvedQuote = ref<"saved" | "rejected" | null>(null);
@@ -305,7 +321,7 @@ function confirmQuoteList() {
   proposedQuoteList.value = null;
 }
 
-const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && proposedQuoteList.value === null && !unavailableQuoteList.value && !!quoteCustomer.value && !!lines.value.length
+const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && proposedQuoteList.value === null && !lineEdit.value && !unavailableQuoteList.value && !!quoteCustomer.value && !!lines.value.length
   && !!today.value && !!validUntil.value && validUntil.value >= today.value);
 
 function clearPendingQuote(attempt: PendingQuote) {
@@ -547,7 +563,15 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
             <span v-if="!unavailableQuoteList" class="text-sm" data-test="quote-line-price-source">
               {{ quoteLineUsesOverride(line.product_id) ? t("quoteLineListPrice") : t("quoteCatalogPrice") }}
             </span>
-            <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button>
+            <div v-if="lineEdit?.productId === line.product_id" class="flex flex-wrap gap-2">
+              <label>{{ t("quantity") }} <input v-model="lineEdit.raw" type="text" inputmode="numeric" dir="ltr"
+                :class="input" :aria-invalid="lineEditUnits === null" data-test="quote-line-edit-units" /></label>
+              <span v-if="lineEditUnits === null" role="status">{{ t("quoteWholeQuantity") }}</span>
+              <button type="button" :class="button" :disabled="busy || lineEditUnits === null" data-test="quote-line-apply" @click="confirmLineEdit">{{ t("quoteApplyQuantity") }}</button>
+              <button type="button" :class="button" data-test="quote-line-cancel-edit" @click="lineEdit = undefined">{{ t("cancel") }}</button>
+            </div>
+            <button v-else type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-edit" @click="editDraftLine(line)">{{ t("quoteEditQuantity") }}</button>
+            <button type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-remove" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button>
           </li>
         </ul>
         <p v-if="lines.length && selectedQuotePriceList" class="text-sm">{{ t("quoteCatalogFallback") }}</p>

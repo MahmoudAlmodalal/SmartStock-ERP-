@@ -52,7 +52,7 @@ it("stages a searched active SKU once and makes it selectable again when removed
     expect(draft.textContent).toContain("SKU-101 × 3");
     expect(options()).toEqual([""]);
     expect(add.disabled).toBe(true);
-    draft.querySelector("button")!.click();
+    draft.querySelector<HTMLButtonElement>('[data-test="quote-line-remove"]')!.click();
     await nextTick();
     expect(options()).toEqual(["", "off-page"]);
   } finally {
@@ -456,5 +456,20 @@ it("requires explicit review before replacing the pricing source of a populated 
     expect(button("quote-create").disabled).toBe(false);
     expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU × 1");
     expect(root.querySelector('[data-test="quote-line-price-source"]')?.textContent?.trim()).toBe(t("quoteLineListPrice"));
+    button("quote-line-edit").click();
+    await flush();
+    const edited = root.querySelector<HTMLInputElement>('[data-test="quote-line-edit-units"]')!;
+    edited.value = "٢٫٥";
+    edited.dispatchEvent(new Event("input"));
+    await flush();
+    expect(button("quote-line-apply").disabled).toBe(true);
+    expect(button("quote-create").disabled).toBe(true);
+    edited.value = "٣";
+    edited.dispatchEvent(new Event("input"));
+    await flush();
+    button("quote-line-apply").click();
+    await flush();
+    expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU × 3");
+    expect(source.value).toBe("one");
   } finally { app.unmount(); }
 });

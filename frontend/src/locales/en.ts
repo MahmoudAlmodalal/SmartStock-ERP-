@@ -1008,6 +1008,8 @@ export default {
   quoteShowRecent: "Show recent quotes",
   quoteLookupEmpty: "No quote matches this reference.",
   quoteValidUntil: "Valid until",
+  quoteEditQuantity: "Edit quantity",
+  quoteApplyQuantity: "Apply quantity",
   quoteWholeQuantity: "Enter a whole quantity from 1 to 999,999.",
   quoteAddLine: "Add line",
   quotePending: "This quote is awaiting confirmation. Retry the same submission before creating another quote.",

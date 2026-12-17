@@ -1010,6 +1010,8 @@ const de: typeof en = {
   quoteShowRecent: "Letzte Angebote anzeigen",
   quoteLookupEmpty: "Zu dieser Referenz wurde kein Angebot gefunden.",
   quoteValidUntil: "Gültig bis",
+  quoteEditQuantity: "Menge bearbeiten",
+  quoteApplyQuantity: "Menge übernehmen",
   quoteWholeQuantity: "Geben Sie eine ganze Menge von 1 bis 999.999 ein.",
   quoteAddLine: "Position hinzufügen",
   quotePending: "Dieses Angebot wartet auf Bestätigung. Wiederholen Sie dieselbe Übermittlung, bevor Sie ein neues Angebot erstellen.",

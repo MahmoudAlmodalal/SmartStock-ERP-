@@ -2993,6 +2993,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.locator('[data-test="quote-create"]').isEnabled());
     check("real: draft lines distinguish the selected price-list override from the catalog fallback",
       (await lineSource.innerText()).trim() === "Price list override");
+    await admin.locator('[data-test="quote-line-edit"]').click();
+    const lineUnits = admin.locator('[data-test="quote-line-edit-units"]');
+    await lineUnits.fill("٢٫٥");
+    assert(await admin.locator('[data-test="quote-line-apply"]').isDisabled());
+    assert(await admin.locator('[data-test="quote-create"]').isDisabled());
+    await lineUnits.fill("٣");
+    await admin.locator('[data-test="quote-line-apply"]').click();
+    assert((await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 3"));
+    await admin.locator('[data-test="quote-line-edit"]').click();
+    await lineUnits.fill("٢");
+    await admin.locator('[data-test="quote-line-apply"]').click();
+    check("real: Arabic keypad whole quantities edit the exact staged quote line without changing its price source",
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
+      await draftList.inputValue() === selectedSource);
     const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
     check("real: Arabic keypad quantity stages one native quote line with two units, even after a SKU search",
       sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);
