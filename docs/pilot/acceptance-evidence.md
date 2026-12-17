@@ -33,6 +33,10 @@ The accepted-only native receipt check compares the full received count with the
 
 These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
+### A different recorded label during an assembly inspection
+
+[The disposable ERPNext browser run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50026641000) simulated a different recorded label in the inspection read while a checklist was open. The old observations could not be saved. Starting a new check used the recorded label and blank fields; neither the refresh nor restart wrote an inspection. All 252 browser checks and the second-site restore passed. See [how to handle a different label](runbook.md#if-a-different-device-label-appears-during-assembly-inspection). The test did not record a second technician's observation or release a shipment from the simulated result.
+
 ### Customer portal search after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50021224926) opened the native customer portal for a granted synthetic account and interrupted the order read. It showed neither partial list as a result. Retrying fetched orders and repairs for the same account and term without any write from the portal. The synthetic grant was removed after the check. All 251 browser checks and the second-site restore passed. See [how to retry a portal search](runbook.md#retry-an-interrupted-search-in-the-customer-portal).

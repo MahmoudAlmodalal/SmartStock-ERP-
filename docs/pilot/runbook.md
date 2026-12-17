@@ -131,6 +131,12 @@ In the same browser tab, reselect the original seller, marketplace and file if y
 
 If any order is still missing, changed or in review, the original draft stays visible and saving remains paused. Keep the original source in its approved location and have the Operations lead reconcile the order references before any retry. When eligible order references are missing, the preview shows up to 25 of them and states the total. Rows already in review are listed separately. The [synthetic ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49844578262) showed that the list includes the missing reference but not the identical order already recorded. A preview is not evidence that the earlier request failed. The tab stores only a matching fingerprint; it does not store the original file. If you close the tab or cannot recover the original file, ask the Operations lead to reconcile before attempting another save. The [same-tab ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49851232866) rejected a different file without sending it and previewed the original without repeating the save.
 
+## If a different device label appears during assembly inspection
+
+Stop before saving the open checklist. Verify the physical device label and its work order. If the recorded label is for the device at the bench, choose **Start a blank check for the recorded label** and perform the checks again. Do not copy check results across devices. If the labels do not agree, have the warehouse lead reconcile the work order before proceeding.
+
+This is not a shipment release. A passing checklist does not replace the separate verification of the device serial for dispatch. If a previous save was not acknowledged, reconcile that exact inspection instead of starting a substitute check.
+
 ## Retry an interrupted search in the customer portal
 
 If the portal cannot load orders and repairs for a search, neither partial list is presented as a result. To retry, leave the same customer account and search text selected and choose **Retry**. To use a different account or term, submit a new search. Retry only reads records; it does not submit a return, resend a document or change an order or repair.
