@@ -980,6 +980,7 @@ const de: typeof en = {
   quotePriceLists: "Preislisten",
   quoteNewPriceList: "Neue Preisliste",
   quotePriceListName: "Name der Preisliste",
+  quoteInvalidPrice: "Geben Sie einen positiven Stückpreis mit höchstens zwei Dezimalstellen und ohne Tausendertrennzeichen ein.",
   quoteSetPrice: "Preis festlegen",
   quoteRemove: "Entfernen",
   quoteNew: "Neues Angebot",

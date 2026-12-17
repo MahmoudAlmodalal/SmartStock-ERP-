@@ -2885,9 +2885,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const ram = await priceProduct.locator("option").filter({ hasText: /^RAM-001 ·/ }).getAttribute("value");
     assert.ok(ram);
     await priceProduct.selectOption(ram);
-    await admin.fill('[data-test="quote-price-value"]', "15.50");
+    for (const invalid of ["١٥٫٥٠١", "١٥٬٥٠", "٠"]) {
+      await admin.fill('[data-test="quote-price-value"]', invalid);
+      assert(await admin.locator('[data-test="quote-price-add"]').isDisabled());
+    }
+    await admin.fill('[data-test="quote-price-value"]', "١٥٫٥٠");
     await admin.click('[data-test="quote-price-add"]');
-    await fixturePostReply(admin, "save_sales_price_list", () => admin.click('[data-test="quote-price-list-save"]'));
+    const keypadPrice = await fixturePostReply(admin, "save_sales_price_list", () => admin.click('[data-test="quote-price-list-save"]'));
+    assert.equal(keypadPrice.body.prices[ram], "15.50");
     await admin.selectOption('[data-test="quote-select-customer"]', { label: `${buyer} · DE` });
     await admin.selectOption('[data-test="quote-select-price-list"]', { label: priceList });
     await admin.selectOption('[data-test="quote-product"]', ram);
@@ -2935,6 +2940,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(retriedQuote.data, sentQuote.data);
     await quotePending.waitFor({ state: "detached" });
     const savedQuote = retriedQuote.data;
+    check("real: an Arabic keypad price persists at exact cents and is used by its two-unit quote",
+      keypadPrice.data.prices[ram] === "15.50" && savedQuote.total === "31.00");
     const quote = admin.locator('[data-test="quote-result"]').filter({ hasText: savedQuote.quote_id });
     await quote.waitFor();
     check("real: retry returns the original quote without a duplicate",

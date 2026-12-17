@@ -2197,7 +2197,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.fill('[data-test="quote-price-list-name"]', "Trade prices");
     await findQuoteSku("quote-price-sku-search");
     await pricePicker.selectOption(quotedProduct);
-    await admin.fill('[data-test="quote-price-value"]', "15.50");
+    await admin.fill('[data-test="quote-price-value"]', "١٥٫٥٠١");
+    assert(await admin.locator('[data-test="quote-price-add"]').isDisabled());
+    await admin.fill('[data-test="quote-price-value"]', "۱۵٫۵۰");
     await admin.click('[data-test="quote-price-add"]');
     await admin.locator('[data-test="quote-price-sku-search"]').fill("NO-MATCH-SMARTSTOCK");
     await admin.locator('[data-test="quote-price-search-empty"]').waitFor();

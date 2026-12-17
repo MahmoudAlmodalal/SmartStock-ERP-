@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { salesPriceInput } from "./sales-price-keypad";
 import { wholeUnitQuantity } from "./unit-quantity";
 import { useDraft } from "./useDraft";
 import SectionLinks from "./SectionLinks.vue";
@@ -32,6 +33,7 @@ const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id =
 const canSavePrices = computed(() => !busy.value && !!priceListName.value.trim()
   && !!Object.keys(prices.value).length && !archivedPrices.value.size);
 const price = ref("");
+const normalizedPrice = computed(() => salesPriceInput(price.value));
 const quoteCustomer = ref("");
 const quoteList = ref("");
 const draftExpiry = ref("");
@@ -136,8 +138,9 @@ function selectPriceList(existing?: SalesPriceList) {
 
 function addPrice() {
   const product = priceProduct.value;
-  if (busy.value || !product || !/^\d+(\.\d{1,2})?$/.test(price.value.trim()) || Number(price.value) <= 0) return;
-  prices.value[product.product_id] = price.value.trim();
+  const exact = normalizedPrice.value;
+  if (busy.value || !product || exact === null) return;
+  prices.value[product.product_id] = exact;
   priceSkus.value[product.product_id] = product.sku;
   priceProduct.value = null;
   price.value = "";
@@ -339,8 +342,11 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           search-test="quote-price" select-test="quote-price-product"
           :input-class="input" :button-class="button" />
         <div class="flex flex-wrap items-end gap-2">
-          <label>{{ t("productSalesRate") }}<input v-model="price" inputmode="decimal" :class="input" data-test="quote-price-value"></label>
-          <button type="button" :class="button" :disabled="busy || !priceProduct || !(Number(price) > 0)" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
+          <label>{{ t("productSalesRate") }}
+            <input v-model="price" inputmode="decimal" dir="ltr" :class="input" :aria-invalid="price !== '' && normalizedPrice === null" data-test="quote-price-value">
+            <span v-if="price !== '' && normalizedPrice === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span>
+          </label>
+          <button type="button" :class="button" :disabled="busy || !priceProduct || normalizedPrice === null" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
         </div>
         <ul v-if="Object.keys(prices).length" class="space-y-1" data-test="quote-price-lines">
           <li v-for="(amount, id) in prices" :key="id">

@@ -980,6 +980,7 @@ const ar: typeof en = {
   quotePriceLists: "قوائم الأسعار",
   quoteNewPriceList: "قائمة أسعار جديدة",
   quotePriceListName: "اسم قائمة الأسعار",
+  quoteInvalidPrice: "أدخل سعر وحدة أكبر من الصفر، بمنزلتين عشريتين على الأكثر ومن دون فواصل الآلاف.",
   quoteSetPrice: "تحديد السعر",
   quoteRemove: "إزالة",
   quoteNew: "عرض سعر جديد",
