@@ -1369,13 +1369,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await admin.waitForSelector('[data-test="picklist"]');
   check("the pick list shows the shelf, SKU and quantity", (await admin.locator('[data-test="picklist"]').innerText()).includes("A-01") && (await admin.locator('[data-test="picklist"]').innerText()).includes("× 5"));
   await shot(admin, "erp-orders-picklist");
-  await admin.fill('[data-test="collect-qty"]', "3");
-  await open2.locator('[data-test="pick-collected"]').click();
+  const collectedInput = open2.locator('[data-test="collect-qty"]');
+  const confirmCollected = open2.locator('[data-test="pick-collected"]');
+  for (const invalid of ["٣٫٥", "٦"]) {
+    await collectedInput.fill(invalid);
+    assert(await confirmCollected.isDisabled() && await collectedInput.getAttribute("aria-invalid") === "true");
+  }
+  await collectedInput.fill("٠");
+  assert(await confirmCollected.isDisabled() && await collectedInput.getAttribute("aria-invalid") === "false");
+  await collectedInput.fill("٣");
+  await confirmCollected.click();
   await admin.waitForSelector('[data-status="picking"]');
   check("a short pick leaves the order partly picked with the rest still to collect", (await open2.locator('[data-test="order-dispatch"]').count()) === 0 && (await open2.locator('[data-test="order-pick"]').count()) === 1);
   await open2.locator('[data-test="order-picklist"]').click();
   await admin.waitForSelector('[data-test="picked-line"]');
-  check("the partly picked order shows what is in staging and what is left", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
+  check("Arabic keypad picks stage only the entered whole quantity, leaving the balance open", (await open2.locator('[data-test="picked-line"]').innerText()).includes("× 3") && (await open2.locator('[data-test="picklist"]').innerText()).includes("× 2"));
   await shot(admin, "erp-orders-short-pick");
   await checkPrintLocales(admin, open2.locator('[data-test="order-print-picklist"]'), { de: "Kommissionierliste", en: "Pick list", ar: "قائمة الجمع" });
   await open2.locator('[data-test="order-pick"]').click();

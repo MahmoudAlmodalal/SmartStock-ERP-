@@ -1298,9 +1298,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const reserved = ord.locator('[data-test="collect-qty"]');
     check("real: the recovered order still has exactly its one reserved unit to pick",
       await reserved.count() === 1 && await reserved.inputValue() === "1");
-    await ord.locator('[data-test="pick-collected"]').click();
+    const confirmCollected = ord.locator('[data-test="pick-collected"]');
+    for (const invalid of ["١٫٥", "٢"]) {
+      await reserved.fill(invalid);
+      assert(await confirmCollected.isDisabled() && await reserved.getAttribute("aria-invalid") === "true");
+    }
+    await reserved.fill("١");
+    const collected = await fixturePostReply(admin, "confirm_pick", () => confirmCollected.click());
     await admin.waitForSelector('[data-status="picked"]', { timeout: 45000 });
-    check("real: the order is picked", true);
+    check("real: Arabic keypad picking confirms the exact reserved whole quantity",
+      collected.body.picked?.length === 1 && collected.body.picked[0].quantity === 1);
     await ord.locator('[data-test="order-dispatch"]').click();
     await admin.waitForSelector('[data-status="dispatched"]', { timeout: 45000 });
     check("real: the order is dispatched", true);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
+import { collectedUnitQuantity } from "./unit-quantity";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
@@ -115,14 +116,13 @@ let printRevision = 0;
 watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, locale],
   () => { ++printRevision; }, { flush: "sync" });
 onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; ++cancellationReadRevision; ++confirmationReadRevision; });
-const collect = ref<Record<string, number | string>>({});
+const collect = ref<Record<string, string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
 const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
 function collectedQuantity(line: PickLine): number {
   if (line.requires_serials) return scans(line).length;
-  const value = collect.value[lineKey(line)];
-  return value === "" ? NaN : Number(value);
+  return collectedUnitQuantity(collect.value[lineKey(line)] ?? "") ?? NaN;
 }
 const serialFormat = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
 function invalidCollected(line: PickLine): boolean {
@@ -855,7 +855,7 @@ function closePickList() {
 }
 function openPickList(o: Order, data: Awaited<ReturnType<typeof api.pickList>>) {
   picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
-  collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), line.quantity]));
+  collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), String(line.quantity)]));
   collectSerials.value = {};
 }
 const showPickList = async (o: Order) => {
@@ -1371,7 +1371,7 @@ onMounted(() => {
                     <textarea dir="ltr" v-model="collectSerials[lineKey(l)]" rows="2" :class="input" :aria-invalid="invalidCollected(l)" data-test="pick-scan-serials"></textarea>
                     <span>{{ scans(l).length }} / {{ l.quantity }}</span>
                   </label>
-                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                  <label v-else>{{ t("orderCollected") }} <input v-model="collect[lineKey(l)]" type="text" inputmode="numeric" dir="ltr" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
                   <p v-if="invalidCollected(l)" class="text-sm text-red-800 dark:text-red-300">
                     {{ t(l.requires_serials ? "pickInvalidSerials" : "pickInvalidQuantity", { maximum: l.quantity }) }}
                   </p>
