@@ -2863,12 +2863,28 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const portalCtx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 390, height: 844 } });
     try {
       const portal = await portalCtx.newPage();
-      await portal.goto(BASE + "/smartstock/#/customer-portal");
+      // The hash entry is development-only; test the actual ERPNext website route.
+      const entry = await portal.goto(BASE + "/smartstock-portal");
+      assert.equal(entry.status(), 200);
+      await portal.locator("#app[data-customer-portal]").waitFor({ state: "attached" });
       await portal.fill('[data-test="usr"]', portalLogin);
       await portal.fill('[data-test="pwd"]', PASSWORD);
-      await portal.click('[data-test="signin-submit"]');
+      const [opened] = await Promise.all([
+        portal.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname.endsWith(".portal_orders") && url.searchParams.get("account_id") === grant.data.grant_id;
+        }),
+        portal.click('[data-test="signin-submit"]'),
+      ]);
+      assert.equal(opened.status(), 200, "The granted synthetic portal account must load its orders.");
+      const initialOrders = (await opened.json()).message.orders;
+      assert.deepEqual(initialOrders.map(row => row.order_id), [converted.order_id]);
+      const initial = initialOrders[0];
+      assert.equal(initial.lines.length, 1);
+      assert.equal(initial.lines[0].sku, "RAM-001");
+      assert.equal(Number(initial.lines[0].quantity), 2);
       const portalOrder = portal.locator('[data-test="portal-order"]');
-      await portalOrder.getByText(/RAM-001 × 2/).waitFor();
+      await portalOrder.getByText(initial.reference, { exact: true }).waitFor();
       const visibleOrder = await portalOrder.innerText();
       const trialSearch = (url, method) => url.pathname.endsWith("." + method)
         && url.searchParams.get("account_id") === grant.data.grant_id
@@ -2899,7 +2915,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
           issue.locator('[data-test="portal-records-retry"]').click(),
         ]);
         assert.deepEqual((await orderRead.json()).message.orders.map(row => row.order_id), [converted.order_id]);
-        await portalOrder.getByText(/RAM-001 × 2/).waitFor();
+        await portalOrder.getByText(initial.reference, { exact: true }).waitFor();
         assert.equal(await portalOrder.innerText(), visibleOrder);
         assert.equal(await issue.count(), 0);
         assert.equal(requests.filter(([method, url]) => method === "GET" && (searchOrders(url) || searchRepairs(url))).length, 2);
