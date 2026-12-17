@@ -446,6 +446,7 @@ export default {
   trackingComponentCheckedAt: "Recorded at:",
   trackingComponentCheckNone: "No physical slot check has been recorded for this device.",
   manufacturingTitle: "Manufacturing schedule and costs",
+  manufacturingDisplayedPeriod: "Displayed period",
   manufacturingEmpty: "No work orders in this period.",
   manufacturingCapacity: "Workstation capacity and load",
   manufacturingLoad: "{planned} of {capacity} minutes scheduled",

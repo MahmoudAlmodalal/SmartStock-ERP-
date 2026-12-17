@@ -18,7 +18,7 @@ const set = (id: string, value: string, event = "input") => {
   input.dispatchEvent(new Event(event));
 };
 
-describe("work order already released while the planning read fails", () => {
+describe("manufacturing planning", () => {
   beforeEach(() => {
     host = document.createElement("div");
     document.body.append(host);
@@ -52,7 +52,47 @@ describe("work order already released while the planning read fails", () => {
     expect(field("release-readback")).toBeNull();
     expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(false);
     expect(host.querySelector("table")).not.toBeNull();
+    expect(field("applied-period").textContent).toContain("2027-01-16 – 2027-01-16");
     expect(read.mock.calls).toEqual(Array.from({ length: 3 }, () => ["company", "2027-01-16", "2027-01-16"]));
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("labels the last verified period when reading a new range fails or the date fields change", async () => {
+    let resolve!: (value: ManufacturingOverview) => void;
+    const later = new Promise<ManufacturingOverview>(done => { resolve = done; });
+    const read = vi.spyOn(api, "manufacturingOverview").mockResolvedValueOnce(report)
+      .mockRejectedValueOnce(new ApiError("server", 503, "Planning read temporarily unavailable"))
+      .mockReturnValueOnce(later);
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    const apply = () => field("period-start").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(field("applied-period")).toBeNull();
+
+    apply();
+    await flush();
+    expect(field("applied-period").textContent).toContain("2027-01-01 – 2027-01-15");
+    expect(host.textContent).toContain(work.work_order);
+
+    set("period-start", "2027-02-01");
+    set("period-end", "2027-02-07");
+    apply();
+    await flush();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(field("applied-period").textContent).toContain("2027-01-01 – 2027-01-15");
+    expect(host.textContent).toContain(work.work_order);
+
+    apply();
+    set("period-end", "2027-02-10");
+    resolve({ ...report, work_orders: [] });
+    await flush();
+    expect(field("applied-period").textContent).toContain("2027-02-01 – 2027-02-07");
+    expect(field<HTMLInputElement>("period-end").value).toBe("2027-02-10");
+    expect(host.textContent).not.toContain(work.work_order);
+    expect(read.mock.calls).toEqual([
+      ["company", "2027-01-01", "2027-01-15"],
+      ["company", "2027-02-01", "2027-02-07"],
+      ["company", "2027-02-01", "2027-02-07"],
+    ]);
+    expect(release).not.toHaveBeenCalled();
   });
 });

@@ -448,6 +448,7 @@ const de: typeof en = {
   trackingComponentCheckedAt: "Erfasst am:",
   trackingComponentCheckNone: "Für dieses Gerät wurde noch keine physische Steckplatzprüfung erfasst.",
   manufacturingTitle: "Fertigungsplan und Kosten",
+  manufacturingDisplayedPeriod: "Angezeigter Zeitraum",
   manufacturingEmpty: "Keine Fertigungsaufträge in diesem Zeitraum.",
   manufacturingCapacity: "Arbeitsplatzkapazität und Auslastung",
   manufacturingLoad: "{planned} von {capacity} Minuten eingeplant",

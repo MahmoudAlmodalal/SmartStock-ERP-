@@ -448,6 +448,7 @@ const ar: typeof en = {
   trackingComponentCheckedAt: "وقت التسجيل:",
   trackingComponentCheckNone: "ما في فحص فعلي مسجّل لمواضع القطع بهالجهاز.",
   manufacturingTitle: "جدول التصنيع وتكاليفه",
+  manufacturingDisplayedPeriod: "الفترة المعروضة",
   manufacturingEmpty: "ما في أوامر تصنيع ضمن هالفترة.",
   manufacturingCapacity: "طاقة محطات العمل وحملها",
   manufacturingLoad: "مجدول {planned} من {capacity} دقيقة",

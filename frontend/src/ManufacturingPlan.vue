@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ManufacturingOverview } from "./api";
 import { numberFormat, t } from "./i18n";
 
@@ -12,7 +12,8 @@ watch(() => props.businessDate, (day) => {
   if (!start.value) start.value = day.slice(0, 8) + "01";
   if (!end.value) end.value = day;
 }, { immediate: true });
-const report = ref<ManufacturingOverview | null>(null);
+const displayed = ref<{ start: string; end: string; report: ManufacturingOverview } | null>(null);
+const report = computed(() => displayed.value?.report ?? null);
 const busy = ref(false);
 const error = ref<ApiError | null>(null);
 const selected = ref("");
@@ -58,7 +59,9 @@ async function run(action: () => Promise<void>) {
 }
 const load = () => run(async () => {
   if (releasedRefresh.value || !start.value || !end.value) return;
-  report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
+  const period = { start: start.value, end: end.value };
+  const report = await api.manufacturingOverview(props.companyId, period.start, period.end);
+  displayed.value = { ...period, report };
   selected.value = "";
 });
 const findBoms = () => run(async () => {
@@ -107,7 +110,7 @@ async function refreshReleased() {
   if (!Array.isArray(updated?.work_orders) || !updated.work_orders.some(row => row.work_order === lookup.work)) {
     throw new ApiError("server", 502, "Released work order not yet visible in the plan.");
   }
-  report.value = updated;
+  displayed.value = { start: lookup.start, end: lookup.end, report: updated };
   selected.value = lookup.work;
   releasedRefresh.value = null;
 }
@@ -215,6 +218,9 @@ function retryBuild() {
       <button type="button" :class="button" :disabled="busy" data-test="planning-reload-released" @click="retryReleased">{{ t("manufacturingReloadPlan") }}</button>
     </div>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
+    <p v-if="!releasedRefresh && displayed" class="subtle" aria-live="polite" data-test="planning-applied-period">
+      {{ t("manufacturingDisplayedPeriod") }}: <bdi dir="ltr">{{ displayed.start }} – {{ displayed.end }}</bdi>
+    </p>
     <p v-if="!releasedRefresh && report && !report.work_orders.length">{{ t("manufacturingEmpty") }}</p>
     <template v-if="!releasedRefresh && report?.capacity.length">
       <h4 class="font-medium">{{ t("manufacturingCapacity") }}</h4>
