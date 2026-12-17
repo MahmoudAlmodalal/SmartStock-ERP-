@@ -981,6 +981,8 @@ export default {
   quotePriceLists: "Price lists",
   quoteNewPriceList: "New price list",
   quotePriceListName: "Price list name",
+  priceListCount: "{count} of {limit} price overrides",
+  priceListLimit: "To add a new SKU, remove an override first. You can still update prices already in this list.",
   priceListConflict: "Someone saved a newer price list. Your changes were not saved.",
   quoteInvalidPrice: "Enter a positive unit price with up to two decimal places and no thousands separators.",
   quoteSetPrice: "Set price",

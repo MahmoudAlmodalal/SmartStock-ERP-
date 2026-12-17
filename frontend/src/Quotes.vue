@@ -32,10 +32,15 @@ const priceProduct = ref<SkuSelection | null>(null);
 const priceSkus = ref<Record<string, string>>({});
 const archivedPriceIds = ref<string[]>([]);
 const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id => id in prices.value)));
+// Match the server's existing limit for distinct price overrides, not the catalog size.
+const PRICE_LIST_LIMIT = 200;
+const priceCount = computed(() => Object.keys(prices.value).length);
 const canSavePrices = computed(() => !busy.value && !priceListConflict.value && !!priceListName.value.trim()
-  && !!Object.keys(prices.value).length && !archivedPrices.value.size);
+  && priceCount.value > 0 && priceCount.value <= PRICE_LIST_LIMIT && !archivedPrices.value.size);
 const price = ref("");
 const normalizedPrice = computed(() => salesPriceInput(price.value));
+const canStagePrice = computed(() => !!priceProduct.value && (priceCount.value < PRICE_LIST_LIMIT
+  || Object.hasOwn(prices.value, priceProduct.value.product_id)));
 const quoteCustomer = ref("");
 const quoteList = ref("");
 const draftExpiry = ref("");
@@ -143,7 +148,7 @@ function selectPriceList(existing?: SalesPriceList) {
 function addPrice() {
   const product = priceProduct.value;
   const exact = normalizedPrice.value;
-  if (busy.value || !product || exact === null) return;
+  if (busy.value || !product || !canStagePrice.value || exact === null) return;
   prices.value[product.product_id] = exact;
   priceSkus.value[product.product_id] = product.sku;
   priceProduct.value = null;
@@ -369,9 +374,11 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
             <input v-model="price" inputmode="decimal" dir="ltr" :class="input" :aria-invalid="price !== '' && normalizedPrice === null" data-test="quote-price-value">
             <span v-if="price !== '' && normalizedPrice === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span>
           </label>
-          <button type="button" :class="button" :disabled="busy || !priceProduct || normalizedPrice === null" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
+          <button type="button" :class="button" :disabled="busy || !canStagePrice || normalizedPrice === null" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
         </div>
-        <ul v-if="Object.keys(prices).length" class="space-y-1" data-test="quote-price-lines">
+        <p role="status" class="text-sm" data-test="quote-price-count">{{ t("priceListCount", { count: priceCount, limit: PRICE_LIST_LIMIT }) }}</p>
+        <p v-if="priceCount >= PRICE_LIST_LIMIT" class="text-sm text-amber-800 dark:text-amber-200" data-test="quote-price-limit">{{ t("priceListLimit") }}</p>
+        <ul v-if="priceCount" class="space-y-1" data-test="quote-price-lines">
           <li v-for="(amount, id) in prices" :key="id">
             {{ skuOf(id) }} · {{ amount }}
             <span v-if="archivedPrices.has(id)" class="font-medium" data-test="quote-price-archived">({{ t("archived") }})</span>

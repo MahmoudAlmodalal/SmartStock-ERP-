@@ -63,6 +63,14 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(float(invoice["total"]), 31)
             self.assertEqual(frappe.db.get_value("Sales Invoice", invoice["invoice"], "customer"), customer_doc)
 
+    def test_price_list_keeps_the_existing_two_hundred_override_limit(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = list_sales(COMPANY_A)["price_lists"]
+            too_many = {f"10000000-0000-4000-8000-{index:012}": "10.00" for index in range(201)}
+            self.assertEqual(code(self, lambda: save_price_list(
+                {"company_id": COMPANY_A, "title": "Oversize fixture list", "prices": too_many})), "validation_error")
+            self.assertEqual(list_sales(COMPANY_A)["price_lists"], before)
+
     def test_stale_price_list_is_rejected_and_exact_read_shows_the_newer_price(self):
         with signed_in_as(ADMINISTRATOR):
             base = {"company_id": COMPANY_A, "title": "Concurrent fixture list"}

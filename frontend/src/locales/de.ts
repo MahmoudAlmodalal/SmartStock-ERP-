@@ -983,6 +983,8 @@ const de: typeof en = {
   quotePriceLists: "Preislisten",
   quoteNewPriceList: "Neue Preisliste",
   quotePriceListName: "Name der Preisliste",
+  priceListCount: "{count} von {limit} Preisabweichungen",
+  priceListLimit: "Entfernen Sie zuerst einen Sonderpreis, um einen neuen Artikel hinzuzufügen. Vorhandene Preise können Sie weiter ändern.",
   priceListConflict: "Eine neuere Preisliste wurde gespeichert. Ihre Änderungen wurden nicht gespeichert.",
   quoteInvalidPrice: "Geben Sie einen positiven Stückpreis mit höchstens zwei Dezimalstellen und ohne Tausendertrennzeichen ein.",
   quoteSetPrice: "Preis festlegen",

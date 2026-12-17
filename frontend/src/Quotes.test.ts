@@ -2,6 +2,7 @@ import { createApp, h, nextTick } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError, type Product } from "./api";
 import Quotes from "./Quotes.vue";
+import { t } from "./i18n";
 
 afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); });
 
@@ -196,5 +197,62 @@ it("keeps a stale price-list draft unsaved and only reloads the exact list on re
     expect(sales).toHaveBeenCalledTimes(1);
     expect(root.querySelector('[data-test="quote-price-lines"]')?.textContent).toContain("17.50");
     expect(name.value).toBe("Spring");
+  } finally { app.unmount(); }
+});
+
+it("keeps 200 overrides editable but blocks a 201st distinct SKU until a slot is freed", async () => {
+  const products: Product[] = Array.from({ length: 201 }, (_, i) =>
+    ({ product_id: "p-" + i, sku: "SKU-" + i, name: "Fixture " + i, active: true, unit_code: "pcs" }));
+  const firstTwoHundred = Object.fromEntries(products.slice(0, 200).map(p => [p.product_id, "10.00"]));
+  const priceList = { price_list_id: "one", title: "Full list", revision: "a", prices: firstTwoHundred };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [priceList], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products, total: products.length });
+  const save = vi.spyOn(api, "saveSalesPriceList").mockImplementation(async body => ({ ...priceList, prices: body.prices }));
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => {
+    for (let i = 0; i < 6; ++i) await Promise.resolve();
+    await nextTick();
+  };
+  try {
+    await flush();
+    Array.from(root.querySelectorAll("button")).find(b => b.textContent?.trim() === "Full list")!.click();
+    await flush();
+    const select = root.querySelector<HTMLSelectElement>('[data-test="quote-price-product"]')!;
+    const amount = root.querySelector<HTMLInputElement>('[data-test="quote-price-value"]')!;
+    const set = root.querySelector<HTMLButtonElement>('[data-test="quote-price-add"]')!;
+    const count = root.querySelector('[data-test="quote-price-count"]')!;
+    const lines = root.querySelector('[data-test="quote-price-lines"]')!;
+    const pick = async (id: string) => {
+      select.value = id;
+      select.dispatchEvent(new Event("change"));
+      amount.value = "١٧٫٥٠";
+      amount.dispatchEvent(new Event("input"));
+      await flush();
+    };
+    await pick("p-200");
+    expect(set.disabled).toBe(true);
+    expect(count.textContent).toBe(t("priceListCount", { count: 200, limit: 200 }));
+    await pick("p-1");
+    expect(set.disabled).toBe(false);
+    set.click();
+    await flush();
+    expect(lines.children[1].textContent).toContain("17.50");
+    expect(lines.children).toHaveLength(200);
+    lines.children[0].querySelector("button")!.click();
+    await flush();
+    expect(count.textContent).toBe(t("priceListCount", { count: 199, limit: 200 }));
+    await pick("p-200");
+    expect(set.disabled).toBe(false);
+    set.click();
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="quote-price-list-save"]')!.click();
+    await flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    const sent = save.mock.calls[0][0].prices;
+    expect(Object.keys(sent)).toHaveLength(200);
+    expect(sent).toMatchObject({ "p-1": "17.50", "p-200": "17.50" });
+    expect(sent).not.toHaveProperty("p-0");
   } finally { app.unmount(); }
 });
