@@ -624,9 +624,17 @@ describe("catalog warehouse switching", () => {
     expect(root.querySelector<HTMLSelectElement>('[data-test="order-product"]')?.value).toBe(offPage.product_id);
     expect(root.querySelector('[data-test="supplier-draft-search-empty"]')).not.toBeNull();
     const qty = root.querySelector<HTMLInputElement>('[data-test="order-qty"]')!;
-    qty.value = "2";
+    const addLine = root.querySelector<HTMLButtonElement>('[data-test="order-add-line"]')!;
+    for (const invalid of ["٢٫٥", "١٠٠٠٠٠١", "٠"]) {
+      qty.value = invalid;
+      qty.dispatchEvent(new Event("input"));
+      addLine.click();
+      await flush();
+      expect(root.querySelector('[data-test="order-line"]')).toBeNull();
+    }
+    qty.value = "۲";
     qty.dispatchEvent(new Event("input"));
-    root.querySelector<HTMLButtonElement>('[data-test="order-add-line"]')!.click();
+    addLine.click();
     await search("");
     expect(root.querySelector('[data-test="order-line"]')?.textContent).toContain("SKU-101 × 2");
   });

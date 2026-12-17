@@ -16,6 +16,7 @@ import SupplierPriceProposal from "./SupplierPriceProposal.vue";
 import { t } from "./i18n";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
+import { normalizeUnitDigits } from "./unit-quantity";
 
 const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
@@ -316,13 +317,14 @@ async function saveSupplier() {
   });
 }
 function currentLine(): DraftLine | null {
-  const q = orderQty.value.trim();
+  const q = normalizeUnitDigits(orderQty.value);
   const product = orderProduct.value;
-  if (!product || !/^\d{1,7}$/.test(q) || Number(q) < 1) return null;
+  const quantity = Number(q);
+  if (!product || !/^\d{1,7}$/.test(q) || quantity < 1 || quantity > 1000000) return null;
   if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
   const rate = orderUnitRate.value.trim();
   if (agreedDraftCurrency.value && (pricedDraftUnavailable.value || !validAgreedRate(rate))) return null;
-  return { product_id: product.product_id, quantity: Number(q), sku: product.sku,
+  return { product_id: product.product_id, quantity, sku: product.sku,
     ...(agreedDraftCurrency.value ? { agreed_unit_rate: rate } : {}) };
 }
 function addLine() {
@@ -1111,7 +1113,7 @@ const catalogColumns=computed(()=>[
               :sku="proposalTarget.sku" :input="input" :button="button" @close="proposalTarget = null" />
             <template v-if="o.status === 'draft' || o.status === 'partial'">
               <label v-for="l in showsPartialReceipt(o) ? o.lines : []" :key="l.product_id" class="flex items-center gap-1" data-test="part-line">{{ supplierSku(l) }}
-                <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
+                <input v-model="partQty[partKey(o.order_id, l.product_id)]" @input="delete partInputError[o.order_id]" :aria-invalid="partInputError[o.order_id]?.productId === l.product_id" inputmode="numeric" dir="ltr" autocomplete="off" :class="[input, 'w-16']" :placeholder="String(remainingFor(l))" :aria-label="t('supplierOrderPartQty', { sku: supplierSku(l) })" data-test="part-qty" /></label>
               <select v-model="receiveShelf[o.order_id]" :class="[input, 'w-auto']" :aria-label="t('colShelf')" data-test="order-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || !!pendingReceipt || hasReceiptDraft(o) || returnHeld(o.order_id) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive" @click="receiveOrder(o)">{{ t("supplierOrderReceive") }}</button>
               <button v-if="showsPartialReceipt(o)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy || !!pendingReceipt || supplierOrdersRefreshing || supplierOrderRefreshError || returnHeld(o.order_id) || !hasShelf(receiveShelf[o.order_id])" data-test="order-receive-part" @click="receivePart(o)">{{ t("supplierOrderReceivePart") }}</button>
@@ -1271,7 +1273,7 @@ const catalogColumns=computed(()=>[
           <ActiveSkuPicker v-model="orderProduct" :company-id="companyId" :products="products"
             :input-class="input" :button-class="button" search-test="supplier-draft" select-test="order-product" />
           <label class="block"><span class="font-medium">{{ t("supplierOrderQty") }}</span>
-            <input v-model="orderQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
+            <input v-model="orderQty" inputmode="numeric" dir="ltr" autocomplete="off" :class="input" :aria-invalid="orderInvalid" data-test="order-qty" />
           </label>
           <label v-if="agreedDraftCurrency" class="block"><span class="font-medium">{{ t("supplierAgreementUnitRate", { currency: agreedDraftCurrency }) }}</span>
             <input v-model="orderUnitRate" dir="ltr" inputmode="decimal" maxlength="14" autocomplete="off" :disabled="!orderSupplier || !orderProduct" :class="input"

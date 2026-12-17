@@ -372,7 +372,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a supplier is added", true);
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
-    await admin.fill('[data-test="order-qty"]', "4");
+    await admin.fill('[data-test="order-qty"]', "٤٫٥");
+    await admin.click('[data-test="order-add-line"]');
+    await admin.locator('[data-test="order-invalid"]').waitFor();
+    assert.equal(await admin.locator('[data-test="order-line"]').count(), 0);
+    await admin.fill('[data-test="order-qty"]', "٤");
     const draftBaseline = await admin.locator('[data-test="supplier-order"]').count();
     const lostDraft = await fixturePostReply(admin, "create_supplier_order",
       () => admin.click('[data-test="order-add"]'), { loseReply: true });
@@ -386,8 +390,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
       draftBaseline + 1, { timeout: 30000 });
     assert.deepEqual(retriedDraft.body, lostDraft.body);
-    check("real: manual supplier draft replay after reload creates only one order",
-      lostDraft.data.order_id === retriedDraft.data.order_id);
+    check("real: Arabic keypad supplier draft records four units and replay returns the same order",
+      lostDraft.body.lines.length === 1 && lostDraft.body.lines[0].quantity === 4 &&
+        lostDraft.data.order_id === retriedDraft.data.order_id);
     const order = admin.locator('[data-test="supplier-order"]').last();
     const replenishment = admin.locator('[data-test="replenishment"]');
     await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
@@ -459,7 +464,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: Finance can reopen the exact saved prices without repricing the supplier draft",
       savedPrices.includes("10 EUR") && savedPrices.includes("5 EUR"));
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
-    await two.locator('[data-test="part-qty"]').first().fill("2");
+    await two.locator('[data-test="part-qty"]').first().fill("۲");
     const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",
       () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), options);
     const fixtureProduct = "a0000000-0000-4000-8002-000000000001";
@@ -480,7 +485,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden", timeout: 30000 });
     assert.deepEqual(replay.body, firstPart.body);
-    check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
+    check("real: an Arabic keypad partial supplier receipt posts two units once",
+      firstPart.body.lines.length === 1 && firstPart.body.lines[0].quantity === 2 &&
+        replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
     await two.locator('[data-test="supplier-proposal-open"]').first().click();
     const proposalPanel = two.locator('[data-test="supplier-proposal-panel"]');

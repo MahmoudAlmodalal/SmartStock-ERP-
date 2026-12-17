@@ -1005,19 +1005,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   // A single-SKU draft can be received in installments without losing the full action.
   await admin.selectOption('[data-test="order-supplier"]', { label: "Acme Parts" });
   await admin.selectOption('[data-test="order-product"]', { index: 1 });
-  await admin.fill('[data-test="order-qty"]', "5");
+  await admin.fill('[data-test="order-qty"]', "٥٫٥");
+  await admin.click('[data-test="order-add-line"]');
+  await admin.locator('[data-test="order-invalid"]').waitFor();
+  assert.equal(await admin.locator('[data-test="order-line"]').count(), 0);
+  await admin.fill('[data-test="order-qty"]', "٥");
   const singleDraft = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
   const single = admin.locator('[data-test="supplier-order"]').last();
   await single.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
   check("a one-product draft offers both full and partial receipts",
     (await single.locator('[data-test="part-qty"]').count()) === 1 &&
     await single.locator('[data-test="order-receive"]').isEnabled());
-  await single.locator('[data-test="part-qty"]').fill("2");
+  await single.locator('[data-test="part-qty"]').fill("۲");
   const singlePart = await fixturePostReply(admin, "receive_supplier_order", () => single.locator('[data-test="order-receive-part"]').click());
   await admin.reload();
   await single.locator('[data-test="part-qty"]').waitFor();
-  check("a one-product order keeps the two received and three open after reload",
-    singlePart.body.order_id === singleDraft.data.order_id && singlePart.body.lines.length === 1 &&
+  check("keypad quantities keep a supplier draft at five units and its partial receipt at two",
+    singleDraft.body.lines[0].quantity === 5 && singlePart.body.order_id === singleDraft.data.order_id && singlePart.body.lines.length === 1 &&
     singlePart.body.lines[0].quantity === 2 && (await single.innerText()).includes("2/5"));
   await single.locator('[data-test="order-shelf"]').selectOption({ label: "A-01" });
   const singleRest = await fixturePostReply(admin, "receive_supplier_order", () => single.locator('[data-test="order-receive"]').click());
