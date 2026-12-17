@@ -15,3 +15,11 @@ export function wholeUnitQuantity(text: string): number | null {
   const quantity = Number(value);
   return Number.isSafeInteger(quantity) ? quantity : null;
 }
+
+/** For the existing direct-count form, zero is a count, not an empty field. */
+export function directCountQuantity(raw: string): number | null {
+  const text = normalizeUnitDigits(raw);
+  if (!/^\d{1,7}$/.test(text)) return null;
+  const units = Number(text);
+  return units <= 1_000_000 ? units : null;
+}

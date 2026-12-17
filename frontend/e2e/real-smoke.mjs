@@ -2090,12 +2090,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.ok((await (await searchResponse).json()).message.products.some(product => product.product_id === omitted.product_id));
     await picker.selectOption(omitted.product_id);
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
-    await admin.fill('[data-test="count-qty"]', "499");
+    await admin.fill('[data-test="count-qty"]', "٤٩٩٫٥");
+    await admin.click('[data-test="count-save"]');
+    await admin.locator('[data-test="count-invalid"]').waitFor();
+    await admin.fill('[data-test="count-qty"]', "٤٩٩");
     await search.fill("no-matching-stock-count-sku");
     await admin.locator('[data-test="count-search-empty"]').waitFor();
     assert.equal(await picker.inputValue(), omitted.product_id);
     const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
-    check("real: stock count saves the selected SKU outside the first Catalog page",
+    check("real: Arabic keypad stock count saves exactly 499 for the SKU outside the first Catalog page",
       first.body.product_id === omitted.product_id && first.count.product_id === omitted.product_id &&
       first.count.counted_quantity === 499);
     await admin.unroute(productList);

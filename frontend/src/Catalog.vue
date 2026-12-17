@@ -16,7 +16,7 @@ import SupplierPriceProposal from "./SupplierPriceProposal.vue";
 import { t } from "./i18n";
 import { parseReceiptLines, type ReceiptInputError } from "./supplier-receipt";
 import { loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
-import { normalizeUnitDigits } from "./unit-quantity";
+import { directCountQuantity, normalizeUnitDigits } from "./unit-quantity";
 
 const props = defineProps<{ userLogin:string; record?: string; companyId: string; initial?: string; status?: string }>();
 const products = ref<Product[]>([]);
@@ -783,14 +783,15 @@ function saveCount() {
   countSaved.value = false;
   const product = countProduct.value;
   const shelf = activeShelves.value.find((row) => row.location_id === countShelf.value);
-  if (!product || !shelf || !/^\d{1,7}$/.test(countQty.value.trim())) {
+  const quantity = directCountQuantity(countQty.value);
+  if (!product || !shelf || quantity === null) {
     countInvalid.value = true;
     return;
   }
   countInvalid.value = false;
   const attempt: CountAttempt = {
     request: { company_id: props.companyId, location_id: shelf.location_id, product_id: product.product_id,
-      counted_quantity: Number(countQty.value.trim()), operation_reference: crypto.randomUUID() },
+      counted_quantity: quantity, operation_reference: crypto.randomUUID() },
     sku: product.sku, shelf: (warehouses.value.find((row) => row.warehouse_id === shelf.warehouse_id)?.name ?? "") + " / " + shelf.location_code,
   };
   try {
@@ -1302,7 +1303,7 @@ const catalogColumns=computed(()=>[
           <select v-model="countShelf" :class="input" data-test="count-shelf"><option value="">–</option><option v-for="s in activeShelves" :key="s.location_id" :value="s.location_id">{{ s.location_code }}</option></select>
         </label>
         <label class="block"><span class="font-medium">{{ t("countCounted") }}</span>
-          <input v-model="countQty" inputmode="numeric" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
+          <input v-model="countQty" inputmode="numeric" dir="ltr" autocomplete="off" :class="input" :aria-invalid="countInvalid" data-test="count-qty" />
         </label>
         <p v-if="countInvalid" role="alert" class="text-red-800 dark:text-red-300" data-test="count-invalid">✕ {{ t("countInvalid") }}</p>
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !!pendingCount || historyLoading" data-test="count-save">{{ t("countSave") }}</button>

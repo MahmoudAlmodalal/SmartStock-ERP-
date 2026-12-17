@@ -683,7 +683,11 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const countPosts = [];
   const recordCount = (request) => { if (isCountPost(request)) countPosts.push(request.postDataJSON()); };
   admin.on("request", recordCount);
-  await admin.fill('[data-test="count-qty"]', "7");
+  await admin.fill('[data-test="count-qty"]', "٧٫٥");
+  await admin.click('[data-test="count-save"]');
+  await admin.locator('[data-test="count-invalid"]').waitFor();
+  assert.equal(countPosts.length, 0);
+  await admin.fill('[data-test="count-qty"]', "۷");
   const firstCount = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
   await admin.locator('[data-test="count-pending"]').waitFor();
   await admin.reload();
@@ -696,7 +700,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   assert.equal(replay.count.replayed, true);
   assert.equal(replay.count.count_id, firstCount.count.count_id);
   assert.equal(replay.count.stock_entry, firstCount.count.stock_entry);
-  check("retrying the exact count after a lost reply leaves one history row and one correction", (await admin.locator('[data-test="count-row"]').innerText()).includes("0 → 7 (+7)"));
+  check("Arabic keypad count saves seven units and replay leaves one correction",
+    firstCount.body.counted_quantity === 7 && (await admin.locator('[data-test="count-row"]').innerText()).includes("0 → 7 (+7)"));
 
   const countHistoryEndpoint = /smartstock\.api\.v1\.list_counts(?:\?|$)/;
   let failHistoryOnce = true;
