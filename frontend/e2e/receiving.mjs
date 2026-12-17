@@ -2853,7 +2853,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
           && another.data.stock_entry !== posted.data.stock_entry && (await history.count()) === 2);
     } finally { admin.off("request", observeParts); }
   } finally { await admin.unroute(repairProducts); }
-  await repair.getByLabel("Cost per hour", { exact: true }).fill("60");
+  const laborRate = repair.locator('[data-test="repair-labor-rate"]');
+  await laborRate.fill("۶۲٫۵۰");
   const laborMinutes = repair.locator('[data-test="repair-labor-minutes"]');
   await laborMinutes.fill("٣٠٫٥");
   assert(await repair.getByRole("button", { name: "Record labor", exact: true }).isDisabled());
@@ -2864,6 +2865,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   };
   admin.on("request", observeLabor);
   try {
+    const saveLabor = repair.getByRole("button", { name: "Record labor", exact: true });
+    for (const invalid of ["٦٢٫٥٠٥", "٦٢٬٥٠", "٠", "١٠٠٠٠٠٠٠٠٠"]) {
+      await laborRate.fill(invalid);
+      assert(await saveLabor.isDisabled());
+    }
+    assert.equal(laborWrites, 0);
+    await laborRate.fill("۶۲٫۵۰");
     const laborReply = await fixturePostReply(admin, "record_repair_labor",
       () => repair.getByRole("button", { name: "Record labor", exact: true }).click(), { loseReply: true });
     const pending = repairsPanel.locator('[data-test="repair-labor-pending"]');
@@ -2871,7 +2879,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await admin.reload();
     await pending.waitFor();
     check("Arabic keypad labor minutes retain their exact value after lost reply and reload",
-      laborReply.body.minutes === 30 && (await pending.innerText()).includes("30"));
+      laborReply.body.minutes === 30 && laborReply.body.hourly_cost === "62.50" && (await pending.innerText()).includes("30"));
     const replay = await fixturePostReply(admin, "record_repair_labor",
       () => repairsPanel.locator('[data-test="repair-labor-retry"]').click(), { failNextRead: "repair_detail" });
     const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
@@ -2882,7 +2890,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       JSON.stringify(replay.body) === JSON.stringify(laborReply.body) && replay.data.activity_id === laborReply.data.activity_id
         && (await confirmation.innerText()).includes(laborReply.data.activity_id));
     await repairsPanel.locator('[data-test="repair-history-retry"]').click();
-    await repair.getByText(/Labor cost 30\.00 EUR/).waitFor();
+    await repair.getByText(/Labor cost 31\.25 EUR/).waitFor();
     check("refreshing labor history does not record or charge labor twice",
       laborWrites === 2 && (await repair.getByLabel("Cost per hour", { exact: true }).inputValue()) === "");
   } finally { admin.off("request", observeLabor); }

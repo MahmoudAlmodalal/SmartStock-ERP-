@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useDraft } from "./useDraft";
 import { wholeUnitQuantity } from "./unit-quantity";
+import { repairHourlyRate } from "./repair-hourly-rate";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
@@ -72,6 +73,7 @@ const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirm
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
 const { status: intakeDraft, canRetryRead: canRetryIntakeDraft, retryRead: retryIntakeDraft }=useDraft(props.companyId,"repair",{intake});
 const labor = ref({ minutes: "30", hourly_cost: "" });
+const laborRate = computed(() => repairHourlyRate(labor.value.hourly_cost));
 const laborMinutes = computed(() => {
   const minutes = wholeUnitQuantity(labor.value.minutes);
   return minutes !== null && minutes >= 1 && minutes <= 10080 ? minutes : null;
@@ -609,10 +611,11 @@ function addPart() {
 
 function addLabor() {
   const minutes = laborMinutes.value;
+  const hourlyCost = laborRate.value;
   if (busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
-    || minutes === null || !(Number(labor.value.hourly_cost) > 0)) return;
+    || minutes === null || hourlyCost === null) return;
   return startActivity({ kind: "labor", request: { ...company, repair_id: detail.value.repair_id,
-    minutes, hourly_cost: String(labor.value.hourly_cost), operation_reference: crypto.randomUUID() } });
+    minutes, hourly_cost: hourlyCost, operation_reference: crypto.randomUUID() } });
 }
 function retryActivity() {
   if (busy.value || !pendingActivity.value) return;
@@ -961,8 +964,12 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
               :aria-invalid="laborMinutes === null" data-test="repair-labor-minutes">
             <span v-if="laborMinutes === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidMinutes") }}</span>
           </label>
-          <label>{{ t("repairHourlyCost") }}<input v-model="labor.hourly_cost" type="number" min="0.01" step="0.01" :class="input" required></label>
-          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || laborMinutes === null">{{ t("repairRecordLabor") }}</button>
+          <label>{{ t("repairHourlyCost") }}
+            <input v-model="labor.hourly_cost" type="text" inputmode="decimal" dir="ltr" :class="input" required
+              :aria-invalid="labor.hourly_cost !== '' && laborRate === null" data-test="repair-labor-rate">
+            <span v-if="labor.hourly_cost !== '' && laborRate === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidHourlyCost") }}</span>
+          </label>
+          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || laborMinutes === null || laborRate === null">{{ t("repairRecordLabor") }}</button>
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>

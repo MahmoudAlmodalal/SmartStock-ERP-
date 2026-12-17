@@ -3660,12 +3660,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const beforeLabor = await readShelf();
     const laborMinutes = detail.locator('[data-test="repair-labor-minutes"]');
     const saveLabor = detail.getByRole("button", { name: "Record labor", exact: true });
-    await detail.getByLabel("Cost per hour", { exact: true }).fill("60");
+    const laborRate = detail.locator('[data-test="repair-labor-rate"]');
+    await laborRate.fill("٦٢٫٥٠");
     for (const invalid of ["٣٠٫٥", "٠", "١٠٠٨١"]) {
       await laborMinutes.fill(invalid);
       assert(await saveLabor.isDisabled());
     }
     await laborMinutes.fill("٣٠");
+    for (const invalid of ["٦٢٫٥٠٥", "٦٢٬٥٠", "٠"]) {
+      await laborRate.fill(invalid);
+      assert(await saveLabor.isDisabled());
+    }
+    await laborRate.fill("٦٢٫٥٠");
     const sentLabor = await fixturePostReply(admin, "record_repair_labor", () => saveLabor.click(), { loseReply: true });
     const laborPending = panel.locator('[data-test="repair-labor-pending"]');
     await laborPending.waitFor();
@@ -3674,12 +3680,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await panel.locator('[data-test="repair-labor-confirmed"]').getByText(sentLabor.data.activity_id, { exact: true }).waitFor();
     const recordedLabor = detail.getByRole("listitem").filter({ hasText: /Labor minutes 30/ });
     await recordedLabor.waitFor();
+    await detail.getByText(/Labor cost 31\.25 EUR/).waitFor();
     const afterLabor = await readShelf();
     check("real: Arabic keypad labor minutes record one exact activity without an extra charge or stock movement",
-      sentLabor.body.minutes === 30 && sentLabor.body.hourly_cost === "60"
+      sentLabor.body.minutes === 30 && sentLabor.body.hourly_cost === "62.50"
         && replayedLabor.data.activity_id === sentLabor.data.activity_id
         && await recordedLabor.count() === 1 && beforeLabor.quantity === afterLabor.quantity);
     assert.deepEqual(replayedLabor.body, sentLabor.body);
+    check("real: Arabic keypad hourly cost preserves cents and yields exactly 31.25 for 30 minutes",
+      sentLabor.body.hourly_cost === "62.50" && (await recordedLabor.innerText()).includes("62.5"));
 
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');

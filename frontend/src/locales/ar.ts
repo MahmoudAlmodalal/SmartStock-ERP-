@@ -582,6 +582,7 @@ const ar: typeof en = {
   repairInvalidMinutes: "أدخل عدد الدقائق الصحيح من ١ إلى ١٠٬٠٨٠.",
   repairMinutes: "دقائق العمل",
   repairHourlyCost: "تكلفة الساعة",
+  repairInvalidHourlyCost: "أدخل تكلفة ساعة أكبر من الصفر، بمنزلتين عشريتين على الأكثر ومن دون فواصل الآلاف.",
   repairStart: "بدء الصيانة",
   repairPartPending: "صرف القطعة بانتظار التأكيد:",
   repairPartRetry: "أعد محاولة صرف نفس القطعة",

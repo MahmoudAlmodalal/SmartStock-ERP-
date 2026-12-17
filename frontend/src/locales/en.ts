@@ -580,6 +580,7 @@ export default {
   repairInvalidMinutes: "Enter whole minutes from 1 to 10,080.",
   repairMinutes: "Labor minutes",
   repairHourlyCost: "Cost per hour",
+  repairInvalidHourlyCost: "Enter a positive hourly cost with up to two decimal places and no thousands separators.",
   repairStart: "Start repair",
   repairPartPending: "This part issue is awaiting confirmation:",
   repairPartRetry: "Retry this part issue",

@@ -582,6 +582,7 @@ const de: typeof en = {
   repairInvalidMinutes: "Geben Sie ganze Minuten von 1 bis 10.080 ein.",
   repairMinutes: "Arbeitsminuten",
   repairHourlyCost: "Kosten je Stunde",
+  repairInvalidHourlyCost: "Geben Sie positive Stundenkosten mit höchstens zwei Dezimalstellen und ohne Tausendertrennzeichen ein.",
   repairStart: "Reparatur starten",
   repairPartPending: "Diese Materialentnahme wartet auf Bestätigung:",
   repairPartRetry: "Diese Materialentnahme erneut anfragen",
