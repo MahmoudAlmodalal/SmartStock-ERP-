@@ -129,6 +129,27 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
     check("real: the mandatory recount opens a blank field and does not reveal the first observation", true);
 
     await recount("observed").fill("٢");
+    const recountReadsBefore = reads.filter(name => name === "blind_recount_status").length;
+    const postsBeforeReturn = posts.length;
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await recount("observed").waitFor({ state: "detached" });
+    await recount("save").waitFor({ state: "detached" });
+    const returned = page.waitForResponse(response =>
+      response.request().method() === "GET" && new URL(response.url()).pathname === methodPath + "blind_recount_status");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pageshow"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const fresh = await returned;
+    assert.equal(fresh.status(), 200);
+    const freshScope = new URL(fresh.url()).searchParams;
+    assert.equal(freshScope.get("company_id"), COMPANY);
+    assert.equal(freshScope.get("baseline_id"), opened.data.baseline_id);
+    await recount("observed").waitFor();
+    assert.equal(await recount("observed").inputValue(), "٢");
+    assert.equal(reads.filter(name => name === "blind_recount_status").length, recountReadsBefore + 1);
+    assert.equal(posts.length, postsBeforeReturn);
+    check("real: the Arabic phone rechecks the same blind recount on return and keeps the unsent observation", true);
     const recounted = await fixturePostReply(page, "save_blind_recount", () => recount("save").click(), { loseReply: true });
     assert.deepEqual(Object.keys(recounted.data), ["attempt_id"]);
     assert.match(recounted.data.attempt_id, uuid);
