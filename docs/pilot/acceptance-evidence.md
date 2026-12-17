@@ -91,6 +91,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50055472987) interrupted the browser reply after the profile save. The form prevented another write while the result was uncertain. Checking the saved settings read the same company, matched the recorded values and did not repeat the save. All 258 browser checks and the second-site restore passed. See [how to check saved company settings](runbook.md#check-company-settings-after-a-lost-save-reply).
 
+### An older company-profile draft does not overwrite current settings
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50059097304) used two snapshots of the same company profile. The Frappe test rejected a save based on the older snapshot without changing the current profile or its audit history. An explicit edit based on the current snapshot then saved successfully. The browser suite also verified a lost reply could still be checked without another write. All 258 browser checks and the second-site restore passed. See [how to review settings changed elsewhere](runbook.md#review-company-settings-changed-in-another-tab).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).

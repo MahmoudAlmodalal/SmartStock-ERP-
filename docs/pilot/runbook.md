@@ -207,6 +207,10 @@ In **Members**, review the company details, dispatch notification setting and or
 
 If the save reply is interrupted, keep the tab open and select **Check saved settings**. This reads the same company without sending the settings again. If the recorded values match, no further save is needed. If they differ, review the retained edits before deliberately saving again. The screen does not assume that a missing reply meant the save failed.
 
+## Review company settings changed in another tab
+
+If company settings changed after your form was loaded, SmartStock refuses the older save without replacing the recorded settings. Your draft remains visible. Copy any edits you still need, then choose **Discard edits and load saved settings** to read the current values. Re-enter only the intended changes before saving. Loading the saved settings does not write them again.
+
 ## Set the order-line limit on an Arabic keyboard
 
 In the company profile, enter the number of units allowed per imported order line, such as **٥٠٠**, or **500**. **٠** or **0** explicitly means no limit. Enter a whole number up to 100,000, without a decimal or grouping separator. An invalid or blank limit blocks saving the company profile instead of quietly removing the limit. Imported lines over the saved limit go to review.
