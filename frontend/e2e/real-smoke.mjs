@@ -1388,6 +1388,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const invoiceMarker = await admin.evaluate(() => Object.entries(sessionStorage)
       .find(([key]) => key.startsWith("smartstock:pending-sales-invoice:"))?.[1]);
     assert.deepEqual(JSON.parse(invoiceMarker), { orderId: recordedInvoice.body.order_id });
+    // The invoice recovery reload also clears unrelated import fields.
+    const { seller_account: returnSeller, marketplace: returnMarket } = saved.body;
+    assert(returnSeller && returnMarket);
     await admin.reload();
     await invoiceCheck.waitFor();
     const invoiceRead = admin.waitForRequest(request => request.method() === "GET"
@@ -1446,8 +1449,6 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await bill.getByRole("heading", { name: "Invoice", exact: true }).waitFor();
     check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");
     await bill.close();
-    const returnSeller = await admin.locator('[data-test="import-seller"]').inputValue();
-    const returnMarket = await admin.locator('[data-test="import-marketplace"]').inputValue();
     await ord.locator('[data-test="return-select-lines"]').click();
     const keypadReturn = ord.locator('[data-test="return-line-quantity"]');
     const submitKeypadReturn = ord.locator('[data-test="return-selected-submit"]');
@@ -1581,7 +1582,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const splitRef = "SMOKE-SPLIT-LOST-1";
     await admin.fill('[data-test="import-file"]', [H, `${splitRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
-    await admin.click('[data-test="import-run"]');
+    const splitImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(splitImport.data.orders_new, 1);
+    assert.equal(splitImport.data.orders_review, 0);
     const split = admin.locator('[data-test="order"]').filter({
       has: admin.getByText(splitRef, { exact: true }),
     });
