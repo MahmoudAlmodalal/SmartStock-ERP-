@@ -1380,7 +1380,18 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
     setAccountingMode("lose_ack");
-    await ord.locator('[data-test="invoice-issue"]').click();
+    const recordedInvoice = await fixturePostReply(admin, "issue_invoice",
+      () => ord.locator('[data-test="invoice-issue"]').click(), { loseReply: true });
+    const invoiceCheck = admin.locator('[data-test="invoice-issue-check"]');
+    await invoiceCheck.waitFor();
+    assert(await ord.locator('[data-test="invoice-issue"]').isDisabled());
+    const invoiceRead = admin.waitForRequest(request => request.method() === "GET"
+      && new URL(request.url()).pathname.endsWith(".get_invoice"));
+    await invoiceCheck.click();
+    const readOrder = new URL((await invoiceRead).url()).searchParams.get("order_id");
+    await ord.getByText(recordedInvoice.data.invoice, { exact: true }).waitFor();
+    check("real: an interrupted invoice issue reads the recorded order invoice without another issue",
+      readOrder === recordedInvoice.body.order_id && await invoiceCheck.count() === 0);
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
     await stage("real-orders-invoiced");

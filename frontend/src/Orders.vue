@@ -403,18 +403,62 @@ const decidePortalReturn = (order: Order, entry: PortalReturn, status: "authoriz
 });
 const invoicePanel = ref<{ order_id: string; shipmentId?: string; data: Invoice } | null>(null);
 const billingReview = ref<{ orderId: string; shipment?: OrderShipment; details: BillingDetails } | null>(null);
-const issueInvoice = (o: Order, billing?: BillingDetails, shipmentId?: string) =>
+type InvoiceIssueScope = { orderId: string; orderLabel: string; shipmentId?: string; deliveryNote?: string };
+const pendingInvoiceIssue = ref<InvoiceIssueScope | null>(null);
+const invoiceNotYetFound = ref<InvoiceIssueScope | null>(null);
+function exactInvoice(data: Invoice, scope: InvoiceIssueScope): Invoice {
+  if (data?.order_id !== scope.orderId || !data.invoice?.trim()
+    || !data.delivery_note?.trim() || (scope.deliveryNote && data.delivery_note !== scope.deliveryNote)
+    || !data.synchronization || !Array.isArray(data.lines)) {
+    throw new ApiError("server", 502, "Missing or mismatched invoice acknowledgement.");
+  }
+  return data;
+}
+function recordIssuedInvoice(scope: InvoiceIssueScope, data: Invoice) {
+  invoicePanel.value = { order_id: scope.orderId, shipmentId: scope.shipmentId, data };
+  if (billingReview.value?.orderId === scope.orderId &&
+    billingReview.value.shipment?.shipment_id === scope.shipmentId) billingReview.value = null;
+}
+const issueInvoice = (o: Order, billing?: BillingDetails, shipment?: OrderShipment) =>
   run(async () => {
-    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), billing, shipment_id: shipmentId });
-    invoicePanel.value = { order_id: o.order_id, shipmentId, data };
-    billingReview.value = null;
+    if (pendingInvoiceIssue.value) return READ_ONLY_ORDER_ACTION;
+    invoiceNotYetFound.value = null;
+    const scope: InvoiceIssueScope = {
+      orderId: o.order_id, orderLabel: o.external_order_id, shipmentId: shipment?.shipment_id, deliveryNote: shipment?.delivery_note,
+    };
+    try {
+      const data = await api.issueInvoice({ company_id: props.companyId, order_id: scope.orderId,
+        operation_reference: crypto.randomUUID(), billing, shipment_id: scope.shipmentId });
+      recordIssuedInvoice(scope, exactInvoice(data, scope));
+    } catch (e) {
+      if (e instanceof ApiError && !e.uncertain) throw e;
+      pendingInvoiceIssue.value = scope;
+      return READ_ONLY_ORDER_ACTION;
+    }
   });
+const checkIssuedInvoice = () => run(async () => {
+  const scope = pendingInvoiceIssue.value;
+  if (!scope) return READ_ONLY_ORDER_ACTION;
+  try {
+    const data = exactInvoice(await api.getInvoice(props.companyId, scope.orderId, scope.shipmentId), scope);
+    recordIssuedInvoice(scope, data);
+    pendingInvoiceIssue.value = null;
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "invoice_not_found" || e.status !== 404) throw e;
+    invoiceNotYetFound.value = scope;
+    pendingInvoiceIssue.value = null;
+  }
+});
 function beginInvoice(order: Order, shipment?: OrderShipment) {
-  if (!props.billingRequired) return issueInvoice(order, undefined, shipment?.shipment_id);
+  if (actionsBlocked.value || pendingInvoiceIssue.value) return;
+  if (!props.billingRequired) return issueInvoice(order, undefined, shipment);
+  if (billingReview.value?.orderId === order.order_id &&
+    billingReview.value.shipment?.shipment_id === shipment?.shipment_id) return;
   billingReview.value = { orderId: order.order_id, shipment, details: { country: "", buyer_type: "b2c", name: "" } };
 }
 function confirmInvoice(order: Order, billing: BillingDetails) {
-  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing, billingReview.value?.shipment?.shipment_id);
+  if (pendingInvoiceIssue.value) return;
+  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing, billingReview.value?.shipment);
 }
 const showInvoice = (o: Order, shipmentId?: string) =>
   run(async () => {
@@ -1032,6 +1076,14 @@ onMounted(() => {
       <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad()">{{ t("ordersRefreshRetry") }}</button>
     </div>
     <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
+      <div v-if="pendingInvoiceIssue" class="space-y-2 rounded border border-amber-600 p-3" data-test="invoice-issue-pending">
+        <p role="status">{{ t("invoiceIssueUnclear", { reference: pendingInvoiceIssue.deliveryNote ?? pendingInvoiceIssue.orderLabel }) }}</p>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+          data-test="invoice-issue-check" @click="checkIssuedInvoice">{{ t("invoiceIssueCheck") }}</button>
+      </div>
+      <p v-else-if="invoiceNotYetFound" role="status" data-test="invoice-issue-not-found">
+        {{ t("invoiceIssueNotFound", { reference: invoiceNotYetFound.deliveryNote ?? invoiceNotYetFound.orderLabel }) }}
+      </p>
       <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
       <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
         <p role="alert">{{ t("shipmentPending", { order: pendingShipment.orderLabel }) }}</p>
@@ -1204,7 +1256,7 @@ onMounted(() => {
                   :aria-expanded="inspectionTarget === o.order_id" data-test="assembly-inspection-open"
                   @click="inspectionTarget = inspectionTarget === o.order_id ? '' : o.order_id">{{ t("buildInspectionTitle") }}</button>
                 <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
-                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'me-1 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingInvoiceIssue" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="o.sales_invoice && o.status === 'dispatched'" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-show" @click="showInvoice(o)">{{ t("invoiceShow") }}</button>
                 <button v-if="o.sales_invoice" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="actionsBlocked" data-test="invoice-print" @click="printInvoice(o)">{{ t("invoicePrint") }}</button>
                 <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :class="[button, 'me-1 border border-slate-500']" :disabled="returnBlocked" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
@@ -1278,7 +1330,7 @@ onMounted(() => {
                 <div class="mt-2 flex flex-wrap gap-1">
                   <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="print(o, 'delivery_note', shipment.shipment_id)">{{ t("orderPrintDelivery") }}</button>
                   <button v-if="shipment.status === 'dispatched'" type="button" :class="[button, 'border border-slate-500']" :aria-expanded="carrierTarget === shipment.shipment_id" @click="carrierTarget = carrierTarget === shipment.shipment_id ? '' : shipment.shipment_id">{{ t("carrierLabel") }}</button>
-                  <button v-if="!shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
+                  <button v-if="!shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingInvoiceIssue" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
                   <template v-if="shipment.sales_invoice">
                     <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="showInvoice(o, shipment.shipment_id)">{{ t("invoiceShow") }}</button>
                     <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" @click="printInvoice(o, shipment.shipment_id)">{{ t("invoicePrint") }}</button>
@@ -1307,7 +1359,7 @@ onMounted(() => {
                 <label>{{ t("billingVerification") }}<input v-model="billingReview.details.verification_reference" maxlength="140" :class="input"></label>
               </template>
               <div class="flex gap-2">
-                <button :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked">{{ t("invoiceIssue") }}</button>
+                <button :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingInvoiceIssue">{{ t("invoiceIssue") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" @click="billingReview = null">{{ t("cancel") }}</button>
               </div>
             </form>

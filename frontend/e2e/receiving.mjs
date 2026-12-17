@@ -1881,8 +1881,32 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   assert.deepEqual(splitShipment.body.lines.map(line => line.quantity), [1]);
   await split.locator('[data-test="order-status"][data-status="partially_dispatched"]').waitFor();
   const firstShipment = split.locator('[data-test="order-shipment"]').first();
-  await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click();
+  const recordedSplitInvoice = await fixturePostReply(admin, "issue_invoice",
+    () => firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).click(), { loseReply: true });
+  const checkSplitInvoice = admin.locator('[data-test="invoice-issue-check"]');
+  await checkSplitInvoice.waitFor();
+  assert(await firstShipment.getByRole("button", { name: "Issue invoice", exact: true }).isDisabled());
+  await admin.route(url => url.pathname.endsWith(".get_invoice"), async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.message.delivery_note = "MOCK-DIFFERENT-DELIVERY";
+    await route.fulfill({ response, json: body });
+  }, { times: 1 });
+  await checkSplitInvoice.click();
+  await admin.locator('[data-test="orders-error"]').waitFor();
+  assert.equal(await split.locator('[data-test="invoice-panel"]').count(), 0);
+  assert.equal(await checkSplitInvoice.count(), 1);
+  const splitInvoiceRead = admin.waitForRequest(request => request.method() === "GET"
+    && new URL(request.url()).pathname.endsWith(".get_invoice"));
+  await checkSplitInvoice.click();
+  const splitReadQuery = new URL((await splitInvoiceRead).url()).searchParams;
   const invoicePanel = split.locator('[data-test="invoice-panel"]');
+  await invoicePanel.getByText(recordedSplitInvoice.data.invoice, { exact: true }).waitFor();
+  check("an interrupted split invoice reads the exact shipment and restores its recorded invoice",
+    splitReadQuery.get("order_id") === recordedSplitInvoice.body.order_id
+    && splitReadQuery.get("shipment_id") === recordedSplitInvoice.body.shipment_id
+    && (await invoicePanel.innerText()).includes(recordedSplitInvoice.data.delivery_note)
+    && await checkSplitInvoice.count() === 0);
   await invoicePanel.getByText(/10\.00 EUR/).waitFor();
   const firstInvoice = await invoicePanel.locator('[data-test="invoice-number"]').innerText();
   await split.locator('[data-test="shipment-dispatch-remaining"]').click();
