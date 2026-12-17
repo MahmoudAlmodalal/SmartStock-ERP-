@@ -75,6 +75,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50046081542) blocked a fractional value and staged **٢** as one line of two units, which stayed intact when the product search changed. After the quote reply was lost, retry returned the same quote without a duplicate. All 256 browser checks and the second-site restore passed. In the local mock browser, a fractional input restored blank rather than being rounded, and **۷** restored as 7. See [the quote entry steps](runbook.md#enter-a-quote-line-quantity-on-an-arabic-keyboard).
 
+### Arabic keypad order-line limit
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50048244340) blocked saving the profile with a fractional order-line limit. The valid keypad entry **٥٠٠** was sent as 500 and remained 500 after reload, with the dispatch preference intact. All 256 browser checks and the second-site restore passed. See [how to enter the order-line limit](runbook.md#set-the-order-line-limit-on-an-arabic-keyboard).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).

@@ -195,6 +195,10 @@ Use **Reload saved draft** in the same company and form. If the form is unchange
 
 If you already entered values and another draft exists, SmartStock keeps the current form visible without replacing the saved draft. The current edits are not safely stored: keep the tab open and record the values you still need in an approved workspace before reloading the page and comparing the two versions. Restoring or autosaving a workspace draft does not submit a quote, create a product or order, enter a repair, or post a finance transaction.
 
+## Set the order-line limit on an Arabic keyboard
+
+In the company profile, enter the number of units allowed per imported order line, such as **٥٠٠**, or **500**. **٠** or **0** explicitly means no limit. Enter a whole number up to 100,000, without a decimal or grouping separator. An invalid or blank limit blocks saving the company profile instead of quietly removing the limit. Imported lines over the saved limit go to review.
+
 ## Refresh the member list after an interrupted read
 
 If the member list fails to refresh, membership and invitation controls stay disabled. Use **Retry** to reload both lists. Retry does not send the last change again. Check the member's current role, receiving permission or active status before deciding whether another change is needed.
