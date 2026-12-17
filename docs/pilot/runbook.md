@@ -121,6 +121,10 @@ Use the same signed-in company and browser tab. If the receipt response is lost,
 
 In rehearsal, interrupt the receipt response on a disposable site, reload the tab, and check that inspection remains unavailable until the receipt is recovered. After retry, verify one quarantine receipt, the original tracked identifiers where applicable, and no restock, scrap or credit at this step. Receiving into quarantine does not approve an inspection. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49810034789) recovered the original quarantine voucher after reload without posting another receipt. If the receipt remains unconfirmed or the tab is gone, have the lead reconcile the original shipment's return history before another receipt is attempted.
 
+## Enter parcel measurements on an Arabic keyboard
+
+On the shipment's quote form, enter the measured weight in kilograms and the three dimensions in centimetres. `١٫٥` means 1.5 kg. Use up to three decimal places and no thousands grouping; an invalid value stops the entire quote request. Review the exact weight, dimensions and quoted service. Requesting a quote does not buy a label.
+
 ## Preview received supplier units on an Arabic keyboard
 
 On the correct supplier order, open the preview for selected received lines. Choose the original receipt row and enter the number of units to review. For example, `١` previews one unit at the original receipt rate. An empty, zero, fractional, or over-remaining quantity cannot produce a selected-line preview. Check the SKU, quantity, original rate and subtotal shown. The preview does not post a supplier invoice, make a payment, or change inventory.

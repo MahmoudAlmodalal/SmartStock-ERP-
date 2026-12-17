@@ -107,6 +107,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50064516433) rejected a fractional and an excessive shipment quantity, then dispatched exactly one unit from **١**. After losing the response, retry returned the same delivery note. The next delivery contained only the one remaining unit. All 258 browser checks and the second-site restore passed. See [the split-shipment quantity steps](runbook.md#enter-split-shipment-quantities-on-an-arabic-keyboard).
 
+### Arabic keypad measurements in a carrier quote
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50082258724) confirmed that the server sent the exact four measurements and their units to a fake quote adapter without making a label purchase or requesting a transaction. A measurement with too many decimals was rejected before reaching the adapter. All 352 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock browser check submitted a quote for 1.5 kg and verified no purchase request. This is not live-provider acceptance. See [entering parcel measurements](runbook.md#enter-parcel-measurements-on-an-arabic-keyboard).
+
 ### Arabic keypad quantity in a selected supplier invoice preview
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50079280457) previewed one of two received units at the original rate of 10.00 EUR without posting a supplier invoice or moving stock. Zero, fractional, or excessive quantities triggered no preview request. After isolating the independent return fixture's persisted draft, all 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [previewing received supplier units on an Arabic keyboard](runbook.md#preview-received-supplier-units-on-an-arabic-keyboard).
