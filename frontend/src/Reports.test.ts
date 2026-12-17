@@ -67,6 +67,48 @@ describe("stock ageing report download", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["permission_denied", 403], ["authentication_required", 401], ["company_inactive", 409],
+  ] as const)("clears the previous summary and comparison after %s", async (code, status) => {
+    const operations = vi.mocked(api.operationsSummary);
+    const base = { business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+      sales: [{ currency: "EUR", total: "501" }], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" } };
+    operations.mockResolvedValueOnce(base)
+      .mockResolvedValueOnce({ ...base, sales: [{ currency: "EUR", total: "702" }] })
+      .mockRejectedValueOnce(new ApiError(code, status, "The report is no longer available."));
+    vi.spyOn(api, "backlog").mockResolvedValue([]);
+    await mount();
+    const compare = [...root.querySelectorAll("button")].find(b => b.textContent?.includes(t("priorPeriod")))!;
+    compare.click();
+    await flush();
+    expect(root.textContent).toContain("501 EUR");
+    expect(root.textContent).toContain("702");
+    root.querySelector('[data-test="reports-summary-period"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(root.textContent).not.toContain("501 EUR");
+    expect(root.textContent).not.toContain("702");
+    expect(root.querySelector('[data-test="reports-summary-period"]')).toBeNull();
+    expect(root.querySelector('[data-test="reports-summary-access-error"]')?.textContent).toBe(t("errors." + code));
+    expect(root.querySelector('[data-test="reports-summary-retry"]')).toBeNull();
+    expect(root.querySelector('[data-test="reports-backlog-history"]')).not.toBeNull();
+    expect(operations).toHaveBeenCalledTimes(3);
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last verified period visible during a temporary summary failure", async () => {
+    vi.mocked(api.operationsSummary).mockRejectedValueOnce(new ApiError("network", 0, "Temporary"));
+    await mount();
+    root.querySelector<HTMLButtonElement>('[data-test="reports-summary-retry"]')!.click();
+    await flush();
+    vi.mocked(api.operationsSummary).mockRejectedValueOnce(new ApiError("server", 503, "Temporary"));
+    root.querySelector('[data-test="reports-summary-period"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(root.textContent).toContain("2026-12-01 – 2026-12-12");
+    expect(root.querySelector('[data-test="reports-summary-access-error"]')).toBeNull();
+    expect(download()).toBeDefined();
+  });
+
   it("uses the site date and month even when the browser still shows December", async () => {
     vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
     const summary = {

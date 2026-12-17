@@ -14,7 +14,8 @@ const auditLastPage = computed(() => audit.value ? Math.max(1, Math.ceil(audit.v
 const auditBusy = ref(false);
 const auditFailedPage = ref<number>();
 const auditAccessError = ref<ApiErrorCode>();
-const error = ref<ApiError>();
+const error = ref<ApiErrorCode | "loadFailed">();
+const summaryAccessError = ref<ApiErrorCode>();
 const busy = ref(false);
 let active = true;
 onBeforeUnmount(() => { active = false; });
@@ -23,13 +24,30 @@ const button = "action";
 const input = "field";
 const num = (amount: string | number) => numberFormat.value.format(Number(amount));
 
+function deniedReport(failure: unknown): ApiErrorCode | undefined {
+  if (!(failure instanceof ApiError)) return;
+  if (failure.code === "company_inactive" || failure.code === "authentication_required") return failure.code;
+  if (failure.status === 401) return "authentication_required";
+  if (failure.status === 403 || failure.code === "permission_denied") return "permission_denied";
+}
+
 async function run(action: () => Promise<void>) {
+  if (busy.value || summaryAccessError.value) return;
   busy.value = true;
   error.value = undefined;
   try {
     await action();
   } catch (failure) {
-    error.value = failure as ApiError;
+    const denied = deniedReport(failure);
+    if (denied) {
+      summary.value = undefined;
+      previous.value = undefined;
+      previousRange.value = "";
+      applied.value = [];
+      summaryAccessError.value = denied;
+    } else {
+      error.value = failure instanceof ApiError ? failure.code : "loadFailed";
+    }
   } finally {
     busy.value = false;
   }
@@ -84,13 +102,10 @@ async function loadAudit(page: number) {
   try {
     audit.value = await api.operationsAudit(props.companyId, page);
   } catch (failure) {
-    if (failure instanceof ApiError && (
-      failure.status === 401 || failure.status === 403 ||
-      ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code)
-    )) {
+    const denied = deniedReport(failure);
+    if (denied) {
       audit.value = undefined;
-      auditAccessError.value = failure.code === "authentication_required" || failure.code === "company_inactive"
-        ? failure.code : failure.status === 401 ? "authentication_required" : "permission_denied";
+      auditAccessError.value = denied;
       return;
     }
     auditFailedPage.value = page;
@@ -129,8 +144,9 @@ onMounted(() => {
   <section class="space-y-4" data-test="reports">
     <h2 class="text-xl font-semibold">{{ t("navReports") }}</h2>
     <p v-if="busy && !summary" role="status" data-test="reports-summary-loading">{{ t("reportLoadingSummary") }}</p>
-    <div v-if="error" class="space-y-2">
-      <p role="alert">{{ t("errors." + error.code) }}</p>
+    <p v-if="summaryAccessError" role="alert" data-test="reports-summary-access-error">{{ t("errors." + summaryAccessError) }}</p>
+    <div v-else-if="error" class="space-y-2">
+      <p role="alert">{{ t(error === "loadFailed" ? error : "errors." + error) }}</p>
       <button v-if="!summary" type="button" :class="button" :disabled="busy"
         data-test="reports-summary-retry" @click="loadInitialSummary">{{ t("reportRetrySummary") }}</button>
     </div>
