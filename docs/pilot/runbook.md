@@ -131,6 +131,12 @@ In the same browser tab, reselect the original seller, marketplace and file if y
 
 If any order is still missing, changed or in review, the original draft stays visible and saving remains paused. Keep the original source in its approved location and have the Operations lead reconcile the order references before any retry. When eligible order references are missing, the preview shows up to 25 of them and states the total. Rows already in review are listed separately. The [synthetic ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49844578262) showed that the list includes the missing reference but not the identical order already recorded. A preview is not evidence that the earlier request failed. The tab stores only a matching fingerprint; it does not store the original file. If you close the tab or cannot recover the original file, ask the Operations lead to reconcile before attempting another save. The [same-tab ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49851232866) rejected a different file without sending it and previewed the original without repeating the save.
 
+## Recover a workspace draft after a failed read
+
+Use **Reload saved draft** in the same company and form. If the form is unchanged, SmartStock restores the saved draft. If there is no saved draft, autosave can resume for the current form.
+
+If you already entered values and another draft exists, SmartStock keeps the current form visible without replacing the saved draft. The current edits are not safely stored: keep the tab open and record the values you still need in an approved workspace before reloading the page and comparing the two versions. Restoring or autosaving a workspace draft does not submit a quote, create a product or order, enter a repair, or post a finance transaction.
+
 ## Refresh the member list after an interrupted read
 
 If the member list fails to refresh, membership and invitation controls stay disabled. Use **Retry** to reload both lists. Retry does not send the last change again. Check the member's current role, receiving permission or active status before deciding whether another change is needed.

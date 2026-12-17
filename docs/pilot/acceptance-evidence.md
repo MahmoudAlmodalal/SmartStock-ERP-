@@ -25,6 +25,10 @@ The accepted-only native receipt check compares the full received count with the
 
 These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
 
+### Recovering a saved product draft
+
+[The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49982407169) interrupted the read of a saved product draft. **Reload saved draft** read the same company's workspace and restored the saved SKU without creating a product or writing a workspace preference during the retry. All 246 browser checks and the second-site restore passed. A separate local browser check with a mock API verified that newer form edits and a different saved draft are both preserved without a write. See [draft recovery in the runbook](runbook.md#recover-a-workspace-draft-after-a-failed-read).
+
 ### Membership edits after an interrupted read
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49976091023) saved a synthetic member change, interrupted the member-list reload, and verified that another change could not be sent from the stale list. **Retry** read the recorded state within the same company without repeating the mutation. The exercise restored the fixture user's role and active status. All 245 browser checks and the second-site restore passed; no live membership was changed.
