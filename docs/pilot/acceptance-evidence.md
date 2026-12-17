@@ -173,6 +173,10 @@ The run passed 238 of 238 browser checks, 349 Frappe tests, and 20 synthetic PDF
 
 All 201 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and restore to a second disposable site passed. These tests establish recovery behavior on the synthetic fixture, not production performance or operator acceptance.
 
+[The exact-order Dashboard follow-up](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49964450562) opened one waiting order by its internal ID and showed that same record after reloading the page. Use **View all orders** to return to the unfiltered list. The fixture also checked that matching seller references stay separate across accounts and companies. All 242 browser checks and the restore to a second disposable site passed. This is synthetic evidence, not operator acceptance.
+
+[The seller-labelled notification follow-up](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49966681277) opened only the selected order in the same company, without falling back to a broad search. It checked that the displayed seller and market matched the returned order. All 243 browser checks and the second-site restore passed on synthetic data.
+
 ## Supervised build return: re-inspect a changed list
 
 On the [disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49709299308) for `b7dd5c1`, a supervisor's earlier inspected list became stale after a damaged part was moved to quarantine. Sending the old list revision was rejected before any return movement or change to the shelf and work-in-progress balances. Confirming the new list created one return movement; repeating that confirmation did not create a second one. The quarantined unit did not become available stock.
