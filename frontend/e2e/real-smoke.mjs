@@ -108,9 +108,13 @@ const readShelf = () => page.evaluate(async scope => {
   return { quantity: Number(balances.balances[0]?.total_quantity ?? 0), movements: ledger.movements, total: ledger.total };
 }, receiptScope);
 const beforeReceipt = await readShelf();
-await page.fill('[data-test="quantity"]', "3");
+await page.fill('[data-test="quantity"]', "٣٫٥");
+await page.click('[data-test="review"]');
+assert.equal(await page.locator('[data-test="confirm"]').count(), 0);
+await page.fill('[data-test="quantity"]', "٣");
 await page.click('[data-test="review"]');
 const sent = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="confirm"]'), { loseReply: true });
+check("real: direct receipt posts the reviewed Arabic-keypad quantity as three whole units", sent.body.quantity === "3");
 await page.locator('[data-test="error"]').waitFor();
 check("real: an acknowledged server receipt with a lost browser reply blocks a fresh receipt",
   !!sent.data.movement_id && await page.locator('[data-test="review"]').isDisabled());

@@ -28,6 +28,7 @@ import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
+import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
 const companyId = ref("");
@@ -54,6 +55,7 @@ const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
 const shelfSearch = ref("");
 const quantity = ref("");
+const reviewedUnits = computed(() => directReceiptQuantity(quantity.value));
 const serialText = ref("");
 const batchNumber = ref("");
 const step = ref<"form" | "review" | "done">("form");
@@ -420,8 +422,8 @@ function validate(): boolean {
   fieldErrors.value = {
     product: !product.value?.unit_code,
     shelf: !selectedShelf.value,
-    quantity: !/^[1-9]\d{0,8}$/.test(quantity.value.trim()),
-    serials: needsSerial.value && (serialNumbers.value.length !== Number(quantity.value) || serialNumbers.value.length > 1000
+    quantity: reviewedUnits.value === null,
+    serials: needsSerial.value && (serialNumbers.value.length !== Number(reviewedUnits.value) || serialNumbers.value.length > 1000
       || serialNumbers.value.some((value) => !stockIdentifier.test(value))
       || new Set(serialNumbers.value.map((value) => value.toLowerCase())).size !== serialNumbers.value.length),
     batch: needsBatch.value && !stockIdentifier.test(batchNumber.value.trim()),
@@ -492,7 +494,8 @@ async function send(request: ReceiptRequest) {
 
 function confirm() {
   const unit = product.value?.unit_code;
-  if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value) return;
+  const units = reviewedUnits.value;
+  if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value || !units) return;
   if (offline.value) return;
   const request: ReceiptRequest = {
     company_id: companyId.value,
@@ -500,7 +503,7 @@ function confirm() {
     warehouse_id: selectedShelf.value.warehouse_id,
     location_id: locationId.value,
     operation_ref: newOperationRef(),
-    quantity: quantity.value.trim(),
+    quantity: units,
     expected_unit_code: unit,
     ...(needsSerial.value ? { serial_numbers: serialNumbers.value } : {}),
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
@@ -752,7 +755,7 @@ const movementColumns=computed(()=>[
 
             <template v-else>
               <p class="rounded bg-slate-100 p-3 dark:bg-slate-700" data-test="review-line">
-                {{ t("reviewLine", { quantity: fmt(quantity), unit: product?.unit_code ?? "", sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
+                {{ t("reviewLine", { quantity: fmt(reviewedUnits ?? ""), unit: product?.unit_code ?? "", sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
               </p>
               <p v-if="needsBatch" class="text-sm">{{ t("trackingBatchNumber") }} · <span class="code">{{ batchNumber }}</span></p>
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>

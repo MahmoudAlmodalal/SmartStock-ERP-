@@ -56,7 +56,12 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await receive(page, "A-01", 0, "10");
   await page.click('[data-test="again"]');
   await page.selectOption('[data-test="product"]', { index: 1 });
-  await receive(page, "B-03", 0, "5");
+  const [localized] = await Promise.all([
+    page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")),
+    receive(page, "B-03", 0, "٥"),
+  ]);
+  check("normal receiving confirms the same canonical quantity entered with Arabic keypad digits",
+    localized.postDataJSON().quantity === "5");
   await shot(page, "erp-receipt-done");
   await page.reload();
   await page.waitForSelector('[data-test="balance"]');
