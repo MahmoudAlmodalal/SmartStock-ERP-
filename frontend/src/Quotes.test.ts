@@ -412,3 +412,47 @@ it("lets the operator discard only the local reference after an exact unavailabl
     expect(Array.from(pick().options).map(option => option.value)).toEqual(["one", "", "two"]);
   } finally { app.unmount(); }
 });
+
+it("requires explicit review before replacing the pricing source of a populated draft", async () => {
+  const item: Product = { product_id: "sku", sku: "SKU", name: "Fixture product", active: true, unit_code: "pcs" };
+  const priceList = { price_list_id: "one", title: "Fixture list", revision: "a", prices: { sku: "15.50" } };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14",
+    customers: [{ customer_id: "buyer", display_name: "Buyer", destination_country: "DE" }],
+    price_lists: [priceList], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [item], total: 1 });
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => { for (let i = 0; i < 6; ++i) await Promise.resolve(); await nextTick(); };
+  const button = (key: string) => root.querySelector<HTMLButtonElement>(`[data-test="${key}"]`)!;
+  const select = (key: string, value: string) => {
+    const control = root.querySelector<HTMLSelectElement>(`[data-test="${key}"]`)!;
+    control.value = value;
+    control.dispatchEvent(new Event("change"));
+    return control;
+  };
+  try {
+    await flush();
+    select("quote-select-customer", "buyer");
+    select("quote-product", "sku");
+    await flush();
+    button("quote-line-add").click();
+    await flush();
+    expect(button("quote-create").disabled).toBe(false);
+    const source = select("quote-select-price-list", "one");
+    await flush();
+    expect(source.value).toBe("");
+    expect(button("quote-create").disabled).toBe(true);
+    button("quote-source-cancel").click();
+    await flush();
+    expect(source.value).toBe("");
+    expect(button("quote-create").disabled).toBe(false);
+    select("quote-select-price-list", "one");
+    await flush();
+    button("quote-source-confirm").click();
+    await flush();
+    expect(source.value).toBe("one");
+    expect(button("quote-create").disabled).toBe(false);
+    expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU × 1");
+  } finally { app.unmount(); }
+});

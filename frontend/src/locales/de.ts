@@ -989,6 +989,8 @@ const de: typeof en = {
   priceListSaveReview: "Dies ist die aktuell gespeicherte Liste. Der alte Entwurf wurde beim Neuladen nicht behalten; prüfen Sie die Preise vor einer Änderung.",
   priceListSavePending: "Das Speichern der Preisliste konnte nicht bestätigt werden. Prüfen Sie die gespeicherte Liste vor einer weiteren Änderung.",
   priceListCheckSave: "Gespeicherte Preisliste prüfen",
+  quoteSourceReview: "Eine andere Preisquelle kann die Preise aller Artikel in diesem Entwurf ändern. Gespeicherte Angebote ändern sich nicht.",
+  quoteSourceConfirm: "Neue Preisquelle verwenden",
   quoteListUnavailable: "Gewählte Liste nicht verfügbar",
   quoteListUnavailableHelp: "Wählen Sie vor dem Erstellen dieses Angebots eine verfügbare Preisquelle.",
   priceListReadUnavailable: "Diese Preisliste ist in der aktuellen Firma nicht verfügbar. Prüfen Sie erneut oder verwerfen Sie den lokalen Entwurf. Beides löst keinen Speichervorgang aus.",

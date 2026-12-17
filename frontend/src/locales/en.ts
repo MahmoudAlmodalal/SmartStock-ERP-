@@ -987,6 +987,8 @@ export default {
   priceListSaveReview: "This is the currently saved list. The old draft was not kept after reload; review these prices before making changes.",
   priceListSavePending: "The price list save could not be confirmed. Check the saved list before trying another edit.",
   priceListCheckSave: "Check saved price list",
+  quoteSourceReview: "Changing the pricing source may change prices on all items in this draft. This does not change an already saved quote.",
+  quoteSourceConfirm: "Use the new pricing source",
   quoteListUnavailable: "Selected list unavailable",
   quoteListUnavailableHelp: "Choose a currently available pricing source before creating this quote.",
   priceListReadUnavailable: "This price list is not available in the current company. Check again, or discard the local edit. Neither action sends a save.",

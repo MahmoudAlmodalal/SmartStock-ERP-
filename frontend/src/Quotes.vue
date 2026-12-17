@@ -60,6 +60,7 @@ const canStagePrice = computed(() => !!priceProduct.value && (priceCount.value <
   || Object.hasOwn(prices.value, priceProduct.value.product_id)));
 const quoteCustomer = ref("");
 const quoteList = ref("");
+const proposedQuoteList = ref<string | null>(null);
 const draftExpiry = ref("");
 const validUntil = computed({ get: () => draftExpiry.value || today.value, set: (value: string) => { draftExpiry.value = value; } });
 const quoteProduct = ref<SkuSelection | null>(null);
@@ -282,7 +283,25 @@ function addLine() {
 
 const unavailableQuoteList = computed(() => !!quoteList.value && !!data.value &&
   !data.value.price_lists.some(list => list.price_list_id === quoteList.value));
-const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && !unavailableQuoteList.value && !!quoteCustomer.value && !!lines.value.length
+function requestQuoteList(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const next = select.value;
+  select.value = quoteList.value;
+  if (busy.value || pendingQuote.value || next === quoteList.value) return;
+  if (next && !data.value?.price_lists.some(list => list.price_list_id === next)) return;
+  if (lines.value.length) proposedQuoteList.value = next;
+  else quoteList.value = next;
+}
+
+function confirmQuoteList() {
+  const next = proposedQuoteList.value;
+  if (next === null || busy.value || pendingQuote.value) return;
+  if (next && !data.value?.price_lists.some(list => list.price_list_id === next)) return;
+  quoteList.value = next;
+  proposedQuoteList.value = null;
+}
+
+const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && proposedQuoteList.value === null && !unavailableQuoteList.value && !!quoteCustomer.value && !!lines.value.length
   && !!today.value && !!validUntil.value && validUntil.value >= today.value);
 
 function clearPendingQuote(attempt: PendingQuote) {
@@ -504,7 +523,7 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
         <template v-else>
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
-          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option v-if="unavailableQuoteList" :value="quoteList" disabled>{{ t("quoteListUnavailable") }}</option><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
+          <label>{{ t("quotePriceListName") }}<select :value="quoteList" :disabled="busy || proposedQuoteList !== null" @change="requestQuoteList" :class="input" data-test="quote-select-price-list"><option v-if="unavailableQuoteList" :value="quoteList" disabled>{{ t("quoteListUnavailable") }}</option><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
           <label>{{ t("quoteValidUntil") }}<input v-model="validUntil" type="date" :min="today" :class="input" data-test="quote-valid-until"></label>
         </div>
         <ActiveSkuPicker v-model="quoteProduct" :company-id="companyId" :products="products"
@@ -519,6 +538,11 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
         <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <div v-if="proposedQuoteList !== null" class="space-y-2" data-test="quote-source-review">
+          <p role="status">{{ t("quoteSourceReview") }}</p>
+          <button type="button" :class="button" :disabled="busy" data-test="quote-source-confirm" @click="confirmQuoteList">{{ t("quoteSourceConfirm") }}</button>
+          <button type="button" :class="button" :disabled="busy" data-test="quote-source-cancel" @click="proposedQuoteList = null">{{ t("cancel") }}</button>
+        </div>
         <p v-if="unavailableQuoteList" role="alert" data-test="quote-list-unavailable">{{ t("quoteListUnavailableHelp") }}</p>
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
         </template>
