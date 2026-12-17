@@ -241,6 +241,10 @@ In **Catalog**, open inventory tracing, select the exact SKU and enter the full 
 
 If access is refused, check the selected company and ask the warehouse lead to verify the assignment; changing or retrying the identifier does not grant access. A failed read is not evidence that the device or batch is absent from inventory. The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49941783223) recovered the original serial result after an interrupted first read with the same company, SKU and identifier.
 
+## Enter a repair part quantity on an Arabic keyboard
+
+On the disposable repair fixture, type whole units such as **١**, or **1**, when adding a part to the customer's recorded approval. Adding that line and saving the approval do not move stock. To issue an approved part, select its shelf and enter only the quantity being issued, within the remaining approval. Serialized issues still require the exact part label and one unit. **Use part** posts the issue; it does not record installation or change the approved amount. If a posted issue is pending after a lost reply, retry its saved reference rather than issuing the part again.
+
 ## Serialized repair replacement rehearsal
 
 Run this on an isolated site with a synthetic visit and an exact, traceable manufactured device. These steps are for training and evidence. They do not open repair posting or billing for the real pilot. Keep the real site diagnosis-only until the [repair consent gate](acceptance-evidence.md#repair-consent-release-gate) is signed off.
