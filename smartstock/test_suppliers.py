@@ -1179,6 +1179,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(float(fully_paid["outstanding_amount"]), 0)
             self.assertEqual(sorted(float(row["amount"]) for row in fully_paid["payments"]), [15, 25])
             self.assertEqual(len(record_supplier_payment(payment)["payments"]), 2)
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["native_payment_allocations"]["count"], 2)
             with acting_as(VIEWER):
                 visible = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
                 self.assertEqual((visible["outstanding_amount"], visible["payments"]), (None, []))

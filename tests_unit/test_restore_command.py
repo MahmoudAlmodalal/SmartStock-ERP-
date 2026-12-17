@@ -36,8 +36,12 @@ case "$1" in
         elif [[ $2 == smartstock.restore_fixture.snapshot ]]; then
             [[ -f putaway-seeded && -f tracked-seeded ]]
             linked_hash=original-links
-            if [[ $site == restore-* ]]; then linked_hash=${RESTORED_LINKS_HASH:-$linked_hash}; fi
-            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}}\n' "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash"
+            allocation_hash=original-allocation
+            if [[ $site == restore-* ]]; then
+                linked_hash=${RESTORED_LINKS_HASH:-$linked_hash}
+                allocation_hash=${RESTORED_ALLOCATION_HASH:-$allocation_hash}
+            fi
+            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}}\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash"
         fi
         ;;
     backup)
@@ -61,6 +65,7 @@ esac
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertIn("PASS restored site has an empty background queue", completed.stdout)
             self.assertIn("2 invoice lot links, 1 price proposal records", completed.stdout)
+            self.assertIn("PASS supplier payment allocation snapshot: 1 exact posted allocations", completed.stdout)
             self.assertNotIn("-qsynthetic-test-key==", completed.stdout + completed.stderr)
             self.assertIn("PASS put-away evidence snapshot: 1 register record", completed.stdout)
             empty = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
@@ -73,6 +78,7 @@ esac
             for overrides, reason in (
                 ({"TRACKED_ROWS": "0"}, "Missing restored native serial–lot links"),
                 ({"RESTORED_LINKS_HASH": "different-links"}, "different-links"),
+                ({"RESTORED_ALLOCATION_HASH": "same-count-different-payment"}, "same-count-different-payment"),
             ):
                 with self.subTest(overrides=overrides):
                     failed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True,
