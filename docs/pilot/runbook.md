@@ -319,7 +319,7 @@ While Catalog is still open, use **Check supplier invoice** before trying to rec
 
 ## Check the repair invoice after an interrupted reply
 
-While the repair view is still open, use **Check invoice status** if the reply was interrupted. The check reads that repair and shows any existing invoice without creating another. If none is visible, check again or explicitly retry the original request. Do not start a new invoice just because its reply was missing. This recovery does not keep billing details in browser storage; if you leave the view, reopen the exact repair and inspect its invoice status.
+Use **Check invoice status** in the same tab if the reply was interrupted, even after reloading that tab. The check reads the exact repair and shows any existing invoice without creating another. The tab only stores the repair reference, not the fee or billing details. If none is visible, check again. Before a reload you can explicitly retry the original request; after a reload you must review the invoice form rather than resend missing billing data. Do not assume a missing reply means the invoice was not issued.
 
 ## Enter a repair service fee on an Arabic keyboard
 

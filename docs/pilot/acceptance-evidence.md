@@ -79,6 +79,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50098630359) submitted one 5.00 synthetic supplier bill from Arabic keypad input and hid the accepted response. An exact order read recovered the original ERPNext Purchase Invoice without a second bill or a payment. All 352 Frappe tests, 263 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock covered the reference-only outcome: one exact read recovered the original reference without another write. See [checking a supplier invoice after an interruption](runbook.md#check-a-supplier-invoice-after-an-interrupted-reply).
 
+### Recover a repair invoice after reloading the same tab
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50105345353) recovered the original test invoice after a reload using only the saved repair visit reference, one exact read, and no second invoice request or stock movement. Local browser tests also blocked the invoice request when the reference could not be stored, and required review of a blank fee after a reload revealed that the original write never arrived.
+
 ### Recover a repair invoice after an interrupted reply
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50096173018) issued one synthetic ERPNext repair invoice for a service fee of 80.25 before hiding the response. An exact visit read recovered the original invoice without a second invoice request or stock movement. All 352 Frappe tests, 262 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate local mock also dropped the request before it reached the server: a negative read did not resend it, and the explicit retry reused the original amount and request. See [checking the repair invoice after an interruption](runbook.md#check-the-repair-invoice-after-an-interrupted-reply).
