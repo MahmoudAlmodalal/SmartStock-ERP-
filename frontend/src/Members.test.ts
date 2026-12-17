@@ -1,7 +1,7 @@
 import { createApp, nextTick } from "vue";
 import { expect, it, vi } from "vitest";
 import Members from "./Members.vue";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 
 const flush = async () => {
   for (let i = 0; i < 16; i++) await Promise.resolve();
@@ -38,6 +38,43 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
     await flush();
     expect(save).toHaveBeenCalledWith({ company_id: "A", legal_name: "New Company", contact_email: "", address: "" });
     expect(root.querySelector('[data-test="profile-saved"]')).not.toBeNull();
+  } finally {
+    app.unmount();
+    vi.restoreAllMocks();
+  }
+});
+
+it("requires a fresh directory before editing again and reloads without repeating a saved change", async () => {
+  const member = { user: "fixture-user", name: "Fixture", role: "Warehouse Employee", active: true, enabled: true, can_receive: true };
+  const read = vi.spyOn(api, "members").mockResolvedValueOnce({ members: [member], total: 1 })
+    .mockRejectedValueOnce(new ApiError("server", 503, "Read interrupted"))
+    .mockResolvedValueOnce({ members: [{ ...member, active: false }], total: 1 });
+  vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
+  const change = vi.spyOn(api, "updateMember").mockResolvedValue({ ...member, active: false });
+  const invite = vi.spyOn(api, "invite");
+  const root = document.createElement("div");
+  const app = createApp(Members, { companyId: "company", selfLogin: "fixture-admin", canManageOwners: false, canEditProfile: false });
+  try {
+    app.mount(root);
+    await flush();
+    const toggle = root.querySelector<HTMLButtonElement>('[data-test="toggle-active"]')!;
+    const initial = toggle.textContent;
+    toggle.click();
+    await flush();
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.textContent).toBe(initial);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="invite-send"]')?.disabled).toBe(true);
+    toggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    root.querySelector('[data-test="invite-email"]')?.closest("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(invite).not.toHaveBeenCalled();
+    root.querySelector<HTMLButtonElement>('[data-test="members-directory-retry"] button')!.click();
+    await flush();
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.textContent).not.toBe(initial);
+    expect(root.querySelector('[data-test="members-directory-retry"]')).toBeNull();
+    expect(change).toHaveBeenCalledExactlyOnceWith({ company_id: "company", user: "fixture-user", active: 0 });
+    expect(read.mock.calls).toEqual([["company"], ["company"], ["company"]]);
   } finally {
     app.unmount();
     vi.restoreAllMocks();

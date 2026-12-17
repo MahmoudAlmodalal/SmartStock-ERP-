@@ -259,6 +259,7 @@ export default {
   backToSignIn: "Back to sign in",
   skipToContent: "Skip to content",
   navMembers: "Members",
+  membersDirectoryRetryHint: "Reload the members and invitations before making more changes.",
   membersTitle: "Members",
   memberUser: "Member",
   memberRole: "Role",

@@ -261,6 +261,7 @@ const ar: typeof en = {
   backToSignIn: "العودة إلى تسجيل الدخول",
   skipToContent: "انتقل إلى المحتوى",
   navMembers: "الأعضاء",
+  membersDirectoryRetryHint: "حدّث قائمة الأعضاء والدعوات قبل ما تعمل تعديل ثاني.",
   membersTitle: "الأعضاء",
   memberUser: "العضو",
   memberRole: "الدور",

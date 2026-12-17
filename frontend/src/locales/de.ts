@@ -261,6 +261,7 @@ const de: typeof en = {
   backToSignIn: "Zurück zur Anmeldung",
   skipToContent: "Zum Inhalt springen",
   navMembers: "Mitglieder",
+  membersDirectoryRetryHint: "Laden Sie die Mitglieder und Einladungen vor weiteren Änderungen neu.",
   membersTitle: "Mitglieder",
   memberUser: "Mitglied",
   memberRole: "Rolle",

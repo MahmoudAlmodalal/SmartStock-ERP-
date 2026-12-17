@@ -12,6 +12,8 @@ const invitations = ref<Invitation[]>([]);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
 const loaded = ref(false);
+const directoryFailed = ref(false);
+const directoryBlocked = computed(() => busy.value || directoryFailed.value);
 const email = ref("");
 const role = ref("Warehouse Employee");
 const profile = ref({ legal_name: "", contact_email: "", address: "" });
@@ -63,16 +65,27 @@ async function load(includeProfile = false) {
     const [m, i] = await Promise.all([api.members(props.companyId), api.invitations(props.companyId)]);
     members.value = m.members;
     invitations.value = i.invitations;
-    if (includeProfile && props.canEditProfile) await loadProfile();
+    directoryFailed.value = false;
   } catch (e) {
-    error.value = e as ApiError;
+    directoryFailed.value = true;
+    error.value = e instanceof ApiError ? e : new ApiError("unknown", 0, "Could not load members and invitations.");
+    if ([401, 403].includes(error.value.status) || ["authentication_required", "permission_denied", "company_inactive"].includes(error.value.code)) {
+      members.value = [];
+      invitations.value = [];
+      managing.value = "";
+      assignments.value = [];
+    }
+    return;
   } finally {
     loaded.value = true;
+  }
+  if (includeProfile && props.canEditProfile) {
+    try { await loadProfile(); } catch (e) { error.value = e as ApiError; }
   }
 }
 
 async function run(action: () => Promise<unknown>, refreshMembers = true) {
-  if (busy.value) return;
+  if (busy.value || (refreshMembers && directoryFailed.value)) return;
   busy.value = true;
   error.value = null;
   try {
@@ -85,10 +98,13 @@ async function run(action: () => Promise<unknown>, refreshMembers = true) {
   }
 }
 
+const retryDirectory = () => run(() => load(!initial), false);
+
 const change = (m: Member, body: { role?: string; active?: number; can_receive?: number }) =>
   run(() => api.updateMember({ company_id: props.companyId, user: m.user, ...body }));
 
 async function sendInvite() {
+  if (directoryBlocked.value) return;
   shownLink.value = null;
   await run(async () => {
     const result = await api.invite({ company_id: props.companyId, email: email.value.trim(), role: role.value, can_receive: role.value === "Warehouse Employee" ? 1 : 0 });
@@ -113,6 +129,7 @@ async function saveProfile() {
 }
 
 async function transfer() {
+  if (directoryBlocked.value) return;
   transferred.value = false;
   await run(async () => {
     await api.transferOwnership({ company_id: props.companyId, user: newOwner.value });
@@ -134,6 +151,7 @@ watch(() => props.canEditProfile, async (can) => {
 const managing = ref("");
 const assignments = ref<Awaited<ReturnType<typeof api.supervisors>>>([]);
 async function supervise(user: string, warehouse?: string, enabled?: number) {
+  if (directoryBlocked.value) return;
   busy.value = true;
   managing.value = user;
   error.value = null;
@@ -147,6 +165,11 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
   <section class="space-y-6" data-test="members">
     <SupplierPriceReviewPanel v-if="canReviewSupplierPrices" :company-id="companyId" />
     <div v-if="error" role="alert" class="rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="members-error">✕ {{ t("errors." + error.code) }}</div>
+
+    <div v-if="directoryFailed" class="panel" data-test="members-directory-retry">
+      <p role="status">{{ t("membersDirectoryRetryHint") }}</p>
+      <button type="button" :class="button" :disabled="busy" @click="retryDirectory">{{ t("retry") }}</button>
+    </div>
 
     <p v-if="transferred && !error" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="transfer-done">✓ {{ t("transferDone") }}</p>
 
@@ -166,21 +189,21 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
             <tr v-for="m in members" :key="m.user" class="border-t border-slate-200 dark:border-slate-700" data-test="member" :data-user="m.user">
               <td class="py-2 pe-2"><span class="code inline-block max-w-full break-all">{{ m.user }}</span><span v-if="m.user === selfLogin" class="ms-1 text-slate-600 dark:text-slate-300">({{ t("signedInAs", { name: m.name }) }})</span></td>
               <td>
-                <select :value="m.role" :disabled="busy || locked(m)" :aria-label="t('memberRole') + ' ' + m.user" class="min-h-11 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="role" @change="change(m, { role: ($event.target as HTMLSelectElement).value })">
+                <select :value="m.role" :disabled="directoryBlocked || locked(m)" :aria-label="t('memberRole') + ' ' + m.user" class="min-h-11 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="role" @change="change(m, { role: ($event.target as HTMLSelectElement).value })">
                   <option v-for="r in ROLES.includes(m.role) ? ROLES : [m.role, ...ROLES]" :key="r" :value="r">{{ roleLabel(r) }}</option>
                 </select>
               </td>
-              <td><label class="inline-flex items-center gap-2"><span class="md:sr-only">{{ t("memberCanReceive") }}</span><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="busy || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></label></td>
+              <td><label class="inline-flex items-center gap-2"><span class="md:sr-only">{{ t("memberCanReceive") }}</span><input type="checkbox" class="h-5 w-5" :checked="m.can_receive" :disabled="directoryBlocked || locked(m) || m.role === 'Viewer'" :aria-label="t('memberCanReceive') + ' ' + m.user" data-test="can-receive" @change="change(m, { can_receive: ($event.target as HTMLInputElement).checked ? 1 : 0 })" /></label></td>
               <td><span :class="m.active ? 'text-green-800 dark:text-green-300' : 'text-slate-700 dark:text-slate-300'">{{ m.active ? "✓ " + t("memberActive") : "– " + t("memberInactive") }}</span></td>
               <td class="text-end">
-                <button v-if="m.active && m.can_receive && !locked(m) && (canManageOwners || m.user !== selfLogin)" class="action" :disabled="busy" @click="supervise(m.user)">{{ t("supervisor") }}</button>
+                <button v-if="m.active && m.can_receive && !locked(m) && (canManageOwners || m.user !== selfLogin)" class="action" :disabled="directoryBlocked" @click="supervise(m.user)">{{ t("supervisor") }}</button>
                 <div v-if="managing === m.user" class="my-2">
                   <p v-if="!busy && !assignments.length">{{ t("noRecords") }}</p>
                   <label v-for="a in assignments" :key="a.warehouse" class="block">
-                    <input type="checkbox" :checked="a.enabled" :disabled="busy" @change="supervise(m.user,a.warehouse,a.enabled ? 0 : 1)" /> {{ a.label }}
+                    <input type="checkbox" :checked="a.enabled" :disabled="directoryBlocked" @change="supervise(m.user,a.warehouse,a.enabled ? 0 : 1)" /> {{ a.label }}
                   </label>
                 </div>
-                <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || locked(m)" data-test="toggle-active" @click="change(m, { active: m.active ? 0 : 1 })">{{ m.active ? t("deactivate") : t("reactivate") }}</button>
+                <button type="button" :class="[button, 'border border-slate-500']" :disabled="directoryBlocked || locked(m)" data-test="toggle-active" @click="change(m, { active: m.active ? 0 : 1 })">{{ m.active ? t("deactivate") : t("reactivate") }}</button>
               </td>
             </tr>
           </tbody>
@@ -194,7 +217,7 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
       <label class="block"><span class="font-medium">{{ t("memberRole") }}</span>
         <select v-model="role" :class="input" data-test="invite-role"><option v-for="r in ROLES" :key="r" :value="r">{{ roleLabel(r) }}</option></select>
       </label>
-      <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy" data-test="invite-send">{{ t("inviteSend") }}</button>
+      <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="directoryBlocked" data-test="invite-send">{{ t("inviteSend") }}</button>
       <p v-if="shownLink" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-sm text-green-900" data-test="invite-link">
         ✓ {{ t("inviteLink", { date: day(shownLink.expires) }) }}<br /><span class="code break-all">{{ shownLink.path }}</span>
       </p>
@@ -213,17 +236,17 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
       <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
     </form>
 
-    <form v-if="loaded && members.length && canManageOwners" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="transfer" @submit.prevent="reviewingOwner = true">
+    <form v-if="loaded && members.length && canManageOwners" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="transfer" @submit.prevent="!directoryBlocked && (reviewingOwner = true)">
       <h2 class="text-lg font-semibold">{{ t("transferTitle") }}</h2>
       <p class="text-sm">{{ t("transferHelp") }}</p>
       <label class="block"><span class="font-medium">{{ t("transferTarget") }}</span>
         <select v-model="newOwner" @change="reviewingOwner = false" :class="input" data-test="transfer-target"><option value="" disabled></option><option v-for="m in candidates" :key="m.user" :value="m.user">{{ m.user }}</option></select>
       </label>
-      <button v-if="!reviewingOwner" type="submit" :class="[button, 'border border-red-700 text-red-900 dark:text-red-200']" :disabled="busy || !newOwner" data-test="transfer-submit">{{ t("transferSubmit") }}</button>
+      <button v-if="!reviewingOwner" type="submit" :class="[button, 'border border-red-700 text-red-900 dark:text-red-200']" :disabled="directoryBlocked || !newOwner" data-test="transfer-submit">{{ t("transferSubmit") }}</button>
       <div v-else class="flex flex-wrap items-center gap-3">
         <strong>{{ t("transferTarget") }} · {{ newOwner }}</strong>
         <button type="button" class="action" @click="reviewingOwner = false">{{ t("cancel") }}</button>
-        <button type="button" class="action bg-red-800 text-white" :disabled="busy || !newOwner" data-test="transfer-confirm"
+        <button type="button" class="action bg-red-800 text-white" :disabled="directoryBlocked || !newOwner" data-test="transfer-confirm"
           @click="reviewingOwner = false; transfer()">{{ t("transferSubmit") }}</button>
       </div>
     </form>
@@ -234,7 +257,7 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
       <ul v-else class="space-y-2">
         <li v-for="i in invitations" :key="i.invitation_id" class="flex flex-wrap items-center gap-3 text-sm" data-test="invitation">
           <span class="code">{{ i.email }}</span><span>{{ roleLabel(i.role) }}</span><span>{{ t("inviteExpires") }} {{ day(i.expires_at) }}</span>
-          <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="revoke" @click="revoke(i)">{{ t("inviteRevoke") }}</button>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="directoryBlocked" data-test="revoke" @click="revoke(i)">{{ t("inviteRevoke") }}</button>
         </li>
       </ul>
     </div>
