@@ -124,13 +124,13 @@ async function saveProfile() {
   // Do not start any of the profile writes if the order limit is invalid.
   if (busy.value || loadingProfile.value || !props.canEditProfile || maxLineQuantity === null) return;
   profileSaved.value = false;
-  const body = { company_id: props.companyId, ...profile.value };
-  const notifications = { company_id: props.companyId, notify_dispatch: notifyDispatch.value };
-  const limit = { company_id: props.companyId, max_line_quantity: maxLineQuantity };
+  const body = { company_id: props.companyId, ...profile.value,
+    notify_dispatch: notifyDispatch.value, max_line_quantity: maxLineQuantity };
   await run(async () => {
-    await api.saveProfile(body);
-    await api.setNotifications(notifications);
-    await api.setOrderLimit(limit);
+    const saved = await api.saveProfile(body);
+    profile.value = { legal_name: saved.legal_name, contact_email: saved.contact_email, address: saved.address };
+    notifyDispatch.value = saved.notify_dispatch;
+    orderLimit.value = String(saved.max_line_quantity);
     initial=profileState();
     profileSaved.value = true;
   }, false);

@@ -42,3 +42,27 @@ class TestCompanyProfile(IntegrationTestCase):
             self.assertEqual(code(self, lambda: save(legal_name="x" * 141)), "validation_error")
             self.assertEqual(code(self, lambda: save(active=0)), "validation_error")
             self.assertEqual(code(self, lambda: save()), "validation_error")
+
+    def test_combined_profile_validates_before_saving_any_field(self):
+        with signed_in_as(OWNER):
+            before = get_company_profile(COMPANY_A)
+            categories = ("profile", "notifications", "order_limit")
+            counts = {action: frappe.db.count(AUDIT, {"company": COMPANY_A, "action": action}) for action in categories}
+            valid = {
+                "legal_name": "Combined fixture company",
+                "contact_email": "combined@example.invalid",
+                "notify_dispatch": not before["notify_dispatch"],
+                "max_line_quantity": before["max_line_quantity"] + 1 if before["max_line_quantity"] < 100000 else 0,
+            }
+            for invalid in ({"max_line_quantity": 2.5}, {"max_line_quantity": True}, {"notify_dispatch": "false"},
+                            {"contact_email": "not-an-email"}):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(code(self, lambda: save(**{**valid, **invalid})), "validation_error")
+                    self.assertEqual(get_company_profile(COMPANY_A), before)
+                    for action in categories:
+                        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": action}), counts[action])
+            saved = save(**valid)
+            self.assertEqual({key: saved[key] for key in valid}, valid)
+            self.assertEqual(get_company_profile(COMPANY_A), saved)
+            for action in categories:
+                self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": action}), counts[action] + 1)

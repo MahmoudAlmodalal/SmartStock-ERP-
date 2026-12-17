@@ -192,7 +192,9 @@ createServer(async (req, res) => {
       if (company(body.company_id) !== true) return;
       if (u.role !== "Owner" && u.role !== "Administrator") return fail(res, 403, "permission_denied", "Profile changes are not allowed.");
       if (body.contact_email && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.contact_email)) return fail(res, 400, "validation_error", "Invalid request.", { contact_email: "Enter an email address." });
-      for (const k of ["legal_name", "contact_email", "address"]) if (k in body) state.profile[k] = body[k];
+      if ("notify_dispatch" in body && typeof body.notify_dispatch !== "boolean") return fail(res, 400, "validation_error", "Invalid request.", { notify_dispatch: "Send true or false." });
+      if ("max_line_quantity" in body && (!Number.isInteger(body.max_line_quantity) || body.max_line_quantity < 0 || body.max_line_quantity > 100000)) return fail(res, 400, "validation_error", "Invalid request.", { max_line_quantity: "Send a whole number from 0 to 100000." });
+      for (const k of ["legal_name", "contact_email", "address", "notify_dispatch", "max_line_quantity"]) if (k in body) state.profile[k] = body[k];
       return send(res, 200, { message: { company_id: body.company_id, name: "Fixture Company A", ...state.profile } });
     }
     case "set_notifications": {

@@ -1903,8 +1903,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await limit.fill("٥٫٥");
     assert(await saveProfile.isDisabled());
     await limit.fill("٥٠٠");
-    const savedLimit = await fixturePostReply(admin, "set_order_limit", () => saveProfile.click());
-    assert.equal(savedLimit.body.max_line_quantity, 500);
+    const writes = [];
+    const trackProfileWrites = request => {
+      for (const method of ["update_company_profile", "set_order_limit", "set_notifications"]) {
+        if (isFixturePost(request, method)) writes.push(method);
+      }
+    };
+    admin.on("request", trackProfileWrites);
+    const savedProfile = await fixturePostReply(admin, "update_company_profile", () => saveProfile.click());
+    await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
+    admin.off("request", trackProfileWrites);
+    check("real: profile, dispatch setting and order limit save in one request",
+      writes.join(",") === "update_company_profile" && savedProfile.body.max_line_quantity === 500
+        && savedProfile.body.notify_dispatch === true && savedProfile.data.legal_name === "Smoke Company GmbH");
     await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });

@@ -848,7 +848,8 @@ export const api = {
     call<ShelfRow>("POST", "update_location", body).then((r) => r.data),
   profile: (company_id: string) =>
     call<CompanyProfile>("GET", "get_company_profile", { company_id }).then((r) => r.data),
-  saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string }) =>
+  saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string;
+    notify_dispatch?: boolean; max_line_quantity?: number }) =>
     call<CompanyProfile>("POST", "update_company_profile", body).then((r) => r.data),
   setNotifications: (body: { company_id: string; notify_dispatch: boolean }): Promise<{ notify_dispatch: boolean }> =>
     call<{ notify_dispatch: boolean }>("POST", "set_notifications", body).then((r) => r.data),

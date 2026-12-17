@@ -7,6 +7,7 @@ import frappe
 
 from smartstock.access import COMPANY, AccessError, public_uuid, require_company_access
 from smartstock.members import _record_audit
+from smartstock.settings import MAX_LIMIT
 
 FIELDS = {"legal_name": 140, "contact_email": 140, "address": 500}
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,63}$")
@@ -29,11 +30,11 @@ def get_company_profile(company_id: str) -> dict[str, Any]:
 
 
 def update_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
-    unknown = sorted(set(payload) - {"company_id", *FIELDS})
+    unknown = sorted(set(payload) - {"company_id", *FIELDS, "notify_dispatch", "max_line_quantity"})
     if unknown:
         raise AccessError("validation_error", 400, "Invalid request.", {unknown[0]: "Not accepted."})
     company_id = public_uuid(payload.get("company_id"), "company_id")
-    changes: dict[str, str] = {}
+    changes: dict[str, Any] = {}
     for field, limit in FIELDS.items():
         if field in payload:
             value = payload[field]
@@ -43,6 +44,17 @@ def update_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
             if field == "contact_email" and value and not EMAIL.match(value):
                 raise AccessError("validation_error", 400, "Invalid request.", {field: "Enter an email address."})
             changes[field] = value
+    if "notify_dispatch" in payload:
+        flag = payload["notify_dispatch"]
+        if not isinstance(flag, bool):
+            raise AccessError("validation_error", 400, "Invalid request.", {"notify_dispatch": "Send true or false."})
+        changes["notify_dispatch"] = int(flag)
+    if "max_line_quantity" in payload:
+        quantity = payload["max_line_quantity"]
+        if type(quantity) is not int or not 0 <= quantity <= MAX_LIMIT:
+            raise AccessError("validation_error", 400, "Invalid request.",
+                              {"max_line_quantity": f"Send a whole number from 0 to {MAX_LIMIT}."})
+        changes["max_line_quantity"] = quantity
     if not changes:
         raise AccessError("validation_error", 400, "Invalid request.", {"legal_name": "Send a change."})
     access = _manager(company_id)
@@ -52,6 +64,14 @@ def update_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
     before = _profile(company_id)
     frappe.db.set_value(COMPANY, company_id, dict(changes))
     after = _profile(company_id)
-    _record_audit(company_id, company_id, "company profile", access.actor, "profile",
-                  {k: before[k] for k in changes}, {k: after[k] for k in changes})
+    profile_fields = [key for key in changes if key in FIELDS]
+    if profile_fields:
+        _record_audit(company_id, company_id, "company profile", access.actor, "profile",
+                      {key: before[key] for key in profile_fields}, {key: after[key] for key in profile_fields})
+    # Keep established audit categories, in the same transaction as the profile.
+    for field, label, action in (("notify_dispatch", "notifications", "notifications"),
+                                 ("max_line_quantity", "settings", "order_limit")):
+        if field in changes and before[field] != after[field]:
+            _record_audit(company_id, company_id, label, access.actor, action,
+                          {field: before[field]}, {field: after[field]})
     return after

@@ -18,7 +18,7 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
   vi.spyOn(api, "revokeInvitation").mockResolvedValue({ invitation_id: "invite", status: "revoked" });
   const company = { company_id: "A", name: "Fixture", legal_name: "Old Company", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 };
   const profile = vi.spyOn(api, "profile").mockResolvedValue(company);
-  const save = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...company, legal_name: "New Company" });
+  const save = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...company, legal_name: "New Company", max_line_quantity: 25 });
   const saveNotifications = vi.spyOn(api, "setNotifications").mockResolvedValue({ notify_dispatch: false });
   const saveLimit = vi.spyOn(api, "setOrderLimit").mockResolvedValue({ max_line_quantity: 25 });
   const root = document.createElement("div");
@@ -49,8 +49,11 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
     setLimit("۲٥");
     submit();
     await flush();
-    expect(saveLimit).toHaveBeenCalledExactlyOnceWith({ company_id: "A", max_line_quantity: 25 });
-    expect(save).toHaveBeenCalledWith({ company_id: "A", legal_name: "New Company", contact_email: "", address: "" });
+    expect(saveLimit).not.toHaveBeenCalled();
+    expect(saveNotifications).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ company_id: "A", legal_name: "New Company", contact_email: "", address: "",
+      notify_dispatch: false, max_line_quantity: 25 });
+    expect(limit.value).toBe("25");
     expect(root.querySelector('[data-test="profile-saved"]')).not.toBeNull();
   } finally {
     app.unmount();
