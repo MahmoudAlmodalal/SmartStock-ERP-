@@ -1016,8 +1016,38 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         savedRule.body.product_id === found.product_id && retrieved?.sku === "SMOKE-2" &&
         retrieved.supplier_id === savedRule.body.supplier_id && retrieved.minimum === 11 &&
         retrieved.target === 23 && retrieved.lead_days === 4);
-      await replenishment.getByRole("button", { name: "Remove replenishment rule", exact: true }).click();
-      await replenishment.getByRole("button", { name: "SMOKE-2", exact: true }).waitFor({ state: "hidden" });
+      const remove = replenishment.getByRole("button", { name: "Remove replenishment rule", exact: true });
+      const retryRules = replenishment.locator('[data-test="replenishment-retry"]');
+      let removalWrites = 0;
+      const countRemoval = request => { if (isFixturePost(request, "set_reorder_rule")) removalWrites++; };
+      admin.on("request", countRemoval);
+      try {
+        const removed = await fixturePostReply(admin, "set_reorder_rule", () => remove.click(),
+          { failNextRead: "reorder_rules" });
+        assert.equal(removed.data.product_id, found.product_id);
+        assert.deepEqual(removed.body, { company_id: savedRule.body.company_id, product_id: found.product_id });
+        await retryRules.waitFor({ timeout: 30000 });
+        const readError = replenishment.locator('[data-test="replenishment-refresh-error"]').getByRole("alert");
+        assert.match(await readError.innerText(), /replenishment rule change was saved/);
+        assert.equal(await replenishment.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
+        const [recovered] = await Promise.all([
+          admin.waitForResponse(response => isRulesRead(response) && response.ok(), { timeout: 30000 }),
+          retryRules.click(),
+        ]);
+        const current = (await recovered.json()).message.rules;
+        await retryRules.waitFor({ state: "detached" });
+        await remove.waitFor({ state: "detached" });
+        await replenishment.getByRole("button", { name: "SMOKE-2", exact: true }).waitFor({ state: "hidden" });
+        check("real: an acknowledged replenishment removal reloads the same company and clears the old fields without another write",
+          new URL(recovered.url()).searchParams.get("company_id") === removed.body.company_id &&
+          current.every(rule => rule.product_id !== found.product_id) &&
+          await rulePicker.inputValue() === found.product_id &&
+          await supplierSelect.inputValue() === "" &&
+          await replenishment.getByLabel("Minimum stock").inputValue() === "0" &&
+          await replenishment.getByLabel("Target stock").inputValue() === "1" &&
+          await replenishment.getByLabel("Supplier lead time in days").inputValue() === "0" &&
+          await remove.count() === 0 && removalWrites === 1);
+      } finally { admin.off("request", countRemoval); }
     } finally {
       await admin.unroute(productList);
     }
