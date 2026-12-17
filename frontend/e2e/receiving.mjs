@@ -2896,15 +2896,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   } finally { admin.off("request", observeLabor); }
   await repair.getByLabel("Diagnosis and work performed", { exact: true }).fill("Replaced failed power supply.");
   await repair.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
-  await repair.getByLabel("Service fee", { exact: true }).fill("80");
+  const serviceFee = repair.locator('[data-test="repair-service-fee"]');
   let invoiceWrites = 0;
   const observeRepairInvoices = request => {
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".issue_repair_invoice")) invoiceWrites++;
   };
   admin.on("request", observeRepairInvoices);
   try {
+    const issueInvoice = repair.getByRole("button", { name: "Issue invoice", exact: true });
+    for (const invalid of ["", "٠", "٨٠٫٢٥١", "٨٠٬٢٥", "80,250", "١٠٠٠٠٠٠٠٠٠"]) {
+      await serviceFee.fill(invalid);
+      assert(await issueInvoice.isDisabled());
+    }
+    assert.equal(invoiceWrites, 0);
+    await serviceFee.fill("۸۰٫۲۵");
     const issued = await fixturePostReply(admin, "issue_repair_invoice",
-      () => repair.getByRole("button", { name: "Issue invoice", exact: true }).click(), { failNextRead: "repair_detail" });
+      () => issueInvoice.click(), { failNextRead: "repair_detail" });
+    check("Arabic keypad repair service fee sends exact cents in one invoice request", issued.body.fee === "80.25");
     const stale = repairsPanel.locator('[data-test="repair-history-stale"]');
     await stale.waitFor();
     const invoiceConfirmation = repairsPanel.locator('[data-test="repair-invoice-confirmed"]');

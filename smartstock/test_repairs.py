@@ -1,5 +1,6 @@
 from base64 import b64decode
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -404,7 +405,7 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)
                              ["installation_history"]["checks"][0]["stock_issue_state"], "cancelled")
 
-    def test_repair_invoice_requires_approval_for_the_total_with_tax(self):
+    def test_repair_invoice_preserves_fee_cents_and_requires_approval_for_total_with_tax(self):
         with signed_in_as(ADMINISTRATOR):
             company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
             customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture capped service",
@@ -427,7 +428,7 @@ class TestRepairs(IntegrationTestCase):
                 invoice.append("taxes", {"charge_type": "On Net Total", "account_head": tax.name,
                                          "description": "Fixture tax", "rate": 20})
 
-            request = {**base, "fee": "80.00"}
+            request = {**base, "fee": "80.25"}
             approval = {**base, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T09:00:00Z",
                         "channel": "written", "evidence_reference": "FIXTURE-FEE-ESTIMATE", "currency": "EUR",
                         "max_gross": "85", "parts": []}
@@ -443,10 +444,16 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual({doctype: frappe.db.count(doctype) for doctype in doctypes}, counts)
                 self.assertIsNone(repairs.repair_detail(**base)["invoice"])
                 repairs.record_approval({**approval, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T10:00:00Z",
-                                         "max_gross": "96.00", "evidence_reference": "FIXTURE-FEE-RENEWED"})
+                                         "max_gross": "96.29", "evidence_reference": "FIXTURE-FEE-BELOW-TOTAL"})
+                self.assertEqual(code(self, lambda: repairs.issue_invoice(request)), "repair_charge_approval_required")
+                self.assertEqual({doctype: frappe.db.count(doctype) for doctype in doctypes}, counts)
+                repairs.record_approval({**approval, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T11:00:00Z",
+                                         "max_gross": "96.30", "evidence_reference": "FIXTURE-FEE-RENEWED"})
                 invoice = repairs.issue_invoice(request)
-                self.assertEqual((float(invoice["net_total"]), float(invoice["total"])), (80, 96))
-                self.assertEqual(repairs.issue_invoice(request), invoice)
+                self.assertEqual((Decimal(invoice["net_total"]), Decimal(invoice["total"])), (Decimal("80.25"), Decimal("96.30")))
+                self.assertEqual(Decimal(invoice["lines"][0]["rate"]), Decimal("80.25"))
+                self.assertEqual(repairs.issue_invoice({**request, "fee": "080.25"}), invoice)
+                self.assertEqual(code(self, lambda: repairs.issue_invoice({**request, "fee": "80.26"})), "idempotency_conflict")
                 self.assertEqual(frappe.db.count("Sales Invoice"), counts["Sales Invoice"] + 1)
                 self.assertEqual(frappe.db.count("Stock Entry"), counts["Stock Entry"])
 

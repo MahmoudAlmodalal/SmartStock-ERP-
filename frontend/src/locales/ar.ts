@@ -601,6 +601,7 @@ const ar: typeof en = {
   repairFinish: "تجهيز للاستلام",
   repairHandOver: "تسليم الجهاز",
   repairFee: "أجرة الخدمة",
+  repairInvalidFee: "أدخل أجرة خدمة أكبر من الصفر، بمنزلتين عشريتين على الأكثر ومن دون فواصل الآلاف.",
   repairStatus: {"received":"تم الاستلام","in_repair":"قيد الصيانة","ready":"جاهز للاستلام","returned":"تم التسليم"},
   portalRecordsReadFailed: "تعذّر تحميل الطلبات والإصلاحات. حاول مرة أخرى.",
   portalOrdersEmpty: "لا توجد طلبات لعرضها.",

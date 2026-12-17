@@ -599,6 +599,7 @@ export default {
   repairFinish: "Mark ready for pickup",
   repairHandOver: "Hand device back",
   repairFee: "Service fee",
+  repairInvalidFee: "Enter a positive service fee with up to two decimal places and no thousands separators.",
   repairStatus: {"received":"Received","in_repair":"In repair","ready":"Ready for pickup","returned":"Returned"},
   portalRecordsReadFailed: "Could not load orders and repairs. Try again.",
   portalOrdersEmpty: "No orders to show.",

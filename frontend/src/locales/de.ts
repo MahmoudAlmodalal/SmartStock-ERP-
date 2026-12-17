@@ -601,6 +601,7 @@ const de: typeof en = {
   repairFinish: "Zur Abholung bereit",
   repairHandOver: "Gerät zurückgeben",
   repairFee: "Servicepreis",
+  repairInvalidFee: "Geben Sie einen positiven Servicepreis mit höchstens zwei Dezimalstellen und ohne Tausendertrennzeichen ein.",
   repairStatus: {"received":"Angenommen","in_repair":"In Reparatur","ready":"Abholbereit","returned":"Zurückgegeben"},
   portalRecordsReadFailed: "Bestellungen und Reparaturen konnten nicht geladen werden. Versuchen Sie es erneut.",
   portalOrdersEmpty: "Keine Bestellungen vorhanden.",

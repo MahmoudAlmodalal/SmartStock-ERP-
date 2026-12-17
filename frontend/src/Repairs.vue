@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useDraft } from "./useDraft";
 import { wholeUnitQuantity } from "./unit-quantity";
-import { repairHourlyRate } from "./repair-hourly-rate";
+import { positiveRepairCharge, repairHourlyRate } from "./repair-hourly-rate";
 import { repairApprovalAmount } from "./repair-approval-amount";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
@@ -81,6 +81,7 @@ const laborMinutes = computed(() => {
 });
 const diagnosis = ref("");
 const fee = ref("");
+const serviceFee = computed(() => positiveRepairCharge(fee.value));
 const billing = ref<BillingDetails>({ name: "", country: "", buyer_type: "b2c" });
 // The tab keeps only the opaque reference, not customer, device, or condition details.
 const intakeKey = `smartstock:pending-repair-intake:${props.companyId}:${props.userLogin ?? ""}`;
@@ -633,13 +634,14 @@ function retryActivityHistory() {
 }
 function invoice() {
   const repair = detail.value;
-  if (!repair || !canIssueInvoice.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
+  const amount = serviceFee.value;
+  if (amount === null || !repair || !canIssueInvoice.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
     || pendingActivity.value?.request.repair_id === repair.repair_id || !["ready", "returned"].includes(repair.status)) return;
   return run(async () => {
     const { name, buyer_type, country } = billing.value;
     const details = buyer_type === "b2b" ? billing.value : { name, buyer_type, country };
     const posted = await api.issueRepairInvoice({
-      ...company, repair_id: repair.repair_id, fee: String(fee.value), billing: props.billingRequired ? details : undefined,
+      ...company, repair_id: repair.repair_id, fee: amount, billing: props.billingRequired ? details : undefined,
     });
     if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
     confirmedInvoices.value[repair.repair_id] = posted.invoice;
@@ -985,7 +987,11 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
       <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy || printing || printingAllowed === false" :aria-busy="printing" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
       <form v-else-if="canIssueInvoice && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
-        <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
+        <label>{{ t("repairFee") }}
+          <input v-model="fee" type="text" inputmode="decimal" dir="ltr" :class="input" required
+            :aria-invalid="fee !== '' && serviceFee === null" data-test="repair-service-fee">
+          <span v-if="fee !== '' && serviceFee === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidFee") }}</span>
+        </label>
         <template v-if="billingRequired">
           <label>{{ t("billingName") }}<input v-model="billing.name" :class="input" maxlength="140" required></label>
           <label>{{ t("billingCountry") }}<input v-model="billing.country" :class="input" maxlength="2" minlength="2" required></label>
@@ -1000,7 +1006,7 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
             <label>{{ t("billingVerification") }}<input v-model="billing.verification_reference" maxlength="140" :class="input"></label>
           </template>
         </template>
-        <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
+        <button :class="button" :disabled="serviceFee === null || busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
       </form>
     </article>
     <RepairComponentCheck :company-id="companyId" :user-login="userLogin" :repair="detail" :products="products"
