@@ -3661,7 +3661,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(await serials.inputValue(), "");
     assert(await save.isDisabled());
     const observedSerial = fixtureSerial();
+    const localizedQuantity = shared.locator('[data-test="delivery-quantity"]');
+    await localizedQuantity.fill("١٫٥");
     await serials.fill(observedSerial);
+    assert(await save.isDisabled(), "A shared-receiving quantity must be a positive whole number.");
+    await localizedQuantity.fill("١");
+    assert(await save.isEnabled());
     let sentDrafts = 0;
     let interruptedRead = false;
     const postSaveReads = [];
@@ -3711,6 +3716,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.equal(saved.data.result, null);
     await shared.locator("article").getByText(/SMOKE-SERIAL-REPAIR/).waitFor();
     assert.deepEqual(await readStock(), before, "A shared receiving draft cannot post inventory");
+    check("real: Arabic digits in shared receiving produce a canonical draft quantity without posting stock",
+      saved.body.request.quantity === "1" && Number(saved.data.request.quantity) === 1);
     draftRecoveryPassed = true;
     check(draftProof, true);
     check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", true);

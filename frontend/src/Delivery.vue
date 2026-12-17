@@ -4,6 +4,7 @@ import { api, ApiError, type DeliveryLine, type DeliveryScope, type Product, typ
 import { io, type Socket } from "socket.io-client";
 import {draftQueue,type Mutation} from "./draftQueue";
 import Scanner from "./Scanner.vue";
+import { observedUnits } from "./blind-count-draft";
 import { t } from "./i18n";
 
 const props = defineProps<{ company: string; delivery:string; initialShelf:string; login: string; products: Product[]; locations: Location[]; blocked: boolean }>();
@@ -15,7 +16,12 @@ const shelf = ref(props.initialShelf);
 const product = ref("");
 const batch = ref("");
 const serials = ref("");
-const quantity = ref(1);
+const quantityEntry = ref("1");
+const maxDeliveryQuantity = 999_999;
+const quantity = computed(() => {
+  const units = observedUnits(quantityEntry.value);
+  return units !== null && units >= 1 && units <= maxDeliveryQuantity ? units : null;
+});
 type Vault=Awaited<ReturnType<typeof draftQueue>>;
 type Entry=Awaited<ReturnType<Vault["list"]>>[number];
 let vault:Vault|undefined;
@@ -41,7 +47,7 @@ const serialCountMatches = computed(() => scannedSerials.value.length === quanti
   && new Set(scannedSerials.value.map(value => value.toLowerCase())).size === quantity.value);
 const canSave = computed(() => !!chosen.value && !!scope.value && scopeReady.value && !readbackRequired.value && !!location.value?.active
   && location.value.warehouse_id === scope.value.warehouse && !busy.value
-  && Number.isInteger(quantity.value) && quantity.value >= 1 && quantity.value <= 999999
+  && quantity.value !== null
   && (!batchRequired.value || !!batch.value.trim())
   && (!serialsRequired.value || serialCountMatches.value));
 function clearTracking() {
@@ -50,7 +56,7 @@ function clearTracking() {
 }
 function changeProduct() {
   clearTracking();
-  quantity.value = 1;
+  quantityEntry.value = "1";
 }
 const failures = ref<Record<string,string>>({});
 const edit = ref<DeliveryLine>();
@@ -105,7 +111,7 @@ function close() {
   readbackRequired.value = false;
   reference = createId();
   product.value = batch.value = serials.value = "";
-  quantity.value = 1;
+  quantityEntry.value = "1";
   lines.value = [];
   transfer.value = edit.value = undefined;
   supervisor.value = false;
@@ -200,10 +206,10 @@ function fill(l: DeliveryLine) {
   shelf.value = l.request.location_id;
   batch.value = l.request.batch_number ?? "";
   serials.value = l.request.serial_numbers?.join("\n") ?? "";
-  quantity.value = Number(l.request.quantity);
+  quantityEntry.value = String(Number(l.request.quantity));
 }
 async function save() {
-  if (!canSave.value || !chosen.value || !scope.value) return;
+  if (!canSave.value || !chosen.value || !scope.value || quantity.value === null) return;
   const request = { product_id:product.value, location_id:shelf.value, expected_unit_code:chosen.value.unit_code,
     quantity:String(quantity.value), ...(batchRequired.value ? {batch_number:batch.value.trim()} : {}),
     ...(serialsRequired.value ? {serial_numbers:scannedSerials.value} : {}) };
@@ -227,7 +233,7 @@ async function save() {
     reference = createId();
     edit.value = undefined;
     product.value = batch.value = serials.value = "";
-    quantity.value = 1;
+    quantityEntry.value = "1";
   }
 }
 async function confirmMine() {
@@ -279,10 +285,18 @@ function scan(code: string, stillActive?: () => boolean) {
       await save();
       if (product.value || !current() || readbackRequired.value) return;
     }
-    if (product.value === p.product_id) quantity.value++;
-    else { product.value = p.product_id; quantity.value = 1; }
+    if (product.value === p.product_id) {
+      if (quantity.value === null || quantity.value >= maxDeliveryQuantity) {
+        error.value = t("deliveryQuantityWhole");
+        return;
+      }
+      quantityEntry.value = String(quantity.value + 1);
+    } else { product.value = p.product_id; quantityEntry.value = "1"; }
     navigator.vibrate?.(40);
   }).catch(e=>{if (current()) error.value=message(e);});
+}
+function undoQuantity() {
+  if (quantity.value !== null && quantity.value > 1) quantityEntry.value = String(quantity.value - 1);
 }
 </script>
 <template>
@@ -322,17 +336,20 @@ function scan(code: string, stillActive?: () => boolean) {
       <p aria-live="polite">{{ t("quantity") }} · {{ lines.reduce((n,l)=>n+Number(l.request.quantity),0) }} · {{ login }} × {{ mine.reduce((n,l)=>n+Number(l.request.quantity),0) }}</p>
       <Scanner v-if="!readbackRequired" @scan="scan"/>
       <div class="flex gap-2 flex-wrap">
-        <button v-if="product" class="action" @click="product=batch=serials='';quantity=1;edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
+        <button v-if="product" class="action" @click="product=batch=serials='';quantityEntry='1';edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
       </div>
       <form @submit.prevent="save" class="space-y-3">
         <label>{{ t("product") }}<select v-model="product" class="field" required :disabled="busy || readbackRequired" data-test="delivery-product" @change="changeProduct">
           <option value="">–</option><option v-for="p in items" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
         </select></label>
-        <label>{{ t("quantity") }}<input v-model.number="quantity" type="number" min="1" max="999999" required class="field" :disabled="readbackRequired"/></label>
+        <label>{{ t("quantity") }}<input v-model="quantityEntry" type="text" inputmode="numeric" maxlength="16" autocomplete="off"
+          required class="field" :disabled="busy || readbackRequired" :aria-invalid="!!quantityEntry && quantity === null"
+          :aria-describedby="quantityEntry && quantity === null ? 'delivery-quantity-guide' : undefined" data-test="delivery-quantity"/></label>
+        <p v-if="quantityEntry && quantity === null" id="delivery-quantity-guide" role="alert">{{ t("deliveryQuantityWhole") }}</p>
         <label v-if="batchRequired">{{ t("trackingBatchNumber") }}<input v-model="batch" class="field" required :disabled="busy || readbackRequired" data-test="delivery-batch"/></label>
         <label v-if="serialsRequired">{{ t("pickScanSerials") }}<textarea v-model="serials" class="field" required :disabled="busy || readbackRequired" aria-describedby="delivery-serial-guide" data-test="delivery-serials"/></label>
         <p v-if="serialsRequired" id="delivery-serial-guide" class="text-sm">{{ t("deliverySerialGuide") }}</p>
-        <button class="action" type="button" :disabled="quantity<=1 || readbackRequired" @click="quantity--">{{ t("undoScan") }}</button>
+        <button class="action" type="button" :disabled="quantity === null || quantity <= 1 || busy || readbackRequired" @click="undoQuantity">{{ t("undoScan") }}</button>
         <button class="action primary" :disabled="!canSave" data-test="delivery-save">{{ t(edit?'save':'addDelivery') }}</button>
       </form>
       <article v-for="l in lines" :key="l.id" class="border-t py-3">

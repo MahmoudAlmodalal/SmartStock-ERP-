@@ -86,6 +86,34 @@ describe("shared receiving draft identity", () => {
     expect(host.querySelector("article")?.textContent).toContain("tracked-a");
   });
 
+  it("accepts Arabic keypad digits for shared receiving and posts a canonical positive whole quantity", async () => {
+    vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
+    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+    app.mount(host);
+    await flush();
+    change("product", "plain", "change");
+    await flush();
+    for (const invalid of ["٠", "١٫٥", "١٬٠٠٠", "١٠٠٠٠٠٠"]) {
+      const input = host.querySelector<HTMLInputElement>('form input[inputmode="numeric"], form input[type="number"]')!;
+      input.value = invalid;
+      input.dispatchEvent(new Event("input"));
+      await flush();
+      expect(canSave()).toBe(false);
+      submit();
+    }
+    expect(save).not.toHaveBeenCalled();
+    const count = host.querySelector<HTMLInputElement>('form input[inputmode="numeric"], form input[type="number"]')!;
+    count.value = "٢۳";
+    count.dispatchEvent(new Event("input"));
+    await flush();
+    expect(canSave()).toBe(true);
+    submit();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith(scope, expect.objectContaining({
+      action: "add", request: expect.objectContaining({ product_id: "plain", quantity: "23" }),
+    }));
+  });
+
   it("discards serials and batch when a different product or shelf is selected", async () => {
     vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
     const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);

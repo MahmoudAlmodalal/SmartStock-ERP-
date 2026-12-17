@@ -3582,9 +3582,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await panel.locator("button").first().click();
   const input = panel.locator("[data-test=scan]");
   for (let i=0;i<2;i++) { await input.fill("RAM-001"); await input.press("Enter"); }
-  await panel.locator("input[type=number]").evaluate(el=>el.blur());
-  await page.waitForFunction(()=>document.querySelector(".delivery input[type=number]")?.value==="2");
-  await panel.locator("form .primary").click();
+  const quantityEntry = panel.locator('[data-test="delivery-quantity"]');
+  await quantityEntry.evaluate(el=>el.blur());
+  await page.waitForFunction(()=>document.querySelector('.delivery [data-test="delivery-quantity"]')?.value==="2");
+  const submitDraft = panel.locator('[data-test="delivery-save"]');
+  await quantityEntry.fill("١٫٥");
+  assert(await submitDraft.isDisabled());
+  await quantityEntry.fill("٢");
+  assert(await submitDraft.isEnabled());
+  await submitDraft.click();
   await panel.locator("article").waitFor();
   check("two scans save one shared quantity", (await panel.locator("article").innerText()).includes("× 2"));
   const scope={company_id:"a0000000-0000-4000-8000-000000000001",warehouse:"a0000000-0000-4000-8001-000000000001",delivery:await panel.locator("input.code").inputValue()};
@@ -3593,6 +3599,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const read=async()=> (await (await fetch(endpoint+"delivery_lines?"+new URLSearchParams(scope))).json()).message.lines;
   const change=(payload)=>fetch(endpoint+"change_delivery_line",{method:"POST",body:JSON.stringify({...scope,...payload})});
   const [{id,revision,request}]=await read();
+  check("Arabic keypad digits produce the same whole quantity in the shared draft", request.quantity === "2");
   const post={id,revision,action:"confirm"};
   await scenario({user:"both"});
   check("another employee cannot confirm", (await change(post)).status===403);
@@ -3904,7 +3911,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await input.fill("RAM-001");
   await input.press("Enter");
   await manual;
-  const result = panel.locator('form input[type="number"]');
+  const result = panel.locator('[data-test="delivery-quantity"]');
   await panel.locator("form .primary:enabled").waitFor();
   check("leaving receiving releases the camera and a late lookup does not join a later keyboard scan",
     (await result.inputValue()) === "1" && await page.evaluate(() =>

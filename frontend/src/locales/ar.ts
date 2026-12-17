@@ -57,6 +57,7 @@ const ar: typeof en = {
   resetLayout: "إعادة تعيين التخطيط",
   wideMetric: "عريض",
   deliverySavedReadback: "تم حفظ تعديل البند. أعد تحميل التسليم قبل إجراء تعديل آخر.",
+  deliveryQuantityWhole: "أدخل كمية صحيحة من ١ إلى ٩٩٩٬٩٩٩.",
   sharedReceiving: "استلام مشترك",
   newDelivery: "شحنة جديدة",
   deliveryId: "معرّف الشحنة",

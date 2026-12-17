@@ -57,6 +57,7 @@ const de: typeof en = {
   resetLayout: "Layout zurücksetzen",
   wideMetric: "Breit",
   deliverySavedReadback: "Die Zeilenänderung wurde gespeichert. Laden Sie die Lieferung erneut, bevor Sie etwas ändern.",
+  deliveryQuantityWhole: "Geben Sie eine ganze Menge von 1 bis 999.999 ein.",
   sharedReceiving: "Gemeinsamer Wareneingang",
   newDelivery: "Neue Lieferung",
   deliveryId: "Lieferungs-ID",

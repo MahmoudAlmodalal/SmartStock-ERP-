@@ -55,6 +55,7 @@ export default {
   resetLayout: "Reset layout",
   wideMetric: "Wide",
   deliverySavedReadback: "The line change was saved. Retry to reload the delivery before making another change.",
+  deliveryQuantityWhole: "Enter a whole quantity from 1 to 999,999.",
   sharedReceiving: "Shared receiving",
   newDelivery: "New delivery",
   deliveryId: "Delivery ID",
