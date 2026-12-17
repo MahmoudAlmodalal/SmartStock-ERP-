@@ -2565,8 +2565,45 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       }
     };
     await recordInspection.click();
-    await labelInput.fill(deviceLabel);
+    await labelInput.fill("FIXTURE-OTHER-LABEL");
     assert(await saveInspection.isDisabled(), "An incomplete inspection must not be submitted.");
+    await fillInspection("memory");
+    assert(await saveInspection.isEnabled());
+    const inspectionRead = url => url.pathname.endsWith(".latest_assembly_inspection")
+      && url.searchParams.get("order_id") === started.order_id;
+    let inspectionWrites = 0;
+    const countInspection = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".record_assembly_inspection")) inspectionWrites++;
+    };
+    admin.on("request", countInspection);
+    try {
+      // Simulate another technician recording the intended label while this
+      // form is open. No fixture inspection is written by this interception.
+      await admin.route(inspectionRead, route => route.fulfill({ json: { message: {
+        work_order: started.work_order, can_record: true, latest: {
+          inspection_id: "fixture-competing-check", device_serial: deviceLabel, passed: false,
+          recorded_at: "2026-12-17 10:00:00", serial_status: "unverified", checks: [],
+        },
+      } } }), { times: 1 });
+      await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+      await inspectionPanel.locator('[data-test="assembly-inspection-label-conflict"]').waitFor();
+      assert.equal(await labelInput.inputValue(), "FIXTURE-OTHER-LABEL");
+      assert(await saveInspection.isDisabled());
+      await inspectionForm.evaluate(form => form.dispatchEvent(new Event("submit", { cancelable: true })));
+      await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      assert.equal(inspectionWrites, 0);
+      await inspectionPanel.locator('[data-test="assembly-inspection-restart"]').click();
+      assert.equal(await labelInput.inputValue(), deviceLabel);
+      assert((await inspectionForm.locator('[data-test="assembly-inspection-evidence"]').evaluateAll(nodes =>
+        nodes.map(input => input.value))).every(value => value === ""));
+      assert(await saveInspection.isDisabled());
+      await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+      await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+      assert.equal(inspectionWrites, 0);
+      check("real: a changed assembly label blocks the old checklist and starts blank without an inspection write", true);
+    } finally {
+      admin.off("request", countInspection);
+    }
     await fillInspection("memory");
     const firstInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
     const retryInspection = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');

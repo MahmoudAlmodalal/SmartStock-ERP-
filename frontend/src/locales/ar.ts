@@ -656,6 +656,8 @@ const ar: typeof en = {
   buildInspectionPassed: "آخر فحص نجح. هذا مش إذن للشحن.",
   buildInspectionFailed: "آخر فحص رسب.",
   buildInspectionScannedLabel: "رقم الجهاز المسجّل:",
+  buildInspectionLabelConflict: "تم تسجيل ملصق جهاز مختلف. لا تستخدم نتائج هذه الفحوص لهذا الجهاز.",
+  buildInspectionRestartLabel: "ابدأ فحصاً فارغاً للملصق المسجّل",
   buildInspectionRefresh: "حدّث الفحص",
   buildInspectionCheckPass: "ناجح",
   buildInspectionCheckFail: "راسب",

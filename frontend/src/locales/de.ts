@@ -656,6 +656,8 @@ const de: typeof en = {
   buildInspectionPassed: "Letzte Prüfung bestanden. Das ist keine Versandfreigabe.",
   buildInspectionFailed: "Die letzte Prüfung ist fehlgeschlagen.",
   buildInspectionScannedLabel: "Erfasstes Geräteschild:",
+  buildInspectionLabelConflict: "Ein anderes Geräteetikett ist jetzt erfasst. Verwenden Sie diese Beobachtungen nicht für dieses Gerät.",
+  buildInspectionRestartLabel: "Leere Prüfung für das erfasste Etikett starten",
   buildInspectionRefresh: "Prüfung aktualisieren",
   buildInspectionCheckPass: "Bestanden",
   buildInspectionCheckFail: "Fehlgeschlagen",

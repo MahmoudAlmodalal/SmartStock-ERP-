@@ -654,6 +654,8 @@ export default {
   buildInspectionPassed: "Latest checks passed. This is not shipment clearance.",
   buildInspectionFailed: "The latest inspection failed.",
   buildInspectionScannedLabel: "Captured device label:",
+  buildInspectionLabelConflict: "A different device label is now recorded. Do not use these observations for that device.",
+  buildInspectionRestartLabel: "Start a blank check for the recorded label",
   buildInspectionRefresh: "Refresh inspection",
   buildInspectionCheckPass: "Pass",
   buildInspectionCheckFail: "Fail",
