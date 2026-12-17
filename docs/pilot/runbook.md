@@ -151,6 +151,10 @@ After a temporary report error, the summary still shows the last loaded period. 
 
 When the report says access is refused or the session expired, the summary, comparison and ageing download are hidden. Sign in again if the session expired, or ask the authorized administrator to verify your reporting access. Reopen Reports and load the intended period before relying on any figures.
 
+## Enter a shared receiving quantity on an Arabic keyboard
+
+Enter the quantity in whole units, using either Arabic keypad digits, such as **٢**, or **2**. Zero, fractions and grouping separators are not accepted in this form. For a serialized item, scan the same number of distinct labels as the quantity. Saving a line creates or updates a draft only; stock changes only when an authorized operator confirms it.
+
 ## Retry the first read of a shared delivery
 
 When Shared Receiving cannot load the selected delivery, the line editor, scanner and confirmation controls stay closed. Use **Retry** to read the same delivery in the selected warehouse. Retry does not save any lines, confirm stock or create a delivery voucher. Wait for the delivery lines to appear before editing.

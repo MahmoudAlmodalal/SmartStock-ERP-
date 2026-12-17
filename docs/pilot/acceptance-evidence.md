@@ -47,6 +47,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50005473997) loaded the report, then simulated two responses in the browser without changing permissions. A temporary error kept the previous period and figures visible. An explicit refusal cleared the summary and removed the ageing export control. All 249 browser checks and the second-site restore passed. See [how to check the reporting period after a read failure](runbook.md#check-the-reporting-period-after-a-read-failure).
 
+### Arabic keypad quantities in a shared receiving draft
+
+[The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50031204092) rejected a fractional Arabic keypad entry, then read **١** as one whole unit for the selected serialized item. Saving recorded one draft line, not a stock movement. All 253 browser checks and the second-site restore passed. See [how to enter a quantity with an Arabic keyboard](runbook.md#enter-a-shared-receiving-quantity-on-an-arabic-keyboard).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
