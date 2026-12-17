@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { api, ApiError, type OperationsSummary } from "./api";
+import { api, ApiError, type ApiErrorCode, type OperationsSummary } from "./api";
 import { dateFormat, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
@@ -13,6 +13,7 @@ const audit = ref<Awaited<ReturnType<typeof api.operationsAudit>>>();
 const auditLastPage = computed(() => audit.value ? Math.max(1, Math.ceil(audit.value.total / audit.value.page_size)) : 1);
 const auditBusy = ref(false);
 const auditFailedPage = ref<number>();
+const auditAccessError = ref<ApiErrorCode>();
 const error = ref<ApiError>();
 const busy = ref(false);
 let active = true;
@@ -79,9 +80,19 @@ async function loadAudit(page: number) {
   if (auditBusy.value) return;
   auditBusy.value = true;
   auditFailedPage.value = undefined;
+  auditAccessError.value = undefined;
   try {
     audit.value = await api.operationsAudit(props.companyId, page);
-  } catch {
+  } catch (failure) {
+    if (failure instanceof ApiError && (
+      failure.status === 401 || failure.status === 403 ||
+      ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code)
+    )) {
+      audit.value = undefined;
+      auditAccessError.value = failure.code === "authentication_required" || failure.code === "company_inactive"
+        ? failure.code : failure.status === 401 ? "authentication_required" : "permission_denied";
+      return;
+    }
     auditFailedPage.value = page;
   } finally {
     auditBusy.value = false;
@@ -183,10 +194,11 @@ onMounted(() => {
     </template>
     <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId"
       :business-date="summary?.business_date" :user-login="userLogin" :input="input" :button="button" />
-    <div v-if="audit || auditBusy || auditFailedPage !== undefined" :class="card" data-test="reports-audit">
+    <div v-if="audit || auditBusy || auditAccessError || auditFailedPage !== undefined" :class="card" data-test="reports-audit">
       <h3 class="font-semibold">{{ t("reportAudit") }}</h3>
       <p v-if="auditBusy" role="status" data-test="reports-audit-loading">{{ t("loading") }}</p>
-      <div v-if="auditFailedPage !== undefined" class="space-y-2">
+      <p v-if="auditAccessError" role="alert" data-test="reports-audit-access-error">{{ t("errors." + auditAccessError) }}</p>
+      <div v-else-if="auditFailedPage !== undefined" class="space-y-2">
         <p role="alert">{{ t("loadFailed") }}</p>
         <button type="button" :class="button" :disabled="auditBusy" data-test="reports-audit-retry"
           @click="loadAudit(auditFailedPage ?? 1)">{{ t("reportRetryAudit") }}</button>

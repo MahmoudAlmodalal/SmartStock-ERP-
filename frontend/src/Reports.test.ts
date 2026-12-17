@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { t } from "./i18n";
 import Reports from "./Reports.vue";
 
@@ -189,6 +189,33 @@ describe("stock ageing report download", () => {
     expect(auditRead.mock.calls).toEqual([["company-a", 1], ["company-a", 2], ["company-a", 2]]);
     expect(summaryRead).toHaveBeenCalledTimes(1);
     expect(backlogRead).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["permission_denied", 403, "permission_denied"],
+    ["authentication_required", 401, "authentication_required"],
+    ["company_inactive", 409, "company_inactive"],
+    ["unknown", 403, "permission_denied"],
+  ] as const)("clears the previous audit page and stops retry on access refusal (%s)", async (code, status, label) => {
+    const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
+    const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce({
+      rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Prior audit event", actor: "operator", target_user: "warehouse" }],
+      total: 21, page: 1, page_size: 20,
+    }).mockRejectedValueOnce(new ApiError(code, status, "Audit unavailable"));
+    await mount();
+    const panel = root.querySelector('[data-test="reports-audit"]')!;
+    expect(panel.textContent).toContain("Prior audit event");
+    const next = [...panel.querySelectorAll("button")].find(button => button.textContent?.trim() === t("reportNext"))!;
+    next.click();
+    await flush();
+    expect(panel.textContent).not.toContain("Prior audit event");
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(t("errors." + label));
+    expect(panel.querySelector("button")).toBeNull();
+    expect(panel.querySelector('[data-test="reports-audit-page"]')).toBeNull();
+    expect(download().disabled).toBe(false);
+    expect(vi.mocked(api.operationsSummary)).toHaveBeenCalledTimes(1);
+    expect(backlogRead).toHaveBeenCalledTimes(1);
+    expect(auditRead.mock.calls).toEqual([["company-a", 1], ["company-a", 2]]);
   });
 
   it("downloads the file and releases its URL while the view remains active", async () => {
