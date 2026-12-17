@@ -30,6 +30,8 @@ Use review severity independently of implementation status. P0 or missing critic
 
 The [warehouse decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/16#issuecomment-7673361324) requires staff to pick on a phone within their assigned warehouse. The ten-account stock-search smoke proves read access; the pick/dispatch overlap smoke uses two explicitly authorized Administrators. Neither is floor-role sign-off. Do not promote warehouse staff to Administrator as a workaround.
 
+The [dedicated Arabic-phone fixture](acceptance-evidence.md#assigned-picking-on-an-arabic-phone-read-only-fixture) verifies a scoped preview and a time-limited supervisor code, not an employee posting a pick. It adds evidence for the read-only part of this gate; the write and actor checks below remain open.
+
 Confirm with the warehouse lead which role may pick, who may dispatch, and which warehouses each may work in. Test an ordinary assigned picker on a phone: show only the needed pick data, complete a permitted pick through staging, verify the exact native movement and actor record, and verify that retry does not repeat it. Test a different warehouse, a mixed-scope order, a revoked assignment and an unrelated tenant: no out-of-scope quantities, shelf identifiers, print data or new stock movement may be exposed. Confirm that the picker cannot dispatch merely because they can pick, and cannot manage invoices, catalog entries or membership. Exercise a separately authorized dispatch role if the duties differ. Keep this gate pending until those outcomes are independently verified; do not infer approval from the administrator timing run.
 
 ## Later decisions, kept separate

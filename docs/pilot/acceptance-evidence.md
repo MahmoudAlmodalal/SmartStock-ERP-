@@ -12,6 +12,12 @@ The earlier [`c07193a` fixture](https://github.com/MahmoudAlmodalal/SmartStock-E
 
 The browser smoke run does not satisfy [latency acceptance under a representative workload](performance.md). The offline checker is ready to evaluate a capture, but no retailer-sized run or pilot result is recorded here.
 
+### Assigned picking on an Arabic phone: read-only fixture
+
+[The dedicated disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49731146332) started with one reserved order. The supervisor issued a short-lived code for the selected order. On the Arabic phone viewport, the assigned employee saw the exact SKU and shelf; an unknown code and an ordinary viewer were refused. Leaving the preview hid it, and returning fetched it again. The supervisor countdown refreshed after returning and hid the expired code without issuing a new one.
+
+This proves a preview and code handoff only. The dedicated test posted no pick, dispatch, stock movement or order write. It does not prove an employee can complete a pick through staging or replace the [assigned-staff pilot checks](v1-entry-checklist.md#assigned-staff-picking-separate-from-the-timing-smoke).
+
 ### Supplier purchasing and freight
 
 | Verified on disposable ERPNext fixtures | Not established for the retailer |
