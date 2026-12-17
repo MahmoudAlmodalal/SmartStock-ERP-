@@ -309,6 +309,10 @@ On the disposable repair fixture, type whole units such as **١**, or **1**, whe
 
 Record the amount the customer actually authorized, including tax. Arabic and Persian entries using a dot or the Arabic decimal sign preserve the exact amount; for example, `٩٦٫٥٠` becomes 96.50. Do not use grouping or a comma. Use zero only when documenting an approval for specific parts with no approved charge. Recording the consent does not issue a part or create an invoice.
 
+## Check a supplier invoice after an interrupted reply
+
+While Catalog is still open, use **Check supplier invoice** before trying to record the bill again. The check reads the exact order and compares the original amount and reference. It distinguishes a recorded reference from an actual ERPNext purchase invoice. If no invoice is visible, check again or explicitly retry the original request. If a different bill is shown or the check fails, review the order; do not record a substitute invoice. This does not record a payment or move stock.
+
 ## Check the repair invoice after an interrupted reply
 
 While the repair view is still open, use **Check invoice status** if the reply was interrupted. The check reads that repair and shows any existing invoice without creating another. If none is visible, check again or explicitly retry the original request. Do not start a new invoice just because its reply was missing. This recovery does not keep billing details in browser storage; if you leave the view, reopen the exact repair and inspect its invoice status.

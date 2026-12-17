@@ -71,6 +71,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50090285976) sent exactly 96.50, read back the same gross limit, and did not create an invoice or a new stock issue. A parts-only warranty approval recorded zero, and ambiguous grouping and overprecision were refused. All 352 Frappe tests, 261 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering the amount authorized by the customer](runbook.md#record-the-customer-approved-repair-limit-on-an-arabic-keyboard).
 
+### Recover a supplier invoice after an interrupted reply
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50098630359) submitted one 5.00 synthetic supplier bill from Arabic keypad input and hid the accepted response. An exact order read recovered the original ERPNext Purchase Invoice without a second bill or a payment. All 352 Frappe tests, 263 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock covered the reference-only outcome: one exact read recovered the original reference without another write. See [checking a supplier invoice after an interruption](runbook.md#check-a-supplier-invoice-after-an-interrupted-reply).
+
 ### Recover a repair invoice after an interrupted reply
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50096173018) issued one synthetic ERPNext repair invoice for a service fee of 80.25 before hiding the response. An exact visit read recovered the original invoice without a second invoice request or stock movement. All 352 Frappe tests, 262 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate local mock also dropped the request before it reached the server: a negative read did not resend it, and the explicit retry reused the original amount and request. See [checking the repair invoice after an interruption](runbook.md#check-the-repair-invoice-after-an-interrupted-reply).
