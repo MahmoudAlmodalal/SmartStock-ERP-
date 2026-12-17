@@ -3428,6 +3428,17 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
 // Exercise the existing real shared-receiving path with a serialized fixture SKU.
 {
+  const deliveryRead = url => url.pathname.endsWith(".delivery_lines");
+  const deliveryChange = url => url.pathname.endsWith(".change_delivery_line");
+  const scopedReads = [];
+  let recoveryWrites = 0;
+  let recoveryPassed = false;
+  const proof = "real: shared receiving retries the same initial ERPNext read before editing without writing a line";
+  const captureRecovery = request => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && deliveryRead(url)) scopedReads.push(url.search);
+    if (request.method() === "POST" && deliveryChange(url)) recoveryWrites++;
+  };
   try {
     assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
     const sku = "a0000000-0000-4000-8f00-000000000005";
@@ -3440,12 +3451,32 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     if ((await shared.getAttribute("open")) === null) await summary.click();
     const shelf = shared.locator('[data-test="delivery-shelf"]');
     await shelf.selectOption(startShelf);
-    const [opened] = await Promise.all([
-      page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".delivery_lines")),
+    page.on("request", captureRecovery);
+    await page.route(deliveryRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    const [unavailable] = await Promise.all([
+      page.waitForResponse(response => response.status() === 503 && deliveryRead(new URL(response.url()))),
       shared.locator("button").first().click(),
     ]);
+    const retry = shared.locator('[data-test="delivery-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await shared.locator('[data-test="delivery-product"]').count(), 0);
+    assert.equal(await shared.locator('[data-test="delivery-confirm-mine"]').count(), 0);
+    const [opened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+      retry.click(),
+    ]);
     const url = new URL(opened.url());
+    await shared.locator('[data-test="delivery-product"]').waitFor();
+    assert.equal(await retry.count(), 0);
     assert.equal(url.searchParams.get("company_id"), receiptScope.company_id);
+    assert.equal(url.searchParams.get("warehouse"), "a0000000-0000-4000-8001-000000000001");
+    assert.match(url.searchParams.get("delivery") ?? "", /^[0-9a-f-]{36}$/);
+    assert.equal(url.search, new URL(unavailable.url()).search);
+    assert.deepEqual(scopedReads, [url.search, url.search]);
+    assert.equal(recoveryWrites, 0);
+    page.off("request", captureRecovery);
+    recoveryPassed = true;
+    check(proof, true);
     const nextShelf = await shelf.locator("option").filter({ hasText: / · B-03$/ }).getAttribute("value");
     assert.ok(nextShelf && nextShelf !== startShelf);
     const product = shared.locator('[data-test="delivery-product"]');
@@ -3488,7 +3519,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", true);
   } catch (error) {
     console.log("real shared receiving tracking failed:", String(error).slice(0, 450));
+    if (!recoveryPassed) check(proof, false);
     check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", false);
+  } finally {
+    page.off("request", captureRecovery);
   }
 }
 
