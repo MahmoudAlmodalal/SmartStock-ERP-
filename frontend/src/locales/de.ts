@@ -321,6 +321,8 @@ const de: typeof en = {
   profileCheckSaveButton: "Gespeicherte Einstellungen prüfen",
   profileSaveMatches: "Die gespeicherten Einstellungen entsprechen Ihren Änderungen.",
   profileSaveDiffers: "Die gespeicherten Einstellungen weichen ab. Prüfen Sie Ihre erhaltenen Änderungen vor dem erneuten Speichern.",
+  profileStaleHint: "Die Einstellungen wurden anderswo geändert. Ihre Eingaben haben sie nicht überschrieben. Kopieren Sie bei Bedarf Ihre Eingaben und laden Sie dann die gespeicherten Einstellungen.",
+  profileDiscardAndLoad: "Eingaben verwerfen und gespeicherte Einstellungen laden",
   profileReadRetryHint: "Das Unternehmensprofil konnte nicht geladen werden. Laden Sie es erneut, bevor Sie die Einstellungen ändern.",
   profileInvalidOrderLimit: "Geben Sie eine ganze Zahl von 0 bis 100.000 ein. Bis zur Korrektur werden keine Profiländerungen gespeichert.",
   profileOrderLimitHint: "0 bedeutet kein Limit. Zeilen über dem Limit landen beim Import in der Prüfung.",

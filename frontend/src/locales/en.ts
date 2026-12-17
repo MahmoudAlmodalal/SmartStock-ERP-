@@ -319,6 +319,8 @@ export default {
   profileCheckSaveButton: "Check saved settings",
   profileSaveMatches: "The saved settings match your changes.",
   profileSaveDiffers: "The saved settings differ. Your edits are still here. Review them before saving again.",
+  profileStaleHint: "Someone else changed these settings. Your edits have not overwritten them. Copy anything you want to keep, then load the saved settings.",
+  profileDiscardAndLoad: "Discard edits and load saved settings",
   profileReadRetryHint: "The company profile could not be loaded. Retry loading it before changing these settings.",
   profileInvalidOrderLimit: "Enter a whole number from 0 to 100,000. No profile changes are saved until this is corrected.",
   profileOrderLimitHint: "0 means no limit. Lines over the limit go to review at import.",

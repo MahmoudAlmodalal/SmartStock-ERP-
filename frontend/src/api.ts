@@ -13,6 +13,7 @@ export type ApiErrorCode =
   | "supplier_order_changed"
   | "supplier_credit_review_required"
   | "stale_price_proposal"
+  | "stale_company_profile"
   | "supplier_price_proposal_exists"
   | "stock_in_use"
   | "unit_mismatch"
@@ -106,6 +107,7 @@ export class ApiError extends Error {
 
 const KNOWN: ApiErrorCode[] = [
   "stale_price_proposal",
+  "stale_company_profile",
   "supplier_price_proposal_exists",
   "invoice_rate_missing",
   "invoice_billing_review",
@@ -261,7 +263,7 @@ export interface AssignedPickLine { sku: string; shelf: string; quantity: number
 export interface AssignedPickPreview { order_id: string; lines: AssignedPickLine[] }
 export interface AssignedPickReferenceResult { reference: string; lines: AssignedPickLine[] }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; enabled: boolean }
-export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
+export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number; profile_revision: string }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
 export interface Product { revision?:string; product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
@@ -849,7 +851,7 @@ export const api = {
   profile: (company_id: string) =>
     call<CompanyProfile>("GET", "get_company_profile", { company_id }).then((r) => r.data),
   saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string;
-    notify_dispatch?: boolean; max_line_quantity?: number }) =>
+    notify_dispatch?: boolean; max_line_quantity?: number; expected_revision?: string }) =>
     call<CompanyProfile>("POST", "update_company_profile", body).then((r) => r.data),
   setNotifications: (body: { company_id: string; notify_dispatch: boolean }): Promise<{ notify_dispatch: boolean }> =>
     call<{ notify_dispatch: boolean }>("POST", "set_notifications", body).then((r) => r.data),

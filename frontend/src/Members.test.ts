@@ -16,7 +16,8 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
     .mockResolvedValueOnce({ invitations: [{ invitation_id: "invite", email: "fixture@example.invalid", role: "Viewer", can_receive: false, expires_at: "2027-01-01 00:00:00" }] })
     .mockResolvedValue({ invitations: [] });
   vi.spyOn(api, "revokeInvitation").mockResolvedValue({ invitation_id: "invite", status: "revoked" });
-  const company = { company_id: "A", name: "Fixture", legal_name: "Old Company", contact_email: "", address: "", notify_dispatch: false, max_line_quantity: 0 };
+  const company = { company_id: "A", name: "Fixture", legal_name: "Old Company", contact_email: "", address: "",
+    notify_dispatch: false, max_line_quantity: 0, profile_revision: "a".repeat(64) };
   const profile = vi.spyOn(api, "profile").mockResolvedValue(company);
   const save = vi.spyOn(api, "saveProfile").mockResolvedValue({ ...company, legal_name: "New Company", max_line_quantity: 25 });
   const saveNotifications = vi.spyOn(api, "setNotifications").mockResolvedValue({ notify_dispatch: false });
@@ -52,7 +53,7 @@ it("preserves a profile draft while refreshing revoked invitations", async () =>
     expect(saveLimit).not.toHaveBeenCalled();
     expect(saveNotifications).not.toHaveBeenCalled();
     expect(save).toHaveBeenCalledExactlyOnceWith({ company_id: "A", legal_name: "New Company", contact_email: "", address: "",
-      notify_dispatch: false, max_line_quantity: 25 });
+      notify_dispatch: false, max_line_quantity: 25, expected_revision: company.profile_revision });
     expect(limit.value).toBe("25");
     expect(root.querySelector('[data-test="profile-saved"]')).not.toBeNull();
   } finally {
@@ -104,7 +105,7 @@ it("does not expose blank company settings when the first read fails", async () 
   });
   vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
   const profile = { company_id: "A", name: "Fixture", legal_name: "Recorded company", contact_email: "shop@example.invalid",
-    address: "", notify_dispatch: true, max_line_quantity: 42 };
+    address: "", notify_dispatch: true, max_line_quantity: 42, profile_revision: "b".repeat(64) };
   const read = vi.spyOn(api, "profile").mockRejectedValueOnce(new ApiError("server", 503, "Temporary read failure")).mockResolvedValueOnce(profile);
   const save = vi.spyOn(api, "saveProfile");
   const root = document.createElement("div");
@@ -134,10 +135,10 @@ it.each([true, false])("checks saved settings by reading when the save reply was
   });
   vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
   const profile = { company_id: "A", name: "Fixture", legal_name: "Before", contact_email: "shop@example.invalid",
-    address: "", notify_dispatch: true, max_line_quantity: 42 };
+    address: "", notify_dispatch: true, max_line_quantity: 42, profile_revision: "b".repeat(64) };
   const read = vi.spyOn(api, "profile").mockResolvedValueOnce(profile)
     .mockRejectedValueOnce(new ApiError("server", 503, "Read temporarily unavailable"))
-    .mockResolvedValueOnce({ ...profile, legal_name: matches ? "After" : "Another name" });
+    .mockResolvedValueOnce(matches ? { ...profile, legal_name: "After", profile_revision: "c".repeat(64) } : profile);
   const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError("network", 0, "Reply lost"));
   const root = document.createElement("div");
   const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
@@ -164,6 +165,49 @@ it.each([true, false])("checks saved settings by reading when the save reply was
     expect(root.querySelector('[data-test="profile-save-pending"]')).toBeNull();
     expect(root.querySelector('[data-test="profile-save-readback"]')).not.toBeNull();
     expect(name.value).toBe(matches ? "After" : " After ");
+  } finally {
+    app.unmount();
+    vi.restoreAllMocks();
+  }
+});
+
+it("keeps edits on a stale profile conflict and reloads only after a deliberate choice", async () => {
+  vi.spyOn(api, "members").mockResolvedValue({
+    members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
+  });
+  vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
+  const before = { company_id: "A", name: "Fixture", legal_name: "Before", contact_email: "", address: "",
+    notify_dispatch: true, max_line_quantity: 42, profile_revision: "0".repeat(64) };
+  const newest = { ...before, legal_name: "Other tab", profile_revision: "1".repeat(64) };
+  const read = vi.spyOn(api, "profile").mockResolvedValueOnce(before).mockResolvedValueOnce(newest);
+  const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError("stale_company_profile", 409, "Changed"))
+    .mockResolvedValueOnce({ ...newest, legal_name: "Reviewed", profile_revision: "2".repeat(64) });
+  const root = document.createElement("div");
+  const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
+  try {
+    app.mount(root);
+    await flush();
+    const name = root.querySelector<HTMLInputElement>('[data-test="profile-legal-name"]')!;
+    const edit = (value: string) => { name.value = value; name.dispatchEvent(new Event("input")); };
+    const submit = () => root.querySelector('[data-test="profile"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    edit("My draft");
+    submit();
+    await flush();
+    expect(root.querySelector('[data-test="profile-stale"]')).not.toBeNull();
+    expect(name.value).toBe("My draft");
+    submit();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0].expected_revision).toBe(before.profile_revision);
+    root.querySelector<HTMLButtonElement>('[data-test="profile-load-current"]')!.click();
+    await flush();
+    expect(name.value).toBe("Other tab");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(1);
+    edit("Reviewed");
+    submit();
+    await flush();
+    expect(save.mock.calls[1][0].expected_revision).toBe(newest.profile_revision);
   } finally {
     app.unmount();
     vi.restoreAllMocks();

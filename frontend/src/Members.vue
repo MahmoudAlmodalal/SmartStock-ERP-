@@ -30,6 +30,8 @@ const profileSaveReadback = shallowRef<ProfileWrite | null>(null);
 const profileSaveEvidence = ref<"matched" | "different" | null>(null);
 const loadingProfile = ref(false);
 const profileReady = ref(false);
+const profileVersion = ref("");
+const profileConflict = ref(false);
 const profileReadIssue = ref<ApiError | null>(null);
 let profileReadRevision = 0;
 const newOwner = ref("");
@@ -65,6 +67,11 @@ onBeforeUnmount(()=>{
   document.removeEventListener("click",leave,true);
 });
 function applyProfile(p: CompanyProfile) {
+  if (p.company_id !== props.companyId || !/^[0-9a-f]{64}$/.test(p.profile_revision)) {
+    throw new ApiError("server", 502, "The profile scope or revision did not match.");
+  }
+  profileVersion.value = p.profile_revision;
+  profileConflict.value = false;
   profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
   notifyDispatch.value = p.notify_dispatch;
   orderLimit.value = String(p.max_line_quantity);
@@ -143,12 +150,14 @@ async function sendInvite() {
 async function saveProfile() {
   const maxLineQuantity = validatedOrderLimit.value;
   // Do not start any of the profile writes if the order limit is invalid.
-  if (busy.value || profileSaveReadback.value || !profileReady.value || !props.canEditProfile || maxLineQuantity === null) return;
+  if (busy.value || profileSaveReadback.value || profileConflict.value || !profileReady.value ||
+    !profileVersion.value || !props.canEditProfile || maxLineQuantity === null) return;
   profileSaved.value = false;
   profileSaveEvidence.value = null;
   const body: ProfileWrite = { company_id: props.companyId,
     legal_name: profile.value.legal_name.trim(), contact_email: profile.value.contact_email.trim(),
-    address: profile.value.address.trim(), notify_dispatch: notifyDispatch.value, max_line_quantity: maxLineQuantity };
+    address: profile.value.address.trim(), notify_dispatch: notifyDispatch.value, max_line_quantity: maxLineQuantity,
+    expected_revision: profileVersion.value };
   const revision = profileReadRevision;
   await run(async () => {
     try {
@@ -157,12 +166,10 @@ async function saveProfile() {
       applyProfile(saved);
       profileSaved.value = true;
     } catch (failure) {
-      if (failure instanceof ApiError && failure.uncertain && revision === profileReadRevision && props.canEditProfile) {
-        // Keep the expected values only in this view. Do not automatically resend.
-        profileSaveReadback.value = body;
-      } else {
-        throw failure;
-      }
+      if (revision !== profileReadRevision || !props.canEditProfile) return;
+      if (failure instanceof ApiError && failure.code === "stale_company_profile") profileConflict.value = true;
+      else if (failure instanceof ApiError && failure.uncertain) profileSaveReadback.value = body;
+      else throw failure;
     }
   }, false);
 }
@@ -173,13 +180,27 @@ function checkProfileSave() {
   return run(async () => {
     const current = await api.profile(expected.company_id);
     if (profileSaveReadback.value !== expected || !props.canEditProfile) return;
-    if (current.company_id !== expected.company_id) throw new ApiError("server", 502, "The profile scope did not match.");
+    if (current.company_id !== expected.company_id || !/^[0-9a-f]{64}$/.test(current.profile_revision)) {
+      throw new ApiError("server", 502, "The profile scope or revision did not match.");
+    }
     const matches = current.legal_name === expected.legal_name && current.contact_email === expected.contact_email &&
       current.address === expected.address && current.notify_dispatch === expected.notify_dispatch &&
       current.max_line_quantity === expected.max_line_quantity;
     profileSaveReadback.value = null;
     if (matches) applyProfile(current);
+    else if (current.profile_revision !== expected.expected_revision) profileConflict.value = true;
     profileSaveEvidence.value = matches ? "matched" : "different";
+  }, false);
+}
+
+function loadCurrentProfile() {
+  if (busy.value || !profileConflict.value || !props.canEditProfile) return;
+  const revision = profileReadRevision;
+  return run(async () => {
+    const current = await api.profile(props.companyId);
+    if (revision !== profileReadRevision || !props.canEditProfile) return;
+    applyProfile(current);
+    profileSaveEvidence.value = null;
   }, false);
 }
 
@@ -204,6 +225,8 @@ watch(() => props.canEditProfile, (can) => {
   ++profileReadRevision;
   loadingProfile.value = false;
   profileReady.value = false;
+  profileVersion.value = "";
+  profileConflict.value = false;
   profileReadIssue.value = null;
   profileSaved.value = false;
   profileSaveReadback.value = null;
@@ -307,12 +330,17 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
             {{ t("profileInvalidOrderLimit") }}
           </span>
         </label>
-        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || validatedOrderLimit === null" data-test="profile-save">{{ t("profileSave") }}</button>
+        <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || profileConflict || validatedOrderLimit === null" data-test="profile-save">{{ t("profileSave") }}</button>
       </fieldset>
       <div v-if="profileSaveReadback" class="space-y-2" data-test="profile-save-pending">
         <p role="status">{{ t("profileCheckAfterSave") }}</p>
         <button type="button" :class="button" :disabled="busy" data-test="profile-check-save"
           @click="checkProfileSave">{{ t("profileCheckSaveButton") }}</button>
+      </div>
+      <div v-else-if="profileConflict" class="space-y-2" data-test="profile-stale">
+        <p role="alert">{{ t("profileStaleHint") }}</p>
+        <button type="button" :class="button" :disabled="busy" data-test="profile-load-current"
+          @click="loadCurrentProfile">{{ t("profileDiscardAndLoad") }}</button>
       </div>
       <p v-else-if="profileSaveEvidence" role="status" data-test="profile-save-readback">
         {{ t(profileSaveEvidence === "matched" ? "profileSaveMatches" : "profileSaveDiffers") }}

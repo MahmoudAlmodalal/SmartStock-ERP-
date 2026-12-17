@@ -1945,7 +1945,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: a lost company profile save reply is verified by reading without a second write",
       writes.join(",") === "update_company_profile" && savedProfile.body.max_line_quantity === 500
         && savedProfile.body.notify_dispatch === true && savedProfile.data.legal_name === "Smoke Company GmbH"
-        && checked.company_id === savedProfile.data.company_id && checked.max_line_quantity === 500);
+        && checked.company_id === savedProfile.data.company_id && checked.max_line_quantity === 500
+        && /^[0-9a-f]{64}$/.test(savedProfile.body.expected_revision)
+        && savedProfile.body.expected_revision === restoredProfile.profile_revision
+        && checked.profile_revision !== restoredProfile.profile_revision);
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 }).catch(async (e) => {

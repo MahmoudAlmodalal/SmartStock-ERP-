@@ -10,6 +10,9 @@ function printPage(query, titles, text) {
   return `<html lang="${locale}" dir="${direction}"><meta charset="utf-8"><h1>${titles[locale]}</h1><p>${text}</p></html>`;
 }
 
+const profileRevision = (companyId, profile) => createHash("sha256").update(JSON.stringify(
+  [companyId, profile.legal_name, profile.contact_email, profile.address, profile.notify_dispatch, profile.max_line_quantity],
+)).digest("hex");
 const A = "a0000000-0000-4000-8000-000000000001";
 const B = "a0000000-0000-4000-8000-000000000002";
 const W1 = "a0000000-0000-4000-8001-000000000001";
@@ -186,7 +189,8 @@ createServer(async (req, res) => {
     case "get_company_profile": {
       if (company(companyId) !== true) return;
       if (u.role !== "Owner" && u.role !== "Administrator") return fail(res, 403, "permission_denied", "Profile changes are not allowed.");
-      return send(res, 200, { message: { company_id: companyId, name: "Fixture Company A", ...state.profile } });
+      return send(res, 200, { message: { company_id: companyId, name: "Fixture Company A", ...state.profile,
+        profile_revision: profileRevision(companyId, state.profile) } });
     }
     case "update_company_profile": {
       if (company(body.company_id) !== true) return;
@@ -194,8 +198,17 @@ createServer(async (req, res) => {
       if (body.contact_email && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.contact_email)) return fail(res, 400, "validation_error", "Invalid request.", { contact_email: "Enter an email address." });
       if ("notify_dispatch" in body && typeof body.notify_dispatch !== "boolean") return fail(res, 400, "validation_error", "Invalid request.", { notify_dispatch: "Send true or false." });
       if ("max_line_quantity" in body && (!Number.isInteger(body.max_line_quantity) || body.max_line_quantity < 0 || body.max_line_quantity > 100000)) return fail(res, 400, "validation_error", "Invalid request.", { max_line_quantity: "Send a whole number from 0 to 100000." });
-      for (const k of ["legal_name", "contact_email", "address", "notify_dispatch", "max_line_quantity"]) if (k in body) state.profile[k] = body[k];
-      return send(res, 200, { message: { company_id: body.company_id, name: "Fixture Company A", ...state.profile } });
+      if ("expected_revision" in body && (typeof body.expected_revision !== "string" || !/^[0-9a-f]{64}$/.test(body.expected_revision))) {
+        return fail(res, 400, "validation_error", "Invalid request.", { expected_revision: "Read the company profile again." });
+      }
+      if (body.expected_revision && body.expected_revision !== profileRevision(body.company_id, state.profile)) {
+        return fail(res, 409, "stale_company_profile", "The company profile changed.");
+      }
+      for (const k of ["legal_name", "contact_email", "address", "notify_dispatch", "max_line_quantity"]) {
+        if (k in body) state.profile[k] = typeof body[k] === "string" ? body[k].trim() : body[k];
+      }
+      return send(res, 200, { message: { company_id: body.company_id, name: "Fixture Company A", ...state.profile,
+        profile_revision: profileRevision(body.company_id, state.profile) } });
     }
     case "set_notifications": {
       if (company(body.company_id) !== true) return;

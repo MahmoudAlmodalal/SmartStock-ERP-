@@ -1,5 +1,7 @@
 """Company profile: legal name, contact email and address, edited by owners and administrators."""
 
+import hashlib
+import json
 import re
 from typing import Any
 
@@ -20,9 +22,19 @@ def _manager(company_id: str):
     return access
 
 
-def _profile(company_id: str) -> dict[str, Any]:
-    row = frappe.db.get_value(COMPANY, company_id, ["company", "notify_dispatch", "max_line_quantity", *FIELDS], as_dict=True)
-    return {"company_id": company_id, "name": row.company, "notify_dispatch": bool(row.notify_dispatch), "max_line_quantity": int(row.max_line_quantity or 0), **{f: row[f] or "" for f in FIELDS}}
+def _profile(company_id: str, *, for_update: bool = False) -> dict[str, Any]:
+    row = frappe.db.get_value(COMPANY, company_id, ["company", "notify_dispatch", "max_line_quantity", *FIELDS],
+                              as_dict=True, for_update=for_update)
+    editable = {
+        "company_id": company_id,
+        "notify_dispatch": bool(row.notify_dispatch),
+        "max_line_quantity": int(row.max_line_quantity or 0),
+        **{field: row[field] or "" for field in FIELDS},
+    }
+    # Only fields edited by this form participate; unrelated company
+    # activity must not turn a current settings view into a conflict.
+    canonical = json.dumps(editable, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return {**editable, "name": row.company, "profile_revision": hashlib.sha256(canonical.encode()).hexdigest()}
 
 
 def get_company_profile(company_id: str) -> dict[str, Any]:
@@ -30,10 +42,13 @@ def get_company_profile(company_id: str) -> dict[str, Any]:
 
 
 def update_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
-    unknown = sorted(set(payload) - {"company_id", *FIELDS, "notify_dispatch", "max_line_quantity"})
+    unknown = sorted(set(payload) - {"company_id", *FIELDS, "notify_dispatch", "max_line_quantity", "expected_revision"})
     if unknown:
         raise AccessError("validation_error", 400, "Invalid request.", {unknown[0]: "Not accepted."})
     company_id = public_uuid(payload.get("company_id"), "company_id")
+    expected = payload.get("expected_revision")
+    if "expected_revision" in payload and (not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+        raise AccessError("validation_error", 400, "Invalid request.", {"expected_revision": "Read the company profile again."})
     changes: dict[str, Any] = {}
     for field, limit in FIELDS.items():
         if field in payload:
@@ -60,10 +75,11 @@ def update_company_profile(payload: dict[str, Any]) -> dict[str, Any]:
     access = _manager(company_id)
     # Profile saves take turns per company. The access check above is not repeated under
     # the lock, so a revocation committed in the last instant may not be seen.
-    frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
-    before = _profile(company_id)
+    before = _profile(company_id, for_update=True)
+    if expected is not None and expected != before["profile_revision"]:
+        raise AccessError("stale_company_profile", 409, "The company profile changed. Read the saved settings again.")
     frappe.db.set_value(COMPANY, company_id, dict(changes))
-    after = _profile(company_id)
+    after = _profile(company_id, for_update=True)
     profile_fields = [key for key in changes if key in FIELDS]
     if profile_fields:
         _record_audit(company_id, company_id, "company profile", access.actor, "profile",

@@ -66,3 +66,17 @@ class TestCompanyProfile(IntegrationTestCase):
             self.assertEqual(get_company_profile(COMPANY_A), saved)
             for action in categories:
                 self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": action}), counts[action] + 1)
+
+    def test_stale_profile_revision_cannot_overwrite_a_newer_change(self):
+        with signed_in_as(OWNER):
+            first = get_company_profile(COMPANY_A)
+            saved = save(legal_name="Saved in another tab", expected_revision=first["profile_revision"])
+            self.assertNotEqual(saved["profile_revision"], first["profile_revision"])
+        with signed_in_as(ADMINISTRATOR):
+            history = frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "profile"})
+            self.assertEqual(code(self, lambda: save(legal_name="Stale draft",
+                                                     expected_revision=first["profile_revision"])), "stale_company_profile")
+            self.assertEqual(get_company_profile(COMPANY_A), saved)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "profile"}), history)
+            current = save(legal_name="Reviewed edit", expected_revision=saved["profile_revision"])
+            self.assertEqual(current["legal_name"], "Reviewed edit")
