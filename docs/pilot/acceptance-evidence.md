@@ -71,6 +71,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50090285976) sent exactly 96.50, read back the same gross limit, and did not create an invoice or a new stock issue. A parts-only warranty approval recorded zero, and ambiguous grouping and overprecision were refused. All 352 Frappe tests, 261 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering the amount authorized by the customer](runbook.md#record-the-customer-approved-repair-limit-on-an-arabic-keyboard).
 
+### Arabic keypad service fee for a repair invoice
+
+The local mock browser sent exactly 80.25 when the user entered Arabic keypad digits and did not send invalid amounts. [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50092765241) verified a net fee of 80.25 and a gross amount of 96.30 with synthetic tax. A limit of 96.29 prevented posting; equivalent amounts returned the original invoice and a changed rate was refused. No stock entry was created. All 352 Frappe tests, 261 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The native fee/cents check is a server fixture, not a live accounting test. See [entering the repair service fee](runbook.md#enter-a-repair-service-fee-on-an-arabic-keyboard).
+
 ### Arabic keypad hourly costs for repair labor
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50087826653) recorded an hourly cost of 62.50 and an internal labor total of exactly 31.25 for 30 minutes. After the response was interrupted, retry returned the original activity without another charge or stock movement. All 352 Frappe tests, 260 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time and its hourly cost](runbook.md#record-repair-time-on-an-arabic-keyboard).
