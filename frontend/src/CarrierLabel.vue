@@ -9,6 +9,8 @@ const scope = { company_id: props.companyId, order_id: props.orderId, shipment_i
 const busy = ref(false);
 const statusNeeded = ref(false);
 const purchaseUnclear = ref(false);
+const quoteStatusNeeded = ref(false);
+const quoteReadback = ref<"saved" | "empty" | null>(null);
 const error = ref<ApiError | null>(null);
 const carriers = ref<string[]>([]);
 const label = ref<CarrierLabel | null>(null);
@@ -36,6 +38,7 @@ async function run(action: () => Promise<void>) {
 
 const labelStates = ["quoted", "requesting", "needs_review", "rejected", "ready"];
 const readStatus = () => run(async () => {
+  const recoveringQuote = quoteStatusNeeded.value;
   statusNeeded.value = true;
   label.value = null;
   labelUrl.value = "";
@@ -51,19 +54,38 @@ const readStatus = () => run(async () => {
   carrier.value = result.label?.carrier ?? result.carriers[0] ?? "";
   openedQuote.value = !result.label;
   transaction.value = "";
-  statusNeeded.value = purchaseUnclear.value = false;
+  statusNeeded.value = purchaseUnclear.value = quoteStatusNeeded.value = false;
+  quoteReadback.value = recoveringQuote
+    ? result.label?.status === "quoted" ? "saved" : result.label === null ? "empty" : null
+    : null;
 });
 onMounted(readStatus);
 
 const quote = () => run(async () => {
   const dimensions = normalizedParcel.value;
   if (statusNeeded.value || !openedQuote.value || !dimensions) return;
-  label.value = await api.quoteCarrierLabel({ ...scope, carrier: carrier.value, recipient: recipient.value, parcel: dimensions });
-  openedQuote.value = false;
+  quoteReadback.value = null;
+  const requestedCarrier = carrier.value;
+  try {
+    const result = await api.quoteCarrierLabel({ ...scope, carrier: requestedCarrier, recipient: recipient.value, parcel: dimensions });
+    if (result?.status !== "quoted" || result.carrier !== requestedCarrier || !result.rate_id?.trim()) {
+      throw new ApiError("server", 502, "Missing shipping quote outcome.");
+    }
+    label.value = result;
+    openedQuote.value = false;
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.uncertain || e.code === "carrier_review") {
+      label.value = null;
+      openedQuote.value = false;
+      statusNeeded.value = quoteStatusNeeded.value = true;
+    }
+    throw e;
+  }
 });
 const purchase = () => run(async () => {
   if (statusNeeded.value || openedQuote.value || label.value?.status !== "quoted") return;
   const rate = label.value.rate_id;
+  quoteReadback.value = null;
   try {
     const result = await api.purchaseCarrierLabel({ ...scope, rate_id: rate });
     if (result?.rate_id !== rate || !labelStates.includes(result.status) || result.status === "quoted") {
@@ -89,6 +111,10 @@ const reconcile = () => run(async () => {
   <div class="mt-3 space-y-2 border-t border-slate-300 pt-3 dark:border-slate-600" data-test="carrier-label">
     <p v-if="testMode">{{ t("carrierTestMode") }}</p>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
+    <p v-if="quoteStatusNeeded" role="status" data-test="carrier-quote-check">{{ t("carrierQuoteCheck") }}</p>
+    <p v-else-if="quoteReadback" role="status" data-test="carrier-quote-readback">
+      {{ t(quoteReadback === "saved" ? "carrierQuoteCurrent" : "carrierQuoteNotSaved") }}
+    </p>
     <p v-if="purchaseUnclear" role="status" data-test="carrier-purchase-unclear">{{ t("carrierPurchaseUnclear") }}</p>
     <button v-if="statusNeeded || label?.status === 'requesting' || label?.status === 'needs_review'" type="button"
       :class="[button, 'border border-slate-500']" :disabled="busy" data-test="carrier-status-refresh" @click="readStatus">{{ t("carrierRefreshStatus") }}</button>

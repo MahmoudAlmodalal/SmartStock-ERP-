@@ -66,3 +66,68 @@ describe("carrier label status after uncertain purchase", () => {
     expect(refresh()).not.toBeNull();
   });
 });
+
+describe("carrier quote status after an uncertain reply", () => {
+  beforeEach(() => {
+    host = document.createElement("div");
+    app = createApp(Label, { companyId: "company", orderId: "order", shipmentId: "shipment", input: "", button: "" });
+  });
+  afterEach(() => { app.unmount(); vi.restoreAllMocks(); });
+
+  const empty = { carriers: ["DPD"], label: null, test_mode: true };
+  const quoteForm = () => host.querySelector<HTMLFormElement>("form");
+  function setWeightAndDimensions() {
+    for (const [field, value] of Object.entries({ weight: "١٫٥", length: "30", width: "20", height: "10" })) {
+      const input = host.querySelector<HTMLInputElement>(`[data-test="carrier-measurement-${field}"]`)!;
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+    }
+  }
+
+  it("recovers the shipment's current saved quote after a failed read without quoting or buying twice", async () => {
+    const read = vi.spyOn(api, "carrierLabel").mockResolvedValueOnce(empty).mockRejectedValueOnce(serviceError())
+      .mockResolvedValueOnce(view({ ...quoted, rate_id: "rate-saved" }));
+    const quote = vi.spyOn(api, "quoteCarrierLabel").mockRejectedValueOnce(serviceError());
+    const purchase = vi.spyOn(api, "purchaseCarrierLabel").mockResolvedValue(quoted);
+    app.mount(host);
+    await flush();
+    setWeightAndDimensions();
+    await flush();
+    quoteForm()!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(quote).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...scope, parcel: { weight: "1.5", length: "30", width: "20", height: "10" } }));
+    expect(host.querySelector('[data-test="carrier-quote-check"]')).not.toBeNull();
+    expect(quoteForm()).toBeNull();
+    expect(buy()).toBeNull();
+    refresh()!.click();
+    await flush();
+    expect(quoteForm()).toBeNull();
+    expect(buy()).toBeNull();
+    refresh()!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(quote).toHaveBeenCalledOnce();
+    expect(purchase).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-test="carrier-quote-readback"]')).not.toBeNull();
+    expect(buy()).not.toBeNull();
+  });
+
+  it("restores parcel edits without resending when the read finds no saved quote", async () => {
+    const read = vi.spyOn(api, "carrierLabel").mockResolvedValue(empty);
+    const quote = vi.spyOn(api, "quoteCarrierLabel").mockResolvedValueOnce({ ...quoted, rate_id: "" });
+    app.mount(host);
+    await flush();
+    setWeightAndDimensions();
+    await flush();
+    quoteForm()!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(quoteForm()).toBeNull();
+    refresh()!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([[scope], [scope]]);
+    expect(quote).toHaveBeenCalledOnce();
+    expect(buy()).toBeNull();
+    expect(quoteForm()?.querySelector<HTMLInputElement>('[data-test="carrier-measurement-weight"]')?.value).toBe("١٫٥");
+    expect(host.querySelector('[data-test="carrier-quote-readback"]')).not.toBeNull();
+  });
+});

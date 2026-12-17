@@ -1920,12 +1920,24 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const quoteButton = carrier.getByRole("button", { name: "Get shipping quote" });
   assert(await quoteButton.isDisabled());
   await carrier.getByLabel("Weight (kg)", { exact: true }).fill("١٫٥");
-  const parcelQuote = await fixturePostReply(admin, "quote_carrier_label", () => quoteButton.click());
+  const parcelQuote = await fixturePostReply(admin, "quote_carrier_label", () => quoteButton.click(), { loseReply: true });
+  const quoteCheck = carrier.locator('[data-test="carrier-quote-check"]');
+  await quoteCheck.waitFor();
+  assert.equal(await quoteButton.count(), 0);
+  assert.equal(await carrier.locator('[data-test="carrier-purchase"]').count(), 0);
+  const readSavedQuote = admin.waitForRequest(request => new URL(request.url()).pathname.endsWith(".carrier_label"));
+  await carrier.locator('[data-test="carrier-status-refresh"]').click();
+  const savedQuoteRequest = await readSavedQuote;
+  await carrier.locator('[data-test="carrier-quote-readback"]').waitFor();
   await carrier.getByText(/5\.19 EUR/).waitFor();
   check("Arabic keypad measurements request a quote with exact decimal values and no purchase",
     parcelQuote.body.parcel.weight === "1.5" && parcelQuote.body.parcel.length === "30" &&
     parcelQuote.body.parcel.width === "20" && parcelQuote.body.parcel.height === "10" &&
     parcelQuote.data.status === "quoted");
+  check("losing the shipping quote reply requires reading the scoped saved quote before buying or quoting again",
+    savedQuoteRequest.method() === "GET" && new URL(savedQuoteRequest.url()).searchParams.get("shipment_id") === parcelQuote.body.shipment_id
+    && (await carrier.locator('[data-test="carrier-quote-readback"]').innerText()).includes("currently saved quote")
+    && (await carrier.locator('[data-test="carrier-purchase"]').count()) === 1);
   const labelPurchase = url => url.pathname.endsWith(".purchase_carrier_label");
   const labelStatus = url => url.pathname.endsWith(".carrier_label");
   let carrierPurchases = 0;
