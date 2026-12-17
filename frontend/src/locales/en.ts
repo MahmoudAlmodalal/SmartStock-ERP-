@@ -792,6 +792,7 @@ export default {
   supplierDraftSaved: "Supplier draft saved.",
   supplierDraftStorageError: "The retry reference could not be saved in this browser. No draft was sent.",
   supplierOrdersTitle: "Supplier orders",
+  reorderRuleSavedRefresh: "The replenishment rule change was saved. Reload the current rules before making another change.",
   reorderRefreshError: "Could not refresh stock and incoming quantities.",
   reorderTitle: "Stock replenishment",
   reorderMinimum: "Minimum stock",

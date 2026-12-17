@@ -794,6 +794,7 @@ const de: typeof en = {
   supplierDraftSaved: "Lieferantenentwurf gespeichert.",
   supplierDraftStorageError: "Die Wiederholungsreferenz konnte im Browser nicht gespeichert werden. Es wurde kein Entwurf gesendet.",
   supplierOrdersTitle: "Lieferantenbestellungen",
+  reorderRuleSavedRefresh: "Die Änderung der Nachbestellregel wurde gespeichert. Laden Sie die aktuellen Regeln vor der nächsten Änderung neu.",
   reorderRefreshError: "Bestand und erwartete Zugänge konnten nicht aktualisiert werden.",
   reorderTitle: "Nachbestellung",
   reorderMinimum: "Mindestbestand",

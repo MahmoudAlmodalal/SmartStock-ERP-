@@ -10,6 +10,7 @@ const rules = ref<ReorderRule[]>([]);
 const busy = ref(false);
 const refreshing = ref(false);
 const refreshError = ref(false);
+const ruleReadbackProduct = ref("");
 let readRevision = 0;
 const error = ref<ApiError | null>(null);
 const product = shallowRef<SkuSelection | null>(null);
@@ -50,6 +51,10 @@ async function refresh() {
     const { rules: latest } = await api.reorderRules(props.companyId);
     if (revision !== readRevision) return false;
     rules.value = latest;
+    if (ruleReadbackProduct.value) {
+      if (product.value?.product_id === ruleReadbackProduct.value) loadRuleFields(ruleReadbackProduct.value);
+      ruleReadbackProduct.value = "";
+    }
     return true;
   } catch {
     if (revision === readRevision) refreshError.value = true;
@@ -106,7 +111,8 @@ function save(remove = false) {
     await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
       ...body, supplier_id: supplier.value, minimum: minimum.value, target: target.value, lead_days: lead.value,
     });
-    if (await refresh() && product.value?.product_id === productId) loadRuleFields(productId);
+    ruleReadbackProduct.value = productId;
+    await refresh();
   });
 }
 
@@ -189,7 +195,7 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
       </form>
       <p v-if="refreshing" role="status">{{ t("loading") }}</p>
       <div v-else-if="refreshError" class="space-y-2" data-test="replenishment-refresh-error">
-        <p role="alert">{{ t("reorderRefreshError") }}</p>
+        <p role="alert">{{ t(ruleReadbackProduct ? "reorderRuleSavedRefresh" : "reorderRefreshError") }}</p>
         <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="replenishment-retry" @click="refresh">{{ t("retry") }}</button>
       </div>
       <ul v-else class="space-y-2">

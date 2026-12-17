@@ -2,7 +2,7 @@ import { createApp, h, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./api";
 import Replenishment from "./Replenishment.vue";
-import { locale } from "./i18n";
+import { locale, t } from "./i18n";
 
 const rule = (incoming: number): ReorderRule => ({
   product_id: "A", sku: "A", supplier_id: "supplier", supplier: "Fixture",
@@ -137,6 +137,44 @@ describe("replenishment coverage", () => {
       expect(save).toHaveBeenCalledExactlyOnceWith({
         company_id: "company", product_id: "A", supplier_id: "supplier", minimum: 9, target: 12, lead_days: 3,
       });
+    } finally {
+      panel.app.unmount();
+    }
+  });
+
+  it("clears a removed rule's old settings after a read-only retry of an acknowledged change", async () => {
+    const product: Product = { product_id: "A", sku: "A", name: "Fixture", active: true, unit_code: "pcs" };
+    const supplier: Supplier = { supplier_id: "supplier", name: "Fixture", email: "", active: true };
+    const read = vi.spyOn(api, "reorderRules").mockResolvedValueOnce({ rules: [rule(0)] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "offline after removal")).mockResolvedValueOnce({ rules: [] });
+    const save = vi.spyOn(api, "setReorderRule").mockResolvedValue({ product_id: "A" });
+    const panel = setup([product], [supplier]);
+    try {
+      panel.toggle();
+      await flush();
+      const button = (label: string) => [...panel.root.querySelectorAll("button")].find(b => b.textContent?.trim() === label);
+      button("A")!.click();
+      await flush();
+      const values = () => [...panel.root.querySelectorAll<HTMLInputElement>('input[type="number"]')].map(input => input.value);
+      const supplierSelect = panel.root.querySelectorAll("select")[1];
+      expect(values()).toEqual(["8", "12", "3"]);
+      expect(supplierSelect.value).toBe("supplier");
+      button(t("reorderRemove"))!.click();
+      await flush();
+      expect(panel.root.querySelector("fieldset")?.disabled).toBe(true);
+      expect(panel.root.querySelector('[role="alert"]')?.textContent).toBe(t("reorderRuleSavedRefresh"));
+      expect(values()).toEqual(["8", "12", "3"]);
+
+      panel.root.querySelector<HTMLButtonElement>('[data-test="replenishment-retry"]')!.click();
+      await flush();
+      expect(panel.root.querySelector("fieldset")?.disabled).toBe(false);
+      expect(panel.root.querySelector('[role="alert"]')).toBeNull();
+      expect(panel.root.querySelector<HTMLSelectElement>('[data-test="reorder-product"]')?.value).toBe("A");
+      expect(supplierSelect.value).toBe("");
+      expect(values()).toEqual(["0", "1", "0"]);
+      expect(button(t("reorderRemove"))).toBeUndefined();
+      expect(save).toHaveBeenCalledExactlyOnceWith({ company_id: "company", product_id: "A", supplier_id: null });
+      expect(read.mock.calls).toEqual([["company"], ["company"], ["company"]]);
     } finally {
       panel.app.unmount();
     }
