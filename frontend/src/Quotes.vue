@@ -26,7 +26,21 @@ const buyerType = ref<"b2b" | "b2c">("b2b");
 const priceListId = ref("");
 const priceListRevision = ref<string>();
 const priceListConflict = ref(false);
-const pendingPriceSave = ref<{ id: string; title: string; prices: Record<string, string> } | null>(null);
+type PriceSaveAttempt = { id: string; title?: string; prices?: Record<string, string> };
+const pendingPriceSave = ref<PriceSaveAttempt | null>(null);
+const priceSaveKey = "smartstock:pending-price-list:" + JSON.stringify([props.companyId, props.userLogin ?? ""]);
+const priceSaveStorageError = ref(false);
+const priceListReadAfterReload = ref(false);
+function clearPriceSaveMarker() {
+  try {
+    sessionStorage.removeItem(priceSaveKey);
+    priceSaveStorageError.value = false;
+    return true;
+  } catch {
+    priceSaveStorageError.value = true;
+    return false;
+  }
+}
 const priceListName = ref("");
 const prices = ref<Record<string, string>>({});
 const priceProduct = ref<SkuSelection | null>(null);
@@ -36,7 +50,7 @@ const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id =
 // Match the server's existing limit for distinct price overrides, not the catalog size.
 const PRICE_LIST_LIMIT = 200;
 const priceCount = computed(() => Object.keys(prices.value).length);
-const canSavePrices = computed(() => !busy.value && !pendingPriceSave.value && !priceListConflict.value && !!priceListName.value.trim()
+const canSavePrices = computed(() => !busy.value && !pendingPriceSave.value && !priceSaveStorageError.value && !priceListConflict.value && !!priceListName.value.trim()
   && priceCount.value > 0 && priceCount.value <= PRICE_LIST_LIMIT && !archivedPrices.value.size);
 const price = ref("");
 const normalizedPrice = computed(() => salesPriceInput(price.value));
@@ -121,6 +135,10 @@ function applyBusinessDate(date: string) {
 onMounted(() => run(async () => {
   const [sales, catalog] = await Promise.all([api.sales(props.companyId,term.value), api.catalog(props.companyId)]);
   applyBusinessDate(sales.business_date);
+  try {
+    const id = sessionStorage.getItem(priceSaveKey);
+    if (id && /^[0-9a-z-]{1,64}$/i.test(id)) pendingPriceSave.value = { id };
+  } catch { priceSaveStorageError.value = true; }
   try { pendingQuote.value = readPendingQuote(); }
   catch { quoteStorageError.value = "blocked"; }
   data.value = sales;
@@ -135,6 +153,7 @@ const addCustomer = () => run(async () => {
 });
 
 function selectPriceList(existing?: SalesPriceList) {
+  priceListReadAfterReload.value = false;
   priceListId.value = existing?.price_list_id ?? "";
   priceListRevision.value = existing?.revision;
   priceListConflict.value = false;
@@ -160,16 +179,27 @@ const savePrices = () => {
   if (!canSavePrices.value) return;
   const attempt = { id: priceListId.value, title: priceListName.value.trim(), prices: { ...prices.value } };
   return run(async () => {
+    if (attempt.id) {
+      try {
+        // Only the opaque list identifier survives a reload, not the draft.
+        sessionStorage.setItem(priceSaveKey, attempt.id);
+      } catch {
+        priceSaveStorageError.value = true;
+        return;
+      }
+    }
     try {
       const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: attempt.title,
         price_list_id: attempt.id || undefined, expected_revision: priceListRevision.value, prices: attempt.prices });
       data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
+      if (attempt.id && !clearPriceSaveMarker()) { pendingPriceSave.value = attempt; return; }
       selectPriceList(submitted);
     } catch (failure) {
       if (attempt.id && failure instanceof ApiError && failure.uncertain) {
         pendingPriceSave.value = attempt;
         return;
       }
+      if (attempt.id && !clearPriceSaveMarker()) { pendingPriceSave.value = attempt; return; }
       if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
       priceListConflict.value = true;
     }
@@ -193,7 +223,8 @@ const checkPriceSave = () => {
   return run(async () => {
     const latest = await api.salesPriceList(props.companyId, attempt.id);
     if (latest.price_list_id !== attempt.id || !latest.revision) throw new ApiError("unknown", 500, "Unexpected price list.");
-    if (latest.title !== attempt.title || priceFingerprint(latest.prices) !== priceFingerprint(attempt.prices)) {
+    if (!clearPriceSaveMarker()) return;
+    if (attempt.prices && (latest.title !== attempt.title || priceFingerprint(latest.prices) !== priceFingerprint(attempt.prices))) {
       pendingPriceSave.value = null;
       priceListConflict.value = true;
       return;
@@ -201,6 +232,7 @@ const checkPriceSave = () => {
     data.value!.price_lists = data.value!.price_lists.map(row => row.price_list_id === attempt.id ? latest : row);
     pendingPriceSave.value = null;
     selectPriceList(latest);
+    priceListReadAfterReload.value = !attempt.prices;
   });
 };
 
@@ -392,6 +424,8 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
 
       <div :class="card">
         <h3 id="quotePriceLists" tabindex="-1" class="font-semibold">{{ t("quotePriceLists") }}</h3>
+        <p v-if="priceSaveStorageError" role="alert" data-test="price-list-save-storage">{{ t("priceListSaveStorage") }}</p>
+        <p v-if="priceListReadAfterReload" role="status" data-test="price-list-save-review">{{ t("priceListSaveReview") }}</p>
         <p v-if="pendingPriceSave" role="alert" data-test="price-list-save-pending">{{ t("priceListSavePending") }}</p>
         <button v-if="pendingPriceSave" type="button" :class="button" :disabled="busy" data-test="price-list-check-save" @click="checkPriceSave">{{ t("priceListCheckSave") }}</button>
         <fieldset class="min-w-0 space-y-2" aria-labelledby="quotePriceLists" :disabled="busy || !!pendingPriceSave" :aria-busy="busy" data-test="quote-price-fieldset">

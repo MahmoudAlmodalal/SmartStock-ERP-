@@ -985,6 +985,8 @@ const de: typeof en = {
   quotePriceListName: "Name der Preisliste",
   priceListCount: "{count} von {limit} Preisabweichungen",
   priceListLimit: "Entfernen Sie zuerst einen Sonderpreis, um einen neuen Artikel hinzuzufügen. Vorhandene Preise können Sie weiter ändern.",
+  priceListSaveStorage: "Die Speicherreferenz konnte in diesem Tab nicht gespeichert oder gelöscht werden. Laden Sie die Seite vor einer Änderung neu.",
+  priceListSaveReview: "Dies ist die aktuell gespeicherte Liste. Der alte Entwurf wurde beim Neuladen nicht behalten; prüfen Sie die Preise vor einer Änderung.",
   priceListSavePending: "Das Speichern der Preisliste konnte nicht bestätigt werden. Prüfen Sie die gespeicherte Liste vor einer weiteren Änderung.",
   priceListCheckSave: "Gespeicherte Preisliste prüfen",
   priceListConflict: "Eine neuere Preisliste wurde gespeichert. Ihre Änderungen wurden nicht gespeichert.",

@@ -332,3 +332,43 @@ it.each([true, false])("checks an interrupted price-list edit without resending 
     expect(input.value).toBe("New title");
   } finally { app.unmount(); }
 });
+
+it("reloads an interrupted price-list save using only the opaque list reference", async () => {
+  const saved = { price_list_id: "one", title: "Saved exact list", revision: "b", prices: { sku: "17.50" } };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [saved], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  const read = vi.spyOn(api, "salesPriceList").mockResolvedValue(saved);
+  const save = vi.spyOn(api, "saveSalesPriceList").mockRejectedValueOnce(new ApiError("network", 0, "reply lost"));
+  const root = document.createElement("div");
+  const view = () => createApp({ render: () => h(Quotes, { companyId: "company", userLogin: "operator" }) });
+  let app = view();
+  app.mount(root);
+  const flush = async () => { for (let i = 0; i < 6; ++i) await Promise.resolve(); await nextTick(); };
+  const key = "smartstock:pending-price-list:" + JSON.stringify(["company", "operator"]);
+  try {
+    await flush();
+    Array.from(root.querySelectorAll("button")).find(b => b.textContent?.trim() === saved.title)!.click();
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-test="quote-price-list-name"]')!;
+    input.value = "Not kept in browser storage";
+    input.dispatchEvent(new Event("input"));
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="quote-price-list-save"]')!.click();
+    await flush();
+    expect(sessionStorage.getItem(key)).toBe("one");
+    expect(read).not.toHaveBeenCalled();
+    app.unmount();
+    app = view();
+    app.mount(root);
+    await flush();
+    expect(root.querySelector('[data-test="price-list-save-pending"]')).not.toBeNull();
+    expect(root.querySelector<HTMLInputElement>('[data-test="quote-price-list-name"]')?.value).toBe("");
+    root.querySelector<HTMLButtonElement>('[data-test="price-list-check-save"]')!.click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", "one");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(root.querySelector('[data-test="price-list-save-review"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="quote-price-lines"]')?.textContent).toContain("17.50");
+  } finally { app.unmount(); }
+});

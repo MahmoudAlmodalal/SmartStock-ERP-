@@ -3056,6 +3056,27 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         priceWrites === 1 && recoveredList.revision === posted.data.revision && recoveredList.title === reviewedTitle &&
         recoveredList.prices[ram] === "17.50" && (await quote.innerText()).includes("31.00"));
     } finally { admin.off("request", countPriceWrites); }
+    priceWrites = 0;
+    admin.on("request", countPriceWrites);
+    try {
+      const refreshedTitle = reviewedTitle + " reopened";
+      await priceName.fill(refreshedTitle);
+      const posted = await fixturePostReply(admin, "save_sales_price_list",
+        () => admin.locator('[data-test="quote-price-list-save"]').click(), { loseReply: true });
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+      const stored = await admin.evaluate(() => Object.entries(sessionStorage)
+        .filter(([key]) => key.startsWith("smartstock:pending-price-list:")).map(([, value]) => value));
+      assert.deepEqual(stored, [posted.data.price_list_id]);
+      await admin.reload();
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+      assert.equal(await priceName.inputValue(), "");
+      await admin.locator('[data-test="price-list-check-save"]').click();
+      await admin.locator('[data-test="price-list-save-review"]').waitFor();
+      check("real: a price list save reload retains only its opaque reference and never resends",
+        priceWrites === 1 && await priceName.inputValue() === refreshedTitle &&
+        (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50") &&
+        (await quote.innerText()).includes("31.00"));
+    } finally { admin.off("request", countPriceWrites); }
     const company = new URL(admin.url()).hash.split("/")[1];
     const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
       const query = new URLSearchParams({ company_id: company, page_size: "10" });
