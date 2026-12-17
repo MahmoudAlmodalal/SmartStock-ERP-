@@ -79,6 +79,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50048244340) blocked saving the profile with a fractional order-line limit. The valid keypad entry **٥٠٠** was sent as 500 and remained 500 after reload, with the dispatch preference intact. All 256 browser checks and the second-site restore passed. See [how to enter the order-line limit](runbook.md#set-the-order-line-limit-on-an-arabic-keyboard).
 
+### Company profile settings saved together
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50050836006) verified that the profile form saves company details, the dispatch preference and the order-line limit in one request. The Frappe integration test rejected invalid values without changing any of those settings or their audit records. All 257 browser checks and the second-site restore passed. See [the company profile settings steps](runbook.md#save-company-profile-settings-together).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
