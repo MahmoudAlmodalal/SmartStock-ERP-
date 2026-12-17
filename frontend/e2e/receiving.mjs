@@ -567,8 +567,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.fill('[data-test="profile-order-limit"]', "٢٫٥");
   assert(await page.locator('[data-test="profile-save"]').isDisabled());
   await page.fill('[data-test="profile-order-limit"]', "٢٥");
-  await page.click('[data-test="profile-save"]');
-  await page.waitForSelector('[data-test="profile-saved"]');
+  let profileWrites = 0;
+  const track = request => { if (isFixturePost(request, "update_company_profile")) profileWrites++; };
+  page.on("request", track);
+  const profileReply = await fixturePostReply(page, "update_company_profile", () => page.click('[data-test="profile-save"]'), { loseReply: true });
+  const checkProfileSave = page.locator('[data-test="profile-check-save"]');
+  await checkProfileSave.waitFor();
+  assert(await page.locator('[data-test="profile-save"]').isDisabled());
+  await checkProfileSave.click();
+  await page.locator('[data-test="profile-save-readback"]').getByText("The saved settings match your changes.").waitFor();
+  page.off("request", track);
+  check("a missing profile acknowledgement is checked without a second write",
+    profileWrites === 1 && profileReply.body.max_line_quantity === 25);
   await shot(page, "erp-company-profile");
   await page.reload();
   await page.waitForSelector('[data-test="profile-notify-dispatch"]');

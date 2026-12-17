@@ -127,3 +127,45 @@ it("does not expose blank company settings when the first read fails", async () 
     vi.restoreAllMocks();
   }
 });
+
+it.each([true, false])("checks saved settings by reading when the save reply was lost (match %s)", async matches => {
+  vi.spyOn(api, "members").mockResolvedValue({
+    members: [{ user: "admin", name: "Admin", role: "Administrator", active: true, enabled: true, can_receive: false }], total: 1,
+  });
+  vi.spyOn(api, "invitations").mockResolvedValue({ invitations: [] });
+  const profile = { company_id: "A", name: "Fixture", legal_name: "Before", contact_email: "shop@example.invalid",
+    address: "", notify_dispatch: true, max_line_quantity: 42 };
+  const read = vi.spyOn(api, "profile").mockResolvedValueOnce(profile)
+    .mockRejectedValueOnce(new ApiError("server", 503, "Read temporarily unavailable"))
+    .mockResolvedValueOnce({ ...profile, legal_name: matches ? "After" : "Another name" });
+  const save = vi.spyOn(api, "saveProfile").mockRejectedValueOnce(new ApiError("network", 0, "Reply lost"));
+  const root = document.createElement("div");
+  const app = createApp(Members, { companyId: "A", selfLogin: "admin", canManageOwners: false, canEditProfile: true });
+  try {
+    app.mount(root);
+    await flush();
+    const name = root.querySelector<HTMLInputElement>('[data-test="profile-legal-name"]')!;
+    name.value = " After ";
+    name.dispatchEvent(new Event("input"));
+    const submit = () => root.querySelector('[data-test="profile"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    submit();
+    await flush();
+    expect(root.querySelector('[data-test="profile-save-pending"]')).not.toBeNull();
+    expect(root.querySelector<HTMLFieldSetElement>('[data-test="profile"] fieldset')!.disabled).toBe(true);
+    const check = root.querySelector<HTMLButtonElement>('[data-test="profile-check-save"]')!;
+    submit();
+    check.click();
+    await flush();
+    expect(root.querySelector('[data-test="profile-save-pending"]')).not.toBeNull();
+    check.click();
+    await flush();
+    expect(read.mock.calls).toEqual([["A"], ["A"], ["A"]]);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="profile-save-pending"]')).toBeNull();
+    expect(root.querySelector('[data-test="profile-save-readback"]')).not.toBeNull();
+    expect(name.value).toBe(matches ? "After" : " After ");
+  } finally {
+    app.unmount();
+    vi.restoreAllMocks();
+  }
+});

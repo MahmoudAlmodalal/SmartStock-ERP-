@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { api, ApiError, type Invitation, type Member } from "./api";
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { api, ApiError, type CompanyProfile, type Invitation, type Member } from "./api";
 import { dateFormat, t } from "./i18n";
 import { wholeUnitQuantity } from "./unit-quantity";
 
@@ -25,6 +25,9 @@ const validatedOrderLimit = computed(() => {
   return limit !== null && limit <= 100000 ? limit : null;
 });
 const profileSaved = ref(false);
+type ProfileWrite = Required<Parameters<typeof api.saveProfile>[0]>;
+const profileSaveReadback = shallowRef<ProfileWrite | null>(null);
+const profileSaveEvidence = ref<"matched" | "different" | null>(null);
 const loadingProfile = ref(false);
 const profileReady = ref(false);
 const profileReadIssue = ref<ApiError | null>(null);
@@ -43,7 +46,10 @@ const input = "field";
 const button = "action";
 
 const profileState=()=>JSON.stringify([profile.value,notifyDispatch.value,orderLimit.value]);
-watch(profileState, () => { profileSaved.value = false; }, { flush: "sync" });
+watch(profileState, () => {
+  profileSaved.value = false;
+  profileSaveEvidence.value = null;
+}, { flush: "sync" });
 let initial="";
 function unsaved(){return !!initial && initial!==profileState();}
 function warn(e:BeforeUnloadEvent){ if(unsaved()){e.preventDefault();e.returnValue=true;} }
@@ -58,6 +64,12 @@ onBeforeUnmount(()=>{
   window.removeEventListener("beforeunload",warn);
   document.removeEventListener("click",leave,true);
 });
+function applyProfile(p: CompanyProfile) {
+  profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
+  notifyDispatch.value = p.notify_dispatch;
+  orderLimit.value = String(p.max_line_quantity);
+  initial = profileState();
+}
 async function loadProfile() {
   if (loadingProfile.value || !props.canEditProfile || profileReady.value) return;
   const revision = ++profileReadRevision;
@@ -66,10 +78,7 @@ async function loadProfile() {
   try {
     const p = await api.profile(props.companyId);
     if (revision !== profileReadRevision || !props.canEditProfile) return;
-    profile.value = { legal_name: p.legal_name, contact_email: p.contact_email, address: p.address };
-    notifyDispatch.value = p.notify_dispatch;
-    orderLimit.value = String(p.max_line_quantity);
-    initial=profileState();
+    applyProfile(p);
     profileReady.value = true;
   } catch (failure) {
     if (revision === profileReadRevision && props.canEditProfile) {
@@ -134,17 +143,43 @@ async function sendInvite() {
 async function saveProfile() {
   const maxLineQuantity = validatedOrderLimit.value;
   // Do not start any of the profile writes if the order limit is invalid.
-  if (busy.value || !profileReady.value || !props.canEditProfile || maxLineQuantity === null) return;
+  if (busy.value || profileSaveReadback.value || !profileReady.value || !props.canEditProfile || maxLineQuantity === null) return;
   profileSaved.value = false;
-  const body = { company_id: props.companyId, ...profile.value,
-    notify_dispatch: notifyDispatch.value, max_line_quantity: maxLineQuantity };
+  profileSaveEvidence.value = null;
+  const body: ProfileWrite = { company_id: props.companyId,
+    legal_name: profile.value.legal_name.trim(), contact_email: profile.value.contact_email.trim(),
+    address: profile.value.address.trim(), notify_dispatch: notifyDispatch.value, max_line_quantity: maxLineQuantity };
+  const revision = profileReadRevision;
   await run(async () => {
-    const saved = await api.saveProfile(body);
-    profile.value = { legal_name: saved.legal_name, contact_email: saved.contact_email, address: saved.address };
-    notifyDispatch.value = saved.notify_dispatch;
-    orderLimit.value = String(saved.max_line_quantity);
-    initial=profileState();
-    profileSaved.value = true;
+    try {
+      const saved = await api.saveProfile(body);
+      if (revision !== profileReadRevision || !props.canEditProfile) return;
+      applyProfile(saved);
+      profileSaved.value = true;
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.uncertain && revision === profileReadRevision && props.canEditProfile) {
+        // Keep the expected values only in this view. Do not automatically resend.
+        profileSaveReadback.value = body;
+      } else {
+        throw failure;
+      }
+    }
+  }, false);
+}
+
+function checkProfileSave() {
+  const expected = profileSaveReadback.value;
+  if (busy.value || !expected || !props.canEditProfile || expected.company_id !== props.companyId) return;
+  return run(async () => {
+    const current = await api.profile(expected.company_id);
+    if (profileSaveReadback.value !== expected || !props.canEditProfile) return;
+    if (current.company_id !== expected.company_id) throw new ApiError("server", 502, "The profile scope did not match.");
+    const matches = current.legal_name === expected.legal_name && current.contact_email === expected.contact_email &&
+      current.address === expected.address && current.notify_dispatch === expected.notify_dispatch &&
+      current.max_line_quantity === expected.max_line_quantity;
+    profileSaveReadback.value = null;
+    if (matches) applyProfile(current);
+    profileSaveEvidence.value = matches ? "matched" : "different";
   }, false);
 }
 
@@ -171,6 +206,8 @@ watch(() => props.canEditProfile, (can) => {
   profileReady.value = false;
   profileReadIssue.value = null;
   profileSaved.value = false;
+  profileSaveReadback.value = null;
+  profileSaveEvidence.value = null;
   initial = "";
 });
 const managing = ref("");
@@ -257,7 +294,7 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
     </section>
     <form v-if="loaded && members.length && canEditProfile && profileReady" novalidate class="space-y-3 rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="profile" @submit.prevent="saveProfile">
       <h2 class="text-lg font-semibold">{{ t("profileTitle") }}</h2>
-      <fieldset :disabled="busy || loadingProfile" class="space-y-3">
+      <fieldset :disabled="busy || loadingProfile || !!profileSaveReadback" class="space-y-3">
         <label class="block"><span class="font-medium">{{ t("profileLegalName") }}</span><input v-model="profile.legal_name" maxlength="140" :class="input" data-test="profile-legal-name" /></label>
         <label class="block"><span class="font-medium">{{ t("profileEmail") }}</span><input v-model="profile.contact_email" type="email" :class="input" data-test="profile-email" /></label>
         <label class="block"><span class="font-medium">{{ t("profileAddress") }}</span><textarea v-model="profile.address" rows="3" :class="input" data-test="profile-address"></textarea></label>
@@ -272,6 +309,14 @@ async function supervise(user: string, warehouse?: string, enabled?: number) {
         </label>
         <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || validatedOrderLimit === null" data-test="profile-save">{{ t("profileSave") }}</button>
       </fieldset>
+      <div v-if="profileSaveReadback" class="space-y-2" data-test="profile-save-pending">
+        <p role="status">{{ t("profileCheckAfterSave") }}</p>
+        <button type="button" :class="button" :disabled="busy" data-test="profile-check-save"
+          @click="checkProfileSave">{{ t("profileCheckSaveButton") }}</button>
+      </div>
+      <p v-else-if="profileSaveEvidence" role="status" data-test="profile-save-readback">
+        {{ t(profileSaveEvidence === "matched" ? "profileSaveMatches" : "profileSaveDiffers") }}
+      </p>
       <p v-if="profileSaved && !error" role="status" class="text-sm text-green-900 dark:text-green-300" data-test="profile-saved">✓ {{ t("profileSaved") }}</p>
     </form>
 

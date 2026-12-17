@@ -1931,13 +1931,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       }
     };
     admin.on("request", trackProfileWrites);
-    const savedProfile = await fixturePostReply(admin, "update_company_profile", () => saveProfile.click());
-    await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
+    const savedProfile = await fixturePostReply(admin, "update_company_profile", () => saveProfile.click(), { loseReply: true });
+    const checkProfileSave = admin.locator('[data-test="profile-check-save"]');
+    await checkProfileSave.waitFor();
+    assert(await saveProfile.isDisabled());
+    const [observedProfile] = await Promise.all([
+      admin.waitForResponse(response => response.request().method() === "GET" && response.ok() && matchProfile(new URL(response.url()))),
+      checkProfileSave.click(),
+    ]);
+    const checked = (await observedProfile.json()).message;
+    await admin.locator('[data-test="profile-save-readback"]').getByText("The saved settings match your changes.").waitFor();
     admin.off("request", trackProfileWrites);
-    check("real: profile, dispatch setting and order limit save in one request",
+    check("real: a lost company profile save reply is verified by reading without a second write",
       writes.join(",") === "update_company_profile" && savedProfile.body.max_line_quantity === 500
-        && savedProfile.body.notify_dispatch === true && savedProfile.data.legal_name === "Smoke Company GmbH");
-    await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
+        && savedProfile.body.notify_dispatch === true && savedProfile.data.legal_name === "Smoke Company GmbH"
+        && checked.company_id === savedProfile.data.company_id && checked.max_line_quantity === 500);
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 }).catch(async (e) => {
