@@ -195,6 +195,10 @@ Use **Reload saved draft** in the same company and form. If the form is unchange
 
 If you already entered values and another draft exists, SmartStock keeps the current form visible without replacing the saved draft. The current edits are not safely stored: keep the tab open and record the values you still need in an approved workspace before reloading the page and comparing the two versions. Restoring or autosaving a workspace draft does not submit a quote, create a product or order, enter a repair, or post a finance transaction.
 
+## Reload company settings before editing
+
+If the first company-profile read fails, the settings form stays closed. Select **Retry** to read the same company's current settings. This does not change the company profile, dispatch preference or order-line limit. If access is refused, verify the company and your access instead of using values from another profile.
+
 ## Save company profile settings together
 
 In **Members**, review the company details, dispatch notification setting and order-line limit before choosing **Save profile**. This saves the settings together after validation. A rejected value leaves the previous settings in place. Saving the dispatch preference does not send a dispatch notification.
