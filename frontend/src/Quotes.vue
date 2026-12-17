@@ -162,7 +162,6 @@ const savePrices = () => {
       const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value,
         price_list_id: priceListId.value || undefined, expected_revision: priceListRevision.value, prices: prices.value });
       data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
-      quoteList.value = submitted.price_list_id;
       selectPriceList(submitted);
     } catch (failure) {
       if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
@@ -359,34 +358,36 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
 
       <div :class="card">
         <h3 id="quotePriceLists" tabindex="-1" class="font-semibold">{{ t("quotePriceLists") }}</h3>
-        <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
-          <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
-          <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
-        </div>
-        <p v-if="priceListConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="price-list-conflict">{{ t("priceListConflict") }}</p>
-        <button v-if="priceListConflict" type="button" :class="button" :disabled="busy" data-test="price-list-reload" @click="reloadPriceList">{{ t("productEditLoadLatest") }}</button>
-        <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
-        <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
-          search-test="quote-price" select-test="quote-price-product"
-          :input-class="input" :button-class="button" />
-        <div class="flex flex-wrap items-end gap-2">
-          <label>{{ t("productSalesRate") }}
-            <input v-model="price" inputmode="decimal" dir="ltr" :class="input" :aria-invalid="price !== '' && normalizedPrice === null" data-test="quote-price-value">
-            <span v-if="price !== '' && normalizedPrice === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span>
-          </label>
-          <button type="button" :class="button" :disabled="busy || !canStagePrice || normalizedPrice === null" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
-        </div>
-        <p role="status" class="text-sm" data-test="quote-price-count">{{ t("priceListCount", { count: priceCount, limit: PRICE_LIST_LIMIT }) }}</p>
-        <p v-if="priceCount >= PRICE_LIST_LIMIT" class="text-sm text-amber-800 dark:text-amber-200" data-test="quote-price-limit">{{ t("priceListLimit") }}</p>
-        <ul v-if="priceCount" class="space-y-1" data-test="quote-price-lines">
-          <li v-for="(amount, id) in prices" :key="id">
-            {{ skuOf(id) }} · {{ amount }}
-            <span v-if="archivedPrices.has(id)" class="font-medium" data-test="quote-price-archived">({{ t("archived") }})</span>
-            <button type="button" class="underline" :disabled="busy" @click="delete prices[id]">{{ t("quoteRemove") }}</button>
-          </li>
-        </ul>
-        <p v-if="archivedPrices.size" role="status" data-test="quote-price-archived-help">{{ t("quotePriceArchivedHelp") }}</p>
-        <button type="button" :class="button" :disabled="!canSavePrices" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
+        <fieldset class="min-w-0 space-y-2" aria-labelledby="quotePriceLists" :disabled="busy" :aria-busy="busy" data-test="quote-price-fieldset">
+          <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
+            <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
+            <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
+          </div>
+          <p v-if="priceListConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="price-list-conflict">{{ t("priceListConflict") }}</p>
+          <button v-if="priceListConflict" type="button" :class="button" :disabled="busy" data-test="price-list-reload" @click="reloadPriceList">{{ t("productEditLoadLatest") }}</button>
+          <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
+          <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
+            search-test="quote-price" select-test="quote-price-product"
+            :input-class="input" :button-class="button" />
+          <div class="flex flex-wrap items-end gap-2">
+            <label>{{ t("productSalesRate") }}
+              <input v-model="price" inputmode="decimal" dir="ltr" :class="input" :aria-invalid="price !== '' && normalizedPrice === null" data-test="quote-price-value">
+              <span v-if="price !== '' && normalizedPrice === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span>
+            </label>
+            <button type="button" :class="button" :disabled="busy || !canStagePrice || normalizedPrice === null" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
+          </div>
+          <p role="status" class="text-sm" data-test="quote-price-count">{{ t("priceListCount", { count: priceCount, limit: PRICE_LIST_LIMIT }) }}</p>
+          <p v-if="priceCount >= PRICE_LIST_LIMIT" class="text-sm text-amber-800 dark:text-amber-200" data-test="quote-price-limit">{{ t("priceListLimit") }}</p>
+          <ul v-if="priceCount" class="space-y-1" data-test="quote-price-lines">
+            <li v-for="(amount, id) in prices" :key="id">
+              {{ skuOf(id) }} · {{ amount }}
+              <span v-if="archivedPrices.has(id)" class="font-medium" data-test="quote-price-archived">({{ t("archived") }})</span>
+              <button type="button" class="underline" :disabled="busy" @click="delete prices[id]">{{ t("quoteRemove") }}</button>
+            </li>
+          </ul>
+          <p v-if="archivedPrices.size" role="status" data-test="quote-price-archived-help">{{ t("quotePriceArchivedHelp") }}</p>
+          <button type="button" :class="button" :disabled="!canSavePrices" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
+        </fieldset>
       </div>
 
       <div :class="card">

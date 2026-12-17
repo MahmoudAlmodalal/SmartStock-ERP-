@@ -256,3 +256,42 @@ it("keeps 200 overrides editable but blocks a 201st distinct SKU until a slot is
     expect(sent).not.toHaveProperty("p-0");
   } finally { app.unmount(); }
 });
+
+it("isolates a price list save from the selected list on the current quote", async () => {
+  const trade = { price_list_id: "trade", title: "Trade", revision: "a", prices: { sku: "15.50" } };
+  const retail = { ...trade, price_list_id: "retail", title: "Retail", prices: { sku: "25.00" } };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14", customers: [], price_lists: [trade, retail], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [], total: 0 });
+  let finish!: (value: typeof retail) => void;
+  const save = vi.spyOn(api, "saveSalesPriceList").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => {
+    for (let i = 0; i < 6; ++i) await Promise.resolve();
+    await nextTick();
+  };
+  try {
+    await flush();
+    const selected = root.querySelector<HTMLSelectElement>('[data-test="quote-select-price-list"]')!;
+    selected.value = "trade";
+    selected.dispatchEvent(new Event("change"));
+    Array.from(root.querySelectorAll("button")).find(b => b.textContent?.trim() === "Retail")!.click();
+    await flush();
+    const input = root.querySelector<HTMLInputElement>('[data-test="quote-price-list-name"]')!;
+    input.value = "Retail revised";
+    input.dispatchEvent(new Event("input"));
+    await flush();
+    root.querySelector<HTMLButtonElement>('[data-test="quote-price-list-save"]')!.click();
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ price_list_id: "retail", title: "Retail revised" }));
+    expect(root.querySelector('[data-test="quote-price-fieldset"]')?.hasAttribute("disabled")).toBe(true);
+    expect(input.matches(":disabled")).toBe(true);
+    expect(selected.value).toBe("trade");
+    finish({ ...retail, title: "Retail revised", revision: "b" });
+    await flush();
+    expect(input.matches(":disabled")).toBe(false);
+    expect(selected.value).toBe("trade");
+    expect(input.value).toBe("Retail revised");
+  } finally { app.unmount(); }
+});

@@ -2938,6 +2938,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="quote-price-add"]');
     const keypadPrice = await fixturePostReply(admin, "save_sales_price_list", () => admin.click('[data-test="quote-price-list-save"]'));
     assert.equal(keypadPrice.body.prices[ram], "15.50");
+    const draftList = admin.locator('[data-test="quote-select-price-list"]');
+    await draftList.locator("option").filter({ hasText: priceList }).waitFor({ state: "attached" });
+    check("real: saving a price list does not change the current quote's selected pricing source",
+      await draftList.inputValue() === "");
     await admin.selectOption('[data-test="quote-select-customer"]', { label: `${buyer} · DE` });
     await admin.selectOption('[data-test="quote-select-price-list"]', { label: priceList });
     await admin.selectOption('[data-test="quote-product"]', ram);
