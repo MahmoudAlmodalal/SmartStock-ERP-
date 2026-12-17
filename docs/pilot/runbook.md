@@ -155,6 +155,10 @@ When the report says access is refused or the session expired, the summary, comp
 
 Enter the quantity in whole units, using either Arabic keypad digits, such as **٢**, or **2**. Zero, fractions and grouping separators are not accepted in this form. For a serialized item, scan the same number of distinct labels as the quantity. Saving a line creates or updates a draft only; stock changes only when an authorized operator confirms it.
 
+## Enter a direct receiving quantity on an Arabic keyboard
+
+For a direct shelf receipt, enter a positive whole quantity with Arabic keypad digits such as **٣**, or **3**. Do not use a leading zero, a fraction or grouping separators. For a serialized item, enter one distinct label per unit. Check the shelf, SKU and quantity in **Review**. Unlike saving a Shared Receiving draft, **Confirm** posts the stock movement. If the reply is lost and a pending receipt appears, retry the saved reference rather than starting another receipt.
+
 ## Retry the first read of a shared delivery
 
 When Shared Receiving cannot load the selected delivery, the line editor, scanner and confirmation controls stay closed. Use **Retry** to read the same delivery in the selected warehouse. Retry does not save any lines, confirm stock or create a delivery voucher. Wait for the delivery lines to appear before editing.

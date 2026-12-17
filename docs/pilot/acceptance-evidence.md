@@ -51,6 +51,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50031204092) rejected a fractional Arabic keypad entry, then read **١** as one whole unit for the selected serialized item. Saving recorded one draft line, not a stock movement. All 253 browser checks and the second-site restore passed. See [how to enter a quantity with an Arabic keyboard](runbook.md#enter-a-shared-receiving-quantity-on-an-arabic-keyboard).
 
+### Arabic keypad quantities in a direct shelf receipt
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50033972999) rejected **٣٫٥** before confirmation, then posted **٣** as three whole units after explicit review and confirmation. After a lost reply and page reload, retry returned the original movement. The ledger gained one movement and the selected shelf gained three units. All 254 browser checks and the second-site restore passed. See [the direct receiving steps](runbook.md#enter-a-direct-receiving-quantity-on-an-arabic-keyboard).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
