@@ -4616,22 +4616,24 @@ if (results.every(([, ok]) => ok)) {
     await finance.selectOption('[data-test="order-product"]', { label: `${restoreSku} · Restore bill lot fixture` });
     await finance.fill('[data-test="order-qty"]', "1");
     await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
-    // The write acknowledgement can arrive before Catalog replaces its supplier list.
-    // Verify the refreshed exact draft before interacting with its shelf controls.
-    const [refreshedList, returnDraft] = await Promise.all([
-      finance.waitForResponse(response => {
-        const url = new URL(response.url());
-        return response.request().method() === "GET" && response.ok()
-          && url.pathname.endsWith(".list_supplier_orders")
-          && url.searchParams.get("company_id") === fixtureCompany
-          && !url.searchParams.has("order_id");
-      }, { timeout: 45000 }),
-      fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]')),
-    ]);
+    const returnDraft = await fixturePostReply(finance, "create_supplier_order",
+      () => finance.click('[data-test="order-add"]'));
     assert.notEqual(returnDraft.data.order_id, drafted.data.order_id);
-    const { message: refreshedOrders } = await refreshedList.json();
-    assert.equal(refreshedOrders.orders.find(order => order.order_id === returnDraft.data.order_id)?.status, "draft",
-      "The refreshed supplier order list must include the exact new draft");
+    await finance.locator('[data-test="supplier-draft-saved"]').waitFor();
+    // Use the existing read-only exact order endpoint. Other background list reads
+    // can still be finishing from the previous fixture invoice and do not prove this draft.
+    const acceptedDraft = await finance.evaluate(async ({ companyId, orderId }) => {
+      const url = new URL("/api/method/smartstock.api.v1.list_supplier_orders", window.location.origin);
+      url.searchParams.set("company_id", companyId);
+      url.searchParams.set("order_id", orderId);
+      const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error("Exact fixture supplier draft read failed: " + response.status);
+      return (await response.json()).message.orders;
+    }, { companyId: fixtureCompany, orderId: returnDraft.data.order_id });
+    assert.deepEqual(acceptedDraft.map(order => [order.order_id, order.status]), [[returnDraft.data.order_id, "draft"]]);
+    // Reopen Catalog from the persisted draft so the old invoice's list response
+    // can no longer replace this view while Playwright selects the shelf.
+    await finance.reload();
     await finance.fill('[data-test="supplier-order-search"]', returnDraft.data.order_id);
     const returnRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
     const returnShelf = returnRow.locator('[data-test="order-shelf"]');
