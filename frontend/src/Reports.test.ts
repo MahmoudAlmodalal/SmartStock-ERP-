@@ -105,6 +105,7 @@ describe("stock ageing report download", () => {
     root.querySelector('[data-test="reports-summary-period"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     expect(root.textContent).toContain("2026-12-01 – 2026-12-12");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(t("loadFailed"));
     expect(root.querySelector('[data-test="reports-summary-access-error"]')).toBeNull();
     expect(download()).toBeDefined();
   });

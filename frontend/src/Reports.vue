@@ -46,7 +46,8 @@ async function run(action: () => Promise<void>) {
       applied.value = [];
       summaryAccessError.value = denied;
     } else {
-      error.value = failure instanceof ApiError ? failure.code : "loadFailed";
+      error.value = failure instanceof ApiError && failure.status < 500
+        && failure.code !== "network" && failure.code !== "server" ? failure.code : "loadFailed";
     }
   } finally {
     busy.value = false;

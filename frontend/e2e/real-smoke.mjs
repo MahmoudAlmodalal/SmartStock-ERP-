@@ -2251,6 +2251,41 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       (await auditPanel.getByRole("button").count()) === 0 && (await retry.count()) === 0 &&
       (await auditAccessError.textContent()).trim() === "You do not have access to this company, warehouse or action." &&
       (await workFigure.isVisible()) && (await applyPeriod.isEnabled()));
+    // Exercise the summary's UI response to a temporary error and an explicit
+    // fixture denial without changing the administrator or ERPNext permissions.
+    const attemptedPeriod = url => reportMethod(url.href, "operations_summary")
+      && url.searchParams.has("period_start") && url.searchParams.has("period_end");
+    const reportForm = reports.locator('[data-test="reports-summary-period"]');
+    const datesBefore = await reportForm.locator('input[type="date"]').evaluateAll(nodes => nodes.map(node => node.value));
+    const workCard = workFigure.locator("..");
+    const metricBefore = await workCard.innerText();
+    await admin.route(attemptedPeriod, route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Fixture: summary temporarily unavailable." } },
+    }), { times: 1 });
+    const [temporarySummary] = await Promise.all([
+      admin.waitForResponse(response => attemptedPeriod(new URL(response.url())) && response.status() === 503),
+      applyPeriod.click(),
+    ]);
+    await reports.getByRole("alert").filter({ hasText: /^Could not load this section\.$/ }).waitFor();
+    assert.equal(await workCard.innerText(), metricBefore);
+    assert(await reportForm.isVisible());
+    await admin.route(attemptedPeriod, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Fixture: summary access refused." } },
+    }), { times: 1 });
+    const [refusedSummary] = await Promise.all([
+      admin.waitForResponse(response => attemptedPeriod(new URL(response.url())) && response.status() === 403),
+      applyPeriod.click(),
+    ]);
+    await reports.locator('[data-test="reports-summary-access-error"]').waitFor({ timeout: 30000 });
+    const refusedPeriod = new URL(refusedSummary.url()).searchParams;
+    check("real: temporary summary error keeps the verified period but a refusal clears figures and export",
+      temporarySummary.request().method() === "GET" && refusedSummary.request().method() === "GET" &&
+      refusedSummary.url() === temporarySummary.url() && refusedPeriod.get("company_id") === firstAuditCompany &&
+      refusedPeriod.get("period_start") === datesBefore[0] && refusedPeriod.get("period_end") === datesBefore[1] &&
+      (await reportForm.count()) === 0 && (await workFigure.count()) === 0 &&
+      (await reports.getByRole("button", { name: /ageing/i }).count()) === 0 &&
+      (await reports.locator('[data-test="reports-summary-retry"]').count()) === 0 &&
+      (await reports.locator('[data-test="reports-backlog-history"]').count()) === 1);
     await stage("real-reports");
     const overviewLayout = url => url.pathname.endsWith(".workspace_preference") &&
       /^((personal)|(template))-overview$/.test(url.searchParams.get("category") ?? "");
