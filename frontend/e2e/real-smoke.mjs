@@ -2294,6 +2294,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     ]);
     const nativeOrders = (await reopened.json()).message.orders;
     await linkRow.waitFor({ timeout: 30000 });
+    await admin.waitForFunction(() => document.activeElement?.id === "ordersTitle", null, { timeout: 10000 });
+    check("real: the exact order heading receives keyboard focus after a reload", true);
     const allOrders = admin.locator('[data-test="orders-open-all"]');
     check("real: a waiting Dashboard link opens one native order and retains its ID after reload",
       nativeOrders.length === 1 && nativeOrders[0].order_id === previewOrder.order_id &&
