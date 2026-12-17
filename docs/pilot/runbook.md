@@ -167,6 +167,10 @@ For a direct shelf receipt, enter a positive whole quantity with Arabic keypad d
 
 In **Stock replenishment**, select the supplier and exact SKU. Use whole numbers for minimum stock, target stock and supplier lead days, such as **١١**, **٢٣** and **٤**. Zero is allowed for the minimum or lead time, but the stock target must be higher than the minimum. **Save** records the rule; it does not place a supplier order. Review the suggested quantity before choosing **Draft order**.
 
+## Enter supplier order and partial receipt quantities on an Arabic keyboard
+
+Use whole quantities such as **٤**, or **4**, when saving a supplier order draft. Agree and enter prices separately; the quantity keypad does not change the rate or currency. When receiving part of the order, enter only the units physically received on each line, up to the remaining quantity. Leave untouched lines blank or enter **٠**. If a receipt reply is lost and the screen shows its saved reference, retry that receipt rather than recording another delivery.
+
 ## Retry the first read of a shared delivery
 
 When Shared Receiving cannot load the selected delivery, the line editor, scanner and confirmation controls stay closed. Use **Retry** to read the same delivery in the selected warehouse. Retry does not save any lines, confirm stock or create a delivery voucher. Wait for the delivery lines to appear before editing.

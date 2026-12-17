@@ -95,6 +95,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50059097304) used two snapshots of the same company profile. The Frappe test rejected a save based on the older snapshot without changing the current profile or its audit history. An explicit edit based on the current snapshot then saved successfully. The browser suite also verified a lost reply could still be checked without another write. All 258 browser checks and the second-site restore passed. See [how to review settings changed elsewhere](runbook.md#review-company-settings-changed-in-another-tab).
 
+### Arabic keypad quantities in supplier order and partial receipt
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50061261274) read **٤** as four units in a supplier-order draft and replayed the same order after an interrupted reply. A separate partial receipt read **۲** as two units and replay returned the existing stock entry, with no second delivery posted. All 258 browser checks and the second-site restore passed. See [the supplier quantity steps](runbook.md#enter-supplier-order-and-partial-receipt-quantities-on-an-arabic-keyboard).
+
 ### Opening shared receiving after an interrupted read
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
