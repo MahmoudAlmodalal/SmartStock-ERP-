@@ -638,6 +638,7 @@ const ar: typeof en = {
   carrierLoadPdf: "تحميل الملصق PDF",
   carrierPurchase: "شراء الملصق بهذا السعر",
   carrierNewQuote: "طلب سعر جديد",
+  carrierInvalidParcel: "استخدم حتى ثلاث منازل عشرية بدون فواصل الآلاف. الوزن من ٠٫٠١ إلى ١٠٠ كغ، والأبعاد من ٠٫٠١ إلى ٣٠٠ سم.",
   carrierQuote: "جلب سعر الشحن",
   carrierStatus: {"quoted":"السعر جاهز","requesting":"الشراء جارٍ","needs_review":"تحقّق من نتيجة الشراء","rejected":"مرفوض","ready":"جاهز"},
   carrierAddress: {"name":"اسم المستلم","company":"الشركة","street1":"الشارع ورقم المبنى","street2":"سطر العنوان الثاني","zip":"الرمز البريدي","city":"المدينة","state":"الولاية أو المنطقة","country":"رمز الدولة","phone":"رقم الهاتف","email":"البريد الإلكتروني"},

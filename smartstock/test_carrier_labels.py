@@ -62,6 +62,22 @@ class TestCarrierLabels(IntegrationTestCase):
             return self.pending
         self.fail(f"Unexpected provider request: {path}")
 
+    def test_quote_preserves_exact_localized_client_measurements_without_purchase(self):
+        parcel = {"length": "30.010", "width": "20", "height": "10.125", "weight": "1.5"}
+        request = {**self.base, "carrier": "DHL", "recipient": ADDRESS, "parcel": parcel}
+        with patch.object(carrier_labels, "_request", side_effect=self.provider) as provider:
+            invalid = {**request, "parcel": {**parcel, "weight": "1.5001"}}
+            self.assertEqual(code(self, lambda: carrier_labels.quote(invalid)), "validation_error")
+            provider.assert_not_called()
+            quote = carrier_labels.quote(request)
+            self.assertEqual((quote["delivery_note"], quote["status"]), (self.delivery, "quoted"))
+            provider.assert_called_once()
+            _, path, payload = provider.call_args.args
+            self.assertEqual(path, "shipments/")
+            self.assertEqual(payload["parcels"], [{**parcel, "distance_unit": "cm", "mass_unit": "kg"}])
+            self.assertIsNone(quote["transaction_id"])
+            self.assertEqual(self.buy_requests, 0)
+
     def test_lost_purchase_reply_is_reconciled_without_buying_twice(self):
         with patch.object(carrier_labels, "_request", side_effect=self.provider):
             fresh = carrier_labels.info(**self.base)

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api, ApiError, type CarrierLabel } from "./api";
 import { t } from "./i18n";
+import { carrierMeasurement, carrierParcel, type ParcelField } from "./carrier-measurement";
 
 const props = defineProps<{ companyId: string; orderId: string; shipmentId?: string; input: string; button: string }>();
 const scope = { company_id: props.companyId, order_id: props.orderId, shipment_id: props.shipmentId };
@@ -17,7 +18,8 @@ const openedQuote = ref(false);
 const labelUrl = ref("");
 const transaction = ref("");
 const recipient = ref<Record<string, string>>({ name: "", company: "", street1: "", street2: "", zip: "", city: "", state: "", country: "", phone: "", email: "" });
-const parcel = ref<Record<string, string>>({ weight: "", length: "", width: "", height: "" });
+const parcel = ref<Record<ParcelField, string>>({ weight: "", length: "", width: "", height: "" });
+const normalizedParcel = computed(() => carrierParcel(parcel.value));
 
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
@@ -54,8 +56,8 @@ const readStatus = () => run(async () => {
 onMounted(readStatus);
 
 const quote = () => run(async () => {
-  if (statusNeeded.value || !openedQuote.value) return;
-  const dimensions = Object.fromEntries(Object.entries(parcel.value).map(([key, value]) => [key, value.replace(",", ".")]));
+  const dimensions = normalizedParcel.value;
+  if (statusNeeded.value || !openedQuote.value || !dimensions) return;
   label.value = await api.quoteCarrierLabel({ ...scope, carrier: carrier.value, recipient: recipient.value, parcel: dimensions });
   openedQuote.value = false;
 });
@@ -117,9 +119,13 @@ const reconcile = () => run(async () => {
           :required="['name', 'street1', 'zip', 'city', 'country'].includes(field)">
       </label>
       <label v-for="(_value, field) in parcel" :key="field">{{ t("carrierParcel." + field) }}
-        <input v-model="parcel[field]" :class="input" inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,3})?" required>
+        <input v-model="parcel[field]" :class="input" inputmode="decimal" dir="ltr" maxlength="16"
+          :aria-invalid="!!parcel[field].trim() && carrierMeasurement(parcel[field], field) === null"
+          :data-test="'carrier-measurement-' + field" required>
       </label>
-      <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy">{{ t("carrierQuote") }}</button>
+      <p v-if="Object.entries(parcel).some(([field, raw]) => raw.trim() && carrierMeasurement(raw, field as ParcelField) === null)"
+        class="text-sm text-red-800 dark:text-red-300 sm:col-span-2">{{ t("carrierInvalidParcel") }}</p>
+      <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || !normalizedParcel" data-test="carrier-quote">{{ t("carrierQuote") }}</button>
     </form>
   </div>
 </template>

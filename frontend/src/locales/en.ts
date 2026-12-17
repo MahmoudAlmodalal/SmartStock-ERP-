@@ -636,6 +636,7 @@ export default {
   carrierLoadPdf: "Load label PDF",
   carrierPurchase: "Buy label at this price",
   carrierNewQuote: "Request a new quote",
+  carrierInvalidParcel: "Use up to three decimal places and no thousands separators. Weight: 0.01–100 kg; dimensions: 0.01–300 cm.",
   carrierQuote: "Get shipping quote",
   carrierStatus: {"quoted":"Quoted","requesting":"Purchase in progress","needs_review":"Check purchase outcome","rejected":"Rejected","ready":"Ready"},
   carrierAddress: {"name":"Recipient name","company":"Company","street1":"Street and house number","street2":"Address line 2","zip":"Postal code","city":"City","state":"State or region","country":"Country code","phone":"Phone","email":"Email"},

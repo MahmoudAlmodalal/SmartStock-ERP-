@@ -638,6 +638,7 @@ const de: typeof en = {
   carrierLoadPdf: "Etikett-PDF laden",
   carrierPurchase: "Etikett zu diesem Preis kaufen",
   carrierNewQuote: "Neues Angebot einholen",
+  carrierInvalidParcel: "Ohne Tausendertrennzeichen und mit bis zu drei Nachkommastellen. Gewicht: 0,01–100 kg, Maße: 0,01–300 cm.",
   carrierQuote: "Versandpreis abrufen",
   carrierStatus: {"quoted":"Angebot","requesting":"Kauf läuft","needs_review":"Kauf prüfen","rejected":"Abgelehnt","ready":"Bereit"},
   carrierAddress: {"name":"Empfängername","company":"Unternehmen","street1":"Straße und Hausnummer","street2":"Adresszusatz","zip":"Postleitzahl","city":"Ort","state":"Bundesland oder Region","country":"Ländercode","phone":"Telefon","email":"E-Mail"},

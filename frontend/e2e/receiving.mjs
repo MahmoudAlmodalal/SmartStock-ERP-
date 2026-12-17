@@ -1895,11 +1895,18 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await carrier.getByLabel("Shipping carrier").selectOption("DPD");
   for (const [label, value] of Object.entries({
     "Recipient name": "Test customer", "Street and house number": "Teststr. 1", "Postal code": "10115",
-    "City": "Berlin", "Country code": "DE", "Weight (kg)": "1,5",
-    "Length (cm)": "30", "Width (cm)": "20", "Height (cm)": "10",
+    "City": "Berlin", "Country code": "DE", "Weight (kg)": "١٬٥",
+    "Length (cm)": "٣٠", "Width (cm)": "۲۰", "Height (cm)": "١٠",
   })) await carrier.getByLabel(label, { exact: true }).fill(value);
-  await carrier.getByRole("button", { name: "Get shipping quote" }).click();
+  const quoteButton = carrier.getByRole("button", { name: "Get shipping quote" });
+  assert(await quoteButton.isDisabled());
+  await carrier.getByLabel("Weight (kg)", { exact: true }).fill("١٫٥");
+  const parcelQuote = await fixturePostReply(admin, "quote_carrier_label", () => quoteButton.click());
   await carrier.getByText(/5\.19 EUR/).waitFor();
+  check("Arabic keypad measurements request a quote with exact decimal values and no purchase",
+    parcelQuote.body.parcel.weight === "1.5" && parcelQuote.body.parcel.length === "30" &&
+    parcelQuote.body.parcel.width === "20" && parcelQuote.body.parcel.height === "10" &&
+    parcelQuote.data.status === "quoted");
   const labelPurchase = url => url.pathname.endsWith(".purchase_carrier_label");
   const labelStatus = url => url.pathname.endsWith(".carrier_label");
   let carrierPurchases = 0;
