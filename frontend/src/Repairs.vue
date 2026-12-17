@@ -67,7 +67,7 @@ const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.
   && Number.isInteger(part.value.quantity) && part.value.quantity >= 1 && part.value.quantity <= selectedPartRemaining.value);
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
-const intakeDraft=useDraft(props.companyId,"repair",{intake});
+const { status: intakeDraft, canRetryRead: canRetryIntakeDraft, retryRead: retryIntakeDraft }=useDraft(props.companyId,"repair",{intake});
 const labor = ref({ minutes: 30, hourly_cost: "" });
 const diagnosis = ref("");
 const fee = ref("");
@@ -743,6 +743,7 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
       <h3 class="font-medium sm:col-span-2">{{ t("repairIntake") }}</h3>
       <small class="sm:col-span-2" role="status">{{ t("draftTeam") }} {{ intakeDraft?t(intakeDraft):"" }}</small>
+        <button v-if="canRetryIntakeDraft" type="button" :class="button" data-test="intakeDraft-read-retry" @click="retryIntakeDraft">{{ t("draftReloadSaved") }}</button>
       <label>{{ t("quoteCustomer") }}
         <select v-model="intake.customer_id" :class="input" :disabled="intakeLocked" required>
           <option value="">–</option>

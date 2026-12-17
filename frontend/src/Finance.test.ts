@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type DatevBatch } from "./api";
 import Finance from "./Finance.vue";
 
-vi.mock("./useDraft", () => ({ useDraft: () => null }));
+vi.mock("./useDraft", () => ({ useDraft: () => ({ status: null, canRetryRead: false }) }));
 
 const prepared: DatevBatch = { batch_id: "fixture-batch", period_start: "2026-12-01", period_end: "2026-12-31",
   status: "prepared", decision_reference: null, row_count: 1, file_sha256: "fixture" };

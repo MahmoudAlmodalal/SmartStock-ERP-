@@ -20,6 +20,7 @@ const de: typeof en = {
   currentPage: "Aktuelle Seite",
   pinColumn: "Spalte fixieren",
   columnWidth: "Spaltenbreite",
+  draftReloadSaved: "Gespeicherten Entwurf laden",
   conflictDraft: "Eine neuere Version existiert. Neu laden und Änderungen prüfen.",
   layoutSaved: "Ansicht gespeichert",
   queuedScans: "Lokale Entwürfe",

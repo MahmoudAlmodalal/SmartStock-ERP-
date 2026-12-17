@@ -18,6 +18,7 @@ export default {
   currentPage: "Current page",
   pinColumn: "Pin column",
   columnWidth: "Column width",
+  draftReloadSaved: "Reload saved draft",
   conflictDraft: "A newer version exists. Reload and review before applying changes.",
   layoutSaved: "Layout saved",
   queuedScans: "Local drafts",

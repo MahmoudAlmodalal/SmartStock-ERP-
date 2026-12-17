@@ -926,8 +926,8 @@ const { searchText, stage, page, total, failed, fetching, changePage, run: searc
     total.value = response.total;
   });
 const matching = computed(() => searchText.value.trim() || stage.value || page.value > 1 ? results.value : products.value);
-const productDraft = useDraft(props.companyId,"product",{sku,name,barcode,tracking});
-const purchaseDraft = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines});
+const { status: productDraft, canRetryRead: canRetryProductDraft, retryRead: retryProductDraft } = useDraft(props.companyId,"product",{sku,name,barcode,tracking});
+const { status: purchaseDraft, canRetryRead: canRetryPurchaseDraft, retryRead: retryPurchaseDraft } = useDraft(props.companyId,"purchase",{orderSupplier,orderProduct,orderQty,pendingLines});
 const catalogColumns=computed(()=>[
   {id:"sku",title:"SKU",value:(p:Product)=>p.sku},
   {id:"name",title:t("productName"),value:(p:Product)=>p.name},
@@ -977,6 +977,7 @@ const catalogColumns=computed(()=>[
       <form novalidate :class="[card, 'space-y-3']" @submit.prevent="addProduct">
         <h2 id="productAdd" tabindex="-1" class="text-lg font-semibold">{{ t("productAdd") }}</h2>
         <small v-if="productDraft" role="status">{{ t(productDraft) }}</small>
+        <button v-if="canRetryProductDraft" type="button" :class="button" data-test="productDraft-read-retry" @click="retryProductDraft">{{ t("draftReloadSaved") }}</button>
         <label class="block"><span class="font-medium">SKU</span><input v-model="sku" autocomplete="off" :class="input" :aria-invalid="fieldError === 'sku'" data-test="product-sku" /></label>
         <label class="block"><span class="font-medium">{{ t("productName") }}</span><input v-model="name" autocomplete="off" :class="input" data-test="product-name" /></label>
         <label class="block"><span class="font-medium">{{ t("productBarcode") }}</span><input v-model="barcode" autocomplete="off" :class="input" data-test="product-barcode" /></label>
@@ -1032,6 +1033,7 @@ const catalogColumns=computed(()=>[
       <form novalidate :class="[card, 'space-y-3']" data-test="supplier-order-form" @submit.prevent="saveSupplierOrder">
         <h2 id="supplierOrdersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("supplierOrdersTitle") }}</h2>
         <small v-if="purchaseDraft" role="status">{{ t(purchaseDraft) }}</small>
+        <button v-if="canRetryPurchaseDraft" type="button" :class="button" data-test="purchaseDraft-read-retry" @click="retryPurchaseDraft">{{ t("draftReloadSaved") }}</button>
         <p class="text-sm">{{ t("supplierOrdersHelp") }}</p>
         <p v-if="draftConflict" role="alert">{{ t("supplierDraftConflict") }}</p>
         <p v-if="draftStorageError" role="alert" data-test="supplier-draft-storage-error">{{ t("supplierDraftStorageError") }}</p>

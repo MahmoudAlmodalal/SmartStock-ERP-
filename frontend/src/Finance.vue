@@ -8,7 +8,7 @@ const props = defineProps<{ record?:string; companyId: string }>();
 const batches = ref<DatevBatch[]>([]);
 const start = ref("");
 const end = ref("");
-const financeDraft=useDraft(props.companyId,"finance",{start,end});
+const { status: financeDraft, canRetryRead, retryRead }=useDraft(props.companyId,"finance",{start,end});
 const references = ref<Record<string, string>>({});
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
@@ -139,6 +139,7 @@ const decide = (batch: DatevBatch, status: "accepted" | "rejected" | "voided") =
         data-test="datev-batch-recent" @click="changeQuery(true)">{{ t("datevRecentBatches") }}</button>
     </form>
     <small v-if="financeDraft" role="status">{{ t(financeDraft) }}</small>
+    <button v-if="canRetryRead" type="button" :class="button" data-test="finance-draft-retry" @click="retryRead">{{ t("draftReloadSaved") }}</button>
     <form v-if="loaded && !exactReference" :class="[card, 'flex flex-wrap items-end gap-3']" @submit.prevent="create">
       <label>{{ t("datevStart") }}<input v-model="start" type="date" :class="input" required data-test="datev-start"></label>
       <label>{{ t("datevEnd") }}<input v-model="end" type="date" :min="start" :class="input" required data-test="datev-end"></label>

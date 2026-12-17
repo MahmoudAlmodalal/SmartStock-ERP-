@@ -20,6 +20,7 @@ const ar: typeof en = {
   currentPage: "الصفحة الحالية",
   pinColumn: "تثبيت العمود",
   columnWidth: "عرض العمود",
+  draftReloadSaved: "أعد تحميل المسوّدة المحفوظة",
   conflictDraft: "هناك إصدار أحدث. أعد التحميل وراجع التغييرات.",
   layoutSaved: "تم حفظ التخطيط",
   queuedScans: "مسودات محلية",

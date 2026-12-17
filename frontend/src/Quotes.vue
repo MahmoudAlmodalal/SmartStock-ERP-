@@ -271,7 +271,7 @@ const download = (quote: SalesQuote) => run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 const findQuotes=()=>run(async()=>{data.value=await api.sales(props.companyId,term.value);});
-const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
+const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
 </script>
 
 <template>
@@ -339,6 +339,7 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
       <div :class="card">
         <h3 id="quoteNew" tabindex="-1" class="font-semibold">{{ t("quoteNew") }}</h3>
         <small v-if="quoteDraft" role="status">{{ t(quoteDraft) }}</small>
+    <button v-if="canRetryRead" type="button" :class="button" data-test="quotes-draft-retry" @click="retryRead">{{ t("draftReloadSaved") }}</button>
         <p v-if="quoteStorageError" role="alert" data-test="quote-storage-error">{{ t(quoteStorageError === "cleanup" ? "quoteCleanupError" : "quoteStorageError") }}</p>
         <div v-if="pendingQuote && resolvedQuote" class="space-y-2" data-test="quote-resolved">
           <p role="status">{{ t(resolvedQuote === "saved" ? "quoteSavedBeforeCleanup" : "quoteRejectedBeforeCleanup") }}</p>
