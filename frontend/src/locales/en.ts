@@ -474,6 +474,7 @@ export default {
   manufacturingStorageError: "The browser could not keep a retry reference. No work order was sent.",
   manufacturingCleanupError: "The browser could not clear the retry reference. Clearing it will not send another work order.",
   manufacturingStart: "Planned start (ERPNext site time)",
+  manufacturingReleaseQuantity: "Enter a whole quantity from 1 to 9,999.",
   manufacturingRelease: "Release work order",
   manufacturingPlanRefresh: "The work order was released. Reload the plan to see it; do not release it again.",
   manufacturingReloadPlan: "Reload the plan",

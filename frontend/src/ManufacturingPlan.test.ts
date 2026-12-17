@@ -38,8 +38,21 @@ describe("manufacturing planning", () => {
     await flush();
     set("bom", "BOM-FIXTURE", "change");
     set("time", "2027-01-16T10:00");
-    field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    const submit = () => field("time").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    for (const invalid of ["١٫٥", "٠", "١٠٠٠٠", "١٬٠٠٠"]) {
+      set("quantity", invalid);
+      await flush();
+      expect(field<HTMLButtonElement>("release").disabled).toBe(true);
+      submit();
+      expect(release).not.toHaveBeenCalled();
+      expect(sessionStorage.length).toBe(0);
+    }
+    set("quantity", "۱");
     await flush();
+    expect(field<HTMLButtonElement>("release").disabled).toBe(false);
+    submit();
+    await flush();
+    expect(release).toHaveBeenCalledWith(expect.objectContaining({ quantity: 1 }));
     expect(host.textContent).toContain(work.work_order);
     expect(field("pending")).toBeNull();
     expect(field<HTMLButtonElement>("schedule-open").disabled).toBe(true);

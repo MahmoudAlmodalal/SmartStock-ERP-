@@ -4333,17 +4333,22 @@ try {
     await plan.locator('[data-test="planning-bom"]').selectOption(bom);
     const planned = future + "T09:00";
     await plan.locator('[data-test="planning-time"]').fill(planned);
+    const buildQuantity = plan.locator('[data-test="planning-quantity"]');
+    const releaseBuild = plan.locator('[data-test="planning-release"]');
+    await buildQuantity.fill("١٫٥");
+    assert(await releaseBuild.isDisabled());
+    await buildQuantity.fill("١");
     const overview = url => url.pathname.endsWith(".manufacturing_overview");
     let releases = 0;
     const countRelease = request => { if (isFixturePost(request, "schedule_build")) releases++; };
     admin.on("request", countRelease);
     try {
       const released = await fixturePostReply(admin, "schedule_build",
-        () => plan.getByRole("button", { name: "Release work order", exact: true }).click(),
-        { failNextRead: "manufacturing_overview" });
+        () => releaseBuild.click(), { failNextRead: "manufacturing_overview" });
       assert.equal(released.data.status, "released");
       assert.equal(released.body.bom, bom);
       assert.equal(released.body.planned_start, planned);
+      assert.equal(released.body.quantity, 1);
       const id = released.data.work_order;
       assert.ok(id);
       const retry = plan.locator('[data-test="planning-reload-released"]');
@@ -4360,7 +4365,8 @@ try {
       assert.equal(query.get("period_end"), future);
       const { message } = await recovered.json();
       const rows = message.work_orders.filter(row => row.sku === "SMOKE-PLAN-DEVICE");
-      assert.deepEqual(rows.map(row => [row.work_order, row.produced_quantity]), [[id, "0"]]);
+      assert.deepEqual(rows.map(row => [row.work_order, Number(row.quantity), row.produced_quantity]), [[id, 1, "0"]]);
+      check("real: Arabic keypad build release schedules exactly one unit on the planned date", true);
       await retry.waitFor({ state: "detached" });
       await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
       assert.equal(releases, 1);

@@ -3505,8 +3505,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await planning.getByRole("button", { name: "Schedule a build" }).click();
   await planning.locator('[data-test="planning-bom"]').selectOption("BOM-MOCK-001");
   await planning.locator('[data-test="planning-time"]').fill("2027-01-02T09:00");
-  const lostBuild = await fixturePostReply(admin, "schedule_build",
-    () => planning.getByRole("button", { name: "Release work order" }).click(), { loseReply: true });
+  const buildQuantity = planning.locator('[data-test="planning-quantity"]');
+  const releaseBuild = planning.locator('[data-test="planning-release"]');
+  await buildQuantity.fill("١٫٥");
+  assert(await releaseBuild.isDisabled());
+  await buildQuantity.fill("١");
+  const lostBuild = await fixturePostReply(admin, "schedule_build", () => releaseBuild.click(), { loseReply: true });
+  assert.equal(lostBuild.body.quantity, 1);
   const pendingBuild = planning.locator('[data-test="planning-pending"]');
   await pendingBuild.waitFor();
   await admin.reload();

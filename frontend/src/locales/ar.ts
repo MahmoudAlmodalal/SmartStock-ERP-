@@ -476,6 +476,7 @@ const ar: typeof en = {
   manufacturingStorageError: "المتصفح ما قدر يحفظ مرجع إعادة المحاولة. ما انبعت أي أمر تجميع.",
   manufacturingCleanupError: "المتصفح ما قدر يمسح المرجع. إعادة محاولة مسحه ما بتبعت أمر تجميع جديد.",
   manufacturingStart: "موعد البدء المخطط (بتوقيت موقع ERPNext)",
+  manufacturingReleaseQuantity: "أدخل كمية صحيحة من ١ إلى ٩٬٩٩٩.",
   manufacturingRelease: "إصدار أمر التصنيع",
   manufacturingPlanRefresh: "تم إصدار أمر التصنيع. أعد تحميل الخطة لعرضه، ولا تُصدره مرة أخرى.",
   manufacturingReloadPlan: "أعد تحميل الخطة",

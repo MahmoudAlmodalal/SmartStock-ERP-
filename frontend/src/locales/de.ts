@@ -476,6 +476,7 @@ const de: typeof en = {
   manufacturingStorageError: "Der Browser konnte keine Wiederholungsreferenz speichern. Es wurde kein Fertigungsauftrag gesendet.",
   manufacturingCleanupError: "Der Browser konnte die Referenz nicht löschen. Durch das Löschen wird kein neuer Fertigungsauftrag gesendet.",
   manufacturingStart: "Geplanter Beginn (ERPNext-Standortzeit)",
+  manufacturingReleaseQuantity: "Geben Sie eine ganze Menge von 1 bis 9.999 ein.",
   manufacturingRelease: "Fertigungsauftrag freigeben",
   manufacturingPlanRefresh: "Der Fertigungsauftrag wurde freigegeben. Laden Sie den Plan neu. Geben Sie den Auftrag nicht erneut frei.",
   manufacturingReloadPlan: "Plan neu laden",

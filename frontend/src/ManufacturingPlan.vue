@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ManufacturingOverview } from "./api";
 import { numberFormat, t } from "./i18n";
+import { wholeUnitQuantity } from "./unit-quantity";
 
 const props = defineProps<{ companyId: string; userLogin?: string; businessDate?: string; input: string; button: string }>();
 const start = ref("");
@@ -22,7 +23,11 @@ const arranging = ref(false);
 const search = ref("");
 const bom = ref("");
 const planned = ref("");
-const quantity = ref(1);
+const quantity = ref("1");
+const releaseQuantity = computed(() => {
+  const units = wholeUnitQuantity(quantity.value);
+  return units !== null && units >= 1 && units <= 9999 ? units : null;
+});
 const choices = ref<{ name: string; item_name: string }[]>([]);
 const scheduled = ref<Awaited<ReturnType<typeof api.scheduleBuild>> | null>(null);
 const releasedRefresh = ref<{ start: string; end: string; work: string } | null>(null);
@@ -99,7 +104,7 @@ function restoreDraft(build: PendingBuild) {
   }
   bom.value = request.bom;
   planned.value = request.planned_start;
-  quantity.value = request.quantity;
+  quantity.value = String(request.quantity);
   arranging.value = true;
 }
 
@@ -146,11 +151,11 @@ const sendBuild = (build: PendingBuild) => run(async () => {
 });
 
 function schedule() {
-  if (busy.value || pending.value || releasedRefresh.value || !bom.value || !planned.value
-    || !Number.isInteger(quantity.value) || quantity.value < 1 || quantity.value > 9999) return;
+  const units = releaseQuantity.value;
+  if (busy.value || pending.value || releasedRefresh.value || !bom.value || !planned.value || units === null) return;
   storageIssue.value = null;
   const build: PendingBuild = {
-    request: { company_id: props.companyId, bom: bom.value, quantity: quantity.value,
+    request: { company_id: props.companyId, bom: bom.value, quantity: units,
       planned_start: planned.value, operation_reference: crypto.randomUUID() },
     label: choices.value.find(row => row.name === bom.value)?.item_name ?? bom.value,
   };
@@ -204,9 +209,13 @@ function retryBuild() {
             <option v-for="entry in choices" :key="entry.name" :value="entry.name">{{ entry.item_name }} · {{ entry.name }}</option>
           </select>
         </label>
-        <label>{{ t("quantity") }}<input v-model.number="quantity" :class="input" type="number" min="1" max="9999" step="1" required></label>
+        <label>{{ t("quantity") }}
+          <input v-model="quantity" :class="input" type="text" inputmode="numeric" dir="ltr" required
+            :aria-invalid="releaseQuantity === null" data-test="planning-quantity">
+          <span v-if="releaseQuantity === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("manufacturingReleaseQuantity") }}</span>
+        </label>
         <label>{{ t("manufacturingStart") }}<input v-model="planned" :class="input" type="datetime-local" required data-test="planning-time"></label>
-        <button :class="button" :disabled="busy">{{ t("manufacturingRelease") }}</button>
+        <button :class="button" :disabled="busy || releaseQuantity === null" data-test="planning-release">{{ t("manufacturingRelease") }}</button>
       </form>
     </template>
     <p v-if="scheduled?.work_order" role="status">{{ t("manufacturingReleased") }} <span class="code">{{ scheduled.work_order }}</span></p>
