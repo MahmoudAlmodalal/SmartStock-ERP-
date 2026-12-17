@@ -105,6 +105,10 @@ For each order record:
 
 Exceptions (short pick, return, unclear transfer) are recorded with the decision owner, what was observed, and what was done.
 
+## Enter a manufacturing work-order quantity on an Arabic keyboard
+
+Select the bill of materials and planned start in the site's time zone. Enter a whole quantity such as **١**, or **1**; zero, fractions and thousands separators are not accepted. Check the quantity and date before choosing **Release work order**. If the release reply is missing, choose **Retry this work order**. If a work-order number is already shown but the plan did not load, use **Reload the plan** instead of releasing again.
+
 ## Manufacturing plan after a confirmed release
 
 On a disposable site, release one fixture work order and interrupt the first plan read after the release is confirmed. Record the work order reference shown by the application. Choose **Reload the plan** to read the same period and reopen that order; do not choose **Release work order** again. Verify that the same work order is visible and remains unstarted and unproduced. This is different from a missing release acknowledgement, which uses the original retry reference.
