@@ -113,6 +113,25 @@ class TestPilotJobMatching(unittest.TestCase):
         self.assertEqual(result["recommendation"], "collect_evidence")
         self.assertNotIn("unmatched shift", str(result))
 
+    def test_extra_week_does_not_replace_earlier_matches_when_group_is_full(self):
+        start = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        baseline = [job(f"B{n}", (start + timedelta(days=7*(week-1), minutes=n)).isoformat(),
+                        workflow="build", week=week) for n, week in enumerate((1, 1, 1, 2, 2))]
+        evaluation = [
+            job(f"P{week}-{n}", (start + timedelta(days=14+7*(week-1), minutes=n)).isoformat(),
+                workflow="build", week=week)
+            for week, count in enumerate((4, 3, 3, 2, 3), 1) for n in range(count)
+        ]
+        _, selected, original = match_registers(baseline, evaluation[:12], 2, 4)
+        _, after_extension, extended = match_registers(baseline, evaluation, 2, 5)
+
+        self.assertEqual(original["pilot"]["missing_registered_weeks"]["build"], [])
+        self.assertEqual(extended["pilot"]["missing_registered_weeks"]["build"], [])
+        self.assertEqual(original["pilot"]["missing_weeks"]["build"], [4])
+        self.assertEqual(extended["pilot"]["missing_weeks"]["build"], [4, 5])
+        self.assertEqual([row["week"] for row in selected], [1]*4 + [2]*3 + [3]*3)
+        self.assertEqual(after_extension, selected)
+
     def test_missing_timing_does_not_erase_independently_confirmed_errors(self):
         data = self.passing_register()
         build = next(row for row in data["pilot"]["register"] if row["workflow"] == "build")
