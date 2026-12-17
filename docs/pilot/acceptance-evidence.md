@@ -29,6 +29,8 @@ These are engineering checks, not pilot sign-offs. See also the [incoming hold a
 
 For operator practice, record which values are still unsaved after recovering the list. Compare them with the intended thresholds before saving; a successful retry is a read, not a confirmation that edits were saved.
 
+[The acknowledged-removal check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49956935082) covered a different case: ERPNext saved the removal, but reading the rule list immediately afterward failed. Once SmartStock says the change was saved, use **Retry** to reload the rules. The selected SKU stays in the form, but the old supplier and thresholds clear after the read confirms the rule is gone. Do not remove it again. The disposable fixture recorded one removal, then a same-company read; 240 of 240 browser checks and the restore passed.
+
 ### Order import and operator recovery
 
 | What to exercise | Verified on disposable ERPNext fixtures |
@@ -158,6 +160,12 @@ All 199 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and the r
 [Development-branch ERPNext run 49949572386](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49949572386) added an audit access-refusal case at `c986f69`. After the first page displayed records read from ERPNext, the browser received a synthetic permission denial on the same company's second-page request. SmartStock cleared the prior audit rows, removed the page controls, and showed the access message without offering an audit retry. The already loaded operations summary remained usable. This differs from a temporary interruption, which keeps the last verified audit page and offers a read-only retry.
 
 The run passed 238 of 238 browser checks, 349 Frappe tests, and 20 synthetic PDF checks. Restore to a second disposable site passed. The refusal was simulated; no real role assignments or production data changed.
+
+### Manufacturing plan: use the displayed dates
+
+**Displayed period** is the range covered by the work orders and workstation capacity on screen. Changing a date field doesn't change that label until **Apply period** loads the new results. If the read fails, the previously loaded results keep their original dates. You can apply the new range again without releasing another work order.
+
+[The disposable ERPNext run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49952729181) verified this after a synthetic work-order release and a simulated read interruption. A successful read switched the displayed period, and the test counted one release. All 239 browser checks and the restore passed; this does not establish operator acceptance.
 
 ## Dashboard: recover saved layout and waiting orders independently
 
