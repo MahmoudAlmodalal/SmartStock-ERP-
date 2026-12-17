@@ -187,11 +187,13 @@ WAITING = ("imported", "shortage", "confirmed", "assembling", "picking", "picked
            "partially_dispatched", "return_pending", "return_inspection")
 
 
-def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None) -> dict[str, Any]:
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None, order_id=None) -> dict[str, Any]:
     from smartstock import assembly_parts, shipments
     access = _manager(public_uuid(company_id, "company_id"))
     page, size, offset = page_window(page, page_size)
     filters = {"company": access.company_id}
+    if order_id is not None:
+        filters["name"] = public_uuid(order_id, "order_id")
     if order_reference is not None:
         if not isinstance(order_reference, str) or len(order_reference.strip()) > 60:
             raise _invalid("order_reference", "Enter an order reference of at most 60 characters.")
@@ -205,6 +207,8 @@ def list_orders(company_id: str, page=None, page_size=None, order_reference=None
     if search or stage:
         order = frappe.qb.DocType(ORDER)
         query = frappe.qb.from_(order).where(order.company == access.company_id)
+        if "name" in filters:
+            query = query.where(order.name == filters["name"])
         if "external_order_id" in filters:
             query = query.where(order.external_order_id == filters["external_order_id"])
         if "status" in filters:

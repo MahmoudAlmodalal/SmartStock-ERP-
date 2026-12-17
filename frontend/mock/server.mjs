@@ -322,6 +322,10 @@ createServer(async (req, res) => {
         return fail(res, 400, "validation_error", "Invalid order page.");
       }
       const offset = (page - 1) * page_size;
+      const id = q.get("order_id");
+      if (id !== null && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+        return fail(res, 400, "validation_error", "Invalid order ID.");
+      }
       const ref = (q.get("order_reference") ?? "").trim().toLowerCase();
       if (ref.length > 60) return fail(res, 400, "validation_error", "Invalid order reference.");
       const status = q.get("status") ?? "";
@@ -329,7 +333,7 @@ createServer(async (req, res) => {
       const term = (q.get("search") || "").toLowerCase();
       const stage = q.get("stage");
       const waiting = ["imported","shortage","confirmed","assembling","picking","picked","partially_dispatched","return_pending","return_inspection"];
-      const orders = state.orders.filter(o => (!ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
+      const orders = state.orders.filter(o => (!id || o.order_id === id.toLowerCase()) && (!ref || o.external_order_id.toLowerCase() === ref) && (!status || o.status === status) &&
         (!stage || (stage === "waiting" ? waiting.includes(o.status) : o.status === stage)) &&
         [o.order_id,o.status,o.sales_invoice,o.delivery_note,o.external_order_id,o.seller_account,o.marketplace,...o.lines.map(l => l.seller_sku)].some(v => String(v).toLowerCase().includes(term)));
       return send(res, 200, { message: { orders: orders.slice(offset, offset + page_size), total: orders.length, page, page_size } });

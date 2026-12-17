@@ -416,5 +416,15 @@ class TestOrders(IntegrationTestCase):
                 self.assertEqual(list_orders(company, order_reference=ref, status="confirmed")["total"], 0)
                 self.assertEqual(code(self, lambda: list_orders(company, status="unknown")), "validation_error")
                 self.assertEqual(code(self, lambda: list_orders(company, order_reference="A" * 61)), "validation_error")
+            for company, expected, other in ((COMPANY_A, a[0], b[0]), (COMPANY_B, b[0], a[0])):
+                exact = list_orders(company, page_size=1, order_id=expected["order_id"])
+                self.assertEqual((exact["total"], exact["orders"]), (1, [expected]))
+                self.assertEqual(list_orders(company, order_id=other["order_id"])["orders"], [])
+                self.assertEqual(list_orders(company, order_id=other["order_id"], stage="waiting", search="A-77")["orders"], [])
+                self.assertEqual(code(self, lambda: list_orders(company, order_id="not-an-id")), "validation_error")
+            self.assertEqual(run(row, seller="Seller Second")["orders_new"], 1)
+            same_reference = list_orders(COMPANY_A, order_reference="A-77")["orders"]
+            self.assertEqual({order["seller_account"] for order in same_reference}, {"Seller A", "Seller Second"})
+            self.assertEqual(list_orders(COMPANY_A, order_id=a[0]["order_id"])["orders"], a)
             # An order of company A cannot be confirmed through company B.
             self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")

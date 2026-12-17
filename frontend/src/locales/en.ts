@@ -325,6 +325,8 @@ export default {
   ordersFilterEmpty: "No orders match the current filters.",
   ordersSearchLabel: "Full order reference",
   ordersSearch: "Find order",
+  ordersOpenAll: "View all orders",
+  ordersLinkedMissing: "This order is not available in this company.",
   ordersSearchClear: "Clear search",
   ordersSearchEmpty: "No order matches that reference.",
   ordersEmpty: "No orders yet. Import a seller file above.",

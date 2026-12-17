@@ -200,7 +200,7 @@ async function persist(shared=false) {
         <p v-else-if="!waiting" role="status">{{ t("loading") }}</p>
         <p v-else-if="!waiting.total">{{ t("ordersEmpty") }}</p>
         <a v-for="row in waiting?.orders.slice(0, waitingPreviewSize)" :key="row.order_id" class="dash-row"
-          :href="formatRoute({companyId,view:'orders'}) + '?q=' + encodeURIComponent(row.external_order_id)">
+          :href="formatRoute({companyId,view:'orders'}) + '?record=' + encodeURIComponent(row.order_id)">
           <b class="code">{{ row.external_order_id }}</b>{{ row.marketplace }}
         </a>
       </template>

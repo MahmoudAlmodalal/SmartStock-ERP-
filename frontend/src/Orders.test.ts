@@ -19,9 +19,9 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount() {
+async function mount(initialOrderId?: string) {
   root = document.createElement("div");
-  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user" });
+  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId });
   app.mount(root);
   await flush();
 }
@@ -49,6 +49,35 @@ describe("order pick list selection", () => {
     app = undefined;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("loads and retries only the exact linked order, never the similarly named order", async () => {
+    const id = "a0000000-0000-4000-8000-000000000010";
+    const correct = { ...order(id), external_order_id: "ORDER-10" };
+    const other = { ...order("other"), external_order_id: "ORDER-100" };
+    const exact = vi.spyOn(api, "orderById")
+      .mockResolvedValueOnce({ orders: [other], total: 1 })
+      .mockResolvedValueOnce({ orders: [correct], total: 1, page: 1, page_size: 1 });
+    await mount(id);
+    expect(root.querySelector('[data-test="order"]')).toBeNull();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-refresh"]')!.click();
+    await flush();
+    expect(row("ORDER-10")).toBeDefined();
+    expect(row("ORDER-100")).toBeUndefined();
+    expect(root.querySelector('[data-test="orders-open-all"]')?.getAttribute("href")).toBe("#/fixture-company/orders");
+    expect(root.querySelector('[data-test="orders-search"]')).toBeNull();
+    expect(exact.mock.calls).toEqual([["fixture-company", id], ["fixture-company", id]]);
+    expect(api.orders).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unavailable linked order empty instead of falling back to all orders", async () => {
+    const id = "a0000000-0000-4000-8000-000000000010";
+    vi.spyOn(api, "orderById").mockResolvedValue({ orders: [], total: 0 });
+    await mount(id);
+    expect(root.querySelector('[data-test="orders-empty"]')?.textContent).toBe(t("ordersLinkedMissing"));
+    expect(root.querySelector('[data-test="orders-open-all"]')).not.toBeNull();
+    expect(api.orders).not.toHaveBeenCalled();
   });
 
   it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {

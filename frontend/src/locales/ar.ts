@@ -327,6 +327,8 @@ const ar: typeof en = {
   ordersFilterEmpty: "لا توجد طلبات تطابق خيارات التصفية الحالية.",
   ordersSearchLabel: "المرجع الكامل للطلب",
   ordersSearch: "ابحث عن طلب",
+  ordersOpenAll: "عرض كل الطلبات",
+  ordersLinkedMissing: "هذا الطلب مش متاح في هاي الشركة.",
   ordersSearchClear: "امسح البحث",
   ordersSearchEmpty: "لا يوجد طلب يطابق هذا المرجع.",
   ordersEmpty: "لا توجد طلبات بعد. استورد ملف البائع أعلاه.",

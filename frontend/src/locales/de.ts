@@ -327,6 +327,8 @@ const de: typeof en = {
   ordersFilterEmpty: "Keine Bestellung entspricht den aktuellen Filtern.",
   ordersSearchLabel: "Vollständige Bestellreferenz",
   ordersSearch: "Bestellung finden",
+  ordersOpenAll: "Alle Bestellungen anzeigen",
+  ordersLinkedMissing: "Diese Bestellung ist in dieser Gesellschaft nicht verfügbar.",
   ordersSearchClear: "Suche zurücksetzen",
   ordersSearchEmpty: "Keine Bestellung mit dieser Referenz gefunden.",
   ordersEmpty: "Noch keine Bestellungen. Importiere oben eine Verkäuferdatei.",

@@ -6,6 +6,7 @@ import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold 
 import { cancellationHoldKey, clearCancellationHold, readCancellationHolds, readOrderCancellation, rememberCancellationHold, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
 import { readOrderConfirmation } from "./confirm-order-readback";
 import { useListing } from "./useListing";
+import { formatRoute } from "./route";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
@@ -16,9 +17,10 @@ import BuildExceptions from "./BuildExceptions.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
 import { locale, numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; assignedReferenceIssuance?: boolean; printingAllowed?: boolean }>();
+const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialOrderReference?: string; initialOrderId?: string; assignedReferenceIssuance?: boolean; printingAllowed?: boolean }>();
 const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const orders = ref<Order[]>([]);
+const pinnedOrder = computed(() => props.initialOrderId?.trim().toLowerCase() ?? "");
 const inspectionTarget = ref("");
 const orderHeading = ref<HTMLElement>();
 const orderPage = ref(1);
@@ -150,10 +152,15 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
   requestedOrderQuery = query;
   requestedOrderStatus = status;
   try {
-    const listing = (status === "waiting" || (props.initial && query === props.initial && !props.initialOrderReference))
+    const id = pinnedOrder.value;
+    const listing = id ? api.orderById(props.companyId, id) : (status === "waiting" || (props.initial && query === props.initial && !props.initialOrderReference))
       ? api.orders(props.companyId, page, "", "", query, status) : status ? api.orders(props.companyId, page, query, status) :
       query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
     const list = await listing;
+    if (id && (!Array.isArray(list?.orders) || list.total !== list.orders.length || list.orders.length > 1 ||
+      list.orders.some(row => row.order_id !== id))) {
+      throw new ApiError("server", 502, "The requested order could not be verified.");
+    }
     const size = list.page_size ?? 100;
     const lastPage = Math.max(1, Math.ceil(list.total / size));
     if (page > lastPage && !list.orders.length) {
@@ -1114,7 +1121,9 @@ onMounted(() => {
 
       <div :class="card">
         <h2 id="ordersTitle" ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
-        <form class="mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
+        <a v-if="pinnedOrder" :href="formatRoute({ companyId, view: 'orders' })" :class="[button, 'mb-3 inline-block']"
+          data-test="orders-open-all">{{ t("ordersOpenAll") }}</a>
+        <form v-else class="mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
           <label class="min-w-44 flex-1"><span>{{ t("ordersSearchLabel") }}</span>
             <input v-model="orderQuery" :readonly="actionsBlocked" maxlength="60" autocomplete="off" :class="input" data-test="orders-search" />
           </label>
@@ -1130,7 +1139,7 @@ onMounted(() => {
         </form>
         <p aria-live="polite" aria-atomic="true" class="mb-3 text-sm" data-test="orders-range">
           <span v-if="orders.length">{{ orderRange }}</span>
-          <span v-else data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
+          <span v-else data-test="orders-empty">{{ t(pinnedOrder ? "ordersLinkedMissing" : appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
         </p>
         <p v-if="returnStorageError" role="alert" data-test="return-receipt-storage">{{ t(returnSettled ? "returnReceiptCleanup" : "returnReceiptStorage") }}</p>
         <div v-if="pendingReturn" class="my-2 space-y-2" data-test="return-receipt-pending">

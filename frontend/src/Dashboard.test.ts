@@ -49,6 +49,7 @@ describe("waiting order preview", () => {
     again.resolve(rows("RECOVERED-ORDER"));
     await flush();
     expect(panel.textContent).toContain("RECOVERED-ORDER");
+    expect(panel.querySelector("a.dash-row")?.getAttribute("href")).toBe("#/company-a/orders?record=RECOVERED-ORDER");
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(orders.mock.calls).toEqual(Array.from({ length: 2 }, () => ["company-a", 1, "", "", "", "waiting", 5]));
     expect(summary).toHaveBeenCalledTimes(1);

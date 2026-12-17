@@ -356,8 +356,8 @@ def import_orders():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None):
-    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status, search, stage))
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None, order_id=None):
+    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status, search, stage, order_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
