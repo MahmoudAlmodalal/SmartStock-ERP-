@@ -778,6 +778,7 @@ const ar: typeof en = {
   supplierBillPreviewLineRate: "سعر الوحدة الأصلي:",
   supplierBillPreviewLineAmount: "المجموع للبند:",
   supplierAgreementMode: "حفظ الأسعار المتفق عليها لكل بند ({currency})",
+  supplierAgreementInvalidRate: "أدخل سعر وحدة أكبر من الصفر، بأربع منازل عشرية على الأكثر ومن دون فواصل الآلاف.",
   supplierAgreementUnitRate: "السعر المتفق عليه للوحدة ({currency})",
   supplierAgreementInvalid: "اختار المورد والمنتج، وأدخل كمية صحيحة وسعراً موجباً حتى أربع خانات عشرية.",
   supplierAgreementUnavailable: "تغيّر إعداد تسعير المورد أو عملة الشركة. المسودة ما انرسلت.",

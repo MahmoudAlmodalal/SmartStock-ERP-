@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError, type SupplierPriceProposalRequest, type SupplierPriceSnapshot } from "./api";
 import { t } from "./i18n";
-import { isUnitRate, loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
+import { agreedRateFromKeypad, isUnitRate, loadPriceProposal, priceProposalKey } from "./supplier-price-proposal";
 
 const props = defineProps<{ companyId: string; userLogin: string; orderId: string; productId: string; sku: string; input: string; button: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -11,6 +11,7 @@ const readPending = () => loadPriceProposal(key, props.companyId, props.orderId,
 const pending = ref(readPending());
 const snapshot = ref<SupplierPriceSnapshot | null>(null);
 const proposedRate = ref("");
+const normalizedRate = computed(() => agreedRateFromKeypad(proposedRate.value));
 const reason = ref("");
 const error = ref<"read" | "write" | "changed" | "storage" | null>(null);
 const loading = ref(false);
@@ -41,7 +42,7 @@ async function load() {
 onMounted(load);
 
 const maySubmit = computed(() => !!snapshot.value && !loading.value && !pending.value && !saving.value && !saved.value
-  && isUnitRate(proposedRate.value.trim()) && Number(proposedRate.value) !== Number(snapshot.value.unit_rate)
+  && normalizedRate.value !== null && Number(normalizedRate.value) !== Number(snapshot.value.unit_rate)
   && reason.value.trim().length > 0 && reason.value.trim().length <= 280);
 
 function clearAttempt(request: SupplierPriceProposalRequest) {
@@ -83,10 +84,11 @@ async function send(request: SupplierPriceProposalRequest, retry: boolean) {
 
 function submit() {
   const current = snapshot.value;
-  if (!current || !maySubmit.value) return;
+  const exactRate = normalizedRate.value;
+  if (!current || !maySubmit.value || exactRate === null) return;
   const request: SupplierPriceProposalRequest = { company_id: props.companyId, order_id: props.orderId, product_id: props.productId,
     operation_reference: crypto.randomUUID(), expected_currency: current.currency, expected_open_units: current.open_units,
-    expected_price_revision: current.price_revision, expected_unit_rate: current.unit_rate, proposed_unit_rate: proposedRate.value.trim(),
+    expected_price_revision: current.price_revision, expected_unit_rate: current.unit_rate, proposed_unit_rate: exactRate,
     reason: reason.value.trim() };
   try { sessionStorage.setItem(key, JSON.stringify(request)); }
   catch { error.value = "storage"; return; }
@@ -112,7 +114,8 @@ function submit() {
       <p data-test="supplier-proposal-snapshot">{{ t("supplierProposalCurrent") }} <bdi dir="ltr">{{ snapshot.open_units }} × {{ snapshot.unit_rate }} {{ snapshot.currency }}</bdi></p>
       <label class="block">{{ t("supplierProposalNewPrice", { currency: snapshot.currency }) }}
         <input v-model="proposedRate" autocomplete="off" inputmode="decimal" dir="ltr" maxlength="14" :class="input"
-          data-test="supplier-proposal-rate" @keydown.enter.prevent />
+          :aria-invalid="proposedRate !== '' && normalizedRate === null" data-test="supplier-proposal-rate" @keydown.enter.prevent />
+        <span v-if="proposedRate !== '' && normalizedRate === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("supplierAgreementInvalidRate") }}</span>
       </label>
       <label class="block">{{ t("supplierProposalReason") }}
         <textarea v-model="reason" :class="input" maxlength="280" rows="2" data-test="supplier-proposal-reason" />

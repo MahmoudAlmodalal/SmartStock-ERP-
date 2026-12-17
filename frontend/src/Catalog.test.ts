@@ -88,10 +88,10 @@ describe("catalog product editor", () => {
       expect(root.querySelector<HTMLInputElement>('[data-test="supplier-agreement-rate"]')!.value).toBe("");
       set("order-product", "A", "change");
       await flush();
-      set("supplier-agreement-rate", "100.00001");
+      set("supplier-agreement-rate", "١٠٠٫٠٠٠٠١");
       submit();
       expect(request).not.toHaveBeenCalled();
-      set("supplier-agreement-rate", "100.0000");
+      set("supplier-agreement-rate", "١٠٠٫٠٠٠٠");
       submit();
       await flush();
       const first = request.mock.calls[0][0];
@@ -419,7 +419,7 @@ describe("catalog product editor", () => {
       button("supplier-proposal-open").click();
       await flush();
       expect(button("supplier-proposal-submit").disabled).toBe(true);
-      set("supplier-proposal-rate", "110.00");
+      set("supplier-proposal-rate", "۱۱۰٫۰۰");
       set("supplier-proposal-reason", "New price offered by supplier");
       await flush();
       button("supplier-proposal-submit").click();

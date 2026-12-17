@@ -778,6 +778,7 @@ const de: typeof en = {
   supplierBillPreviewLineRate: "Ursprünglicher Stückpreis:",
   supplierBillPreviewLineAmount: "Positionszwischensumme:",
   supplierAgreementMode: "Vereinbarte Positionspreise speichern ({currency})",
+  supplierAgreementInvalidRate: "Geben Sie einen positiven Stückpreis mit höchstens vier Dezimalstellen und ohne Tausendertrennzeichen ein.",
   supplierAgreementUnitRate: "Vereinbarter Stückpreis ({currency})",
   supplierAgreementInvalid: "Lieferant und Produkt wählen. Ganze Stückzahl und positiven Preis mit bis zu vier Nachkommastellen eingeben.",
   supplierAgreementUnavailable: "Preiseinstellung oder Währung des Unternehmens wurde geändert. Dieser Entwurf wurde nicht gesendet.",

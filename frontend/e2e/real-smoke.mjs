@@ -447,13 +447,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.locator('[data-test="supplier-agreement-mode"]').check();
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "5");
-    await admin.fill('[data-test="supplier-agreement-rate"]', "10.00");
+    await admin.fill('[data-test="supplier-agreement-rate"]', "١٠٫٠٠");
     await admin.click('[data-test="order-add-line"]');
     await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
     await admin.fill('[data-test="order-qty"]', "3");
-    await admin.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    await admin.fill('[data-test="supplier-agreement-rate"]', "۵٫۰۰");
     const agreed = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
-    check("real: the Finance draft submits the exact agreed price for each SKU in the company currency",
+    check("real: Arabic keypad supplier rates keep the exact price for each SKU in the company currency",
       agreed.body.agreed_currency === "EUR" && agreed.body.lines.map(line => line.agreed_unit_rate).join(",") === "10.00,5.00");
     await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 30000 });
     const two = admin.locator('[data-test="supplier-order"]').last();
@@ -492,12 +492,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await two.locator('[data-test="supplier-proposal-open"]').first().click();
     const proposalPanel = two.locator('[data-test="supplier-proposal-panel"]');
     const beforeProposal = await proposalPanel.locator('[data-test="supplier-proposal-snapshot"]').innerText();
-    await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("11");
+    await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("١١");
     await proposalPanel.locator('[data-test="supplier-proposal-reason"]').fill("Synthetic supplier proposal in fixture");
     const proposedRate = await fixturePostReply(admin, "propose_supplier_price", () => proposalPanel.locator('[data-test="supplier-proposal-submit"]').click());
     await proposalPanel.locator('[data-test="supplier-proposal-saved"]').waitFor();
     check("real: Finance proposes 11 for only the three outstanding units and the old agreed price remains unchanged",
-      beforeProposal.includes("3 × 10 EUR") && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
+      proposedRate.body.proposed_unit_rate === "11" && beforeProposal.includes("3 × 10 EUR")
+        && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
       proposedRate.data.proposed_unit_rate === "11" && (await two.locator('[data-test="supplier-saved-agreement"]').innerText()).includes("10 EUR"));
     await proposalPanel.locator('[data-test="supplier-proposal-close"]').click();
     const reviewerContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });

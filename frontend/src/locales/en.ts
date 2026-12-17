@@ -776,6 +776,7 @@ export default {
   supplierBillPreviewLineRate: "Original unit rate:",
   supplierBillPreviewLineAmount: "Line subtotal:",
   supplierAgreementMode: "Save agreed line prices ({currency})",
+  supplierAgreementInvalidRate: "Enter a positive unit price with up to four decimal places and no separators for thousands.",
   supplierAgreementUnitRate: "Agreed unit price ({currency})",
   supplierAgreementInvalid: "Choose a supplier and product, enter whole units and a positive price with up to four decimal places.",
   supplierAgreementUnavailable: "The company’s price agreement setting or currency changed. This draft has not been sent.",

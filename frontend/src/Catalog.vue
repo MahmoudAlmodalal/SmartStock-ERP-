@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { agreedRateFromKeypad, isUnitRate as validAgreedRate } from "./supplier-price-proposal";
 import { matchSupplierBill, supplierInvoiceAmountInput, type SupplierBillAttempt } from "./supplier-invoice-readback";
 import { matchSupplierPayment, type SupplierPaymentAttempt } from "./supplier-payment-readback";
 import { readSupplierReturn, readSupplierReturnHolds, persistSupplierReturnHold, supplierReturnHoldKey, type SupplierReturnTarget } from "./supplier-return-readback";
@@ -237,8 +238,7 @@ const orderQty = ref("");
 const priceIntakeCurrency = ref("");
 const agreedDraftCurrency = ref("");
 const orderUnitRate = ref("");
-const validAgreedRate = (value: unknown): value is string => typeof value === "string"
-  && /^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?$/.test(value) && Number(value) > 0;
+const normalizedAgreedRate = computed(() => agreedRateFromKeypad(orderUnitRate.value));
 const pricedDraftUnavailable = computed(() => !!agreedDraftCurrency.value && agreedDraftCurrency.value !== priceIntakeCurrency.value);
 watch(() => orderProduct.value?.product_id, () => { orderUnitRate.value = ""; }, { flush: "sync" });
 const orderInvalid = ref(false);
@@ -364,10 +364,10 @@ function currentLine(): DraftLine | null {
   const quantity = Number(q);
   if (!product || !/^\d{1,7}$/.test(q) || quantity < 1 || quantity > 1000000) return null;
   if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
-  const rate = orderUnitRate.value.trim();
-  if (agreedDraftCurrency.value && (pricedDraftUnavailable.value || !validAgreedRate(rate))) return null;
+  const rate = normalizedAgreedRate.value;
+  if (agreedDraftCurrency.value && (pricedDraftUnavailable.value || rate === null)) return null;
   return { product_id: product.product_id, quantity, sku: product.sku,
-    ...(agreedDraftCurrency.value ? { agreed_unit_rate: rate } : {}) };
+    ...(agreedDraftCurrency.value && rate !== null ? { agreed_unit_rate: rate } : {}) };
 }
 function addLine() {
   const line = currentLine();
@@ -1422,7 +1422,8 @@ const catalogColumns=computed(()=>[
           </label>
           <label v-if="agreedDraftCurrency" class="block"><span class="font-medium">{{ t("supplierAgreementUnitRate", { currency: agreedDraftCurrency }) }}</span>
             <input v-model="orderUnitRate" dir="ltr" inputmode="decimal" maxlength="14" autocomplete="off" :disabled="!orderSupplier || !orderProduct" :class="input"
-              :aria-invalid="orderInvalid && !validAgreedRate(orderUnitRate.trim())" data-test="supplier-agreement-rate" />
+              :aria-invalid="(orderInvalid || !!orderUnitRate) && normalizedAgreedRate === null" data-test="supplier-agreement-rate" />
+            <span v-if="(orderInvalid || !!orderUnitRate) && normalizedAgreedRate === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("supplierAgreementInvalidRate") }}</span>
           </label>
           <div v-if="pricedDraftUnavailable" data-test="supplier-agreement-unavailable">
             <p role="alert">{{ t("supplierAgreementUnavailable") }}</p>
