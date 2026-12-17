@@ -3007,6 +3007,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: Arabic keypad whole quantities edit the exact staged quote line without changing its price source",
       (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
       await draftList.inputValue() === selectedSource);
+    await admin.route(url => url.pathname.endsWith(".create_sales_quote"),
+      route => route.fulfill({ status: 409, json: { error: { code: "invoice_rate_missing", fields: { sku: "RAM-001" } } } }), { times: 1 });
+    await admin.locator('[data-test="quote-create"]').click();
+    const quoteMissingPrice = admin.locator('[data-test="quote-missing-sales-price"]');
+    await quoteMissingPrice.waitFor();
+    check("real: a simulated missing quote price names the SKU and preserves the draft",
+      (await quoteMissingPrice.innerText()).includes("RAM-001 has no selling price") &&
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
+      await draftList.inputValue() === selectedSource && await admin.locator('[data-test="quote-create"]').isEnabled());
     const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
     check("real: Arabic keypad quantity stages one native quote line with two units, even after a SKU search",
       sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);

@@ -473,3 +473,35 @@ it("requires explicit review before replacing the pricing source of a populated 
     expect(source.value).toBe("one");
   } finally { app.unmount(); }
 });
+
+it("describes a missing selling price as a quote issue and keeps the selected line", async () => {
+  const item: Product = { product_id: "sku", sku: "SKU-001", name: "Fixture product", active: true, unit_code: "pcs" };
+  vi.spyOn(api, "sales").mockResolvedValue({ business_date: "2026-12-14",
+    customers: [{ customer_id: "buyer", display_name: "Buyer", destination_country: "DE" }], price_lists: [], quotes: [] });
+  vi.spyOn(api, "catalog").mockResolvedValue({ products: [item], total: 1 });
+  const post = vi.spyOn(api, "createSalesQuote").mockRejectedValueOnce(new ApiError("invoice_rate_missing", 409, "Missing price", { sku: item.sku }));
+  const root = document.createElement("div");
+  const app = createApp({ render: () => h(Quotes, { companyId: "company" }) });
+  app.mount(root);
+  const flush = async () => { for (let i = 0; i < 6; ++i) await Promise.resolve(); await nextTick(); };
+  const button = (key: string) => root.querySelector<HTMLButtonElement>(`[data-test="${key}"]`)!;
+  const choose = (key: string, value: string) => {
+    const select = root.querySelector<HTMLSelectElement>(`[data-test="${key}"]`)!;
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  };
+  try {
+    await flush();
+    choose("quote-select-customer", "buyer");
+    choose("quote-product", "sku");
+    await flush();
+    button("quote-line-add").click();
+    await flush();
+    button("quote-create").click();
+    await flush();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="quote-missing-sales-price"]')?.textContent?.trim()).toBe(t("quoteMissingSalesPriceSku", { sku: item.sku }));
+    expect(root.querySelector('[data-test="quote-draft-lines"]')?.textContent).toContain("SKU-001 × 1");
+    expect(root.querySelector('[data-test="quote-pending"]')).toBeNull();
+  } finally { app.unmount(); }
+});

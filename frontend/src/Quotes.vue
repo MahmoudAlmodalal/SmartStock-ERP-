@@ -453,7 +453,10 @@ const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId
 <template>
   <section class="space-y-4" data-test="sales-quotes">
     <h2 class="text-xl font-semibold">{{ t("navQuotes") }}</h2>
-    <p v-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <p v-if="error?.code === 'invoice_rate_missing'" role="alert" class="rounded border border-red-600 p-3" data-test="quote-missing-sales-price">
+      {{ error.fields?.sku ? t("quoteMissingSalesPriceSku", { sku: error.fields.sku }) : t("quoteMissingSalesPrice") }}
+    </p>
+    <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
     <template v-if="data">
       <SectionLinks :sections="['quoteAddCustomer', 'quotePriceLists', 'quoteNew']" />
       <form :class="card" @submit.prevent="addCustomer">

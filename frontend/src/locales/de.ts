@@ -1002,6 +1002,8 @@ const de: typeof en = {
   quoteRemove: "Entfernen",
   quoteNew: "Neues Angebot",
   quoteCustomer: "Kunde",
+  quoteMissingSalesPrice: "Ein Artikel im Entwurf hat keinen Verkaufspreis. Legen Sie einen Preis fest oder entfernen Sie den Artikel vor dem Erstellen des Angebots.",
+  quoteMissingSalesPriceSku: "{sku} hat keinen Verkaufspreis. Legen Sie einen Preis fest oder entfernen Sie den Artikel vor dem Erstellen des Angebots.",
   quoteLineListPrice: "Sonderpreis aus Preisliste",
   quoteCatalogFallback: "Artikel ohne Sonderpreis verwenden den Katalogpreis. Die endgültigen Preise werden beim Erstellen des Angebots gespeichert.",
   quoteCatalogPrice: "Katalogpreis",

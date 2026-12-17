@@ -1000,6 +1000,8 @@ export default {
   quoteRemove: "Remove",
   quoteNew: "New quote",
   quoteCustomer: "Customer",
+  quoteMissingSalesPrice: "A staged item has no selling price. Set a price or remove the item before creating the quote.",
+  quoteMissingSalesPriceSku: "{sku} has no selling price. Set a price or remove it before creating the quote.",
   quoteLineListPrice: "Price list override",
   quoteCatalogFallback: "Items without an override use the catalog price. The final prices are recorded when you create the quote.",
   quoteCatalogPrice: "Catalog price",
