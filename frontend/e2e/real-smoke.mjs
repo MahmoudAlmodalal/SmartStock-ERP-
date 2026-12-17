@@ -3507,7 +3507,36 @@ function setCompanyBFixtureMembership(enabled) {
     const identity = catalogTrace.locator('[data-test="trace-identifier"]');
     await identity.fill(serial);
     const find = catalogTrace.getByRole("button", { name: "Find movements", exact: true });
-    await find.click();
+    const initialTrace = url => url.pathname.endsWith(".trace_inventory") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("product_id") === product &&
+      url.searchParams.get("identifier") === serial;
+    const initialReads = [];
+    const interruptInitial = async route => {
+      assert.equal(route.request().method(), "GET");
+      initialReads.push(route.request().url());
+      if (initialReads.length === 1) return route.fulfill({ status: 503, json: {
+        error: { code: "server", message: "Interrupted fixture trace read" },
+      } });
+      await route.continue();
+    };
+    await admin.route(initialTrace, interruptInitial);
+    try {
+      await find.click();
+      const retry = catalogTrace.locator('[data-test="trace-retry-lookup"]');
+      await retry.waitFor();
+      assert.equal(await catalogTrace.locator('[data-test="trace-result"]').count(), 0);
+      await retry.click();
+      await catalogTrace.locator('[data-test="trace-result"]').filter({ hasText: serial }).waitFor();
+      assert.equal(initialReads.length, 2);
+      assert.equal(initialReads[0], initialReads[1]);
+      const args = new URL(initialReads[1]).searchParams;
+      assert.equal(args.get("kind"), "serial");
+      assert.equal(args.get("page"), "1");
+      assert.equal(await retry.count(), 0);
+      check("real: retrying an interrupted first serial lookup keeps the exact item, serial and scope", true);
+    } finally {
+      await admin.unroute(initialTrace, interruptInitial);
+    }
     const originalPanel = catalogTrace.locator('[data-test="trace-original-assembly"]');
     await originalPanel.getByRole("heading", { name: "Original assembly", exact: true }).waitFor();
     assert.match(await originalPanel.innerText(), /These may differ from the parts currently installed/);
