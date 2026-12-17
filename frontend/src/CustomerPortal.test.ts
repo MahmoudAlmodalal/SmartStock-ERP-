@@ -58,6 +58,35 @@ describe("customer portal record reads", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
+  it("keeps Previous when a later repair page is empty and uses customer-facing empty states", async () => {
+    const readOrders = vi.spyOn(api, "portalOrders").mockResolvedValue(orders);
+    const first = { ...repairs, has_more: true, repairs: [{
+      repair_id: "fixture-repair", device: "Fixture laptop", serial_number: "FIXTURE-REPAIR",
+      status: "ready" as const, invoice: null,
+    }] };
+    const readRepairs = vi.spyOn(api, "portalRepairs").mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...repairs, page: 2 }).mockResolvedValueOnce(first);
+    const write = vi.spyOn(api, "requestPortalReturn");
+    mount();
+    await flush();
+    const button = (key: string) => [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find(candidate => candidate.textContent?.trim() === t(key));
+    expect(host.textContent).toContain("Fixture laptop");
+    button("reportNext")!.click();
+    await flush();
+    expect(host.textContent).not.toContain("Fixture laptop");
+    expect(button("reportPrevious")).toBeDefined();
+    expect(host.textContent).toContain(t("portalRepairPageEmpty"));
+    expect(host.textContent).toContain(t("portalOrdersEmpty"));
+    expect(host.textContent).not.toContain(t("ordersEmpty"));
+    button("reportPrevious")!.click();
+    await flush();
+    expect(host.textContent).toContain("Fixture laptop");
+    expect(readRepairs.mock.calls).toEqual([[account, 1, ""], [account, 2, ""], [account, 1, ""]]);
+    expect(readOrders).toHaveBeenCalledExactlyOnceWith(account, 1, "");
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("does not offer a transient retry after a permission refusal", async () => {
     vi.spyOn(api, "portalOrders").mockRejectedValueOnce(new ApiError("permission_denied", 403, "Synthetic refusal"));
     vi.spyOn(api, "portalRepairs").mockResolvedValueOnce(repairs);

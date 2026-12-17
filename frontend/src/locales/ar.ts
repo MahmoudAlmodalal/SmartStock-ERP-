@@ -589,6 +589,8 @@ const ar: typeof en = {
   repairFee: "أجرة الخدمة",
   repairStatus: {"received":"تم الاستلام","in_repair":"قيد الصيانة","ready":"جاهز للاستلام","returned":"تم التسليم"},
   portalRecordsReadFailed: "تعذّر تحميل الطلبات والإصلاحات. حاول مرة أخرى.",
+  portalOrdersEmpty: "لا توجد طلبات لعرضها.",
+  portalRepairPageEmpty: "لا توجد إصلاحات في هذه الصفحة.",
   portalNoAccess: "ما في حساب زبون مرتبط بهالدخول.",
   portalAccount: "حساب الزبون",
   portalDownloadDelivery: "تحميل إشعار التسليم",

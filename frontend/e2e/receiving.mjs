@@ -2432,10 +2432,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
   const repairInvoiceId = "FIXTURE-REPAIR-INVOICE";
   const repairPrint = url => url.pathname.endsWith(".portal_repair_invoice");
-  await portalPage.route(url => url.pathname.endsWith(".portal_repairs"), route => route.fulfill({ json: {
-    message: { repairs: [{ repair_id: "fixture-repair-invoice", device: "Synthetic workshop terminal",
-      serial_number: "FIXTURE-TERMINAL", invoice: repairInvoiceId, status: "returned" }], page: 1, has_more: false },
-  } }));
+  const repairPages = [];
+  await portalPage.route(url => url.pathname.endsWith(".portal_repairs"), route => {
+    const url = new URL(route.request().url());
+    const page = Number(url.searchParams.get("page"));
+    repairPages.push([route.request().method(), url.searchParams.get("account_id"), page]);
+    return route.fulfill({ json: { message: { repairs: page === 1 ? [
+      { repair_id: "fixture-repair-invoice", device: "Synthetic workshop terminal",
+        serial_number: "FIXTURE-TERMINAL", invoice: repairInvoiceId, status: "returned" },
+    ] : [], page, has_more: page === 1 } } });
+  });
   await portalPage.route(repairPrint, route => route.fulfill({ json: {
     message: { pdf_base64: Buffer.from("%PDF-1.4\n%%EOF\n").toString("base64") },
   } }));
@@ -2448,6 +2454,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("the Arabic customer portal requests the repair invoice in Arabic under the original filename",
     serviceCopy.suggestedFilename() === repairInvoiceId + ".pdf" &&
     new URL(serviceRequest.url()).searchParams.get("locale") === "ar");
+  const repairSection = portalPage.locator("#navRepairs").locator("..");
+  const transientRequests = [];
+  const collectPagination = request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/method/smartstock.api.v1.")) transientRequests.push([request.method(), url.pathname]);
+  };
+  portalPage.on("request", collectPagination);
+  try {
+    await repairSection.getByRole("button", { name: "التالي", exact: true }).click();
+    await repairSection.locator('[data-test="portal-repair-page-empty"]').getByText("لا توجد إصلاحات في هذه الصفحة.", { exact: true }).waitFor();
+    assert.equal(await repairSection.getByText("FIXTURE-TERMINAL", { exact: true }).count(), 0);
+    await repairSection.getByRole("button", { name: "السابق", exact: true }).click();
+    await repairSection.getByText("FIXTURE-TERMINAL", { exact: true }).waitFor();
+    const lastThree = repairPages.slice(-3);
+    check("the Arabic customer portal can return from an empty repair page using scoped reads only",
+      JSON.stringify(lastThree.map(entry => entry[2])) === JSON.stringify([1, 2, 1]) &&
+      !!lastThree[0]?.[1] && lastThree.every(([method, account]) => method === "GET" && account === lastThree[0][1]) &&
+      transientRequests.length === 2 && transientRequests.every(([method, path]) => method === "GET" && path.endsWith(".portal_repairs")));
+  } finally {
+    portalPage.off("request", collectPagination);
+  }
   await portalContext.close();
 
   // Exercise the normal account selector and sign-out with two synthetic access grants.

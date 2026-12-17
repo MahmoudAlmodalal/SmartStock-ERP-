@@ -587,6 +587,8 @@ export default {
   repairFee: "Service fee",
   repairStatus: {"received":"Received","in_repair":"In repair","ready":"Ready for pickup","returned":"Returned"},
   portalRecordsReadFailed: "Could not load orders and repairs. Try again.",
+  portalOrdersEmpty: "No orders to show.",
+  portalRepairPageEmpty: "No repairs on this page.",
   portalNoAccess: "No customer account is assigned to this sign-in.",
   portalAccount: "Customer account",
   portalDownloadDelivery: "Download delivery note",

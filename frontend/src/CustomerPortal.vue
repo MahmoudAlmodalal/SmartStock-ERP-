@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type PortalAccount, type PortalOrder, type PortalShipment } from "./api";
 import { applyLocale, locale, LOCALES, t, type Locale } from "./i18n";
 import SectionLinks from "./SectionLinks.vue";
@@ -13,6 +13,8 @@ const applied = ref("");
 const accountId = ref("");
 const view = ref<Awaited<ReturnType<typeof api.portalOrders>> | null>(null);
 const repairs = ref<Awaited<ReturnType<typeof api.portalRepairs>> | null>(null);
+const showRepairPage = computed(() => !!repairs.value && (repairs.value.repairs.length > 0
+  || repairs.value.page > 1 || repairs.value.has_more));
 const returned = ref<{ order: PortalOrder; shipment: PortalShipment; reason: string; checkedMissing?: boolean } | null>(null);
 const devices = ref<{ delivery: string; rows: Awaited<ReturnType<typeof api.portalWarranties>>["devices"] } | null>(null);
 const error = ref<ApiError | null>(null);
@@ -280,9 +282,9 @@ function selectLanguage(event: Event) {
           data-test="portal-records-retry" @click="retryRecords">{{ t("retry") }}</button>
       </div>
       <template v-if="view">
-        <SectionLinks v-if="repairs?.repairs.length" :sections="['ordersTitle','navRepairs']" />
+        <SectionLinks v-if="showRepairPage" :sections="['ordersTitle','navRepairs']" />
         <h2 id="ordersTitle" tabindex="-1" class="text-lg font-semibold">{{ t("ordersTitle") }}</h2>
-        <p v-if="!view.orders.length">{{ t("ordersEmpty") }}</p>
+        <p v-if="!view.orders.length" role="status">{{ t("portalOrdersEmpty") }}</p>
         <ul class="space-y-3">
           <li v-for="order in view.orders" :key="order.order_id" :class="card" data-test="portal-order">
             <p class="font-medium"><span class="code">{{ order.reference }}</span> · {{ t("portalOrderState." + order.status) }}</p>
@@ -327,9 +329,10 @@ function selectLanguage(event: Event) {
           <button v-if="view.has_more" type="button" :class="button" :disabled="busy" @click="run(() => load(view!.page + 1))">{{ t("reportNext") }}</button>
         </div>
       </template>
-      <section v-if="repairs?.repairs.length" class="space-y-2">
+      <section v-if="repairs && showRepairPage" class="space-y-2">
         <h2 id="navRepairs" tabindex="-1" class="text-lg font-semibold">{{ t("navRepairs") }}</h2>
-        <ul class="space-y-2">
+        <p v-if="!repairs.repairs.length" role="status" data-test="portal-repair-page-empty">{{ t("portalRepairPageEmpty") }}</p>
+        <ul v-else class="space-y-2">
           <li v-for="repair in repairs.repairs" :key="repair.repair_id" :class="card">
             <p>{{ repair.device }} · <span class="code">{{ repair.serial_number }}</span> · {{ t("repairStatus." + repair.status) }}</p>
             <button v-if="repair.invoice" type="button" :class="[button, 'mt-2']" :disabled="busy || documentBusy" @click="downloadRepair(repair.repair_id, repair.invoice)">{{ t("portalDownloadInvoice") }}</button>

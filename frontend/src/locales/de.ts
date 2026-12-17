@@ -589,6 +589,8 @@ const de: typeof en = {
   repairFee: "Servicepreis",
   repairStatus: {"received":"Angenommen","in_repair":"In Reparatur","ready":"Abholbereit","returned":"Zurückgegeben"},
   portalRecordsReadFailed: "Bestellungen und Reparaturen konnten nicht geladen werden. Versuchen Sie es erneut.",
+  portalOrdersEmpty: "Keine Bestellungen vorhanden.",
+  portalRepairPageEmpty: "Auf dieser Seite gibt es keine Reparaturen.",
   portalNoAccess: "Diesem Login ist kein Kundenkonto zugeordnet.",
   portalAccount: "Kundenkonto",
   portalDownloadDelivery: "Lieferschein herunterladen",
