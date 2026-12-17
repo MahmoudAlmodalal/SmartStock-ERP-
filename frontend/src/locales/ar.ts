@@ -520,6 +520,7 @@ const ar: typeof en = {
   repairDevice: "نوع الجهاز وموديله",
   repairCondition: "حالة الجهاز عند الاستلام",
   repairDiagnosis: "التشخيص والعمل المنفّذ",
+  repairWholePartQuantity: "أدخل كمية صحيحة من ١ إلى {maximum}.",
   repairPartsCost: "تكلفة القطع",
   repairStockIssue: { posted: "صُرفت من المخزون. التركيب غير مؤكّد.", cancelled: "تم إلغاء صرف القطعة من المخزون.", unverified: "صرف القطعة غير مؤكّد في المخزون." },
   repairScannedPart: "امسح الرقم التسلسلي للقطعة",

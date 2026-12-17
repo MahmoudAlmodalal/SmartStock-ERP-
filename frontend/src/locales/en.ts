@@ -518,6 +518,7 @@ export default {
   repairDevice: "Device and model",
   repairCondition: "Condition on arrival",
   repairDiagnosis: "Diagnosis and work performed",
+  repairWholePartQuantity: "Enter a whole quantity from 1 to {maximum}.",
   repairPartsCost: "Parts cost",
   repairStockIssue: { posted: "Issued from stock. Installation not confirmed.", cancelled: "Stock issue cancelled.", unverified: "Stock issue not verified." },
   repairScannedPart: "Scan the part serial number",

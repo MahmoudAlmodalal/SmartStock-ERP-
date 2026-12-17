@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useDraft } from "./useDraft";
+import { wholeUnitQuantity } from "./unit-quantity";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
@@ -37,7 +38,7 @@ const busy = ref(false);
 watch(busy, (active) => { if (active) invalidatePrint(); }, { flush: "sync" });
 const confirmedIntake = ref<{ repairId: string; serial: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
-const part = ref({ location_id: "", quantity: 1 });
+const part = ref({ location_id: "", quantity: "1" });
 const selectedPart = ref<SkuSelection | null>(null);
 const partSerial = ref("");
 const partSerialPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
@@ -45,7 +46,7 @@ const serialPart = computed(() => selectedPart.value?.tracking === "serial");
 const unsupportedSerialPart = computed(() => selectedPart.value?.tracking === "serial_batch");
 watch(() => selectedPart.value?.product_id, () => {
   partSerial.value = "";
-  if (serialPart.value) part.value.quantity = 1;
+  if (serialPart.value) part.value.quantity = "1";
 }, { flush: "sync" });
 watch(() => part.value.location_id, () => { partSerial.value = ""; }, { flush: "sync" });
 const currentApproval = computed(() => detail.value?.current_approval ?? null);
@@ -60,11 +61,13 @@ const selectedPartRemaining = computed(() => {
   return approved ? approvedRemaining(approved.product_id, approved.quantity) : 0;
 });
 const approvalUnconfirmed = computed(() => !!pendingApproval.value && pendingApproval.value.repair_id === detail.value?.repair_id);
+const issueQuantity = computed(() => wholeUnitQuantity(part.value.quantity));
+const validIssueQuantity = computed(() => issueQuantity.value !== null && issueQuantity.value >= 1
+  && issueQuantity.value <= selectedPartRemaining.value);
 const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.value
-  && !unsupportedSerialPart.value
+  && !unsupportedSerialPart.value && validIssueQuantity.value
   && (!serialPart.value || (detail.value?.requires_approval && !!currentApproval.value
-    && part.value.quantity === 1 && partSerialPattern.test(partSerial.value)))
-  && Number.isInteger(part.value.quantity) && part.value.quantity >= 1 && part.value.quantity <= selectedPartRemaining.value);
+    && issueQuantity.value === 1 && partSerialPattern.test(partSerial.value))));
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
 const { status: intakeDraft, canRetryRead: canRetryIntakeDraft, retryRead: retryIntakeDraft }=useDraft(props.companyId,"repair",{intake});
@@ -96,12 +99,15 @@ const emptyApproval = () => ({ approved_at: "", channel: "" as RepairApprovalReq
   evidence_reference: "", max_gross: "", confirmed: false });
 const approvalDraft = ref(emptyApproval());
 const approvalSku = ref<SkuSelection | null>(null);
-const approvalQty = ref(1);
+const approvalQty = ref("1");
+const approvalQuantity = computed(() => wholeUnitQuantity(approvalQty.value));
+const validApprovalQuantity = computed(() => approvalQuantity.value !== null && approvalQuantity.value >= 1
+  && approvalQuantity.value <= 10000);
 const approvalParts = ref<{ product_id: string; sku: string; quantity: number }[]>([]);
 const pendingApproval = ref<RepairApprovalRequest | null>(null);
 const savedApproval = ref("");
-const validApprovalPart = computed(() => approvalSku.value && Number.isInteger(approvalQty.value)
-  && approvalQty.value >= 1 && approvalQty.value <= 10000 && approvalParts.value.length < 50
+const validApprovalPart = computed(() => approvalSku.value && validApprovalQuantity.value
+  && approvalParts.value.length < 50
   && !approvalParts.value.some(part => part.product_id === approvalSku.value?.product_id));
 const validApproval = computed(() => {
   const draft = approvalDraft.value;
@@ -455,14 +461,15 @@ function resetApprovalDraft() {
   approvalDraft.value = emptyApproval();
   approvalParts.value = [];
   approvalSku.value = null;
-  approvalQty.value = 1;
+  approvalQty.value = "1";
 }
 
 function stageApprovalPart() {
-  if (busy.value || pendingApproval.value || !approvalSku.value || !validApprovalPart.value) return;
-  approvalParts.value.push({ ...approvalSku.value, quantity: approvalQty.value });
+  const quantity = approvalQuantity.value;
+  if (busy.value || pendingApproval.value || !approvalSku.value || !validApprovalPart.value || quantity === null) return;
+  approvalParts.value.push({ ...approvalSku.value, quantity });
   approvalSku.value = null;
-  approvalQty.value = 1;
+  approvalQty.value = "1";
 }
 
 function sendApproval(attempt: RepairApprovalRequest) {
@@ -508,7 +515,7 @@ function selectRepair(repair: RepairDetail) {
   detail.value = repair;
   diagnosis.value = repair.diagnosis ?? "";
   selectedPart.value = null;
-  part.value = { location_id: "", quantity: 1 };
+  part.value = { location_id: "", quantity: "1" };
   labor.value = { minutes: 30, hourly_cost: "" };
   fee.value = "";
   const customer = customers.value.find((record) => record.customer_id === repair.customer_id);
@@ -552,7 +559,7 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       confirmedPart.value = { repairId: attempt.request.repair_id, stockEntry: posted.stock_entry,
         sku: attempt.sku, quantity: attempt.request.quantity, serial: posted.part_serial };
       selectedPart.value = null;
-      part.value = { location_id: "", quantity: 1 };
+      part.value = { location_id: "", quantity: "1" };
     }
   } catch (failure) {
     if (failure instanceof ApiError && !failure.uncertain
@@ -585,11 +592,12 @@ function startActivity(attempt: ActivityAttempt) {
 }
 
 function addPart() {
-  if (!canIssuePart.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+  const quantity = issueQuantity.value;
+  if (quantity === null || !canIssuePart.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
     || !selectedPart.value || !part.value.location_id) return;
   return startActivity({
     sku: selectedPart.value.sku,
-    request: { ...company, repair_id: detail.value.repair_id, ...part.value,
+    request: { ...company, repair_id: detail.value.repair_id, location_id: part.value.location_id, quantity,
       product_id: selectedPart.value.product_id, operation_reference: crypto.randomUUID(),
       ...(serialPart.value ? { part_serial: partSerial.value } : {}) },
   });
@@ -829,8 +837,10 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
             </div>
             <ActiveSkuPicker :key="detail.repair_id + '-approval'" v-model="approvalSku" :company-id="companyId" :products="products"
               search-test="repair-approval-part" select-test="repair-approval-product" :input-class="input" :button-class="button" />
-            <label>{{ t("quantity") }}<input v-model.number="approvalQty" :class="input" type="number" min="1" max="10000"
-              data-test="repair-approval-quantity"></label>
+            <label>{{ t("quantity") }}<input v-model="approvalQty" :class="input" type="text" inputmode="numeric"
+              dir="ltr" :aria-invalid="!validApprovalQuantity" data-test="repair-approval-quantity">
+              <span v-if="!validApprovalQuantity" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairWholePartQuantity", { maximum: 10000 }) }}</span>
+            </label>
             <button type="button" :disabled="!validApprovalPart" :class="button" data-test="repair-approval-add-part"
               @click="stageApprovalPart">{{ t("repairApprovalAddPart") }}</button>
             <ul v-if="approvalParts.length">
@@ -925,9 +935,13 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
                 <option v-for="shelf in shelves" :key="shelf.location_id" :value="shelf.location_id">{{ shelf.warehouse_name }} · {{ shelf.location_code }}</option>
               </select>
             </label>
-            <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1"
-              :max="serialPart ? 1 : Math.max(1, selectedPartRemaining)" :readonly="serialPart"
-              :class="input" required data-test="repair-part-quantity"></label>
+            <label>{{ t("quantity") }}<input v-model="part.quantity" type="text" inputmode="numeric" dir="ltr" :readonly="serialPart"
+              :aria-invalid="!serialPart && selectedPartRemaining > 0 && !validIssueQuantity"
+              :class="input" required data-test="repair-part-quantity">
+              <span v-if="!serialPart && selectedPartRemaining > 0 && !validIssueQuantity" class="block text-sm text-red-800 dark:text-red-300">
+                {{ t("repairWholePartQuantity", { maximum: selectedPartRemaining }) }}
+              </span>
+            </label>
             <label v-if="serialPart && detail.requires_approval">{{ t("repairScannedPart") }}
               <input v-model.trim="partSerial" :class="input" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || !part.location_id"
                 dir="ltr" autocomplete="off" maxlength="80" required data-test="repair-part-serial">

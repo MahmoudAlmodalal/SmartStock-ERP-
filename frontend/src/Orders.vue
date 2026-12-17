@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Pager from "./Pager.vue";
-import { collectedUnitQuantity } from "./unit-quantity";
+import { wholeUnitQuantity } from "./unit-quantity";
 import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
 import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
 import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
@@ -122,7 +122,7 @@ const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + "
 const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
 function collectedQuantity(line: PickLine): number {
   if (line.requires_serials) return scans(line).length;
-  return collectedUnitQuantity(collect.value[lineKey(line)] ?? "") ?? NaN;
+  return wholeUnitQuantity(collect.value[lineKey(line)] ?? "") ?? NaN;
 }
 const serialFormat = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
 function invalidCollected(line: PickLine): boolean {

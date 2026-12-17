@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectedUnitQuantity, directReceiptQuantity } from "./unit-quantity";
+import { wholeUnitQuantity, directReceiptQuantity } from "./unit-quantity";
 
 describe("manual receiving quantity", () => {
   it.each([[" ٢۳ ", "23"], ["۳", "3"], ["999999999", "999999999"]])("normalizes %s", (raw, canonical) => {
@@ -13,10 +13,10 @@ describe("manual receiving quantity", () => {
 
 describe("manually collected pick quantity", () => {
   it.each([["٠", 0], [" ۰٣ ", 3], ["3", 3]])("reads %s as a whole quantity", (raw, quantity) => {
-    expect(collectedUnitQuantity(raw)).toBe(quantity);
+    expect(wholeUnitQuantity(raw)).toBe(quantity);
   });
 
   it.each(["", " ", "٣٫٥", "3.0", "٣٬٠٠٠", "-١", "١e١", "9007199254740992"])(
-    "rejects %j", raw => expect(collectedUnitQuantity(raw)).toBeNull(),
+    "rejects %j", raw => expect(wholeUnitQuantity(raw)).toBeNull(),
   );
 });

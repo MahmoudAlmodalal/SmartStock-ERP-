@@ -2739,9 +2739,13 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await picker.selectOption(part);
     await repair.locator('[data-test="repair-part-shelf"]').selectOption({ index: 1 });
     const selectedShelf = await repair.locator('[data-test="repair-part-shelf"]').inputValue();
+    const issueQuantity = repair.locator('[data-test="repair-part-quantity"]');
+    await issueQuantity.fill("١٫٥");
+    assert(await repair.getByRole("button", { name: "Use part", exact: true }).isDisabled());
+    await issueQuantity.fill("١");
     const posted = await fixturePostReply(admin, "issue_repair_part",
       () => repair.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
-    check("the searched part is posted to the selected repair and shelf",
+    check("an Arabic keypad quantity issues one searched part on the selected repair and shelf",
       posted.body.product_id === part && posted.body.location_id === selectedShelf && posted.body.quantity === 1
         && !!posted.data.stock_entry);
     const pending = repairsPanel.locator('[data-test="repair-part-pending"]');
@@ -3115,7 +3119,12 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await form.locator('[data-test="repair-approval-evidence"]').fill("FIXTURE-CONSENT-42");
       await form.locator('[data-test="repair-approval-amount"]').fill("96.00");
       await form.locator('[data-test="repair-approval-product"]').selectOption(ramId);
-      await form.locator('[data-test="repair-approval-add-part"]').click();
+      const approvalQuantity = form.locator('[data-test="repair-approval-quantity"]');
+      const addApprovedPart = form.locator('[data-test="repair-approval-add-part"]');
+      await approvalQuantity.fill("١٫٥");
+      assert(await addApprovedPart.isDisabled());
+      await approvalQuantity.fill("۱");
+      await addApprovedPart.click();
       check("recording approval requires the operator to attest the customer already approved", await save.isDisabled());
       await form.locator('[data-test="repair-approval-attest"]').check();
       const lost = await fixturePostReply(admin, "record_repair_approval", () => save.click(), { loseReply: true });

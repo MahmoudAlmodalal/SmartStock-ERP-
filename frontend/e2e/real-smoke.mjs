@@ -3240,7 +3240,12 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-${token}`);
     await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
     await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(receiptScope.product_id);
-    await approvalForm.locator('[data-test="repair-approval-add-part"]').click();
+    const approvalQuantity = approvalForm.locator('[data-test="repair-approval-quantity"]');
+    const addApprovedPart = approvalForm.locator('[data-test="repair-approval-add-part"]');
+    await approvalQuantity.fill("١٫٥");
+    assert(await addApprovedPart.isDisabled());
+    await approvalQuantity.fill("۱");
+    await addApprovedPart.click();
     const saveApproval = approvalForm.locator('[data-test="repair-approval-submit"]');
     assert(await saveApproval.isDisabled());
     await approvalForm.locator('[data-test="repair-approval-attest"]').check();
@@ -3272,10 +3277,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         && reviewedRepair.invoice === null && reviewedRepair.activities.length === 0);
     await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(receiptScope.location_id);
+    const issueQuantity = detail.locator('[data-test="repair-part-quantity"]');
+    const issuePart = detail.getByRole("button", { name: "Use part", exact: true });
+    await issueQuantity.fill("٢");
+    assert(await issuePart.isDisabled());
+    await issueQuantity.fill("١");
     const sentPart = await fixturePostReply(admin, "issue_repair_part",
       () => detail.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
     assert.equal(sentPart.body.repair_id, ticket.repair_id);
-    assert.equal(sentPart.body.quantity, 1);
+    check("real: Arabic keypad input records a one-part approval and issues exactly one approved unit",
+      sentPart.body.quantity === 1 && firstApproval.body.parts[0].quantity === 1);
     const pending = panel.locator('[data-test="repair-part-pending"]');
     await pending.waitFor();
     await admin.reload();

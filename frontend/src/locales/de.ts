@@ -520,6 +520,7 @@ const de: typeof en = {
   repairDevice: "Gerät und Modell",
   repairCondition: "Zustand bei Annahme",
   repairDiagnosis: "Diagnose und durchgeführte Arbeiten",
+  repairWholePartQuantity: "Geben Sie eine ganze Menge von 1 bis {maximum} ein.",
   repairPartsCost: "Teilekosten",
   repairStockIssue: { posted: "Aus dem Lager entnommen. Einbau nicht bestätigt.", cancelled: "Lagerentnahme storniert.", unverified: "Lagerentnahme nicht bestätigt." },
   repairScannedPart: "Seriennummer des Teils scannen",
