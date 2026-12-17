@@ -1886,7 +1886,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.waitForSelector(`[data-test="member"][data-user="${target}"]`, { timeout: 45000 });
       await admin.waitForFunction(([u, v]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === v, [target, next], { timeout: 30000 });
       check("real: a changed member role is kept after a reload", true);
-      await row().locator('[data-test="toggle-active"]').click();
+      const toggleActive = row().locator('[data-test="toggle-active"]');
+      let directoryWrites = 0;
+      const countDirectoryWrites = request => { if (isFixturePost(request, "update_member")) directoryWrites++; };
+      admin.on("request", countDirectoryWrites);
+      try {
+        const saved = await fixturePostReply(admin, "update_member", () => toggleActive.click(), { failNextRead: "list_members" });
+        assert.equal(saved.body.user, target);
+        assert.equal(saved.body.active, 0);
+        const retryDirectory = admin.locator('[data-test="members-directory-retry"] button');
+        await retryDirectory.waitFor({ timeout: 30000 });
+        assert.equal(await toggleActive.isDisabled(), true);
+        assert.equal(await admin.locator('[data-test="invite-send"]').isDisabled(), true);
+        const [directory] = await Promise.all([
+          admin.waitForResponse(response => response.ok() && response.request().method() === "GET" &&
+            new URL(response.url()).pathname.endsWith(".list_members"), { timeout: 30000 }),
+          retryDirectory.click(),
+        ]);
+        await retryDirectory.waitFor({ state: "detached" });
+        const { members: refreshed } = (await directory.json()).message;
+        check("real: an acknowledged member change requires a fresh directory and retry does not repeat the write",
+          directoryWrites === 1 && new URL(directory.url()).searchParams.get("company_id") === saved.body.company_id &&
+          refreshed.some(member => member.user === target && !member.active) && await toggleActive.isEnabled());
+      } finally { admin.off("request", countDirectoryWrites); }
       await admin.waitForFunction((u) => /–/.test(document.querySelector(`[data-test="member"][data-user="${u}"]`)?.textContent ?? ""), target, { timeout: 30000 });
       check("real: a member can be deactivated", true);
       await stage("real-members-role");
