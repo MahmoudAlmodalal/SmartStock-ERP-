@@ -2128,6 +2128,42 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     } finally {
       admin.off("request", recordReportRead);
     }
+    // Keep the first page's native audit rows. Only adjust its paging metadata so this
+    // scenario does not depend on the number of audit records made by earlier flows.
+    await admin.click('[data-test="nav-stock"]');
+    await reports.waitFor({ state: "detached" });
+    const firstAuditPage = url => url.pathname.endsWith(".operations_audit") && url.searchParams.get("page") === "1";
+    let firstAuditCompany;
+    await admin.route(firstAuditPage, async route => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const envelope = await response.json();
+      const result = envelope.message;
+      firstAuditCompany = new URL(route.request().url()).searchParams.get("company_id");
+      result.total = Math.max(result.total, result.page_size + 1);
+      await route.fulfill({ response, json: envelope });
+    }, { times: 1 });
+    await admin.click('[data-test="nav-reports"]');
+    await Promise.all([
+      auditRows.first().waitFor({ timeout: 30000 }),
+      workFigure.waitFor({ timeout: 30000 }),
+    ]);
+    const secondAuditPage = url => url.pathname.endsWith(".operations_audit") && url.searchParams.get("page") === "2";
+    await admin.route(secondAuditPage, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Fixture: audit access refused." } },
+    }), { times: 1 });
+    const [refused] = await Promise.all([
+      admin.waitForResponse(response => secondAuditPage(new URL(response.url())) && response.status() === 403, { timeout: 30000 }),
+      auditPanel.getByRole("button", { name: "Next", exact: true }).click(),
+    ]);
+    const auditAccessError = auditPanel.locator('[data-test="reports-audit-access-error"]');
+    await auditAccessError.waitFor({ timeout: 30000 });
+    check("real: an audit access refusal clears previously loaded native rows and pagination but leaves the summary usable",
+      !!firstAuditCompany && new URL(refused.url()).searchParams.get("company_id") === firstAuditCompany &&
+      refused.request().method() === "GET" && (await auditRows.count()) === 0 &&
+      (await auditPanel.getByRole("button").count()) === 0 && (await retry.count()) === 0 &&
+      (await auditAccessError.textContent()).trim() === "You do not have access to this company, warehouse or action." &&
+      (await workFigure.isVisible()) && (await applyPeriod.isEnabled()));
     await stage("real-reports");
     const overviewLayout = url => url.pathname.endsWith(".workspace_preference") &&
       /^((personal)|(template))-overview$/.test(url.searchParams.get("category") ?? "");
