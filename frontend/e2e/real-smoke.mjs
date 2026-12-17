@@ -3651,6 +3651,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === 2);
     } finally { admin.off("request", observeReplacement); }
 
+    const beforeLabor = await readShelf();
+    const laborMinutes = detail.locator('[data-test="repair-labor-minutes"]');
+    const saveLabor = detail.getByRole("button", { name: "Record labor", exact: true });
+    await detail.getByLabel("Cost per hour", { exact: true }).fill("60");
+    for (const invalid of ["٣٠٫٥", "٠", "١٠٠٨١"]) {
+      await laborMinutes.fill(invalid);
+      assert(await saveLabor.isDisabled());
+    }
+    await laborMinutes.fill("٣٠");
+    const sentLabor = await fixturePostReply(admin, "record_repair_labor", () => saveLabor.click(), { loseReply: true });
+    const laborPending = panel.locator('[data-test="repair-labor-pending"]');
+    await laborPending.waitFor();
+    const replayedLabor = await fixturePostReply(admin, "record_repair_labor",
+      () => laborPending.locator('[data-test="repair-labor-retry"]').click());
+    await panel.locator('[data-test="repair-labor-confirmed"]').getByText(sentLabor.data.activity_id, { exact: true }).waitFor();
+    const recordedLabor = detail.getByRole("listitem").filter({ hasText: /Labor minutes 30/ });
+    await recordedLabor.waitFor();
+    const afterLabor = await readShelf();
+    check("real: Arabic keypad labor minutes record one exact activity without an extra charge or stock movement",
+      sentLabor.body.minutes === 30 && sentLabor.body.hourly_cost === "60"
+        && replayedLabor.data.activity_id === sentLabor.data.activity_id
+        && await recordedLabor.count() === 1 && beforeLabor.quantity === afterLabor.quantity);
+    assert.deepEqual(replayedLabor.body, sentLabor.body);
+
     await admin.click('[data-test="nav-catalog"]');
     const catalogTrace = admin.locator('[data-test="inventory-trace"]');
     await catalogTrace.locator('[data-test="trace-sku-search"]').fill(hostSku);

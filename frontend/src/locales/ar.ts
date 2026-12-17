@@ -579,6 +579,7 @@ const ar: typeof en = {
   repairInstallationLimit: "هاد سجلّ اللي تم فحصه بهاي الزيارة، مش قائمة بكل القطع المركّبة حاليًا.",
   repairInstallationStorage: "ما انحفظ مرجع المحاولة. ما انبعت سجل التركيب.",
   repairLaborCost: "تكلفة العمل",
+  repairInvalidMinutes: "أدخل عدد الدقائق الصحيح من ١ إلى ١٠٬٠٨٠.",
   repairMinutes: "دقائق العمل",
   repairHourlyCost: "تكلفة الساعة",
   repairStart: "بدء الصيانة",

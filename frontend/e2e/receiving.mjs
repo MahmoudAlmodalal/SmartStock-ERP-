@@ -2842,6 +2842,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     } finally { admin.off("request", observeParts); }
   } finally { await admin.unroute(repairProducts); }
   await repair.getByLabel("Cost per hour", { exact: true }).fill("60");
+  const laborMinutes = repair.locator('[data-test="repair-labor-minutes"]');
+  await laborMinutes.fill("٣٠٫٥");
+  assert(await repair.getByRole("button", { name: "Record labor", exact: true }).isDisabled());
+  await laborMinutes.fill("۳۰");
   let laborWrites = 0;
   const observeLabor = request => {
     if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".record_repair_labor")) laborWrites++;
@@ -2854,7 +2858,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await pending.waitFor();
     await admin.reload();
     await pending.waitFor();
-    check("an unconfirmed labor entry retains its minutes after reload", (await pending.innerText()).includes("30"));
+    check("Arabic keypad labor minutes retain their exact value after lost reply and reload",
+      laborReply.body.minutes === 30 && (await pending.innerText()).includes("30"));
     const replay = await fixturePostReply(admin, "record_repair_labor",
       () => repairsPanel.locator('[data-test="repair-labor-retry"]').click(), { failNextRead: "repair_detail" });
     const stale = repairsPanel.locator('[data-test="repair-history-stale"]');

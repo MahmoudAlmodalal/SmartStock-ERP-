@@ -577,6 +577,7 @@ export default {
   repairInstallationLimit: "This records what was checked during this visit, not all parts currently installed.",
   repairInstallationStorage: "Could not save the retry reference. No installation record was sent.",
   repairLaborCost: "Labor cost",
+  repairInvalidMinutes: "Enter whole minutes from 1 to 10,080.",
   repairMinutes: "Labor minutes",
   repairHourlyCost: "Cost per hour",
   repairStart: "Start repair",

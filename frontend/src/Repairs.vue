@@ -71,7 +71,11 @@ const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
 const { status: intakeDraft, canRetryRead: canRetryIntakeDraft, retryRead: retryIntakeDraft }=useDraft(props.companyId,"repair",{intake});
-const labor = ref({ minutes: 30, hourly_cost: "" });
+const labor = ref({ minutes: "30", hourly_cost: "" });
+const laborMinutes = computed(() => {
+  const minutes = wholeUnitQuantity(labor.value.minutes);
+  return minutes !== null && minutes >= 1 && minutes <= 10080 ? minutes : null;
+});
 const diagnosis = ref("");
 const fee = ref("");
 const billing = ref<BillingDetails>({ name: "", country: "", buyer_type: "b2c" });
@@ -516,7 +520,7 @@ function selectRepair(repair: RepairDetail) {
   diagnosis.value = repair.diagnosis ?? "";
   selectedPart.value = null;
   part.value = { location_id: "", quantity: "1" };
-  labor.value = { minutes: 30, hourly_cost: "" };
+  labor.value = { minutes: "30", hourly_cost: "" };
   fee.value = "";
   const customer = customers.value.find((record) => record.customer_id === repair.customer_id);
   billing.value = { name: customer?.display_name ?? "", country: customer?.destination_country ?? "", buyer_type: "b2c" };
@@ -549,7 +553,7 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       const posted = await api.recordRepairLabor(attempt.request);
       if (!posted?.activity_id) throw new ApiError("server", 502, "Missing labor confirmation.");
       confirmedLabor.value = { minutes: attempt.request.minutes, activityId: posted.activity_id };
-      labor.value = { minutes: 30, hourly_cost: "" };
+      labor.value = { minutes: "30", hourly_cost: "" };
     } else {
       const posted = await api.issueRepairPart(attempt.request);
       if (!posted?.stock_entry || !posted.activity_id ||
@@ -564,7 +568,7 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
   } catch (failure) {
     if (failure instanceof ApiError && !failure.uncertain
       && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
-      if (isLabor(attempt)) labor.value = { minutes: attempt.request.minutes, hourly_cost: attempt.request.hourly_cost };
+      if (isLabor(attempt)) labor.value = { minutes: String(attempt.request.minutes), hourly_cost: attempt.request.hourly_cost };
       activitySettled.value = true;
       clearPendingActivity(attempt);
     }
@@ -604,11 +608,11 @@ function addPart() {
 }
 
 function addLabor() {
+  const minutes = laborMinutes.value;
   if (busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
-    || !Number.isInteger(labor.value.minutes) || labor.value.minutes < 1 || labor.value.minutes > 10080
-    || !(Number(labor.value.hourly_cost) > 0)) return;
+    || minutes === null || !(Number(labor.value.hourly_cost) > 0)) return;
   return startActivity({ kind: "labor", request: { ...company, repair_id: detail.value.repair_id,
-    minutes: labor.value.minutes, hourly_cost: String(labor.value.hourly_cost), operation_reference: crypto.randomUUID() } });
+    minutes, hourly_cost: String(labor.value.hourly_cost), operation_reference: crypto.randomUUID() } });
 }
 function retryActivity() {
   if (busy.value || !pendingActivity.value) return;
@@ -952,9 +956,13 @@ const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
           <p v-else-if="serialPart && !detail.requires_approval" role="status">{{ t("repairScannedApprovalProfile") }}</p>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
-          <label>{{ t("repairMinutes") }}<input v-model.number="labor.minutes" type="number" min="1" max="10080" :class="input" required></label>
+          <label>{{ t("repairMinutes") }}
+            <input v-model="labor.minutes" type="text" inputmode="numeric" dir="ltr" :class="input" required
+              :aria-invalid="laborMinutes === null" data-test="repair-labor-minutes">
+            <span v-if="laborMinutes === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidMinutes") }}</span>
+          </label>
           <label>{{ t("repairHourlyCost") }}<input v-model="labor.hourly_cost" type="number" min="0.01" step="0.01" :class="input" required></label>
-          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairRecordLabor") }}</button>
+          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || laborMinutes === null">{{ t("repairRecordLabor") }}</button>
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>

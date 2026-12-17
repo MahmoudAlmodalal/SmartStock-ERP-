@@ -579,6 +579,7 @@ const de: typeof en = {
   repairInstallationLimit: "Dokumentiert die Prüfung bei diesem Besuch, nicht alle aktuell verbauten Teile.",
   repairInstallationStorage: "Die Wiederholungsreferenz konnte nicht gespeichert werden. Der Einbaunachweis wurde nicht gesendet.",
   repairLaborCost: "Arbeitskosten",
+  repairInvalidMinutes: "Geben Sie ganze Minuten von 1 bis 10.080 ein.",
   repairMinutes: "Arbeitsminuten",
   repairHourlyCost: "Kosten je Stunde",
   repairStart: "Reparatur starten",
