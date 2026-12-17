@@ -203,6 +203,10 @@ If the first company-profile read fails, the settings form stays closed. Select 
 
 In **Members**, review the company details, dispatch notification setting and order-line limit before choosing **Save profile**. This saves the settings together after validation. A rejected value leaves the previous settings in place. Saving the dispatch preference does not send a dispatch notification.
 
+## Check company settings after a lost save reply
+
+If the save reply is interrupted, keep the tab open and select **Check saved settings**. This reads the same company without sending the settings again. If the recorded values match, no further save is needed. If they differ, review the retained edits before deliberately saving again. The screen does not assume that a missing reply meant the save failed.
+
 ## Set the order-line limit on an Arabic keyboard
 
 In the company profile, enter the number of units allowed per imported order line, such as **٥٠٠**, or **500**. **٠** or **0** explicitly means no limit. Enter a whole number up to 100,000, without a decimal or grouping separator. An invalid or blank limit blocks saving the company profile instead of quietly removing the limit. Imported lines over the saved limit go to review.
