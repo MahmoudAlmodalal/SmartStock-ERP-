@@ -921,11 +921,14 @@ class TestSupplierInvoice(IntegrationTestCase):
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice
+
         from smartstock.catalog import create_product
         from smartstock.restore_fixture import FIXTURE_SITE
 
-        if not re.fullmatch(FIXTURE_SITE, frappe.local.site):
-            self.skipTest("A valuation write is only permitted on the disposable fixture site.")
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Valuation and payables rehearsal require a disposable fixture site.")
         company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
         self.assertEqual(company, "Fixture Company A")
         currency = frappe.db.get_value("Company", company, "default_currency")
@@ -945,7 +948,11 @@ class TestSupplierInvoice(IntegrationTestCase):
 
         def active_stock():
             return frappe.get_all("Stock Ledger Entry", filters={"item_code": item, "company": company, "is_cancelled": 0},
-                                  fields=["voucher_type", "voucher_no", "voucher_detail_no", "actual_qty", "stock_value_difference"])
+                                  fields=["voucher_type", "voucher_no", "voucher_detail_no", "actual_qty", "stock_value_difference"],
+                                  order_by="voucher_no asc, voucher_detail_no asc")
+
+        def outstanding(invoices):
+            return [decimal(frappe.db.get_value("Purchase Invoice", bill.name, "outstanding_amount")) for bill in invoices]
 
         with _as_erpnext():
             group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
@@ -967,6 +974,26 @@ class TestSupplierInvoice(IntegrationTestCase):
             stock_before = active_stock()
             self.assertEqual({(row.voucher_no, row.voucher_detail_no): row.actual_qty for row in stock_before}, exact_lots)
             self.assertEqual(sum(decimal(row.stock_value_difference) for row in stock_before), Decimal("1040.00"))
+            # Native invoice mapper; do not turn on SmartStock's separate partial-billing path.
+            bills = []
+            for index, (receipt, (quantity, rate)) in enumerate(zip(receipts, ((6, 100), (4, 110)), strict=True), 1):
+                invoice = make_purchase_invoice(receipt.name)
+                invoice.update({"bill_no": f"SYNTH-FREIGHT-BILL-{index}", "bill_date": receipt.posting_date, "update_stock": 0})
+                invoice.flags.ignore_permissions = True
+                invoice.insert()
+                invoice.submit()
+                self.assertEqual(len(invoice.items), 1)
+                row = invoice.items[0]
+                self.assertEqual((row.purchase_receipt, row.pr_detail, row.item_code, row.qty, decimal(row.rate)),
+                                 (receipt.name, receipt.items[0].name, item, quantity, Decimal(rate)))
+                self.assertEqual(decimal(invoice.grand_total), Decimal(quantity * rate))
+                self.assertEqual(invoice.update_stock, 0)
+                bills.append(invoice)
+            self.assertEqual(outstanding(bills), [Decimal(600), Decimal(440)])
+            self.assertEqual(active_stock(), stock_before)
+            with self.assertRaises(frappe.ValidationError):
+                make_purchase_invoice(receipts[0].name)
+
             untouched = ("Purchase Invoice", "Stock Entry", "Payment Entry", "Delivery Note", "Purchase Receipt")
             unchanged_counts = [frappe.db.count(dt, {"company": company}) for dt in untouched]
             voucher = frappe.new_doc("Landed Cost Voucher")
@@ -1001,6 +1028,27 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual([frappe.db.count(dt, {"company": company}) for dt in untouched], unchanged_counts)
         self.assertEqual([decimal(frappe.db.get_value("Purchase Receipt", doc.name, "base_grand_total"))
                           for doc in receipts], [Decimal("600.00"), Decimal("440.00")])
+        self.assertEqual(outstanding(bills), [Decimal(600), Decimal(440)])
+
+        with _as_erpnext():
+            cash = frappe.db.get_value("Company", company, "default_cash_account")
+            self.assertTrue(cash)
+            payment = get_payment_entry("Purchase Invoice", bills[0].name, bank_account=cash, party_amount=200)
+            self.assertEqual((payment.paid_from, payment.paid_from_account_currency, payment.paid_to_account_currency),
+                             (cash, currency, currency))
+            self.assertEqual(len(payment.references), 1)
+            row = payment.references[0]
+            self.assertEqual((row.reference_doctype, row.reference_name, decimal(row.allocated_amount)),
+                             ("Purchase Invoice", bills[0].name, Decimal(200)))
+            payment.update({"reference_no": "SYNTH-FREIGHT-PAYMENT-1", "reference_date": bills[0].posting_date})
+            payment.flags.ignore_permissions = True
+            payment.insert()
+            payment.submit()
+        self.assertEqual(outstanding(bills), [Decimal(400), Decimal(440)])
+        self.assertEqual(active_stock(), stock_after)
+        self.assertEqual([frappe.db.count(dt, {"company": company}) for dt in untouched],
+                         [count + (dt == "Payment Entry") for dt, count in zip(untouched, unchanged_counts, strict=True)])
+        print("PASS native pre-dispatch freight and separate bills: 636 plus 464 stock value, outstanding 400 and 440", flush=True)
 
     def test_native_late_freight_reposts_fifo_shipment_and_remaining_value_in_disposable_site(self):
         import re
