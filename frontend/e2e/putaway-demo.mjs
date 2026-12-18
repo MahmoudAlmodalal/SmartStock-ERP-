@@ -34,15 +34,34 @@ try {
   assert.equal(await el("preview-quantity").inputValue(), "٢");
   assert.equal(await el("after-shelf").textContent(), "3");
 
-  await page.locator("select").nth(1).selectOption("demo-b");
+  const receipt = el("demo-receipt");
+  const line = el("demo-line");
+  await line.selectOption("demo-a-line-2");
+  await el("preview").waitFor({ state: "detached" });
+  assert.equal(await receipt.inputValue(), "demo-a");
+  await refresh();
+  assert.equal(await el("preview-quantity").inputValue(), "");
+  assert.equal(await el("sku").textContent(), "DEMO-ADAPTER-4");
+  assert.equal(await el("shelf-code").textContent(), "A-01");
+  assert.equal(await el("receipt-remaining").textContent(), "3");
+  assert.equal(await el("projection").count(), 0);
+  await line.selectOption("demo-a");
+  await refresh();
+  assert.equal(await el("sku").textContent(), "DEMO-SSD-1");
+  assert.equal(await el("receipt-remaining").textContent(), "2");
+  assert.equal(await el("preview-quantity").inputValue(), "");
+  console.log("PASS developer put-away preview: two product lines in one receipt keep independent quantities");
+
+  await receipt.selectOption("demo-b");
+  assert.equal(await line.inputValue(), "demo-b");
   await el("preview").waitFor({ state: "detached" });
   await refresh();
   assert.equal(await el("preview-quantity").inputValue(), "");
   assert.equal(await el("movable").textContent(), "1");
   await el("preview-quantity").fill("2");
-  assert.match(await el("quantity-unavailable").textContent(), /Units still movable from this receipt: 1/);
+  assert.match(await el("quantity-unavailable").textContent(), /Units still movable from this receipt line: 1/);
   assert.equal(await el("projection").count(), 0);
-  await page.locator("select").nth(1).selectOption("demo-c");
+  await receipt.selectOption("demo-c");
   await el("destination").waitFor({ state: "detached" });
   await refresh();
   assert.equal(await el("warehouse").textContent(), "South sample warehouse");

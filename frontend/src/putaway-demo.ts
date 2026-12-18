@@ -5,28 +5,40 @@ import { applyLocale, LOCALES, locale, type Locale } from "./i18n";
 import type { PutawayScope } from "./putaway-preview-state";
 
 const copy = {
-  ar: ["معاينة النقل داخل المستودع", "بيانات تجريبية فقط. لا اتصال بالنظام ولا تغيير للمخزون.", "اللغة", "سند الاستلام"],
-  en: ["Warehouse put-away preview", "Sample data only. No server connection or stock changes.", "Language", "Receipt"],
-  de: ["Vorschau für die Einlagerung", "Nur Beispieldaten. Keine Serververbindung oder Bestandsänderung.", "Sprache", "Wareneingangsbeleg"],
+  ar: ["معاينة النقل داخل المستودع", "بيانات تجريبية فقط. لا اتصال بالنظام ولا تغيير للمخزون.", "اللغة", "سند الاستلام", "سطر الصنف"],
+  en: ["Warehouse put-away preview", "Sample data only. No server connection or stock changes.", "Language", "Receipt", "Product line"],
+  de: ["Vorschau für die Einlagerung", "Nur Beispieldaten. Keine Serververbindung oder Bestandsänderung.", "Sprache", "Wareneingangsbeleg", "Artikelposition"],
 } as const;
 const fixture = {
   "demo-a": { warehouseId: "sample-north", warehouseName: "North sample warehouse", heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
+  "demo-a-line-2": { warehouseId: "sample-north", warehouseName: "North sample warehouse", heldQuantity: 3, receiptRemaining: 3, shelfAvailable: 0, sku: "DEMO-ADAPTER-4", shelfCode: "A-01" },
   "demo-b": { warehouseId: "sample-north", warehouseName: "North sample warehouse", heldQuantity: 3, receiptRemaining: 1, shelfAvailable: 0, sku: "DEMO-CABLE-2", shelfCode: "A-02" },
   "demo-c": { warehouseId: "sample-south", warehouseName: "South sample warehouse", heldQuantity: 4, receiptRemaining: 0, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
 } as const;
-type Sample = keyof typeof fixture;
+const receipts = {
+  "demo-a": { label: "A", lines: ["demo-a", "demo-a-line-2"] },
+  "demo-b": { label: "B", lines: ["demo-b"] },
+  "demo-c": { label: "C", lines: ["demo-c"] },
+} as const satisfies Record<string, { label: string; lines: readonly (keyof typeof fixture)[] }>;
+type Receipt = keyof typeof receipts;
+type Line = keyof typeof fixture;
+const isReceipt = (value: string): value is Receipt => Object.hasOwn(receipts, value);
+const isLine = (value: string): value is Line => Object.hasOwn(fixture, value);
 
 if (import.meta.env.DEV) {
   applyLocale("ar");
-  const receipt = ref<Sample>("demo-a");
+  const selected = ref<{ receipt: Receipt; line: Line }>({ receipt: "demo-a", line: "demo-a" });
   const read = async (scope: PutawayScope, signal: AbortSignal) => {
     signal.throwIfAborted();
-    if (scope.receiptLineKey !== "demo-a" && scope.receiptLineKey !== "demo-b" && scope.receiptLineKey !== "demo-c") throw new Error("No sample");
+    if (!isLine(scope.receiptLineKey)) throw new Error("No sample");
     return { ...scope, ...fixture[scope.receiptLineKey] };
   };
   createApp({
     setup: () => () => {
       const labels = copy[locale.value];
+      const { receipt, line } = selected.value;
+      const current = fixture[line];
+      const options: readonly Line[] = receipts[receipt].lines;
       return [
         h("h1", labels[0]),
         h("p", { role: "note" }, labels[1]),
@@ -37,15 +49,25 @@ if (import.meta.env.DEV) {
           },
         }, LOCALES.map(entry => h("option", { value: entry.code }, entry.label)))]),
         h("label", [labels[3], h("select", {
-          value: receipt.value, onChange: (e: Event) => {
+          "data-test": "putaway-demo-receipt",
+          value: receipt, onChange: (e: Event) => {
             const value = (e.target as HTMLSelectElement).value;
-            if (value === "demo-a" || value === "demo-b" || value === "demo-c") receipt.value = value;
+            if (isReceipt(value)) selected.value = { receipt: value, line: receipts[value].lines[0] };
           },
-        }, [h("option", { value: "demo-a" }, "A"), h("option", { value: "demo-b" }, "B"), h("option", { value: "demo-c" }, "C")])]),
+        }, Object.entries(receipts).map(([value, row]) => h("option", { value }, row.label)))]),
+        h("label", [labels[4], h("select", {
+          "data-test": "putaway-demo-line",
+          value: line, onChange: (e: Event) => {
+            const value = (e.target as HTMLSelectElement).value;
+            const activeReceipt = selected.value.receipt;
+            const activeLines: readonly Line[] = receipts[activeReceipt].lines;
+            if (isLine(value) && activeLines.includes(value)) selected.value = { receipt: activeReceipt, line: value };
+          },
+        }, options.map(value => h("option", { value }, fixture[value].sku)))]),
         h(PutawayPreviewPanel, {
-          selection: { companyId: "sample", warehouseId: fixture[receipt.value].warehouseId,
-            locationId: fixture[receipt.value].warehouseId + ":" + fixture[receipt.value].shelfCode,
-            productId: fixture[receipt.value].sku, viewerKey: "sample-operator", receiptLineKey: receipt.value },
+          selection: { companyId: "sample", warehouseId: current.warehouseId,
+            locationId: current.warehouseId + ":" + current.shelfCode,
+            productId: current.sku, viewerKey: "sample-operator", receiptLineKey: line },
           read,
         }),
       ];

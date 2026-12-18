@@ -71,7 +71,7 @@ describe("read-only put-away preview", () => {
     expect(el("held")?.textContent).toBe("4");
     expect(el("movable")?.textContent).toBe("1");
     expect(el("projection")).toBeNull();
-    expect(el("quantity-unavailable")?.textContent).toContain("Units still movable from this receipt: 1");
+    expect(el("quantity-unavailable")?.textContent).toContain("Units still movable from this receipt line: 1");
     quantity.value = 1;
     await nextTick();
     expect(el("after-held")?.textContent).toBe("3");
@@ -90,7 +90,7 @@ describe("read-only put-away preview", () => {
     expect(el("projection")).toBeNull();
   });
 
-  it("explains why bench stock is not movable from a completed receipt", async () => {
+  it("explains why bench stock is not movable from a completed receipt line", async () => {
     const { evidence, quantity } = mount();
     evidence.value = { ...snapshot, receiptRemaining: 0 };
     quantity.value = null;
@@ -98,7 +98,7 @@ describe("read-only put-away preview", () => {
     expect(el("held")?.textContent).toBe("4");
     expect(el("receipt-remaining")?.textContent).toBe("0");
     expect(el("movable")?.textContent).toBe("0");
-    expect(el("receipt-complete")?.textContent).toContain("another receipt");
+    expect(el("receipt-complete")?.textContent).toContain("another receipt line");
     quantity.value = 1;
     await nextTick();
     expect(el("projection")).toBeNull();
@@ -109,6 +109,7 @@ describe("read-only put-away preview", () => {
     mount("ar");
     expect(document.documentElement.dir).toBe("rtl");
     expect(host.textContent).toContain("معاينة النقل إلى الرف");
+    expect(host.textContent).toContain("المتبقي في سطر الاستلام هذا");
     expect(el("sku")?.tagName).toBe("BDI");
   });
 });
