@@ -42,6 +42,12 @@ const authError = ref(false);
 const loadingCompany = ref(false);
 const reportPending = ref(false);
 const reportFailed = ref(false);
+let reportRequest = 0;
+function resetStockReport() {
+  reportRequest++;
+  reportPending.value = false;
+  reportFailed.value = false;
+}
 let companyEpoch = 0;
 const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
 const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
@@ -234,7 +240,7 @@ async function loadCompany() {
   cancelStockTimer();
   stockUpdating.value = false;
   loadingCompany.value = true;
-  reportPending.value = reportFailed.value = false;
+  resetStockReport();
   receiptProduct.value = null;
   locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   switching.value = true;
@@ -481,26 +487,28 @@ async function refresh() {
 }
 
 async function downloadReport() {
-  if (!companyReady.value || expired.value || reportPending.value) return;
+  if (view.value !== "stock" || !companyReady.value || expired.value || reportPending.value) return;
   const id = companyId.value;
   const epoch = companyEpoch;
+  const request = ++reportRequest;
+  const current = () => request === reportRequest && isCurrentCompany(id, epoch) && view.value === "stock";
   reportPending.value = true;
   reportFailed.value = false;
   try {
     const r = await api.stockReport(id);
-    if (!isCurrentCompany(id, epoch) || expired.value) return;
+    if (!current() || expired.value) return;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\ufeff" + r.csv], { type: "text/csv" }));
     link.download = r.filename;
     link.click();
     URL.revokeObjectURL(link.href);
   } catch (e) {
-    if (isCurrentCompany(id, epoch)) {
+    if (current()) {
       noteSession(e);
       reportFailed.value = true;
     }
   } finally {
-    if (isCurrentCompany(id, epoch)) reportPending.value = false;
+    if (current()) reportPending.value = false;
   }
 }
 
@@ -639,7 +647,8 @@ watch(companyId, (next, previous) => {
   }
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => { serialText.value = batchNumber.value = ""; });
-watch(view, () => {
+watch(view, (next, previous) => {
+  if (previous === "stock" && next !== "stock") resetStockReport();
   cancelStockTimer();
   stockUpdating.value = false;
   if (!switching.value) {
@@ -655,6 +664,7 @@ onMounted(() => {
   return boot();
 });
 onBeforeUnmount(() => {
+  resetStockReport();
   cancelStockTimer();
   refreshId++;
   window.removeEventListener("hashchange", onHashChange);

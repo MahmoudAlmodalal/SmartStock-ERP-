@@ -529,6 +529,37 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("a failed stock report shows a retryable error that clears on a successful retry",
     (await page.locator('[data-test="report-error"]').count()) === 0);
 
+  const before = await page.evaluate(() => window.stockDownloads.length);
+  let resumeOldView;
+  const oldViewGate = new Promise(resolve => { resumeOldView = resolve; });
+  let reportRequests = 0;
+  const waitForOldView = async route => {
+    if (++reportRequests === 1) await oldViewGate;
+    await route.continue();
+  };
+  await page.route(reportB, waitForOldView);
+  try {
+    const oldRequest = page.waitForRequest(request => reportB(new URL(request.url())));
+    await page.click('[data-test="report-download"]');
+    await oldRequest;
+    await page.click('[data-test="nav-home"]');
+    await page.locator('[data-view="home"]').waitFor();
+    await page.click('[data-test="nav-stock"]');
+    const button = page.locator('[data-test="report-download"]');
+    await button.waitFor();
+    assert.equal(await button.isEnabled(), true);
+    await Promise.all([page.waitForEvent("download"), button.click()]);
+    const delayed = page.waitForResponse(response => reportB(new URL(response.url())));
+    resumeOldView();
+    await (await delayed).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("leaving and reopening Stock discards its old report and allows the new download",
+      reportRequests === 2 && await page.evaluate(() => window.stockDownloads.length) === before + 1 &&
+      await button.isEnabled() && await page.locator('[data-test="report-error"]').count() === 0);
+  } finally {
+    resumeOldView();
+    await page.unroute(reportB, waitForOldView);
+  }
   await page.context().close();
 }
 

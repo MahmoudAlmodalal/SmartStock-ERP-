@@ -445,7 +445,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const button = '[data-test="report-download"]';
   const stockContext = await smokeContext({ ignoreHTTPSErrors: true, acceptDownloads: true });
   const owner = await stockContext.newPage();
-  let release;
+  let release, releaseSameCompany;
   try {
     await page.click('[data-test="nav-stock"]');
     const [download] = await Promise.all([page.waitForEvent("download"), page.click(button)]);
@@ -505,11 +505,35 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await owner.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     check("real: a delayed stock report from a previously selected company does not download",
       oldResponse.ok() && (await owner.evaluate(() => window.stockExportClicks)) === 1);
+
+    let reportRequests = 0;
+    const sameCompanyGate = new Promise(resolve => { releaseSameCompany = resolve; });
+    const holdFirst = async route => {
+      if (++reportRequests === 1) await sameCompanyGate;
+      await route.continue();
+    };
+    await owner.route(next, holdFirst);
+    const original = owner.waitForRequest(request => next(new URL(request.url())));
+    await owner.click(button);
+    await original;
+    await owner.click('[data-test="nav-home"]');
+    await owner.waitForURL(`**#/${companyB}/home`);
+    await owner.click('[data-test="nav-stock"]');
+    await owner.waitForURL(`**#/${companyB}/stock`);
+    await Promise.all([owner.waitForEvent("download"), owner.click(button)]);
+    const lateSameCompany = owner.waitForResponse(response => next(new URL(response.url())));
+    releaseSameCompany();
+    await (await lateSameCompany).finished();
+    await owner.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("real: reopening Stock in the same company allows a fresh CSV and discards the previous request",
+      reportRequests === 2 && (await owner.evaluate(() => window.stockExportClicks)) === 2);
+    await owner.unroute(next, holdFirst);
   } catch (error) {
     console.log("stock export flow failed:", String(error).slice(0, 400));
     check("real: stock export flow", false);
   } finally {
     release?.();
+    releaseSameCompany?.();
     await stockContext.close();
     await page.click('[data-test="nav-receiving"]');
   }
