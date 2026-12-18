@@ -151,11 +151,12 @@ function searchStock(page = 1) {
   syncHash();
   stockTimer = setTimeout(() => {
     stockTimer = undefined;
-    if (view.value === "stock") void refresh();
+    if (view.value === "stock") void refreshStockSearch();
   }, 200);
 }
 let generation = 0;
 let refreshId = 0;
+let stockLookupsReady = false;
 async function selectDashboard(next: string) {
   const token = generation;
   dashboard.value = next;
@@ -224,6 +225,7 @@ async function loadCompany() {
   const id = companyId.value;
   const epoch = ++companyEpoch;
   generation++;
+  stockLookupsReady = false;
   cancelStockTimer();
   stockUpdating.value = false;
   loadingCompany.value = true;
@@ -384,6 +386,31 @@ async function locationsForCompany(id:string,token:number) {
   }
   return result;
 }
+async function refreshStockSearch() {
+  // Shell/navigation loads still fetch shelf labels and recent movements. A
+  // search or page change only needs a fresh set of balances once those exist.
+  if (!stockLookupsReady) return refresh();
+  const id = companyId.value;
+  const token = generation;
+  const request = ++refreshId;
+  const current = () => token === generation && id === companyId.value && request === refreshId && view.value === "stock";
+  stockFailed.value = false;
+  stockUpdating.value = true;
+  try {
+    const result = await api.balances(id, filter.value.trim(), stockPage.value);
+    if (!current()) return;
+    balances.value = result.balances;
+    balanceTotal.value = result.total;
+  } catch (e) {
+    if (current()) {
+      noteSession(e);
+      stockFailed.value = true;
+    }
+  } finally {
+    if (current()) stockUpdating.value = false;
+  }
+}
+
 async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
@@ -403,6 +430,7 @@ async function refresh() {
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value }, { movements: movements.value }] as const;
   });
   if (!current()) return;
+  stockLookupsReady = !stockFailed.value;
   if (stockView) stockUpdating.value = false;
   products.value = p.products;
   locations.value = l.locations;

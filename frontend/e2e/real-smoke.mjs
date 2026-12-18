@@ -204,8 +204,17 @@ await shot("real-balances-after-reload");
   const currentGate = new Promise(resolve => { releaseCurrent = resolve; });
   const holdPrevious = async route => { await previousGate; await route.continue(); };
   const holdCurrent = async route => { await currentGate; await route.continue(); };
+  const queryReads = [];
+  const capture = request => {
+    const url = new URL(request.url());
+    const endpoint = url.pathname.split(".").at(-1);
+    if (url.origin === BASE && ["list_products", "list_locations", "list_balances", "list_movements"].includes(endpoint)) {
+      queryReads.push(endpoint);
+    }
+  };
   await page.route(previous, holdPrevious);
   await page.route(current, holdCurrent);
+  page.on("request", capture);
   try {
     const filter = page.locator('[data-test="stock-filter"]');
     const oldRequest = page.waitForRequest(request => previous(new URL(request.url())));
@@ -228,7 +237,10 @@ await shot("real-balances-after-reload");
     assert.equal(await page.locator('[data-test="balance"]').count(), latest.balances.length);
     assert.equal(await page.locator('[data-test="stock-updating"]').count(), 0);
     check("real: a superseded stock search never shows its balances while the latest search is loading", true);
+    assert.deepEqual(queryReads, ["list_balances", "list_balances"]);
+    check("real: stock search reads only balances after the workspace has loaded", true);
   } finally {
+    page.off("request", capture);
     releasePrevious();
     releaseCurrent();
     await page.unroute(previous, holdPrevious);

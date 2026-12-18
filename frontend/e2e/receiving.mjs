@@ -87,8 +87,14 @@ async function receive(page, shelfSearch, shelfText, qty) {
     await currentReply;
     await route.continue();
   };
+  const searchReads = [];
+  const countStockReads = request => {
+    const endpoint = new URL(request.url()).pathname.split(".").at(-1);
+    if (["list_balances", "list_products", "list_locations", "list_movements"].includes(endpoint)) searchReads.push(endpoint);
+  };
   await page.route(delayedSearch, delay);
   await page.route(currentSearch, holdCurrent);
+  page.on("request", countStockReads);
   try {
     const started = page.waitForRequest(request => delayedSearch(new URL(request.url())));
     await page.fill('[data-test="stock-filter"]', "RAM");
@@ -107,7 +113,10 @@ async function receive(page, shelfSearch, shelfText, qty) {
       await page.locator('[data-test="stock-filter"]').inputValue() === "A-01" &&
       await page.locator('[data-test="balance"]').count() === 1 &&
       await page.getByText("Could not load this section.", { exact: true }).count() === 0);
+    check("typing stock searches reads balances without reloads of products, shelves or movements",
+      JSON.stringify(searchReads) === JSON.stringify(["list_balances", "list_balances"]));
   } finally {
+    page.off("request", countStockReads);
     releaseOld();
     releaseCurrent();
     await page.unroute(delayedSearch, delay);
