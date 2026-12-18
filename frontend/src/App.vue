@@ -111,8 +111,10 @@ const receiptDiscardError = ref(false);
 const pendingCheckNotice = ref<"newer" | "blocked">();
 const receiptResultBusy = ref(false);
 const pendingReferenceCopy = ref<"copied" | "manual">();
+const pendingHandoffCopy = ref<"copied" | "manual">();
 const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; receipt: ReceiptResult }>();
 let receiptResultTicket = 0;
+let handoffCopyTicket = 0;
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true));
@@ -778,6 +780,39 @@ async function copyPendingReceiptReference() {
   }
 }
 
+const showPendingHandoff = computed(() => receiptResultCheck.value?.status === "unconfirmed" ||
+  receiptResultCheck.value?.status === "error" || pendingCheckNotice.value === "blocked");
+const pendingHandoffText = computed(() => {
+  const request = pending.value;
+  if (!request || !showPendingHandoff.value) return "";
+  const shelf = shelfName(request.location_id);
+  return [
+    t("pendingHandoffStatus"),
+    t("pendingOperationReference") + " " + request.operation_ref,
+    (pendingSku.value ? t("colSku") + ": " + pendingSku.value : t("product") + ": " + request.product_id),
+    t("colQty") + ": " + fmt(request.quantity) + " " + request.expected_unit_code,
+    t("colShelf") + ": " + [shelf.warehouse, shelf.code].filter(Boolean).join(" / "),
+  ].join("\n");
+});
+async function copyPendingHandoff() {
+  const message = pendingHandoffText.value;
+  const savedKey = key.value;
+  const ref = pending.value?.operation_ref;
+  if (!message || !savedKey || !ref || !companyReady.value || expired.value || view.value !== "receiving") return;
+  const attempt = ++handoffCopyTicket;
+  const checked = receiptResultTicket;
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(message);
+      copied = true;
+    }
+  } catch { /* An exact, selectable copy remains visible if the browser declines. */ }
+  if (attempt === handoffCopyTicket && checked === receiptResultTicket && companyReady.value &&
+      key.value === savedKey && pending.value?.operation_ref === ref && view.value === "receiving" &&
+      pendingHandoffText.value === message && !expired.value) pendingHandoffCopy.value = copied ? "copied" : "manual";
+}
+
 function matchesPendingReceipt(record: ReceiptResult | undefined, request: ReceiptRequest): record is ReceiptResult {
   return typeof record?.movement_id === "string" && !!record.movement_id &&
     record.operation_ref === request.operation_ref && record.warehouse_id === request.warehouse_id &&
@@ -792,6 +827,8 @@ async function checkPendingReceipt() {
   const initialKey = key.value;
   if (!initialKey || request.company_id !== companyId.value || view.value !== "receiving") return;
   pendingCheckNotice.value = undefined;
+  pendingHandoffCopy.value = undefined;
+  handoffCopyTicket++;
   try {
     const saved = inspectPending(localStorage, initialKey, request.company_id);
     if (saved && saved.operation_ref !== request.operation_ref) {
@@ -880,6 +917,7 @@ watch([key, () => pending.value?.operation_ref, view], () => {
   receiptResultBusy.value = false;
   receiptResultCheck.value = undefined;
   pendingReferenceCopy.value = undefined;
+  pendingHandoffCopy.value = undefined;
   pendingCheckNotice.value = undefined;
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
@@ -1057,8 +1095,16 @@ const movementColumns=computed(()=>[
             {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.receipt.movement_id }) :
               t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}
           </p>
-          <p v-if="receiptResultCheck?.status === 'unconfirmed' || receiptResultCheck?.status === 'error' || pendingCheckNotice === 'blocked'"
-            class="mt-1 text-sm" data-test="pending-operations-handoff">{{ t("pendingOperationsHandoff") }}</p>
+          <div v-if="showPendingHandoff && !expired" class="mt-2 text-sm" data-test="pending-operations-handoff">
+            <p>{{ t("pendingOperationsHandoff") }}</p>
+            <button type="button" class="min-h-11 underline" data-test="copy-operations-handoff" @click="copyPendingHandoff">
+              {{ t("copyPendingHandoff") }}
+            </button>
+            <p v-if="pendingHandoffCopy" role="status" data-test="pending-handoff-copy-status">
+              {{ t(pendingHandoffCopy === "copied" ? "pendingHandoffCopied" : "pendingHandoffCopyManual") }}
+            </p>
+            <pre v-if="pendingHandoffCopy === 'manual'" class="whitespace-pre-wrap break-all select-all" data-test="pending-handoff-text">{{ pendingHandoffText }}</pre>
+          </div>
           <div class="mt-3 flex flex-wrap gap-3">
             <button v-if="receiptResultCheck?.status === 'recorded'" :class="[button, 'bg-blue-700 text-white']"
               :disabled="busy || expired || receiptResultBusy" data-test="view-recorded-receipt" @click="viewRecordedReceipt">{{ t("viewRecordedReceipt") }}</button>

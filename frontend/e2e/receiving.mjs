@@ -507,6 +507,40 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.unroute(isResult, delayResult);
   const handoff = panel.locator('[data-test="pending-operations-handoff"]');
   await handoff.getByText(/Give this operation reference to Operations/).waitFor();
+  const copyHandoff = handoff.locator('[data-test="copy-operations-handoff"]');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: { writeText: async value => { window.copyFixtureHandoff = value; } },
+    });
+  });
+  await copyHandoff.click();
+  await handoff.locator('[data-test="pending-handoff-copy-status"]').getByText(/Nothing has been sent to Operations/).waitFor();
+  const copiedHandoff = await page.evaluate(() => window.copyFixtureHandoff);
+  assert.ok(copiedHandoff.includes(reference));
+  assert.match(copiedHandoff, /SKU: RAM-001/);
+  assert.match(copiedHandoff, /2 pcs/);
+  assert.match(copiedHandoff, /A-01/);
+  await page.evaluate(() => {
+    let calls = 0;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => {
+        if (++calls === 1) return new Promise(resolve => { window.releaseFixtureHandoffCopy = resolve; });
+        return Promise.reject(new DOMException("Fixture denied copy", "NotAllowedError"));
+      } },
+    });
+  });
+  await copyHandoff.click();
+  await page.waitForFunction(() => typeof window.releaseFixtureHandoffCopy === "function");
+  await copyHandoff.click();
+  const fallback = handoff.locator('[data-test="pending-handoff-text"]');
+  await fallback.waitFor();
+  await page.evaluate(async () => {
+    window.releaseFixtureHandoffCopy();
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+  });
+  check("copying Operations handoff details stays local, and a late copy cannot hide the latest manual fallback",
+    await fallback.isVisible() && await fallback.textContent() === copiedHandoff && posts === 1);
   check("an unconfirmed receipt preserves its reference and directs to Operations without a stock write",
     posts === 1 && (await scenario({})).receipts === 0 && await panel.isVisible() &&
     await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
