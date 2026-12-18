@@ -62,7 +62,7 @@ def record(payload):
             repair.name, host, serial, encoded, evidence,
         ):
             raise AccessError("idempotency_conflict", 409, "This physical check reference already has different evidence.")
-        return {"component_check_id": old.name}
+        return {"component_check_id": old.name, "repair_id": repair.name, "operation_reference": reference}
     _require_repair_posting(_repair_profile(access.company_id))
     if repair.status != "in_repair":
         raise AccessError("repair_state", 409, "Record checked slots while the repair is in progress.")
@@ -79,7 +79,7 @@ def record(payload):
     row = frappe.get_doc({"doctype": CHECK, **scope, "repair": repair.name, "host_product": host, "device_serial": serial,
                           "evidence_reference": evidence, "components_json": encoded}).insert(ignore_permissions=True)
     _audit(access, repair, "repair_component_slots_checked", {"component_check": row.name, "observed_count": len(components)})
-    return {"component_check_id": row.name}
+    return {"component_check_id": row.name, "repair_id": repair.name, "operation_reference": reference}
 
 
 def latest(access, host_product, serial):

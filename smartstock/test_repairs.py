@@ -352,6 +352,8 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "components": invalid})),
                                  "validation_error")
             first_check = repair_component_checks.record(snapshot)
+            self.assertEqual((first_check["repair_id"], first_check["operation_reference"]),
+                             (snapshot["repair_id"], snapshot["operation_reference"]))
             self.assertEqual(repair_component_checks.record({**snapshot, "components": snapshot["components"][::-1]}), first_check)
             self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "components": [observed_b]})),
                              "idempotency_conflict")

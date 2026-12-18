@@ -3579,8 +3579,21 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
       await admin.reload();
       await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
-      const replaySlots = await fixturePostReply(admin, "record_repair_component_check",
-        () => physical.locator('[data-test="repair-component-check-retry"]').click());
+      const slotRetry = physical.locator('[data-test="repair-component-check-retry"]');
+      await admin.route(url => url.pathname.endsWith(".record_repair_component_check"), async route => {
+        const response = await route.fetch();
+        const payload = await response.json();
+        payload.message.operation_reference = "a0000000-0000-4000-8000-000000000009";
+        await route.fulfill({ response, json: payload });
+      }, { times: 1 });
+      const mismatchedSlots = await fixturePostReply(admin, "record_repair_component_check", () => slotRetry.click());
+      await physical.getByRole("alert").waitFor();
+      await physical.locator('[data-test="repair-component-check-pending"]').waitFor();
+      await slotRetry.waitFor();
+      check("component check acknowledgement for a different operation leaves the same check pending",
+        mismatchedSlots.body.operation_reference === savedSlots.body.operation_reference &&
+        await physical.locator('[data-test="repair-component-check-confirmed"]').count() === 0);
+      const replaySlots = await fixturePostReply(admin, "record_repair_component_check", () => slotRetry.click());
       assert.deepEqual(replaySlots, savedSlots);
       await physical.locator('[data-test="repair-component-check-confirmed"]').getByText(savedSlots.data.component_check_id, { exact: true }).waitFor();
       check("a technician records only the scanned slot on a verified device and can recover the same check after reload",

@@ -124,7 +124,10 @@ async function post(attempt: RepairComponentCheckRequest) {
   apiError.value = "";
   try {
     const result = await api.recordRepairComponentCheck(attempt);
-    if (!result?.component_check_id) throw new ApiError("server", 502, "Missing component check confirmation.");
+    if (typeof result?.component_check_id !== "string" || !idPattern.test(result.component_check_id)
+      || result.repair_id !== attempt.repair_id || result.operation_reference !== attempt.operation_reference) {
+      throw new ApiError("server", 502, "Missing or mismatched component check confirmation.");
+    }
     confirmed.value = result.component_check_id;
     resetRows();
     settled.value = true;

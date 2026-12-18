@@ -488,11 +488,11 @@ createServer(async (req, res) => {
         const snapshot = JSON.stringify(payload);
         const saved = checks.find(row => row.operation_reference === operation_reference);
         if (saved) return saved.snapshot === snapshot
-          ? send(res, 200, { message: { component_check_id: saved.component_check_id } })
+          ? send(res, 200, { message: { component_check_id: saved.component_check_id, repair_id: repair.repair_id, operation_reference } })
           : fail(res, 409, "idempotency_conflict", "Different component check.");
         const component_check_id = randomUUID();
         checks.push({ operation_reference, snapshot, component_check_id });
-        return send(res, 200, { message: { component_check_id } });
+        return send(res, 200, { message: { component_check_id, repair_id: repair.repair_id, operation_reference } });
       }
       if (m[1] === "record_repair_installation") {
         const installations = repair.installations ??= [];
