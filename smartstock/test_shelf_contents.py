@@ -85,24 +85,24 @@ class TestShelfContents(IntegrationTestCase):
             self.assertEqual(list_shelf_contents(COMPANY_A, search="nothing-here")["shelves"], [])
 
     def test_exact_barcode_reads_only_stock_in_assigned_warehouses(self):
-        # Keep the seeded balances in the same transaction across both actors.
+        # Use one session for rollback; change only the app actor for the second read.
         code = "000918273645"
-        with acting_as(ADMINISTRATOR):
+        with signed_in_as(ADMINISTRATOR):
             frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "barcode", code)
             put_stock(4)
             put_stock(6, LOCATION_A2_A01)
             all_stock = list_shelf_contents(COMPANY_A, search=code)
             self.assertEqual(all_stock["totals"]["on_hand"], "10")
-        with acting_as(SINGLE_RECEIVER):
-            result = list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1, search=f" {code} ")
-            assigned = list_shelf_contents(COMPANY_A, search=code)
-            self.assertEqual(assigned["totals"]["on_hand"], "4")
-            self.assertEqual([s["location_id"] for s in assigned["shelves"]], [LOCATION_A1_A01])
-            self.assertEqual(result["totals"]["on_hand"], "4")
-            self.assertEqual([s["location_id"] for s in result["shelves"]], [LOCATION_A1_A01])
-            self.assertNotIn("barcode", result["shelves"][0]["items"][0])
-            self.assertEqual(list_shelf_contents(COMPANY_A, search=code[:-1])["shelves"], [])
-            self.assertEqual(list_shelf_contents(COMPANY_A, search=code.lstrip("0"))["shelves"], [])
+            with acting_as(SINGLE_RECEIVER):
+                result = list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1, search=f" {code} ")
+                assigned = list_shelf_contents(COMPANY_A, search=code)
+                self.assertEqual(assigned["totals"]["on_hand"], "4")
+                self.assertEqual([s["location_id"] for s in assigned["shelves"]], [LOCATION_A1_A01])
+                self.assertEqual(result["totals"]["on_hand"], "4")
+                self.assertEqual([s["location_id"] for s in result["shelves"]], [LOCATION_A1_A01])
+                self.assertNotIn("barcode", result["shelves"][0]["items"][0])
+                self.assertEqual(list_shelf_contents(COMPANY_A, search=code[:-1])["shelves"], [])
+                self.assertEqual(list_shelf_contents(COMPANY_A, search=code.lstrip("0"))["shelves"], [])
 
     def test_scope_follows_role_and_company(self):
         from smartstock.fixture_data import WAREHOUSE_A1
