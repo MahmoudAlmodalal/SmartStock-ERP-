@@ -8,7 +8,7 @@ from frappe.utils.background_jobs import get_jobs
 from frappe.utils.file_manager import get_content_hash, save_file
 
 from smartstock.fixture_data import COMPANY_A
-from smartstock.restore_putaway_fixture import putaway_snapshot
+from smartstock.restore_putaway_fixture import putaway_race_snapshot, putaway_snapshot
 from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
 from smartstock.restore_tracked_fixture import tracked_snapshot
 
@@ -100,7 +100,7 @@ def snapshot():
     if re.fullmatch(RESTORE_SITE, frappe.local.site) and get_jobs(site=frappe.local.site).get(frappe.local.site):
         raise ValueError("Unexpected background jobs on the restore site.")
 
-    return {
+    snapshot = {
         "memberships": memberships,
         "companies": frappe.db.count("SmartStock Company"),
         "ledger": frappe.db.count("Stock Ledger Entry"),
@@ -113,3 +113,7 @@ def snapshot():
         "putaway_evidence": putaway_snapshot(),
         "tracked_evidence": tracked_snapshot(),
     }
+    race = putaway_race_snapshot()
+    if race is not None:
+        snapshot["putaway_race_evidence"] = race
+    return snapshot

@@ -106,3 +106,33 @@ def putaway_snapshot():
     if remaining is None or Decimal(str(remaining)) != Decimal(2):
         raise ValueError("Expected two units to remain on the synthetic incoming bench.")
     return fingerprint_rows(rows)
+
+
+RACE_SOURCE = "fixture-putaway-race-ci-a.smartstock.localhost"
+RACE_RESTORED = r"restore-putaway-race-ci-[a-z0-9]+\.smartstock\.localhost"
+
+
+def putaway_race_snapshot():
+    """Verify the single additional race winner on the exact disposable source or restore."""
+    site = frappe.local.site
+    if site != RACE_SOURCE and not re.fullmatch(RACE_RESTORED, site):
+        return None
+    original = putaway_snapshot()
+    access, shelf, _ = _fixture_scope()
+    seed_ref = operation_key(COMPANY_A, REF)
+    filters = {"company": COMPANY_A}
+    rows = frappe.get_all(DOCTYPE, filters=filters, fields=[*FIELDS, "name", "actor"])
+    seeded = [row for row in rows if row.operation_key == seed_ref]
+    winners = [row for row in rows if row.operation_key != seed_ref]
+    if len(seeded) != 1 or len(winners) != 1:
+        raise ValueError("Expected the seeded transfer and exactly one race winner.")
+    seed, winner = seeded[0], winners[0]
+    if (winner.source_receipt != seed.source_receipt or winner.source_detail != seed.source_detail
+        or winner.incoming_hold != seed.incoming_hold or winner.location != LOCATION_A1_A01
+        or winner.stock_entry == seed.stock_entry or winner.quantity != 2):
+        raise ValueError("The race winner does not match the original receipt's remaining two units.")
+    route = PutAwayRoute(access, seed.incoming_hold, LOCATION_A1_A01, shelf)
+    move = recover_registered_putaway(route, winner.operation_ref, seed.source_receipt, seed.source_detail, 2)
+    if not move or move.voucher != winner.stock_entry or move.child != winner.stock_entry_detail:
+        raise ValueError("The restored race winner does not match its native movement.")
+    return {"seed": original, "winner": fingerprint_rows(winners)}
