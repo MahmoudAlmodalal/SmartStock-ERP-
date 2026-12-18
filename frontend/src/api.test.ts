@@ -80,6 +80,16 @@ describe("live verification reads", () => {
       query: { company_id: "company", search: "RAM", page: "2", page_size: "100" },
     },
     {
+      endpoint: "list_movements",
+      read: () => api.movements("company", 2, "sku"),
+      query: { company_id: "company", product_id: "sku", page: "2", page_size: "10" },
+    },
+    {
+      endpoint: "list_movements",
+      read: () => api.movements("company"),
+      query: { company_id: "company", page: "1", page_size: "10" },
+    },
+    {
       endpoint: "stock_report_csv",
       read: () => api.stockReport("company"),
       query: { company_id: "company" },

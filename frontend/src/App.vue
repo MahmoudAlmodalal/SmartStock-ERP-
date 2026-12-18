@@ -59,11 +59,14 @@ const movementPage = ref(1);
 const movementTotal = ref(0);
 const movementBusy = ref(false);
 const movementFailed = ref(false);
+const movementProduct = ref<Pick<Balance, "product_id" | "sku"> | null>(null);
+const movementHeading = ref<HTMLHeadingElement>();
 let movementRequest = 0;
 
 function resetMovementHistory() {
   movementRequest++;
   movements.value = [];
+  movementProduct.value = null;
   movementPage.value = 1;
   movementTotal.value = 0;
   movementBusy.value = movementFailed.value = false;
@@ -464,16 +467,27 @@ async function refreshStockSearch() {
   }
 }
 
+function filterStockMovements(product: Pick<Balance, "product_id" | "sku"> | null) {
+  if (view.value !== "stock" || expired.value || offline.value ||
+      product?.product_id === movementProduct.value?.product_id) return;
+  movementProduct.value = product;
+  movementBusy.value = false;
+  void refreshStockMovements(1);
+  void nextTick(() => movementHeading.value?.focus());
+}
+
 async function refreshStockMovements(page = movementPage.value) {
   if (view.value !== "stock" || expired.value || offline.value || movementBusy.value) return;
   const id = companyId.value;
   const epoch = companyEpoch;
   const request = ++movementRequest;
+  const product = movementProduct.value?.product_id;
   const current = () => request === movementRequest && isCurrentCompany(id, epoch) && view.value === "stock";
   const read = async (number: number) => {
-    const result = await api.movements(id, number);
+    const result = await api.movements(id, number, product);
     if (result?.page !== number || result.page_size !== 10 || !Number.isSafeInteger(result.total) ||
-      result.total < 0 || !Array.isArray(result.movements)) {
+      result.total < 0 || !Array.isArray(result.movements) ||
+      (product && result.movements.some(row => row?.product_id !== product))) {
       throw new ApiError("server", 502, "Movement history did not match the requested page.");
     }
     return result;
@@ -961,7 +975,11 @@ const movementColumns=computed(()=>[
           <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
           <div v-for="b in (view === 'stock' && (stockUpdating || stockFailed) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
-              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span></p>
+              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span>
+              <button v-if="view === 'stock'" type="button" class="action" :disabled="expired || offline"
+                :aria-label="t('viewProductMovements', { sku: b.sku })" :data-product-id="b.product_id"
+                data-test="stock-product-movements" @click="filterStockMovements({ product_id: b.product_id, sku: b.sku })">{{ t("viewMovements") }}</button>
+            </p>
             <table class="mt-1 w-full text-sm">
               <thead><tr class="text-start text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th></tr></thead>
               <tbody>
@@ -976,11 +994,16 @@ const movementColumns=computed(()=>[
 
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="movement-history">
           <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-lg font-semibold">{{ t(view === "stock" ? "stockMovements" : "movements") }}</h2>
+            <h2 ref="movementHeading" tabindex="-1" class="text-lg font-semibold">{{ t(view === "stock" ? "stockMovements" : "movements") }}</h2>
             <button v-if="view === 'stock'" type="button" class="action" :disabled="movementBusy || expired || offline"
               data-test="movement-latest" @click="refreshStockMovements(1)">{{ t("refreshLatestMovements") }}</button>
           </div>
           <template v-if="view === 'stock'">
+            <div v-if="movementProduct" class="mb-2 flex flex-wrap items-center gap-2" data-test="movement-product-filter">
+              <span>{{ t("colSku") }}: <bdi class="code">{{ movementProduct.sku }}</bdi></span>
+              <button type="button" class="action" :disabled="expired || offline"
+                data-test="clear-movement-product" @click="filterStockMovements(null)">{{ t("allMovementProducts") }}</button>
+            </div>
             <p v-if="movementBusy" role="status" class="text-sm">{{ t("loading") }}</p>
             <div v-else-if="movementFailed" role="alert">{{ t("loadFailed") }}
               <button type="button" class="underline" :disabled="expired || offline" data-test="movement-retry" @click="refreshStockMovements()">{{ t("retry") }}</button>

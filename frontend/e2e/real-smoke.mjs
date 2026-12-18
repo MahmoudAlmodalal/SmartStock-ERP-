@@ -368,6 +368,34 @@ await shot("real-balances-after-reload");
     }
   }
 
+  {
+    const productMovements = page.locator('[data-test="stock-product-movements"]').first();
+    await productMovements.waitFor();
+    const productId = await productMovements.getAttribute("data-product-id");
+    assert.ok(productId);
+    const history = page.locator('[data-test="movement-history"]');
+    const initialHash = new URL(page.url()).hash;
+    const matches = (url, product) => url.origin === BASE && url.pathname.endsWith(".list_movements") &&
+      url.searchParams.get("company_id") === receiptScope.company_id &&
+      url.searchParams.get("page") === "1" && url.searchParams.get("product_id") === product;
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.ok() && matches(new URL(response.url()), productId)),
+      productMovements.click(),
+    ]);
+    const filtered = (await response.json()).message.movements;
+    assert.ok(filtered.length);
+    assert.ok(filtered.every(row => row.product_id === productId));
+    await history.locator('[data-test="movement"]:visible').first().waitFor();
+    await Promise.all([
+      page.waitForResponse(response => response.ok() && matches(new URL(response.url()), null)),
+      history.locator('[data-test="clear-movement-product"]').click(),
+    ]);
+    await history.locator('[data-test="movement"]:visible').first().waitFor();
+    assert.equal(await history.locator('[data-test="movement-product-filter"]').count(), 0);
+    assert.equal(new URL(page.url()).hash, initialHash);
+    check("real: viewing one Stock product filters authorized movements and leaves balance search intact", true);
+  }
+
   const transientSearch = isBalanceSearch("RAM-001");
   const reads = [];
   const record = request => {

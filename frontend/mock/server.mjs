@@ -1378,7 +1378,9 @@ createServer(async (req, res) => {
     case "list_movements": {
       if (company(companyId) !== true) return;
       const ids = scope(state.user).map((l) => l.id);
-      const items = state.movements.filter((x) => ids.includes(x.location_id) && WAREHOUSES[x.warehouse_id]?.company === companyId)
+      const product = q.get("product_id");
+      const items = state.movements.filter((x) => ids.includes(x.location_id) && WAREHOUSES[x.warehouse_id]?.company === companyId
+        && (!product || x.product_id === product))
         .map(x => ({
           ...x,
           sku: (PRODUCTS[x.product_id] ?? state.catalog.find(p => p.product_id === x.product_id))?.sku,

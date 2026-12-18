@@ -4750,6 +4750,119 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   }
 }
 
+// Drill down from a balance to just that SKU's ledger without changing the balances.
+{
+  await scenario({ reset: true, user: "admin" });
+  const prefix = "a0000000-0000-4000-";
+  const company = prefix + "8000-000000000001";
+  const api = mockBase + "/api/method/smartstock.api.v1.";
+  const post = async (endpoint, body) => {
+    const response = await fetch(api + endpoint, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company_id: company, ...body }),
+    });
+    assert.equal(response.ok, true, `could not seed ${endpoint}: HTTP ${response.status}`);
+    return (await response.json()).message;
+  };
+  const other = await post("create_product", { sku: "DISK-LEDGER", name: "Synthetic ledger disk", unit_code: "pcs" });
+  const ram = prefix + "8002-000000000001";
+  await scenario({ user: "single" });
+  for (const [i, product_id] of [ram, other.product_id].entries()) {
+    await post("post_receipt", {
+      product_id, warehouse_id: prefix + "8001-000000000001", location_id: prefix + "8003-000000000001",
+      quantity: "1", expected_unit_code: "pcs", operation_ref: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+    });
+  }
+  const page = await open("single", "en", false);
+  await page.click('[data-test="nav-stock"]');
+  await page.locator('[data-test="stock-updating"]').waitFor({ state: "hidden" });
+  const history = page.locator('[data-test="movement-history"]');
+  const rows = history.locator('[data-test="movement"]');
+  await rows.getByText("DISK-LEDGER", { exact: true }).waitFor();
+  await rows.getByText("RAM-001", { exact: true }).waitFor();
+  const query = (url, id) => url.pathname.endsWith(".list_movements") && url.searchParams.get("company_id") === company
+    && url.searchParams.get("page") === "1" && url.searchParams.get("product_id") === id;
+  const currentRoute = new URL(page.url()).hash;
+  const reads = [];
+  const capture = request => {
+    const endpoint = new URL(request.url()).pathname.split(".").at(-1);
+    if (["list_movements", "list_balances", "list_locations", "list_products"].includes(endpoint)) reads.push(endpoint);
+  };
+  page.on("request", capture);
+  try {
+    const [selected] = await Promise.all([
+      page.waitForResponse(response => response.ok() && query(new URL(response.url()), ram)),
+      page.getByRole("button", { name: "View movements for RAM-001", exact: true }).click(),
+    ]);
+    assert.deepEqual((await selected.json()).message.movements.map(row => row.product_id), [ram]);
+    await rows.getByText("RAM-001", { exact: true }).waitFor();
+    assert.equal(await rows.getByText("DISK-LEDGER", { exact: true }).count(), 0);
+    assert.equal(await history.locator('[data-test="movement-product-filter"]').getByText("RAM-001", { exact: true }).count(), 1);
+    await Promise.all([
+      page.waitForResponse(response => response.ok() && query(new URL(response.url()), null)),
+      history.getByRole("button", { name: "All products", exact: true }).click(),
+    ]);
+    await rows.getByText("DISK-LEDGER", { exact: true }).waitFor();
+    check("stock balance drills down to a SKU, then clears back to all movements without reading balances",
+      JSON.stringify(reads) === JSON.stringify(["list_movements", "list_movements"]) &&
+      new URL(page.url()).hash === currentRoute &&
+      await page.locator('[data-test="balance"]').count() === 2);
+
+    let unblock;
+    const gate = new Promise(resolve => { unblock = resolve; });
+    const previous = url => query(url, ram);
+    const hold = async route => { await gate; await route.continue(); };
+    await page.route(previous, hold);
+    try {
+      const pending = page.waitForRequest(request => previous(new URL(request.url())));
+      await page.getByRole("button", { name: "View movements for RAM-001", exact: true }).click();
+      await pending;
+      await Promise.all([
+        page.waitForResponse(response => response.ok() && query(new URL(response.url()), other.product_id)),
+        page.getByRole("button", { name: "View movements for DISK-LEDGER", exact: true }).click(),
+      ]);
+      await rows.getByText("DISK-LEDGER", { exact: true }).waitFor();
+      const oldReply = page.waitForResponse(response => response.ok() && previous(new URL(response.url())));
+      unblock();
+      await (await oldReply).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const sku = history.locator('[data-test="movement-product-filter"]');
+      check("a slower old SKU history cannot replace the product selected more recently",
+        await sku.getByText("DISK-LEDGER", { exact: true }).isVisible() &&
+        await rows.getByText("DISK-LEDGER", { exact: true }).isVisible() &&
+        await rows.getByText("RAM-001", { exact: true }).count() === 0);
+    } finally {
+      unblock();
+      await page.unroute(previous, hold);
+    }
+
+    // A malformed upstream response cannot be shown as this product's history.
+    await page.route(previous, async route => {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      const payload = await response.json();
+      assert.equal(payload.message.movements.length, 1);
+      payload.message.movements[0].product_id = other.product_id;
+      payload.message.movements[0].sku = "DISK-LEDGER";
+      await route.fulfill({ response, json: payload });
+    }, { times: 1 });
+    await page.getByRole("button", { name: "View movements for RAM-001", exact: true }).click();
+    const retry = history.locator('[data-test="movement-retry"]');
+    await retry.waitFor();
+    assert.equal(await history.locator('[data-test="movement"]:visible').count(), 0);
+    await Promise.all([
+      page.waitForResponse(response => response.ok() && previous(new URL(response.url()))),
+      retry.click(),
+    ]);
+    await rows.getByText("RAM-001", { exact: true }).waitFor();
+    check("a mismatched SKU response is hidden and Retry requests the same selected product",
+      !(await rows.getByText("DISK-LEDGER", { exact: true }).count()) &&
+      await history.locator('[data-test="movement-product-filter"]').getByText("RAM-001", { exact: true }).isVisible());
+  } finally {
+    page.off("request", capture);
+    await page.context().close();
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);
