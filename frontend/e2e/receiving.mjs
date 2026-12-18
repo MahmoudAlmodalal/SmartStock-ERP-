@@ -88,6 +88,27 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 1);
   check("warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
   await shot(page, "erp-warehouse");
+  const warehouseScan = page.locator('[data-test="warehouse-search"]');
+  const barcode = "000918273645";
+  for (const term of [barcode.slice(0, -1), barcode]) {
+    const fresh = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_shelf_contents") && url.searchParams.get("search") === term && response.ok();
+    });
+    await warehouseScan.fill(term);
+    await warehouseScan.press("Enter");
+    const stock = (await (await fresh).json()).message;
+    if (term !== barcode) {
+      await page.locator('[data-test="warehouse-empty"]').waitFor();
+      assert.equal(stock.total, 0);
+    } else {
+      await page.locator('[data-test="warehouse-item"]').first().waitFor();
+      check("warehouse scanner matches the full barcode with leading zeroes and not its prefix",
+        await warehouseScan.inputValue() === barcode &&
+        stock.shelves.flatMap(shelf => shelf.items).every(item => item.sku === "RAM-001") &&
+        await page.locator('[data-test="warehouse-total-on-hand"]').innerText() === "15");
+    }
+  }
   await page.fill('[data-test="warehouse-search"]', "");
   await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 2);
   await page.click('[data-test="nav-receiving"]');

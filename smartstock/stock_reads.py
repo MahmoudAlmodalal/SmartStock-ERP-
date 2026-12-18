@@ -7,7 +7,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.receipt_rules import format_quantity, page_window
-from smartstock.shelf_rules import items_view, shelf_view, summarize
+from smartstock.shelf_rules import items_view, product_matches, shelf_view, summarize
 
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
@@ -314,7 +314,7 @@ def list_shelf_contents(
         for p in frappe.get_all(
             PRODUCT,
             {"company": company.company_id},
-            ["name", "sku", "item", "unit_code"],
+            ["name", "sku", "item", "unit_code", "barcode"],
         )
     }
     item_names = {
@@ -340,6 +340,7 @@ def list_shelf_contents(
                 "product_id": product.name,
                 "sku": product.sku,
                 "name": item_names[product.item],
+                "barcode": product.barcode,
                 "unit_code": product.unit_code,
                 "quantity": row.actual_qty,
                 "reserved_quantity": row.reserved_stock or 0,
@@ -357,11 +358,13 @@ def list_shelf_contents(
         for row in locations
     ]
     rows, totals = shelf_view(shelves, grouped, search)
+    term = (search or "").strip()
     if not warehouse_id:
-        needle = (search or "").strip().casefold()
+        needle = term.casefold()
         matching_products = {
             product.item for product in products.values()
             if needle in " ".join([product.sku, item_names.get(product.item) or "", QUARANTINE]).casefold()
+            or product.barcode == term
         }
         totals["unavailable"] = format_quantity(sum(
             (Decimal(str(row.actual_qty)) for row in quarantine_stock(company) if row.item_code in matching_products),
@@ -378,15 +381,15 @@ def list_shelf_contents(
             },
             ["item_code", "actual_qty", "reserved_stock"],
         )
-        needle = (search or "").strip().upper()
         staging_rows = [
             row
             for row in staging_rows
             if (row.actual_qty or row.reserved_stock)
-            and (
-                not needle
-                or needle in products[row.item_code].sku.upper()
-                or needle in (item_names[products[row.item_code].item] or "").upper()
+            and product_matches(
+                term,
+                products[row.item_code].sku,
+                item_names[row.item_code],
+                products[row.item_code].barcode,
             )
         ]
         if staging_rows:

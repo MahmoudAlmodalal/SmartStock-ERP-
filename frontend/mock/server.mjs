@@ -38,7 +38,7 @@ const LOCATIONS = [
   { id: L.c1, wh: WB, code: "A-01" },
 ];
 const PRODUCTS = {
-  [P_A]: { company: A, sku: "RAM-001", name: "Fixture memory module", unit: "pcs" },
+  [P_A]: { company: A, sku: "RAM-001", name: "Fixture memory module", unit: "pcs", barcode: "000918273645" },
   [P_B]: { company: B, sku: "RAM-001", name: "Fixture memory module", unit: "pcs" },
 };
 const USERS = {
@@ -1302,7 +1302,9 @@ createServer(async (req, res) => {
     case "list_shelf_contents": {
       if (company(companyId) !== true) return;
       const whFilter = q.get("warehouse_id");
-      const needle = (q.get("search") ?? "").trim().toUpperCase();
+      const term = (q.get("search") ?? "").trim();
+      const needle = term.toUpperCase();
+      const matchesProduct = p => p.sku.toUpperCase().includes(needle) || p.name.toUpperCase().includes(needle) || p.barcode === term;
       const canManageCatalog = ["Administrator", "Owner"].includes(u.role);
       const shelves = [...LOCATIONS, ...state.newLocs]
         .filter((l) => WAREHOUSES[l.wh]?.company === companyId && (!whFilter || l.wh === whFilter))
@@ -1310,28 +1312,26 @@ createServer(async (req, res) => {
       const productRows = [
         ...Object.entries(PRODUCTS)
           .filter(([, p]) => p.company === companyId)
-          .map(([pid, p]) => ({ product_id: pid, sku: p.sku, name: p.name, unit: p.unit })),
-        ...state.catalog.map((p) => ({ product_id: p.product_id, sku: p.sku, name: p.name, unit: p.unit_code })),
+          .map(([pid, p]) => ({ product_id: pid, sku: p.sku, name: p.name, unit: p.unit, barcode: p.barcode })),
+        ...state.catalog.map((p) => ({ product_id: p.product_id, sku: p.sku, name: p.name, unit: p.unit_code, barcode: p.barcode })),
       ];
       const stagingItems = whFilter ? [] : productRows
-        .filter((p) => state.staging.get(p.product_id))
+        .filter((p) => state.staging.get(p.product_id) && matchesProduct(p))
         .map((p) => {
           const quantity = state.staging.get(p.product_id);
           return { product_id: p.product_id, sku: p.sku, name: p.name, unit_code: p.unit, quantity: String(quantity), reserved_quantity: "0", available_quantity: String(quantity) };
-        })
-        .filter((i) => !needle || i.sku.toUpperCase().includes(needle) || i.name.toUpperCase().includes(needle));
+        });
       const stagingOnHand = stagingItems.reduce((s, i) => s + Number(i.quantity), 0);
       const staging = stagingItems.length ? { warehouse: "SmartStock Staging", items: stagingItems, totals: { lines: stagingItems.length, on_hand: String(stagingOnHand), reserved: "0", available: String(stagingOnHand) } } : null;
       const rows = [];
       for (const l of shelves) {
         const shelfHit = !needle || l.code.toUpperCase().includes(needle) || (l.label ?? "").toUpperCase().includes(needle) || WAREHOUSES[l.wh].name.toUpperCase().includes(needle);
         const items = productRows
-          .filter((p) => state.stock.get(`${p.product_id}|${l.id}`))
+          .filter((p) => state.stock.get(`${p.product_id}|${l.id}`) && (shelfHit || matchesProduct(p)))
           .map((p) => {
             const quantity = state.stock.get(`${p.product_id}|${l.id}`);
             return { product_id: p.product_id, sku: p.sku, name: p.name, unit_code: p.unit, quantity: String(quantity), reserved_quantity: "0", available_quantity: String(quantity) };
-          })
-          .filter((i) => shelfHit || i.sku.toUpperCase().includes(needle) || i.name.toUpperCase().includes(needle));
+          });
         if (needle && !shelfHit && !items.length) continue;
         const onHand = items.reduce((s, i) => s + Number(i.quantity), 0);
         rows.push({

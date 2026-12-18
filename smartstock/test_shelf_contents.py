@@ -9,6 +9,7 @@ from smartstock.fixture_data import (
     COMPANY_A,
     COMPANY_B,
     LOCATION_A1_A01,
+    LOCATION_A2_A01,
     OWNER,
     PRODUCT_A,
     SINGLE_RECEIVER,
@@ -82,6 +83,25 @@ class TestShelfContents(IntegrationTestCase):
             self.assertEqual(by_sku["totals"]["on_hand"], "4")
             self.assertEqual(list_shelf_contents(COMPANY_A, search="nothing-here")["shelves"], [])
 
+    def test_exact_barcode_reads_only_stock_in_assigned_warehouses(self):
+        code = "000918273645"
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "barcode", code)
+            put_stock(4)
+            put_stock(6, LOCATION_A2_A01)
+            all_stock = list_shelf_contents(COMPANY_A, search=code)
+            self.assertEqual(all_stock["totals"]["on_hand"], "10")
+        with signed_in_as(SINGLE_RECEIVER):
+            result = list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1, search=f" {code} ")
+            assigned = list_shelf_contents(COMPANY_A, search=code)
+            self.assertEqual(assigned["totals"]["on_hand"], "4")
+            self.assertEqual([s["location_id"] for s in assigned["shelves"]], [LOCATION_A1_A01])
+            self.assertEqual(result["totals"]["on_hand"], "4")
+            self.assertEqual([s["location_id"] for s in result["shelves"]], [LOCATION_A1_A01])
+            self.assertNotIn("barcode", result["shelves"][0]["items"][0])
+            self.assertEqual(list_shelf_contents(COMPANY_A, search=code[:-1])["shelves"], [])
+            self.assertEqual(list_shelf_contents(COMPANY_A, search=code.lstrip("0"))["shelves"], [])
+
     def test_scope_follows_role_and_company(self):
         from smartstock.fixture_data import WAREHOUSE_A1
 
@@ -110,6 +130,8 @@ class TestShelfContents(IntegrationTestCase):
 
     def test_picked_pieces_move_to_staging_and_out_of_the_shelf_totals(self):
         with signed_in_as(ADMINISTRATOR):
+            scan = "000918273646"
+            frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "barcode", scan)
             (order,) = reserved_orders("ST-1\ti1\t2026-12-01\tRAM-001\t2")
             shelf_before = list_shelf_contents(COMPANY_A)["totals"]["on_hand"]
             confirm_pick({"company_id": COMPANY_A, "order_id": order})
@@ -117,4 +139,8 @@ class TestShelfContents(IntegrationTestCase):
             self.assertLess(int(view["totals"]["on_hand"]), int(shelf_before))
             self.assertEqual(view["staging"]["totals"]["on_hand"], "2")
             self.assertEqual(view["staging"]["items"][0]["sku"], "RAM-001")
+            by_scan = list_shelf_contents(COMPANY_A, search=scan)
+            self.assertEqual(by_scan["staging"]["totals"]["on_hand"], "2")
+            self.assertEqual([i["sku"] for i in by_scan["staging"]["items"]], ["RAM-001"])
+            self.assertIsNone(list_shelf_contents(COMPANY_A, search=scan[:-1])["staging"])
             self.assertIsNone(list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1)["staging"])

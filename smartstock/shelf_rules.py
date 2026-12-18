@@ -19,6 +19,11 @@ def _matches(needle: str, *values: str | None) -> bool:
     return any(needle in (value or "").upper() for value in values)
 
 
+def product_matches(search: str, sku: str | None, name: str | None, barcode: str | None) -> bool:
+    """Keep text search broad and treat a barcode as an exact identifier."""
+    return _matches(search.upper(), sku, name) or (bool(barcode) and barcode == search)
+
+
 def _item(row: dict) -> dict:
     """One shelf line with exact on-hand, reserved and available quantities."""
     on_hand = _quantity(row.get("quantity"))
@@ -64,12 +69,13 @@ def shelf_view(
     ``shelves`` rows carry ``location_id``, ``location_code``, ``label``,
     ``warehouse_id``, ``warehouse_name`` and ``active``. ``items_by_shelf``
     maps a location ID to rows with ``product_id``, ``sku``, ``name``,
-    ``unit_code``, ``quantity`` and ``reserved_quantity``.
+    ``unit_code``, ``quantity``, ``reserved_quantity`` and optional ``barcode``.
 
-    A search term matches a shelf code, label or warehouse name (keeping the
-    whole shelf) or a SKU or product name (keeping only the matching items).
+    A shelf code, label or warehouse name keeps the whole shelf. A SKU,
+    product name or exact barcode keeps only the matching items.
     """
-    needle = (search or "").strip().upper()
+    term = (search or "").strip()
+    needle = term.upper()
     rows = []
     for shelf in sorted(
         shelves,
@@ -85,7 +91,7 @@ def shelf_view(
         shown = (
             items
             if shelf_hit
-            else [i for i in items if _matches(needle, i.get("sku"), i.get("name"))]
+            else [i for i in items if product_matches(term, i.get("sku"), i.get("name"), i.get("barcode"))]
         )
         if needle and not shelf_hit and not shown:
             continue
