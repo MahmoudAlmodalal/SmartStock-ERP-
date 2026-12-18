@@ -1189,7 +1189,7 @@ createServer(async (req, res) => {
     }
     case "list_products": {
       if (company(companyId) !== true) return;
-      const base = Object.entries(PRODUCTS).filter(([, p]) => p.company === companyId).map(([id, p]) => ({ product_id: id, sku: p.sku, name: p.name, unit_code: p.unit, barcode: "", active: true }));
+      const base = Object.entries(PRODUCTS).filter(([, p]) => p.company === companyId).map(([id, p]) => ({ product_id: id, sku: p.sku, name: p.name, unit_code: p.unit, barcode: p.barcode ?? "", active: true }));
       const extra = companyId === A ? state.catalog.map((p) => ({ ...p })) : [];
       let items = [...base, ...extra].map((p) => ({ revision:"initial", ...p, ...(state.pOver[p.product_id] ?? {}) }));
       const needle = (q.get("search") ?? "").toUpperCase();
