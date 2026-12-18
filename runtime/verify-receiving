@@ -126,7 +126,16 @@ def verify(site, port, cookies, password):
                 "quantity": quantity, "expected_unit_code": "pcs", **extra}
 
     first_request = receipt(d.LOCATION_A1_A01, "10")
+    lookup = {**company, "warehouse_id": d.WAREHOUSE_A1, "operation_ref": first_request["operation_ref"]}
+    require(ok(api(site, port, "receipt_result", single, lookup)) == {"status": "unconfirmed"},
+            "A receipt without a committed acknowledgment must remain unconfirmed")
     first = ok(api(site, port, "post_receipt", single, csrf=csrf_single, post=first_request), 201)
+    require(ok(api(site, port, "receipt_result", single, lookup)) == {"status": "recorded", "receipt": first},
+            "A receipt-result read must recover the original committed acknowledgment")
+    require(ok(api(site, port, "receipt_result", both, lookup)) == {"status": "unconfirmed"},
+            "A different receiver must not read another receiver's acknowledgment")
+    err(api(site, port, "receipt_result", viewer, lookup), 403, "permission_denied")
+    print("PASS read-only receipt result distinguishes recorded from unconfirmed for the same receiver", flush=True)
     second = ok(api(site, port, "post_receipt", single, csrf=csrf_single,
                     post=receipt(d.LOCATION_A1_B03, "5")), 201)
     for body, quantity in ((first, "10"), (second, "5")):

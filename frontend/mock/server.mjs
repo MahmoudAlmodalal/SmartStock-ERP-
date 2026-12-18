@@ -1696,6 +1696,19 @@ createServer(async (req, res) => {
       line.history.push({actor:u.login,target:line.assignee,reason:body.reason,time:new Date().toISOString(),action});
       return send(res,200,{message:line});
     }
+    case "receipt_result": {
+      if (company(companyId) !== true) return;
+      const warehouse = q.get("warehouse_id");
+      if (!u.receive || !u.warehouses.includes(warehouse) || WAREHOUSES[warehouse]?.company !== companyId) {
+        return fail(res, 403, "permission_denied", "Receiving is forbidden for this warehouse.");
+      }
+      const saved = state.receipts.get(q.get("operation_ref"));
+      if (saved?.company !== companyId || saved?.actor !== u.login || saved.body.warehouse_id !== warehouse) {
+        return send(res, 200, { message: { status: "unconfirmed" } });
+      }
+      const { serial_numbers, batch_number, ...receipt } = saved.body;
+      return send(res, 200, { message: { status: "recorded", receipt } });
+    }
     case "post_receipt": break;
     default: return send(res,404,{});
   }
@@ -1731,7 +1744,7 @@ createServer(async (req, res) => {
         posted_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
         serial_numbers: serials, batch_number: body.batch_number,
       };
-      state.receipts.set(body.operation_ref, { key, body: out });
+      state.receipts.set(body.operation_ref, { key, body: out, company: body.company_id, actor: u.login });
       const sk = `${body.product_id}|${body.location_id}`;
       state.stock.set(sk, (state.stock.get(sk) ?? 0) + qty);
       state.movements.push({ movement_id: out.movement_id, posted_at: out.posted_at, type: "receipt", operation_ref: body.operation_ref, actor: u.login, product_id: body.product_id, warehouse_id: body.warehouse_id, location_id: body.location_id, unit, quantity: body.quantity });

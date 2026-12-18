@@ -7,7 +7,7 @@ from typing import Any
 
 import frappe
 
-from smartstock.access import AccessError, COMPANY
+from smartstock.access import AccessError, COMPANY, public_uuid
 from smartstock.blind_count_discrepancies import rehearsal_movement_guard_enabled
 from smartstock.posting import POSTING_ENTRY_TYPE, POSTING_USER
 from smartstock.receipt_rules import (
@@ -15,12 +15,36 @@ from smartstock.receipt_rules import (
     canonical_request,
     request_hash,
 )
-from smartstock.receiving import authorize_receiving
+from smartstock.receiving import authorize_receiving, receiving_warehouse_scope
 
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
 RECEIPT = "SmartStock Receipt"
 RECEIPT_GUARD_PROFILE = "smartstock_blind_count_receipt_guard"
+
+
+def receipt_result(company_id: str, warehouse_id: str, operation_ref: str) -> dict[str, Any]:
+    """Report this receiver's historical result; never treat absence as permission to start over."""
+    company, warehouse_id, _warehouse = receiving_warehouse_scope(company_id, warehouse_id)
+    operation_ref = public_uuid(operation_ref, "operation_ref")
+    row = frappe.db.get_value(
+        RECEIPT,
+        {"company": company.company_id, "warehouse": warehouse_id, "actor": company.actor,
+         "operation_ref": operation_ref},
+        ["stock_entry", "response"],
+        as_dict=True,
+    )
+    if not row or not row.stock_entry or not row.response:
+        return {"status": "unconfirmed"}
+    try:
+        receipt = json.loads(row.response)
+    except (TypeError, ValueError):
+        return {"status": "unconfirmed"}
+    keys = ("movement_id", "operation_ref", "product_id", "warehouse_id", "location_id", "quantity", "unit", "posted_at")
+    if (not isinstance(receipt, dict) or any(not isinstance(receipt.get(key), str) or not receipt[key] for key in keys)
+            or receipt["operation_ref"] != operation_ref or receipt["warehouse_id"] != warehouse_id):
+        return {"status": "unconfirmed"}
+    return {"status": "recorded", "receipt": {key: receipt[key] for key in keys}}
 
 
 def count_rehearsal_receipts_enabled(company_id: str) -> bool:

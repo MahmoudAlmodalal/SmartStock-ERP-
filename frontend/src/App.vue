@@ -100,6 +100,9 @@ const replayed = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
+const receiptResultBusy = ref(false);
+const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; reference: string }>();
+let receiptResultTicket = 0;
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
 const views = computed(() => permitted(caps.value, ctx.value?.blind_count_workspace === true));
@@ -723,6 +726,38 @@ function confirm() {
   return send(request);
 }
 
+async function checkPendingReceipt() {
+  const request = pending.value;
+  if (!request || receiptResultBusy.value || busy.value || expired.value || offline.value || !companyReady.value) return;
+  const initialKey = key.value;
+  const ticket = ++receiptResultTicket;
+  const current = () => ticket === receiptResultTicket && key.value === initialKey && companyReady.value &&
+    view.value === "receiving" && pending.value?.operation_ref === request.operation_ref;
+  receiptResultBusy.value = true;
+  receiptResultCheck.value = undefined;
+  try {
+    const reply = await api.receiptResult(request.company_id, request.warehouse_id, request.operation_ref);
+    if (!current()) return;
+    if (reply?.status === "unconfirmed") {
+      receiptResultCheck.value = { status: "unconfirmed" };
+    } else if (reply?.status === "recorded" && typeof reply.receipt?.movement_id === "string" && reply.receipt.movement_id &&
+        reply.receipt.operation_ref === request.operation_ref && reply.receipt.warehouse_id === request.warehouse_id &&
+        reply.receipt.location_id === request.location_id && reply.receipt.product_id === request.product_id &&
+        reply.receipt.quantity === request.quantity && reply.receipt.unit === request.expected_unit_code) {
+      receiptResultCheck.value = { status: "recorded", reference: reply.receipt.movement_id };
+    } else {
+      receiptResultCheck.value = { status: "error" };
+    }
+  } catch (e) {
+    if (current()) {
+      noteSession(e);
+      receiptResultCheck.value = { status: "error" };
+    }
+  } finally {
+    if (current()) receiptResultBusy.value = false;
+  }
+}
+
 function retryPending() {
   receiptDiscardError.value = false;
   if (pending.value) return send(pending.value);
@@ -754,6 +789,11 @@ watch(companyId, (next, previous) => {
     if (parseRoute(location.hash).companyId !== next) { query.value = new URLSearchParams(); view.value = "home"; }
     loadCompany();
   }
+}, { flush: "sync" });
+watch([key, () => pending.value?.operation_ref, view], () => {
+  receiptResultTicket++;
+  receiptResultBusy.value = false;
+  receiptResultCheck.value = undefined;
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
   serialText.value = batchNumber.value = "";
@@ -909,6 +949,13 @@ const movementColumns=computed(()=>[
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ unitLabel(pending.expected_unit_code) }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-3 flex gap-3">
+          <p v-if="receiptResultCheck" class="mt-1 text-sm" role="status" data-test="receipt-result-status">
+            {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.reference }) :
+              t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}
+          </p>
+          <div class="mt-3 flex flex-wrap gap-3">
+            <button :class="[button, 'border border-slate-500']" :disabled="receiptResultBusy || busy || expired || offline"
+              data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
             <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
             <button :class="[button, 'border border-slate-500']" :disabled="busy" @click="discardPending">{{ t("pendingDiscard") }}</button>
           </div>

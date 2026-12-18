@@ -7,6 +7,7 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
 from smartstock.fixture_data import (
+    ADMINISTRATOR,
     APPROVED_RATE,
     BOTH_RECEIVER,
     COMPANY_A,
@@ -21,12 +22,13 @@ from smartstock.fixture_data import (
     WAREHOUSE_A1,
     WAREHOUSE_A2,
 )
-from smartstock.receipts import post_receipt
+from smartstock.receipts import post_receipt, receipt_result
 from smartstock.stock_reads import (
     list_balances,
     list_locations,
     list_movements,
 )
+from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
 
 RECEIPT = "SmartStock Receipt"
@@ -109,6 +111,26 @@ class TestReceiptApi(IntegrationTestCase):
             self.assertEqual(scoped, [{"company": COMPANY_A, "stock_entry": ["in", [original]]}])
             row = next(row for row in result["movements"] if row["movement_id"] == posted["movement_id"])
             self.assertEqual((row["type"], row["operation_ref"], row["actor"]), ("receipt", OP1, SINGLE_RECEIVER))
+
+    def test_recorded_receipt_lookup_is_read_only_and_own_assigned_warehouse_only(self):
+        with signed_in_as(SINGLE_RECEIVER):
+            self.assertEqual(receipt_result(COMPANY_A, WAREHOUSE_A1, OP1), {"status": "unconfirmed"})
+            status, posted = post_receipt(receipt(OP1, quantity="3"))
+            self.assertEqual(status, 201)
+            before = frappe.db.count("Stock Ledger Entry", {"item_code": ITEM_A})
+            self.assertEqual(receipt_result(COMPANY_A, WAREHOUSE_A1, OP1), {"status": "recorded", "receipt": posted})
+            with acting_as(BOTH_RECEIVER):
+                self.assertEqual(receipt_result(COMPANY_A, WAREHOUSE_A1, OP1), {"status": "unconfirmed"})
+            self.assertEqual(denied_code(self, lambda: receipt_result(COMPANY_A, WAREHOUSE_A2, OP1)), "permission_denied")
+            with acting_as(VIEWER):
+                self.assertEqual(denied_code(self, lambda: receipt_result(COMPANY_A, WAREHOUSE_A1, OP1)), "permission_denied")
+            # Archiving does not revoke the original receipt acknowledgment.
+            with acting_as(ADMINISTRATOR):
+                from smartstock.catalog import update_product
+                update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "active": 0})
+            self.assertEqual(receipt_result(COMPANY_A, WAREHOUSE_A1, OP1), {"status": "recorded", "receipt": posted})
+            self.assertEqual(frappe.db.count("Stock Ledger Entry", {"item_code": ITEM_A}), before)
+            self.assertEqual(frappe.db.count(RECEIPT, {"company": COMPANY_A}), 1)
 
     def test_missing_rate_writes_nothing(self):
         with signed_in_as(SINGLE_RECEIVER):
