@@ -922,7 +922,8 @@ export default {
   countCounted: "Counted quantity",
   countInvalid: "Enter a whole number, zero or more, and choose a product and a shelf.",
   countSave: "Save count",
-  reportDownload: "Download stock report (CSV)",
+  reportDownload: "Download full stock report (CSV)",
+  reportDownloadFullScope: "The report includes all shelves you can access, not just the search results.",
   reportDownloadFailed: "The stock report could not be downloaded. Try again.",
   sync: {
     pending: "Waiting to be sent to accounting",

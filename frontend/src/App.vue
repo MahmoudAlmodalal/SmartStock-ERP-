@@ -874,7 +874,9 @@ const movementColumns=computed(()=>[
           :key="companyId + ctx.user.login" :company-id="companyId" :login="ctx.user.login" @session-changed="noteSession" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
-          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending"
+            :aria-describedby="filter.trim() ? 'stock-report-scope' : undefined" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <p v-if="view === 'stock' && filter.trim()" id="stock-report-scope" class="mb-2 subtle" data-test="stock-report-scope">{{ t("reportDownloadFullScope") }}</p>
           <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
           <button v-if="view === 'stock'" type="button" class="mb-2 ms-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="stock-refresh"
             :disabled="stockUpdating || expired || offline" @click="refreshVisibleStock">{{ t("stockRefresh") }}</button>

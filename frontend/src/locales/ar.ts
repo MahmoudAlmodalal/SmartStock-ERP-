@@ -924,7 +924,8 @@ const ar: typeof en = {
   countCounted: "الكمية المعدودة",
   countInvalid: "اكتب رقم صحيح من صفر وطالع، واختار منتج ورف.",
   countSave: "احفظ الجرد",
-  reportDownload: "نزّل تقرير المخزون (CSV)",
+  reportDownload: "نزّل تقرير المخزون الكامل (CSV)",
+  reportDownloadFullScope: "التقرير يشمل كل الرفوف اللي إلك صلاحية تشوفها، مش بس نتائج البحث.",
   reportDownloadFailed: "تعذّر تنزيل تقرير المخزون. حاول مرة أخرى.",
   sync: {
     pending: "بانتظار الإرسال للمحاسبة",

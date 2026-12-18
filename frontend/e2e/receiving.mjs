@@ -126,6 +126,11 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const csvPath = await download.path();
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");
   check("the stock report downloads as a CSV with the header and both shelves", download.suggestedFilename() === "stock-report.csv" && csvText.includes("warehouse,shelf,sku,unit,on_hand,reserved,available") && csvText.includes("A-01") && csvText.includes("B-03"));
+  const scope = page.locator('[data-test="stock-report-scope"]');
+  check("the full Stock CSV is identified as independent of the visible search",
+    await scope.isVisible() &&
+    await scope.innerText() === "The report includes all shelves you can access, not just the search results." &&
+    await page.locator('[data-test="report-download"]').getAttribute("aria-describedby") === await scope.getAttribute("id"));
   await shot(page, "erp-stock-report");
   const stockScan = page.locator('[data-test="stock-filter"]');
   const stockBarcode = "000918273645";

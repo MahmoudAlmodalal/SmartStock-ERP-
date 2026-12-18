@@ -924,7 +924,8 @@ const de: typeof en = {
   countCounted: "Gezählte Menge",
   countInvalid: "Ganze Zahl ab null eingeben und Produkt sowie Regal wählen.",
   countSave: "Zählung speichern",
-  reportDownload: "Bestandsbericht herunterladen (CSV)",
+  reportDownload: "Vollständigen Bestandsbericht herunterladen (CSV)",
+  reportDownloadFullScope: "Der Bericht umfasst alle Regale, für die du Zugriff hast, nicht nur die Suchergebnisse.",
   reportDownloadFailed: "Der Bestandsbericht konnte nicht heruntergeladen werden. Versuchen Sie es erneut.",
   sync: {
     pending: "Wartet auf Übergabe an die Buchhaltung",

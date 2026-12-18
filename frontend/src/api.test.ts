@@ -80,6 +80,11 @@ describe("live verification reads", () => {
       query: { company_id: "company", search: "RAM", page: "2", page_size: "100" },
     },
     {
+      endpoint: "stock_report_csv",
+      read: () => api.stockReport("company"),
+      query: { company_id: "company" },
+    },
+    {
       endpoint: "get_invoice",
       read: () => api.getInvoice("company", "order", "shipment"),
       query: { company_id: "company", order_id: "order", shipment_id: "shipment" },
