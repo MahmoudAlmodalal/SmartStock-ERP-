@@ -493,7 +493,11 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await scenario({ dropNext: true });
   await page.click('[data-test="confirm"]');
   const pending = page.locator('[data-test="pending"]');
-  await pending.locator('[data-test="receipt-check-result"]').click();
+  const [readResult] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith(".receipt_result") && response.ok()),
+    pending.locator('[data-test="receipt-check-result"]').click(),
+  ]);
+  const originalTime = (await readResult.json()).message.receipt.posted_at;
   const view = pending.locator('[data-test="view-recorded-receipt"]');
   await view.waitFor();
   const referenceText = await pending.locator('[data-test="receipt-result-status"]').innerText();
@@ -520,6 +524,14 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const done = page.locator('[data-test="done"]');
   await done.locator('[data-test="receipt-read-only"]').waitFor();
   assert.ok((await done.innerText()).includes(reference));
+  const postedAt = done.locator('[data-test="receipt-posting-time"]');
+  const expectedTime = await page.evaluate(iso =>
+    new Intl.DateTimeFormat("en", { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }).format(new Date(iso)),
+  originalTime);
+  check("receipt recovery displays the original server timestamp in UTC without posting again",
+    await postedAt.getAttribute("datetime") === originalTime &&
+    await postedAt.innerText() === expectedTime &&
+    (await done.innerText()).includes("Posted (UTC)") && posts === 1);
   assert.equal(await pending.count(), 0);
   await page.reload();
   await page.locator('[data-test="review"]').waitFor();

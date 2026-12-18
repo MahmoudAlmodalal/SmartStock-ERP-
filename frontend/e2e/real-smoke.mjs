@@ -252,6 +252,10 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
     const receipt = viewer.locator('[data-test="done"]');
     await receipt.locator('[data-test="receipt-read-only"]').waitFor();
     assert.ok((await receipt.innerText()).includes(sent.data.movement_id));
+    const postedAt = receipt.locator('[data-test="receipt-posting-time"]');
+    check("real: recorded receipt shows the same ERPNext submission timestamp, without replaying",
+      await postedAt.getAttribute("datetime") === sent.data.posted_at &&
+      (await receipt.innerText()).includes("Posted (UTC)") && writes === 0);
     await viewer.reload();
     await viewer.locator('[data-test="review"]').waitFor();
     const recoveryShelf = await readShelf();
