@@ -100,6 +100,11 @@ def list_movements(
     )
 
 
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def receipt_result(company_id: str, warehouse_id: str, operation_ref: str):
+    return _guard(lambda: receipts.receipt_result(company_id, warehouse_id, operation_ref))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def post_receipt():
     def run():
