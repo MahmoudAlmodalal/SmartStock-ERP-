@@ -118,6 +118,50 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.context().close();
 }
 
+// An authoritative unit rejection recovers the same off-page SKU without carrying quantity.
+{
+  await scenario({ reset: true, largeCatalog: true });
+  const page = await open("single", "en", false);
+  const picker = page.locator('[data-test="product"]');
+  await picker.waitFor();
+  const exactOption = picker.locator("option").filter({ hasText: /^DEMO-101 ·/ });
+  assert.equal(await exactOption.count(), 0);
+  await page.fill('[data-test="receiving-sku-search"]', "DEMO-101");
+  await exactOption.waitFor({ state: "attached" });
+  const id = await exactOption.getAttribute("value");
+  assert.ok(id);
+  await picker.selectOption(id);
+  await page.fill('[data-test="shelf-search"]', "A-01");
+  await page.getByRole("radio").first().check();
+  await page.fill('[data-test="quantity"]', "2");
+  await page.click('[data-test="review"]');
+  let posts = 0, lookups = 0;
+  const mismatch = url => url.pathname.endsWith(".post_receipt");
+  const lookup = url => url.pathname.endsWith(".list_products") && url.searchParams.get("search") === "DEMO-101"
+    && url.searchParams.get("exact") === "1";
+  await page.route(mismatch, route => {
+    posts++;
+    return route.fulfill({ status: 409, json: { error: { code: "unit_mismatch" } } });
+  });
+  await page.route(lookup, async route => {
+    lookups++;
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    const payload = await response.json();
+    assert.equal(payload.message.products[0]?.product_id, id);
+    payload.message.products[0].unit_code = "box";
+    await route.fulfill({ response, json: payload });
+  });
+  await page.click('[data-test="confirm"]');
+  await page.locator('[data-test="unit"]').getByText("box", { exact: true }).waitFor();
+  assert.equal(await picker.inputValue(), id);
+  assert.equal(await page.locator('[data-test="quantity"]').inputValue(), "");
+  await page.click('[data-test="review"]');
+  check("a changed off-page receiving unit is reloaded exactly once and requires a new quantity before posting",
+    posts === 1 && lookups === 1 && await page.locator('[data-test="confirm"]').count() === 0);
+  await page.context().close();
+}
+
 // 1. Two receipts, then reload shows both postings and total 15.
 {
   const page = await open("single");

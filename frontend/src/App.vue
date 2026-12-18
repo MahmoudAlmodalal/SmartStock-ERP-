@@ -623,6 +623,7 @@ function clearSettledReceipt(receiptKey: string, operationRef: string) {
 async function send(request: ReceiptRequest) {
   if (expired.value || offline.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
   const receiptKey = key.value;
+  const receiptEpoch = companyEpoch;
   const isCurrentReceipt = () => companyReady.value && key.value === receiptKey && pending.value?.operation_ref === request.operation_ref;
   busy.value = true;
   error.value = null;
@@ -656,12 +657,18 @@ async function send(request: ReceiptRequest) {
         fieldErrors.value = { ...fieldErrors.value, shelf: true };
         await refresh();
       } else if (failure.code === "unit_mismatch") {
-        await refresh();
+        quantity.value = serialText.value = batchNumber.value = "";
         const selected = receiptProduct.value;
-        if (isCurrentReceipt() && selected && !products.value.some(row => row.product_id === selected.product_id)) {
-          const catalog = await api.products(request.company_id, selected.sku).catch(() => undefined);
-          if (isCurrentReceipt() && receiptProduct.value?.product_id === selected.product_id) {
-            receiptProduct.value = catalog?.products.find(row => row.product_id === selected.product_id && row.active) ?? null;
+        // The rejected write no longer has a pending reference. Fence follow-up reads separately.
+        const stillEditingRejectedProduct = () =>
+          isCurrentCompany(request.company_id, receiptEpoch) && companyReady.value && key.value === receiptKey &&
+          view.value === "receiving" && step.value === "form" && !pending.value && productId.value === request.product_id;
+        await refresh();
+        if (selected?.product_id === request.product_id && stillEditingRejectedProduct() &&
+            !products.value.some(row => row.product_id === request.product_id)) {
+          const catalog = await api.products(request.company_id, selected.sku, true).catch(() => undefined);
+          if (catalog && stillEditingRejectedProduct()) {
+            receiptProduct.value = catalog.products.find(row => row.product_id === request.product_id && row.active) ?? null;
           }
         }
       }
