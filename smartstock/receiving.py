@@ -50,10 +50,8 @@ def resolve_company_product(
     )
 
 
-def authorize_receiving(
-    company_id: str, warehouse_id: str, product_id: str
-) -> ReceivingAccess:
-    """Check the session actor and resolve ERPNext targets before any elevation."""
+def receiving_warehouse_scope(company_id: str, warehouse_id: str):
+    """Require current receiving capability and assignment for either a read or a write."""
     company = require_company_access(company_id)
     if RECEIVE_STOCK not in company.capabilities:
         raise AccessError(
@@ -74,7 +72,14 @@ def authorize_receiving(
         raise AccessError(
             "permission_denied", 403, "Receiving is forbidden for this warehouse."
         )
+    return company, warehouse_id, warehouse
 
+
+def authorize_receiving(
+    company_id: str, warehouse_id: str, product_id: str
+) -> ReceivingAccess:
+    """Check the session actor and resolve ERPNext targets before any elevation."""
+    company, warehouse_id, warehouse = receiving_warehouse_scope(company_id, warehouse_id)
     warehouse_disabled = frappe.db.get_value(
         "Warehouse",
         {"name": warehouse.warehouse, "company": company.erpnext_company},

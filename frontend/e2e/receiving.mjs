@@ -406,6 +406,27 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("only the chosen shelf was posted", rows.length === 1 && /South Receiving\s+A-01\s+7/.test(rows[0]));
 }
 
+// An unresolved result is not treated as a cancelled or safe-to-replace receipt.
+{
+  const page = await open("single");
+  await page.selectOption('[data-test="product"]', { index: 1 });
+  await page.fill('[data-test="shelf-search"]', "A-01");
+  await page.getByRole("radio").first().check();
+  await page.fill('[data-test="quantity"]', "2");
+  await page.click('[data-test="review"]');
+  let posts = 0;
+  const isPost = url => url.pathname.endsWith(".post_receipt");
+  await page.route(isPost, route => { posts++; return route.abort("failed"); });
+  await page.click('[data-test="confirm"]');
+  const panel = page.locator('[data-test="pending"]');
+  await panel.waitFor();
+  await panel.locator('[data-test="receipt-check-result"]').click();
+  await panel.locator('[data-test="receipt-result-status"]').getByText(/No recorded result yet/).waitFor();
+  check("an unconfirmed receipt check leaves the reference pending and blocks a new receipt",
+    posts === 1 && await panel.isVisible() && await page.locator('[data-test="review"]').isDisabled());
+  await page.context().close();
+}
+
 // 3. Uncertain submission: response dropped, reload, retry with the same reference.
 {
   const page = await open("both");
@@ -427,6 +448,19 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.reload();
   await page.waitForSelector('[data-test="pending"]');
   check("reloading keeps the new receipt blocked until the saved reference is resolved", await review.isDisabled());
+  const panel = page.locator('[data-test="pending"]');
+  let pendingWrites = 0;
+  const observe = request => { if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) pendingWrites++; };
+  page.on("request", observe);
+  try {
+    await panel.locator('[data-test="receipt-check-result"]').click();
+    const outcome = panel.locator('[data-test="receipt-result-status"]');
+    await outcome.getByText(/Recorded movement: MOCK-SLE/).waitFor();
+    check("pending receiving can read its recorded movement without a second submission or discarding its reference",
+      pendingWrites === 0 && await panel.isVisible() && await panel.locator('[data-test="retry-pending"]').isEnabled());
+  } finally {
+    page.off("request", observe);
+  }
   await shot(page, "erp-pending-retry");
   // Switch company: the pending notice stays with company A.
   await page.selectOption('[data-test="company"]', { label: "Fixture Company B" });

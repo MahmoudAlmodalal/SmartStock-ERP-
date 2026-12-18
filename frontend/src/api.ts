@@ -1009,6 +1009,10 @@ export const api = {
     call<{ invitation_id: string; status: string }>("POST", "revoke_invitation", body).then((r) => r.data),
   acceptInvitation: (token: string) =>
     call<{ company_id: string; role: string }>("POST", "accept_invitation", { token }).then((r) => r.data),
+  receiptResult: (company_id: string, warehouse_id: string, operation_ref: string) =>
+    call<{ status: "unconfirmed" } | { status: "recorded"; receipt: ReceiptResult }>(
+      "GET", "receipt_result", { company_id, warehouse_id, operation_ref }, "no-store",
+    ).then((r) => r.data),
   postReceipt: async (request: ReceiptRequest) => {
     const response = await call<ReceiptResult>("POST", "post_receipt", { ...request });
     const { movement_id, operation_ref } = response.data;
