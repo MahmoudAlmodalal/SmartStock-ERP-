@@ -281,6 +281,29 @@ await shot("real-balances-after-reload");
   } finally {
     page.off("request", countPages);
   }
+  const refreshRequests = [];
+  const trackRefresh = request => {
+    if (isBalanceSearch("A-01")(new URL(request.url()))) {
+      refreshRequests.push([request.method(), new URL(request.url()).searchParams.get("page")]);
+    }
+  };
+  page.on("request", trackRefresh);
+  try {
+    const refresh = page.locator('[data-test="stock-refresh"]');
+    const currentRoute = new URL(page.url()).hash;
+    const [response] = await Promise.all([
+      page.waitForResponse(response => isBalanceSearch("A-01")(new URL(response.url())) && response.ok()),
+      refresh.evaluate(button => { button.click(); button.click(); }),
+    ]);
+    const readback = (await response.json()).message;
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.deepEqual(refreshRequests, [["GET", "1"]]);
+    assert.equal(new URL(page.url()).hash, currentRoute);
+    assert.equal(await page.locator('[data-test="balance"]').count(), readback.balances.length);
+    check("real: refreshing Stock keeps its search and page and sends one read despite two clicks", true);
+  } finally {
+    page.off("request", trackRefresh);
+  }
   await page.click('[data-test="nav-receiving"]');
 }
 

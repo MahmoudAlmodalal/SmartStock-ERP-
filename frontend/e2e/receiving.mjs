@@ -4326,6 +4326,29 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   });
   check("stock recovers the last available page of a saved search on an Arabic phone",
     await filter.inputValue() === "DEMO" && await page.locator("[data-test=balance]").count() === 1);
+  const refreshedPages = [];
+  const readPage = request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith(".list_balances") && url.searchParams.get("search") === "DEMO") {
+      refreshedPages.push([request.method(), url.searchParams.get("page")]);
+    }
+  };
+  page.on("request", readPage);
+  try {
+    const refreshed = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_balances") && response.ok() &&
+        url.searchParams.get("search") === "DEMO" && url.searchParams.get("page") === "2";
+    });
+    await page.locator('[data-test="stock-refresh"]').evaluate(button => { button.click(); button.click(); });
+    await refreshed;
+    await row.waitFor();
+    check("refreshing Stock reads the current filtered page once without returning to the beginning",
+      JSON.stringify(refreshedPages) === JSON.stringify([["GET", "2"]]) &&
+      await filter.inputValue() === "DEMO" && await page.locator('[data-test="balance"]').count() === 1);
+  } finally {
+    page.off("request", readPage);
+  }
   await filter.fill("DEMO-101");
   await row.waitFor();
   check("Arabic phone finds product 101",await row.count()===1);

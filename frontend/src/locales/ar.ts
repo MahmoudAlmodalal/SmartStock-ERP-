@@ -89,6 +89,7 @@ const ar: typeof en = {
   assignedPickHandoffExpires: "الوقت المتبقي: {minutes} دقيقة.",
   assignedPickHandoffExpired: "انتهت صلاحية الرمز. أنشئ رمزًا جديدًا إذا لزم الأمر.",
   assignedPickHandoffFailed: "تعذّر إنشاء الرمز. تأكّد أن الطلب لا يزال مؤكدًا وحاول مرة أخرى.",
+  stockRefresh: "تحديث الأرصدة",
   stockQuery: "ابحث بالرمز أو الاسم أو الرف",
   globalSearch: "البحث في مساحة العمل",
   favorite: "المفضلة",

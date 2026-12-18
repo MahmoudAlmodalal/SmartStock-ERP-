@@ -407,6 +407,11 @@ async function readStockBalances(id: string, search: string, requestedPage: numb
   return current() && !result.balances.length && last < requestedPage ? read(last) : result;
 }
 
+function refreshVisibleStock() {
+  if (view.value !== "stock" || stockUpdating.value || expired.value || offline.value) return;
+  void refreshStockSearch();
+}
+
 async function refreshStockSearch() {
   // Shell/navigation loads still fetch shelf labels and recent movements. A
   // search or page change only needs a fresh set of balances once those exist.
@@ -863,6 +868,8 @@ const movementColumns=computed(()=>[
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
           <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
           <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
+          <button v-if="view === 'stock'" type="button" class="mb-2 ms-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="stock-refresh"
+            :disabled="stockUpdating || expired || offline" @click="refreshVisibleStock">{{ t("stockRefresh") }}</button>
           <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
           <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
           <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
