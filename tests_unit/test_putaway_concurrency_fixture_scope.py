@@ -48,3 +48,15 @@ class PutawayConcurrencyFixtureScopeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
                 fixture.verify()
             self.assertFalse(fixture.frappe.in_test)
+
+    def test_fixture_sign_in_refuses_other_users_and_sites_before_session_creation(self):
+        local = Row(site=fixture.SITE)
+        config = {"allow_tests": True}
+        with patch.object(fixture.frappe, "local", local, create=True), patch.object(
+            fixture.frappe, "conf", config, create=True
+        ):
+            with self.assertRaisesRegex(RuntimeError, "assigned disposable test actors"):
+                fixture._signed_in_fixture_actor("Administrator")
+            local.site = "fixture-ci-a.smartstock.localhost"
+            with self.assertRaisesRegex(RuntimeError, "assigned disposable test actors"):
+                fixture._signed_in_fixture_actor(fixture.SINGLE_RECEIVER)

@@ -46,13 +46,21 @@ def _on_hand(item, warehouse):
     return Decimal(str(value or 0))
 
 
+def _signed_in_fixture_actor(actor):
+    _require(frappe.local.site == SITE and frappe.conf.get("allow_tests") is True and
+             actor in (SINGLE_RECEIVER, BOTH_RECEIVER), "Sign-in is restricted to the two assigned disposable test actors.")
+    # Reuse the normal receiving integration session, including its matching sid cookie.
+    from smartstock.test_receiving import signed_in_as
+
+    return signed_in_as(actor)
+
+
 def _attempt(site, sites_path, profile, source, actor, ref, gate):
     _require(site == SITE, "Refusing a worker outside the disposable put-away site.")
     try:
         frappe.init(site=site, sites_path=sites_path)
         frappe.connect()
         _scope()
-        frappe.set_user(actor)
         frappe.flags.in_test = True
         get_value = frappe.db.get_value
 
@@ -61,9 +69,12 @@ def _attempt(site, sites_path, profile, source, actor, ref, gate):
                 gate.wait(timeout=30)
             return get_value(*args, **kwargs)
 
-        with patch.dict(frappe.conf, profile), patch.object(frappe.local.db, "get_value", side_effect=arrive_before_company_lock):
+        with _signed_in_fixture_actor(actor), patch.dict(frappe.conf, profile), patch.object(
+            frappe.local.db, "get_value", side_effect=arrive_before_company_lock
+        ):
             move = post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, PRODUCT_A, LOCATION_A1_A01, ref, **source)
-        frappe.db.commit()
+            # The real test-session cleanup rolls back; explicitly commit the worker response first.
+            frappe.db.commit()
         return actor, ref, move, None
     except AccessError as error:
         frappe.db.rollback()
@@ -97,9 +108,8 @@ def _verify(scope):
     seed_counts = _native_counts(company)
     seed_user, seed_test = frappe.session.user, frappe.flags.in_test
     try:
-        frappe.set_user(SINGLE_RECEIVER)
         frappe.flags.in_test = True
-        with patch.dict(frappe.conf, profile):
+        with _signed_in_fixture_actor(SINGLE_RECEIVER), patch.dict(frappe.conf, profile):
             readback = post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, PRODUCT_A, LOCATION_A1_A01, SEED_REFERENCE, **source)
         _require(readback.voucher == seed.stock_entry and _native_counts(company) == seed_counts and _on_hand(item, hold) == 2,
                  "Exact retry of the first two units must recover the same transfer without consuming another two.")
@@ -151,9 +161,8 @@ def _verify(scope):
 
     old_user, old_test = frappe.session.user, frappe.flags.in_test
     try:
-        frappe.set_user(actor)
         frappe.flags.in_test = True
-        with patch.dict(frappe.conf, profile):
+        with _signed_in_fixture_actor(actor), patch.dict(frappe.conf, profile):
             replay = post_putaway_rehearsal(COMPANY_A, WAREHOUSE_A1, PRODUCT_A, LOCATION_A1_A01, reference, **source)
         _require(replay == movement and _native_counts(company) == (before[0], before[1], before[2] + 1),
                  "Exact recovery must reuse the winning transfer with no additional native posting.")
