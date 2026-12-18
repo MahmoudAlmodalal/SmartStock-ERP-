@@ -4621,6 +4621,57 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("reconnect requires sign-in and retains shared mode",await page.locator("[data-test=shared-mode]").isChecked());
   await page.close();
 }
+// Older movements remain available after the ten most recent rows.
+{
+  const page = await open("single");
+  const prefix = "a0000000-0000-4000-";
+  const company = prefix + "8000-000000000001";
+  for (let quantity = 1; quantity <= 12; quantity++) {
+    const response = await fetch(`${mockBase}/api/method/smartstock.api.v1.post_receipt`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        company_id: company, warehouse_id: prefix + "8001-000000000001",
+        location_id: prefix + "8003-000000000001", product_id: prefix + "8002-000000000001",
+        operation_ref: `00000000-0000-4000-8000-${String(quantity).padStart(12, "0")}`,
+        quantity: String(quantity), expected_unit_code: "pcs",
+      }),
+    });
+    assert.ok(response.ok());
+  }
+  await page.click('[data-test="nav-stock"]');
+  const history = page.locator('[data-test="movement-history"]');
+  const next = history.getByRole("button", { name: "Next", exact: true });
+  await next.waitFor();
+  assert.equal(await history.locator('[data-test="movement"]:visible').count(), 10);
+  const isHistoryPage = (url, number) => url.pathname.endsWith(".list_movements") &&
+    url.searchParams.get("page") === number && url.searchParams.get("company_id") === company;
+  const attempts = [];
+  const watch = request => {
+    const url = new URL(request.url());
+    if (isHistoryPage(url, "2") || isHistoryPage(url, "1")) attempts.push(url.searchParams.get("page"));
+  };
+  page.on("request", watch);
+  try {
+    const [older] = await Promise.all([
+      page.waitForResponse(response => isHistoryPage(new URL(response.url()), "2") && response.ok()),
+      next.click(),
+    ]);
+    assert.deepEqual((await older.json()).message.movements.map(row => row.quantity), ["2", "1"]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-test="movement-history"] [data-test="movement"]').length === 2);
+    const previous = history.getByRole("button", { name: "Previous", exact: true });
+    await Promise.all([
+      page.waitForResponse(response => isHistoryPage(new URL(response.url()), "1") && response.ok()),
+      previous.click(),
+    ]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-test="movement-history"] [data-test="movement"]').length === 10);
+    check("Stock movement history pages beyond the first ten and returns to the latest movements",
+      JSON.stringify(attempts) === JSON.stringify(["2", "1"]));
+  } finally {
+    page.off("request", watch);
+    await page.context().close();
+  }
+}
+
 await browser.close();
 const failed = results.filter(([, ok]) => !ok);
 console.log(`${results.length - failed.length}/${results.length} checks passed`);

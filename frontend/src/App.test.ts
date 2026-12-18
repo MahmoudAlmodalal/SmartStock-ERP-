@@ -35,7 +35,7 @@ describe("initial company selection", () => {
     });
     vi.spyOn(api, "locations").mockResolvedValue({ locations: [], total: 0 });
     vi.spyOn(api, "balances").mockResolvedValue({ balances: [], page: 1, page_size: 100, total: 0 });
-    vi.spyOn(api, "movements").mockResolvedValue({ movements: [], total: 0 });
+    vi.spyOn(api, "movements").mockResolvedValue({ movements: [], page: 1, page_size: 10, total: 0 });
     const listeners = vi.spyOn(window, "addEventListener");
     const root = document.createElement("div");
     const app = createApp(App);

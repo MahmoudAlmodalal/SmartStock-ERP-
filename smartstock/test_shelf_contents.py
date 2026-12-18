@@ -23,7 +23,7 @@ from smartstock.fixture_data import (
     WAREHOUSE_B,
 )
 from smartstock.picking import confirm_pick
-from smartstock.stock_reads import list_balances, list_shelf_contents
+from smartstock.stock_reads import list_balances, list_movements, list_shelf_contents
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_picking import reserved_orders
@@ -88,6 +88,21 @@ class TestShelfContents(IntegrationTestCase):
             self.assertTrue(all(i["sku"] == "RAM-001" for s in by_sku["shelves"] for i in s["items"]))
             self.assertEqual(by_sku["totals"]["on_hand"], "4")
             self.assertEqual(list_shelf_contents(COMPANY_A, search="nothing-here")["shelves"], [])
+
+    def test_movement_history_pages_without_repeating_or_adding_another_warehouse(self):
+        with signed_in_as(ADMINISTRATOR):
+            for quantity in range(1, 13):
+                put_stock(quantity, LOCATION_A1_A01)
+            put_stock(99, LOCATION_A2_A01)
+            with acting_as(SINGLE_RECEIVER):
+                latest = list_movements(COMPANY_A, page=1, page_size=10)
+                older = list_movements(COMPANY_A, page=2, page_size=10)
+                self.assertEqual((latest["total"], older["total"]), (12, 12))
+                self.assertEqual((len(latest["movements"]), len(older["movements"])), (10, 2))
+                rows = latest["movements"] + older["movements"]
+                self.assertEqual(len({row["movement_id"] for row in rows}), 12)
+                self.assertEqual({row["location_id"] for row in rows}, {LOCATION_A1_A01})
+                self.assertEqual(sorted(int(row["quantity"]) for row in rows), list(range(1, 13)))
 
     def test_warehouse_reads_item_names_in_one_company_batch(self):
         with signed_in_as(ADMINISTRATOR):

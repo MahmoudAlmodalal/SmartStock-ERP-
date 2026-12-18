@@ -26,7 +26,7 @@ function setup(enabled: boolean) {
     ? { ...context, company_id: id, capabilities: ["view_stock"], blind_count_workspace: enabled }
     : context);
   const balances = vi.spyOn(api, "balances").mockResolvedValue({ balances: [], page: 1, page_size: 100, total: 0 });
-  const movements = vi.spyOn(api, "movements").mockResolvedValue({ movements: [], total: 0 });
+  const movements = vi.spyOn(api, "movements").mockResolvedValue({ movements: [], page: 1, page_size: 10, total: 0 });
   vi.spyOn(api, "locations").mockResolvedValue({ locations: [
     { location_id: "l1", location_code: "A-01", warehouse_id: "w", warehouse_name: "Warehouse", label: "", active: true },
     { location_id: "l2", location_code: "B-01", warehouse_id: "w", warehouse_name: "Warehouse", label: "", active: true },

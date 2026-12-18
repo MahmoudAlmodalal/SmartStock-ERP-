@@ -55,6 +55,19 @@ const products = ref<Product[]>([]);
 const locations = ref<Location[]>([]);
 const balances = ref<Balance[]>([]);
 const movements = ref<Movement[]>([]);
+const movementPage = ref(1);
+const movementTotal = ref(0);
+const movementBusy = ref(false);
+const movementFailed = ref(false);
+let movementRequest = 0;
+
+function resetMovementHistory() {
+  movementRequest++;
+  movements.value = [];
+  movementPage.value = 1;
+  movementTotal.value = 0;
+  movementBusy.value = movementFailed.value = false;
+}
 
 const receiptProduct = ref<SkuSelection | null>(null);
 const productId = computed(() => receiptProduct.value?.product_id ?? "");
@@ -249,7 +262,7 @@ async function loadCompany() {
   products.value = [];
   locations.value = [];
   balances.value = [];
-  movements.value = [];
+  resetMovementHistory();
   pending.value = null;
   filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
   stockPage.value = pageFromStockRoute();
@@ -451,6 +464,44 @@ async function refreshStockSearch() {
   }
 }
 
+async function refreshStockMovements(page = movementPage.value) {
+  if (view.value !== "stock" || expired.value || offline.value || movementBusy.value) return;
+  const id = companyId.value;
+  const epoch = companyEpoch;
+  const request = ++movementRequest;
+  const current = () => request === movementRequest && isCurrentCompany(id, epoch) && view.value === "stock";
+  const read = async (number: number) => {
+    const result = await api.movements(id, number);
+    if (result?.page !== number || result.page_size !== 10 || !Number.isSafeInteger(result.total) ||
+      result.total < 0 || !Array.isArray(result.movements)) {
+      throw new ApiError("server", 502, "Movement history did not match the requested page.");
+    }
+    return result;
+  };
+  movementPage.value = page;
+  movementBusy.value = true;
+  movementFailed.value = false;
+  try {
+    let result = await read(page);
+    if (!current()) return;
+    const last = Math.max(1, Math.ceil(result.total / 10));
+    if (!result.movements.length && last < page) {
+      movementPage.value = last;
+      result = await read(last);
+    }
+    if (!current()) return;
+    movements.value = result.movements;
+    movementTotal.value = result.total;
+  } catch (error) {
+    if (current()) {
+      noteSession(error);
+      movementFailed.value = true;
+    }
+  } finally {
+    if (current()) movementBusy.value = false;
+  }
+}
+
 async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
@@ -464,14 +515,15 @@ async function refresh() {
   const stockBalances = stockView
     ? readStockBalances(id, filter.value.trim(), requestedPage, current)
     : api.balances(id);
+  if (stockView) void refreshStockMovements();
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     locationsForCompany(id,token),
     stockBalances,
-    api.movements(id),
+    stockView ? Promise.resolve(null) : api.movements(id),
   ]).catch((e) => {
     if (current()) { noteSession(e); stockFailed.value = true; }
-    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, { movements: movements.value }] as const;
+    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, null] as const;
   });
   if (!current()) return;
   stockLookupsReady = !stockFailed.value;
@@ -491,7 +543,7 @@ async function refresh() {
       returnPositions.delete(location.hash);
     });
   }
-  movements.value = m.movements;
+  if (m && view.value !== "stock") movements.value = m.movements;
   if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
 }
 
@@ -660,7 +712,10 @@ watch(companyId, (next, previous) => {
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => { serialText.value = batchNumber.value = ""; });
 watch(view, (next, previous) => {
-  if (previous === "stock" && next !== "stock") resetStockReport();
+  if (previous === "stock" && next !== "stock") {
+    resetStockReport();
+    resetMovementHistory();
+  }
   cancelStockTimer();
   stockUpdating.value = false;
   if (!switching.value) {
@@ -677,6 +732,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   resetStockReport();
+  movementRequest++;
   cancelStockTimer();
   refreshId++;
   window.removeEventListener("hashchange", onHashChange);
@@ -914,11 +970,21 @@ const movementColumns=computed(()=>[
           </div>
         </section>
 
-        <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="movement-history">
           <h2 class="mb-2 text-lg font-semibold">{{ t("movements") }}</h2>
-          <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
-          <RecordTable v-else :key="companyId" :company="companyId" category="movements-table" :rows="movements"
-            :columns="movementColumns" :identify="m=>m.movement_id" test="movement"/>
+          <template v-if="view === 'stock'">
+            <p v-if="movementBusy" role="status" class="text-sm">{{ t("loading") }}</p>
+            <div v-else-if="movementFailed" role="alert">{{ t("loadFailed") }}
+              <button type="button" class="underline" :disabled="expired || offline" data-test="movement-retry" @click="refreshStockMovements()">{{ t("retry") }}</button>
+            </div>
+            <Pager v-if="!movementFailed" :total="movementTotal" :page="movementPage" :page-size="10"
+              :disabled="movementBusy || expired || offline" @change="refreshStockMovements" />
+          </template>
+          <div v-show="view !== 'stock' || (!movementBusy && !movementFailed)">
+            <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
+            <RecordTable v-else :key="companyId" :company="companyId" category="movements-table" :rows="movements"
+              :columns="movementColumns" :identify="m=>m.movement_id" test="movement"/>
+          </div>
         </section>
       </template>
 
