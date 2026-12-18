@@ -64,6 +64,42 @@ describe("blind start recovery", () => {
     expect(resume).toHaveBeenCalledWith({ company_id: company, baseline_id: baseline });
   });
 
+  it("retains the original start reference if the lease acknowledgement is malformed", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(token);
+    const start = vi.spyOn(api, "startBlindCount")
+      .mockResolvedValueOnce({ baseline_id: baseline, state: "unexpected" as never })
+      .mockResolvedValueOnce({ baseline_id: baseline, state: "active" });
+    mount("counter");
+    await settle();
+    button("blind-count-start")!.click();
+    await settle();
+    expect(loadBlindCountDraft(sessionStorage, company, "counter")).toEqual({ request });
+    button("blind-count-retry-start")!.click();
+    await settle();
+    expect(start.mock.calls).toEqual([[request], [request]]);
+    expect(loadBlindCountDraft(sessionStorage, company, "counter")?.baseline_id).toBe(baseline);
+  });
+
+  it("requires a read to confirm the lease when resume returns an unconfirmed state", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(token);
+    vi.spyOn(api, "startBlindCount").mockResolvedValue({ baseline_id: baseline, state: "expired" });
+    const resume = vi.spyOn(api, "resumeBlindCount").mockResolvedValue({ state: "expired" as never });
+    const read = vi.spyOn(api, "blindCountStatus").mockResolvedValue({ state: "active" });
+    mount("counter");
+    await settle();
+    button("blind-count-start")!.click();
+    await settle();
+    button("blind-count-resume")!.click();
+    await settle();
+    expect(button("blind-count-resume")).toBeNull();
+    expect(host.querySelector('[data-test="blind-count-state"]')?.getAttribute("data-state")).toBe("checking");
+    button("blind-count-check")!.click();
+    await settle();
+    expect(resume).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledExactlyOnceWith({ company_id: company, baseline_id: baseline });
+    expect(host.querySelector('[data-test="blind-count-state"]')?.getAttribute("data-state")).toBe("active");
+  });
+
   it("does not show another login's draft and hides a stale login after focus", async () => {
     storeBlindCountDraft(sessionStorage, "original", { request });
     vi.spyOn(api, "previewBlindCount").mockResolvedValue(scope);

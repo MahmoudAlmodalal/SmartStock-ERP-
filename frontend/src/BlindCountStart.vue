@@ -78,6 +78,9 @@ function keep(value: BlindCountDraft) {
   }
 }
 
+const validLeaseState = (state: unknown): state is BlindCountState =>
+  typeof state === "string" && ["active", "idle_warning", "expired", "not_acquired", "closed", "changed"].includes(state);
+
 function localStart() {
   if (!canAct() || !props.scope || draft.value || handoffId.value || lookupBusy.value
     || (lookupState.value && lookupState.value !== "not_required")) return;
@@ -153,7 +156,9 @@ async function start() {
   try {
     const result = await api.startBlindCount(saved.request);
     if (!current) return;
-    if (!isBlindCountId(result.baseline_id)) throw new ApiError("unknown", 0, "Invalid baseline");
+    if (!isBlindCountId(result?.baseline_id) || !validLeaseState(result.state) || result.state === "changed") {
+      throw new ApiError("server", 502, "Invalid count start acknowledgement.");
+    }
     if (keep({ request: saved.request, baseline_id: result.baseline_id })) {
       timing.value = result.state;
     }
@@ -184,6 +189,7 @@ async function checkStatus() {
   try {
     const { state } = await api.blindCountStatus({ company_id: props.companyId, baseline_id: id });
     if (revision !== statusRevision) return;
+    if (!validLeaseState(state)) throw new ApiError("server", 502, "Invalid count lease status.");
     timing.value = state;
     error.value = "";
   } catch (e) {
@@ -237,6 +243,10 @@ async function resume() {
   error.value = "";
   try {
     const result = await api.resumeBlindCount({ company_id: props.companyId, baseline_id: id });
+    if (current && result?.state !== "active") {
+      timing.value = null;
+      throw new ApiError("server", 502, "The count lease was not confirmed.");
+    }
     if (current) timing.value = result.state;
   } catch (e) {
     if (current && e instanceof ApiError && e.code === "count_baseline_changed") timing.value = "changed";
