@@ -160,6 +160,8 @@ const ar: typeof en = {
   pendingSlotBlocked: "المتصفح ما قدر يقرأ الاستلام المحفوظ، فوقف تسجيل استلامات جديدة. خلّي البيانات محفوظة وراجع فريق العمليات إذا ما نفع التحقق مرة ثانية.",
   pendingSlotRecheck: "تحقّق من الاستلام المحفوظ مرة ثانية",
   pendingHandoffStatus: "نتيجة الاستلام مش مؤكدة. ما انبعت طلب ترحيل جديد أثناء التحقق.",
+  pendingHandoffWarehouseId: "معرّف المستودع",
+  pendingHandoffShelfId: "معرّف الرف",
   copyPendingHandoff: "نسخ التفاصيل لفريق العمليات",
   pendingHandoffCopied: "تم نسخ التفاصيل. ما انبعت شي لفريق العمليات.",
   pendingHandoffCopyManual: "حدّد التفاصيل هون وانسخها يدويًا.",

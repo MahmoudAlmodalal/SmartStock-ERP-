@@ -160,6 +160,8 @@ const de: typeof en = {
   pendingSlotBlocked: "Der Browser konnte den gespeicherten Wareneingang nicht lesen. Neue Buchungen sind gesperrt. Behalte die Daten und wende dich bei erneutem Fehler ans Betriebsteam.",
   pendingSlotRecheck: "Gespeicherten Wareneingang erneut prüfen",
   pendingHandoffStatus: "Wareneingang noch nicht bestätigt. Bei dieser Prüfung wurde keine neue Buchung gesendet.",
+  pendingHandoffWarehouseId: "Lager-ID",
+  pendingHandoffShelfId: "Lagerplatz-ID",
   copyPendingHandoff: "Details für das Betriebsteam kopieren",
   pendingHandoffCopied: "Details kopiert. An das Betriebsteam wurde nichts gesendet.",
   pendingHandoffCopyManual: "Details hier auswählen und manuell kopieren.",

@@ -546,11 +546,47 @@ async function receive(page, shelfSearch, shelfText, qty) {
     await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
     await page.locator('[data-test="review"]').isDisabled() &&
     await panel.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"],[data-test="view-recorded-receipt"]').count() === 0);
-  await page.reload();
-  await panel.locator('[data-test="pending-operation-reference"]').waitFor();
-  check("reload preserves an unresolved reference and cannot submit or discard it",
-    await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
-    await page.locator('[data-test="review"]').isDisabled() && posts === 1);
+  const savedRoute = await page.evaluate(ref => {
+    const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
+    const request = key && JSON.parse(localStorage.getItem(key));
+    if (request?.operation_ref !== ref) throw new Error("Expected the saved unresolved receipt");
+    return { warehouse: request.warehouse_id, shelf: request.location_id };
+  }, reference);
+  const isLocationList = url => url.pathname.endsWith(".list_locations");
+  const withoutSavedShelf = async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    const previous = payload.message.locations.length;
+    payload.message.locations = payload.message.locations.filter(row => row.location_id !== savedRoute.shelf);
+    if (typeof payload.message.total === "number") payload.message.total -= previous - payload.message.locations.length;
+    await route.fulfill({ response, json: payload });
+  };
+  await page.route(isLocationList, withoutSavedShelf);
+  try {
+    await page.reload();
+    await panel.locator('[data-test="pending-operation-reference"]').waitFor();
+    check("reload preserves an unresolved reference and cannot submit or discard it",
+      await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
+      await page.locator('[data-test="review"]').isDisabled() && posts === 1);
+    await checkStatus.click();
+    await handoff.waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new DOMException("Fixture denied copy", "NotAllowedError")) },
+      });
+    });
+    await copyHandoff.click();
+    await fallback.waitFor();
+    const lines = (await fallback.innerText()).split("\n");
+    check("unlisted destination uses the saved warehouse and shelf IDs without guessing or posting",
+      lines.includes("Pending operation reference: " + reference) &&
+      lines.includes("Warehouse ID: " + savedRoute.warehouse) &&
+      lines.includes("Shelf ID: " + savedRoute.shelf) &&
+      !lines.some(line => line.startsWith("Shelf:")) && posts === 1);
+  } finally {
+    await page.unroute(isLocationList, withoutSavedShelf);
+  }
   const original = await page.evaluate(() => {
     const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
     const saved = key && localStorage.getItem(key);

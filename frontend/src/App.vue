@@ -785,13 +785,18 @@ const showPendingHandoff = computed(() => receiptResultCheck.value?.status === "
 const pendingHandoffText = computed(() => {
   const request = pending.value;
   if (!request || !showPendingHandoff.value) return "";
-  const shelf = shelfName(request.location_id);
+  const shelf = locations.value.find(row => row.location_id === request.location_id &&
+    row.warehouse_id === request.warehouse_id);
+  const destination = shelf?.warehouse_name && shelf.location_code
+    ? [t("colShelf") + ": " + shelf.warehouse_name + " / " + shelf.location_code]
+    : [t("pendingHandoffWarehouseId") + ": " + request.warehouse_id,
+       t("pendingHandoffShelfId") + ": " + request.location_id];
   return [
     t("pendingHandoffStatus"),
     t("pendingOperationReference") + " " + request.operation_ref,
     (pendingSku.value ? t("colSku") + ": " + pendingSku.value : t("product") + ": " + request.product_id),
     t("colQty") + ": " + fmt(request.quantity) + " " + request.expected_unit_code,
-    t("colShelf") + ": " + [shelf.warehouse, shelf.code].filter(Boolean).join(" / "),
+    ...destination,
   ].join("\n");
 });
 async function copyPendingHandoff() {

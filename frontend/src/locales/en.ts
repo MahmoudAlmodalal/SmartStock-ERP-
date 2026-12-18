@@ -158,6 +158,8 @@ export default {
   pendingSlotBlocked: "This browser couldn't read the saved receipt. New receipts are blocked. Keep the saved data and ask Operations if checking again doesn't help.",
   pendingSlotRecheck: "Check saved receipt again",
   pendingHandoffStatus: "Receipt outcome not confirmed. No new stock request was sent during this check.",
+  pendingHandoffWarehouseId: "Warehouse ID",
+  pendingHandoffShelfId: "Shelf ID",
   copyPendingHandoff: "Copy details for Operations",
   pendingHandoffCopied: "Receipt details copied. Nothing has been sent to Operations.",
   pendingHandoffCopyManual: "Select and copy these details manually.",
