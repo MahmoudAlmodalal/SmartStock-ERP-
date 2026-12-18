@@ -5169,9 +5169,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       quantity: "1", expected_unit_code: "pcs", operation_ref: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
     });
   }
-  const page = await open("single", "en", false);
-  await page.click('[data-test="nav-stock"]');
+  // Open Stock directly so tests observe only its scoped reads, not Receiving startup.
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 1100 }, locale: "en" });
+  const page = await ctx.newPage();
+  await page.goto(`${BASE}#/${company}/stock`);
+  await page.locator('main[data-view="stock"] [data-test="stock-filter"]').waitFor();
   await page.locator('[data-test="stock-updating"]').waitFor({ state: "hidden" });
+  await page.locator('[data-test="balance"]').getByText("RAM-001", { exact: true }).waitFor();
+  await page.locator('[data-test="balance"]').getByText("DISK-LEDGER", { exact: true }).waitFor();
   const history = page.locator('[data-test="movement-history"]');
   const rows = history.locator('[data-test="movement"]');
   await rows.getByText("DISK-LEDGER", { exact: true }).waitFor();
@@ -5199,10 +5204,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       history.getByRole("button", { name: "All products", exact: true }).click(),
     ]);
     await rows.getByText("DISK-LEDGER", { exact: true }).waitFor();
-    check("stock balance drills down to a SKU, then clears back to all movements without reading balances",
-      JSON.stringify(reads) === JSON.stringify(["list_movements", "list_movements"]) &&
-      new URL(page.url()).hash === currentRoute &&
-      await page.locator('[data-test="balance"]').count() === 2);
+    assert.deepEqual(reads, ["list_movements", "list_movements"], "Unexpected Stock reads during drill-down and clear");
+    assert.equal(new URL(page.url()).hash, currentRoute, "Drilling down changed the Stock route");
+    assert.equal(await page.locator('[data-test="balance"]').count(), 2, "Drilling down changed the balance list");
+    check("stock balance drills down to a SKU, then clears back to all movements without reading balances", true);
 
     let unblock;
     const gate = new Promise(resolve => { unblock = resolve; });
