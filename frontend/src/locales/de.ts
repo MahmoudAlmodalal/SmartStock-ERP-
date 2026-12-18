@@ -167,6 +167,8 @@ const de: typeof en = {
   navLabel: "Hauptnavigation",
   navBlindCount: "Blindzählung",
   blindCountUnavailable: "Für dieses Unternehmen oder Konto ist keine Blindzählung verfügbar.",
+  blindCountScopeMismatch: "Die Vorschau passt nicht zum gewählten Lagerplatz oder Artikel. Lade die Lagerplätze neu und wähle erneut.",
+  blindCountReloadShelves: "Lagerplätze neu laden",
   blindCountPreviewHelp: "Wähle einen Lagerplatz und einen ungetrackten Stückartikel. Die Vorschau zeigt und ändert keinen Bestand.",
   blindCountNoActiveShelves: "Auf dieser Seite gibt es keine aktiven Lagerplätze.",
   blindCountShelfSearch: "Lagerplatz suchen",

@@ -165,6 +165,8 @@ export default {
   navLabel: "Main navigation",
   navBlindCount: "Blind count",
   blindCountUnavailable: "Blind count is not available for this company or account.",
+  blindCountScopeMismatch: "The preview does not match the selected shelf or product. Reload the shelves and choose again.",
+  blindCountReloadShelves: "Reload shelves",
   blindCountPreviewHelp: "Choose a shelf and an ordinary product counted in pieces. This preview does not show or change stock.",
   blindCountNoActiveShelves: "No active shelves on this page.",
   blindCountShelfSearch: "Find a shelf",

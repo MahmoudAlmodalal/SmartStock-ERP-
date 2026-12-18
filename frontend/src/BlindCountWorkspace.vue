@@ -22,6 +22,7 @@ const shelvesBusy = ref(false);
 const preview = ref<BlindCountScope | null>(null);
 const previewBusy = ref(false);
 const previewError = ref("");
+const previewMismatch = ref(false);
 const scope = computed(() => selected.value && locationId.value ? {
   company_id: props.companyId, location_id: locationId.value, product_id: selected.value.product_id,
 } : null);
@@ -119,11 +120,19 @@ watch(scope, () => {
   preview.value = null;
   previewBusy.value = false;
   previewError.value = "";
+  previewMismatch.value = false;
 }, { flush: "sync" });
 
+function reloadPreviewShelf() {
+  locationId.value = "";
+  loadShelves();
+}
+
 async function inspectScope() {
-  if (!scope.value || previewBusy.value || sessionChangeSent) return;
+  if (!scope.value || previewBusy.value || previewMismatch.value || sessionChangeSent) return;
   const chosen = scope.value;
+  const shelf = locations.value.find(row => row.location_id === chosen.location_id);
+  if (!shelf) return;
   const revision = ++previewRevision;
   preview.value = null;
   previewError.value = "";
@@ -131,8 +140,11 @@ async function inspectScope() {
   try {
     const result = await api.previewBlindCount(chosen);
     if (revision !== previewRevision) return;
-    if (result.location_id !== chosen.location_id || result.product_id !== chosen.product_id || result.unit_code !== "pcs" || !result.warehouse_name) {
-      throw new ApiError("unknown", 0, "The preview did not match the selected count.");
+    if (result?.location_id !== chosen.location_id || result.product_id !== chosen.product_id ||
+      result.warehouse_id !== shelf.warehouse_id || result.location_code !== shelf.location_code ||
+      result.unit_code !== "pcs" || !result.warehouse_name) {
+      previewMismatch.value = true;
+      return;
     }
     preview.value = result;
   } catch (e) {
@@ -191,8 +203,14 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
       </div>
       <ActiveSkuPicker :key="companyId" v-model="selected" :company-id="companyId" :products="products" ordinary-pieces required
         search-test="blind-count" select-test="blind-count-product" :input-class="input" :button-class="button" />
-      <button type="submit" :class="button" :disabled="!scope || previewBusy" data-test="blind-count-preview">{{ t("blindCountPreview") }}</button>
+      <button type="submit" :class="button" :disabled="!scope || previewBusy || previewMismatch" data-test="blind-count-preview">{{ t("blindCountPreview") }}</button>
     </form>
+    <div v-if="previewMismatch" class="space-y-2" data-test="blind-count-preview-mismatch">
+      <p role="alert">{{ t("blindCountScopeMismatch") }}</p>
+      <button type="button" :class="button" data-test="blind-count-reload-shelves" @click="reloadPreviewShelf">
+        {{ t("blindCountReloadShelves") }}
+      </button>
+    </div>
     <p v-if="previewError" role="alert" data-test="blind-count-preview-error">{{ t("errors." + previewError) }}</p>
     <BlindCountScopeCard v-if="preview && !hasDraft" :scope="preview" data-test="blind-count-scope" />
     <BlindCountStart :company-id="companyId" :login="login" :scope="preview" :button-class="button" :review-enabled="reviewEnabled"

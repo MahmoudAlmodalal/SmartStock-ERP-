@@ -176,4 +176,36 @@ describe("blind count shelf pagination", () => {
     expect(root.querySelector('[data-test="blind-count-scope"]')).toBeNull();
   });
 
+  it("withholds a preview from a different warehouse and reloads the same shelf page without stock data", async () => {
+    const { balances, movements } = setup(true);
+    const valid = { location_id: "l1", product_id: "p", warehouse_id: "w", warehouse_name: "Warehouse",
+      location_code: "A-01", location_label: "", sku: "RAM", unit_code: "pcs" } as const;
+    const preview = vi.spyOn(api, "previewBlindCount")
+      .mockResolvedValueOnce({ ...valid, warehouse_id: "other-warehouse" })
+      .mockResolvedValueOnce(valid);
+    mountShelfPicker();
+    await settle();
+    choose("blind-count-shelf", "l1");
+    choose("blind-count-product", "p");
+    await settle();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(root.querySelector('[data-test="blind-count-preview-mismatch"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="blind-count-scope"]')).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="blind-count-preview"]')?.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-test="blind-count-reload-shelves"]')!.click();
+    await settle();
+    expect(vi.mocked(api.locations).mock.calls).toEqual([[company, undefined, 1], [company, undefined, 1]]);
+    expect(root.querySelector<HTMLSelectElement>('[data-test="blind-count-shelf"]')?.value).toBe("");
+    expect(root.querySelector<HTMLSelectElement>('[data-test="blind-count-product"]')?.value).toBe("p");
+    choose("blind-count-shelf", "l1");
+    await settle();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle();
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(root.querySelector('[data-test="blind-count-scope"]')?.textContent).toContain("A-01");
+    expect(balances).not.toHaveBeenCalled();
+    expect(movements).not.toHaveBeenCalled();
+  });
+
 });
