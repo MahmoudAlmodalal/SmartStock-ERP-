@@ -134,6 +134,34 @@ async function toggleInvoiceEvidence(order: SupplierOrder) {
     if (current()) invoiceEvidence.value = { ...opened, state: "error" };
   }
 }
+const partialBillReview = shallowRef<{ orderId: string; loading: boolean; data?: Awaited<ReturnType<typeof api.reviewPartialSupplierBills>> } | null>(null);
+let partialBillReviewRevision = 0;
+onBeforeUnmount(() => { partialBillReviewRevision++; });
+async function togglePartialBillReview(order: SupplierOrder) {
+  if (!order.partial_bill_review_available) return;
+  const revision = ++partialBillReviewRevision;
+  if (partialBillReview.value?.orderId === order.order_id && (partialBillReview.value.loading || partialBillReview.value.data)) {
+    partialBillReview.value = null;
+    return;
+  }
+  const company = props.companyId;
+  const current = () => revision === partialBillReviewRevision && company === props.companyId;
+  partialBillReview.value = { orderId: order.order_id, loading: true };
+  try {
+    const data = await api.reviewPartialSupplierBills(company, order.order_id);
+    if (!current()) return;
+    const money = (value: unknown) => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
+    if (data.order_id !== order.order_id || !/^[A-Z]{3}$/.test(data.currency) || !Array.isArray(data.invoices) ||
+        !Array.isArray(data.receipt_lines) ||
+        data.invoices.some(row => !row.purchase_invoice || !row.reference || !money(row.amount) || !money(row.outstanding_amount)) ||
+        data.receipt_lines.some(row => !row.receipt_line_id || !row.product_id || !row.stock_entry ||
+          ![row.received_quantity, row.billed_quantity, row.unbilled_quantity].every(q => Number.isSafeInteger(q) && q >= 0) ||
+          row.billed_quantity + row.unbilled_quantity !== row.received_quantity || !money(row.unit_rate))) throw new Error("Unverified summary");
+    partialBillReview.value = { orderId: order.order_id, loading: false, data };
+  } catch {
+    if (current()) partialBillReview.value = { orderId: order.order_id, loading: false };
+  }
+}
 const replenishmentRevision = ref(0);
 const supplierHistory = ref<{ orderId: string; rows?: SupplierReceipt[]; error?: ApiError } | null>(null);
 let supplierHistoryRevision = 0;
@@ -1337,6 +1365,32 @@ const catalogColumns=computed(()=>[
               <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!!pendingSupplierBill || busy" data-test="invoice-save" @click="saveInvoice(o)">{{ t("supplierInvoiceSave") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy || supplierOrdersRefreshing || supplierOrderRefreshError || pendingOrder(o.order_id) || returnStorageIssue || returnHeld(o.order_id) || pendingSupplierPayment?.request.order_id === o.order_id" data-test="order-return" @click="reviewReturn(o)">{{ t("supplierOrderReturn") }}</button>
             </template>
+            <div v-if="o.partial_bill_review_available" class="basis-full">
+              <button type="button" :class="button" data-test="partial-bill-review-open"
+                :aria-expanded="partialBillReview?.orderId === o.order_id" @click="togglePartialBillReview(o)">
+                {{ t("partialBillFixtureReview") }}
+              </button>
+              <div v-if="partialBillReview?.orderId === o.order_id" data-test="partial-bill-review">
+                <p v-if="partialBillReview.loading" role="status">{{ t("loading") }}</p>
+                <p v-else-if="!partialBillReview.data" role="alert">{{ t("partialBillFixtureUnavailable") }}</p>
+                <template v-else>
+                  <p>{{ t("partialBillFixtureReadOnly") }}</p>
+                  <ul>
+                    <li v-for="bill in partialBillReview.data.invoices" :key="bill.purchase_invoice" data-test="partial-bill-reviewed-invoice">
+                      <bdi>{{ bill.purchase_invoice }}</bdi> · <bdi>{{ bill.reference }}</bdi> ·
+                      <bdi>{{ bill.amount }} {{ partialBillReview.data.currency }}</bdi> ·
+                      {{ t("supplierPaymentOutstanding", { amount: bill.outstanding_amount + " " + partialBillReview.data.currency }) }}
+                    </li>
+                  </ul>
+                  <ul>
+                    <li v-for="line in partialBillReview.data.receipt_lines" :key="line.receipt_line_id" data-test="partial-bill-reviewed-lot">
+                      <bdi>{{ line.stock_entry }}</bdi> · <bdi>{{ o.lines.find(row => row.product_id === line.product_id)?.sku || line.product_id }}</bdi> ·
+                      {{ t("partialBillFixtureLot", { received: line.received_quantity, billed: line.billed_quantity, unbilled: line.unbilled_quantity }) }}
+                    </li>
+                  </ul>
+                </template>
+              </div>
+            </div>
             <div v-if="returnReview && returnReview.order.order_id === o.order_id" class="basis-full space-y-2 rounded border border-amber-500 p-3" data-test="supplier-return-review">
               <p class="font-semibold">{{ t("supplierReturnReviewTitle") }} <bdi>{{ returnReview.order.supplier }}</bdi></p>
               <p>{{ t("supplierReturnReviewStock") }}</p>

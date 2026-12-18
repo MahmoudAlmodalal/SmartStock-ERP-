@@ -62,6 +62,21 @@ describe("order list page sizes", () => {
 });
 
 describe("live verification reads", () => {
+  it("requests one opted-in partial bill review without caching or a write", async () => {
+    const get = vi.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ message: { order_id: "order", currency: "EUR", invoices: [], receipt_lines: [] } }),
+    });
+    vi.stubGlobal("fetch", get);
+    try {
+      await expect(api.reviewPartialSupplierBills("company", "order")).resolves.toMatchObject({ order_id: "order" });
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        "/api/method/smartstock.api.v1.review_partial_supplier_bills?company_id=company&order_id=order",
+        expect.objectContaining({ method: "GET", cache: "no-store", body: undefined }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it.each([
     {
       endpoint: "trace_inventory",

@@ -927,7 +927,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
-        from smartstock.supplier_partial_bills import (DOCTYPE, PROFILE, record_partial_bill_fixture,
+        from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, record_partial_bill_fixture,
                                                         record_partial_bill_payment_fixture, review_partial_bill_fixture)
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
@@ -1072,8 +1072,19 @@ class TestSupplierInvoice(IntegrationTestCase):
                                  "invoice_reconciliation_pending")
             finally:
                 frappe.db.set_value("Purchase Invoice", first["purchase_invoice"], "outstanding_amount", 400)
+            self.assertNotIn("partial_bill_review_available", list_supplier_orders(COMPANY_A, order)["orders"][0])
+            self.assertEqual(code(self, lambda: review_partial_bill_fixture(COMPANY_A, order, browser_read=True)),
+                             "permission_denied")
+            with patch.dict(frappe.conf, {BROWSER_REVIEW_PROFILE: {COMPANY_A: True}}):
+                self.assertTrue(list_supplier_orders(COMPANY_A, order)["orders"][0]["partial_bill_review_available"])
+                self.assertEqual(review_partial_bill_fixture(COMPANY_A, order, browser_read=True), final_review)
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertNotIn("partial_bill_review_available", list_supplier_orders(COMPANY_A, order)["orders"][0])
+                    self.assertEqual(code(self, lambda: review_partial_bill_fixture(COMPANY_A, order, browser_read=True)),
+                                     "permission_denied")
             self.assertEqual(counts(), stock_and_bills)
             self.assertEqual(frappe.db.count("Payment Entry", {"company": company}), entries + 1)
+            print("PASS partial supplier invoice review is flagged on a disposable site only for authorized Finance", flush=True)
         self.assertEqual(frappe.db.count(DOCTYPE, {"company": COMPANY_A, "supplier_order": order}), 2)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_payment"}), 1)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_bill_recorded"}), 2)

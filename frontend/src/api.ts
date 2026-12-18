@@ -450,7 +450,13 @@ export interface SupplierPriceProposal { proposal_id: string; order_id: string; 
 export interface SupplierPriceReview { proposal_id: string; order_id: string; product_id: string; sku?: string | null; currency: string;
   open_units: number; current_unit_rate: string; proposed_unit_rate: string; price_revision: number;
   reason: string; proposed_by: string; state: "pending" | "approved" | "unavailable"; }
-export interface SupplierOrder { order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
+export interface SupplierPartialBillReview {
+  order_id: string; currency: string;
+  invoices: { purchase_invoice: string; reference: string; amount: string; outstanding_amount: string }[];
+  receipt_lines: { receipt_line_id: string; stock_entry: string; product_id: string;
+    received_quantity: number; billed_quantity: number; unbilled_quantity: number; unit_rate: string }[];
+}
+export interface SupplierOrder { partial_bill_review_available?: boolean; order_id: string; supplier_id: string; supplier: string; product_id: string; quantity: number; lines: { product_id: string; quantity: number; received_quantity?: number; remaining_quantity?: number; sku?: string | null; product_name?: string | null; agreed_unit_rate?: string }[]; agreed_currency?: string; agreement_unavailable?: boolean; status: string; location_id: string | null; stock_entry: string | null; return_stock_entry?: string | null; receipt_stock_entries?: string[]; invoice_amount: string | null; invoice_reference: string | null; invoice_voided?: boolean; purchase_invoice?: string | null; purchase_credit?: string | null; payment_entry?: string | null; outstanding_amount?: string | null; payments?: { payment_entry: string; reference: string | null; posting_date: string; amount: string }[] }
 export interface Warehouse { warehouse_id: string; name: string; active: boolean; locations: number }
 type BlindCountCompany = { company_id: string };
 export type BlindCountSelection = BlindCountCompany & { location_id: string; product_id: string };
@@ -703,6 +709,8 @@ export const api = {
     call<{ receipts: SupplierReceipt[] }>("GET", "list_supplier_receipts", { company_id, order_id }, "no-store").then((r) => r.data),
   previewSupplierBill: (body: { company_id: string; order_id: string; lines: { receipt_line_id: string; quantity: number }[] }) =>
     call<SupplierBillPreview>("POST", "preview_supplier_bill", body, "no-store").then((r) => r.data),
+  reviewPartialSupplierBills: (company_id: string, order_id: string) =>
+    call<SupplierPartialBillReview>("GET", "review_partial_supplier_bills", { company_id, order_id }, "no-store").then(r => r.data),
   supplierInvoiceLotEvidence: (company_id: string, order_id: string) =>
     call<SupplierInvoiceLotEvidence>("GET", "supplier_invoice_lot_evidence", { company_id, order_id }, "no-store").then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }> =>

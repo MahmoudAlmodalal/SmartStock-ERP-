@@ -105,7 +105,13 @@ def list_supplier_orders(company_id: str, order_id: str | None = None) -> dict[s
         orders.append(row)
     _add_line_labels(access.company_id, orders)
     if with_finance:
+        from smartstock.supplier_partial_bills import browser_review_enabled
+
         _add_price_agreement_summaries(orders, {row.name: row.agreed_currency for row in named if row.agreed_currency})
+        if browser_review_enabled(access):
+            for row in orders:
+                if row["status"] in {"partial", "received"} and not any(row[key] for key in ("invoice_reference", "invoice_amount", "purchase_invoice")):
+                    row["partial_bill_review_available"] = True
     return {"orders": orders, **options}
 
 

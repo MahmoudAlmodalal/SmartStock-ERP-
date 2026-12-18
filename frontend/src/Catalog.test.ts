@@ -225,6 +225,45 @@ describe("catalog product editor", () => {
     expect(createOrder).toHaveBeenCalledTimes(1);
   });
 
+  it("shows verified partial invoice balances only for an enabled order and only on a read", async () => {
+    const order: SupplierOrder = {
+      order_id: "partial-order", supplier_id: "synthetic-supplier", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 10, status: "partial", lines: [{ product_id: "A", quantity: 10, received_quantity: 6, sku: "SKU-A" }],
+      location_id: null, stock_entry: "RECEIPT-1", invoice_amount: null, invoice_reference: null,
+      partial_bill_review_available: true,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order, { ...order, order_id: "disabled-order",
+      partial_bill_review_available: false }] });
+    const read = vi.spyOn(api, "reviewPartialSupplierBills").mockResolvedValue({
+      order_id: order.order_id, currency: "EUR",
+      invoices: [{ purchase_invoice: "PINV-A", reference: "A", amount: "600.00", outstanding_amount: "400.00" },
+        { purchase_invoice: "PINV-B", reference: "B", amount: "440.00", outstanding_amount: "440.00" }],
+      receipt_lines: [{ receipt_line_id: "LINE-1", stock_entry: "RECEIPT-1", product_id: "A", received_quantity: 6,
+        billed_quantity: 6, unbilled_quantity: 0, unit_rate: "100" }],
+    });
+    const pay = vi.spyOn(api, "recordSupplierPayment");
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    expect(read).not.toHaveBeenCalled();
+    const buttons = root.querySelectorAll<HTMLButtonElement>('[data-test="partial-bill-review-open"]');
+    expect(buttons).toHaveLength(1);
+    buttons[0].click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", "partial-order");
+    const panel = root.querySelector('[data-test="partial-bill-review"]')!;
+    expect(panel.textContent).toContain("PINV-A");
+    expect(panel.textContent).toContain(translate(locale.value, "supplierPaymentOutstanding", { amount: "400.00 EUR" }));
+    expect(panel.textContent).toContain("PINV-B");
+    expect(panel.textContent).toContain(translate(locale.value, "supplierPaymentOutstanding", { amount: "440.00 EUR" }));
+    expect(panel.textContent).toContain(translate(locale.value, "partialBillFixtureLot", { received: 6, billed: 6, unbilled: 0 }));
+    expect(panel.textContent).toContain("SKU-A");
+    expect(pay).not.toHaveBeenCalled();
+    expect(bill).not.toHaveBeenCalled();
+  });
+
   it("checks an uncertain supplier payment by exact invoice and does not submit it twice", async () => {
     const order: SupplierOrder = {
       order_id: "pay-order", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 1,

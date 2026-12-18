@@ -23,10 +23,27 @@ def _unverified():
     return AccessError("invoice_reconciliation_pending", 409, "The complete native invoice and receipt history could not be verified.")
 
 
-def _fixture_access(company_id):
-    if not frappe.in_test or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site):
+BROWSER_REVIEW_PROFILE = "smartstock_partial_bill_browser_review"
+
+
+def _disposable_site():
+    return bool(re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site))
+
+
+def browser_review_enabled(access):
+    profile = frappe.conf.get(PROFILE)
+    browser = frappe.conf.get(BROWSER_REVIEW_PROFILE)
+    return ("manage_invoices" in access.capabilities and access.erpnext_company == "Fixture Company A"
+            and isinstance(profile, dict) and profile.get(access.company_id) is True
+            and isinstance(browser, dict) and browser.get(access.company_id) is True and _disposable_site())
+
+
+def _fixture_access(company_id, *, browser_read=False):
+    if not _disposable_site() or not (browser_read or frappe.in_test):
         raise AccessError("permission_denied", 403, "Partial supplier billing requires a disposable fixture.")
     access = require_company_access(public_uuid(company_id, "company_id"))
+    if browser_read and not browser_review_enabled(access):
+        raise AccessError("permission_denied", 403, "Partial bill review is not enabled for this fixture member.")
     enabled = frappe.conf.get(PROFILE)
     if (access.erpnext_company != "Fixture Company A" or "manage_invoices" not in access.capabilities
         or not isinstance(enabled, dict) or enabled.get(access.company_id) is not True):
@@ -227,11 +244,11 @@ def record_partial_bill_payment_fixture(payload):
         frappe.db.rollback(save_point=savepoint)
         raise
 
-def review_partial_bill_fixture(company_id, order_id):
+def review_partial_bill_fixture(company_id, order_id, *, browser_read=False):
     """Read exact invoice balances and quantities for a single disposable order."""
     from smartstock.suppliers import SUPPLIER_ORDER, _receipts
 
-    access = _fixture_access(company_id)
+    access = _fixture_access(company_id, browser_read=browser_read)
     order_id = public_uuid(order_id, "order_id")
     order = frappe.db.get_value(SUPPLIER_ORDER, {"name": order_id, "company": access.company_id},
                                 ["name", "supplier", "status", "purchase_invoice", "invoice_amount", "invoice_reference"],
