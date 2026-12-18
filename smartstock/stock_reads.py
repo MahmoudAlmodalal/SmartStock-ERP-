@@ -61,6 +61,22 @@ def _assigned_warehouses(company) -> dict[str, dict[str, str]]:
     return {row.name: {"erpnext": row.warehouse, "name": row.warehouse} for row in rows}
 
 
+def _warehouse_names(company, assigned, warehouse_ids):
+    """Resolve the distinct authorized parents used by the current page."""
+    parents = {wid: assigned[wid]["erpnext"] for wid in warehouse_ids}
+    if not parents:
+        return {}
+    names = {
+        warehouse.name: warehouse.warehouse_name
+        for warehouse in frappe.get_all(
+            "Warehouse",
+            {"name": ["in", sorted(set(parents.values()))], "company": company.erpnext_company},
+            ["name", "warehouse_name"],
+        )
+    }
+    return {wid: names.get(parent, "") for wid, parent in parents.items()}
+
+
 def _scope_warehouse(assigned: dict, warehouse_id: str | None) -> list[str]:
     if warehouse_id is None:
         return list(assigned)
@@ -160,12 +176,8 @@ def list_locations(
     assigned = _assigned_warehouses(company)
     scope = _scope_warehouse(assigned, warehouse_id)
     rows = _locations(company, assigned, scope, search=search)
-    names = {
-        wid: frappe.db.get_value(
-            "Warehouse", assigned[wid]["erpnext"], "warehouse_name"
-        )
-        for wid in scope
-    }
+    selected = rows[offset : offset + size]
+    names = _warehouse_names(company, assigned, {row.warehouse for row in selected})
     return {
         "locations": [
             {
@@ -176,7 +188,7 @@ def list_locations(
                 "label": r.label or "",
                 "active": bool(r.active),
             }
-            for r in rows[offset : offset + size]
+            for r in selected
         ],
         "page": page,
         "page_size": size,
@@ -504,14 +516,7 @@ def list_movements(
         if rows
         else {}
     )
-    parents = sorted({assigned[locations[r.warehouse].warehouse]["erpnext"] for r in rows})
-    warehouse_names = {
-        warehouse.name: warehouse.warehouse_name
-        for warehouse in frappe.get_all(
-            "Warehouse", {"name": ["in", parents], "company": company.erpnext_company},
-            ["name", "warehouse_name"],
-        )
-    } if parents else {}
+    warehouse_names = _warehouse_names(company, assigned, {locations[r.warehouse].warehouse for r in rows})
     out = []
     zone = ZoneInfo(frappe.utils.get_system_timezone()) if rows else None
     for r in rows:
@@ -527,7 +532,7 @@ def list_movements(
                 "product_id": by_item[r.item_code].name,
                 "sku": by_item[r.item_code].sku,
                 "warehouse_id": location.warehouse,
-                "warehouse_name": warehouse_names.get(assigned[location.warehouse]["erpnext"], ""),
+                "warehouse_name": warehouse_names[location.warehouse],
                 "location_id": location.name,
                 "location_code": location.location_code,
                 "unit": by_item[r.item_code].unit_code,

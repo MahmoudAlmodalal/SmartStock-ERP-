@@ -1,11 +1,14 @@
 """Warehouse and location management tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
 from smartstock.fixture_data import (
     ADMINISTRATOR,
+    BOTH_RECEIVER,
     COMPANY_A,
     LOCATION_A1_A01,
     OWNER,
@@ -39,6 +42,30 @@ def loc(warehouse=WAREHOUSE_A1, **fields):
 
 
 class TestLocations(IntegrationTestCase):
+    def test_stock_shelf_names_only_read_the_current_page_parents(self):
+        with signed_in_as(ADMINISTRATOR):
+            parents = [
+                frappe.db.get_value("SmartStock Warehouse", wid, "warehouse")
+                for wid in (WAREHOUSE_A1, WAREHOUSE_A2)
+            ]
+            expected = [frappe.db.get_value("Warehouse", parent, "warehouse_name") for parent in parents]
+            self.assertTrue(all(expected))
+            self.assertEqual(len(set(expected)), 2)
+            with (
+                acting_as(BOTH_RECEIVER),
+                patch.object(frappe, "get_all", wraps=frappe.get_all) as all_rows,
+                patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as one_value,
+            ):
+                first = list_locations(COMPANY_A, search="A-01", page=1, page_size=1)
+                second = list_locations(COMPANY_A, search="A-01", page=2, page_size=1)
+                none = list_locations(COMPANY_A, search="A-01", page=3, page_size=1)
+            self.assertEqual([r["total"] for r in (first, second, none)], [2, 2, 2])
+            self.assertEqual([r["locations"][0]["warehouse_name"] for r in (first, second)], expected)
+            self.assertEqual(none["locations"], [])
+            calls = [c for c in all_rows.call_args_list if c.args and c.args[0] == "Warehouse"]
+            self.assertEqual([c.args[1]["name"][1] for c in calls], [[parent] for parent in parents])
+            self.assertFalse(any(c.args and c.args[0] == "Warehouse" for c in one_value.call_args_list))
+
     def test_same_code_in_two_warehouses_but_not_twice_in_one(self):
         with signed_in_as(ADMINISTRATOR):
             first = loc(WAREHOUSE_A1)
