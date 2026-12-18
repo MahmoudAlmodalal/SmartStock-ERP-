@@ -27,6 +27,12 @@ const projection = computed(() => {
       !quantityValid(row.shelfAvailable + quantity)) return null;
   return { held: row.heldQuantity - quantity, shelf: row.shelfAvailable + quantity };
 });
+const limitSource = computed(() => {
+  const row = visible.value;
+  if (!row || props.quantity === null || !quantityValid(props.quantity) ||
+      props.quantity <= movable.value || row.receiptRemaining === row.heldQuantity) return "";
+  return row.receiptRemaining < row.heldQuantity ? "receiptLimit" : "benchLimit";
+});
 const fmt = (value: number) => numberFormat.value.format(value);
 </script>
 
@@ -47,7 +53,10 @@ const fmt = (value: number) => numberFormat.value.format(value);
         <div><dt>{{ t('putawayPreview.projectedShelf') }}</dt><dd data-test="putaway-after-shelf">{{ fmt(projection.shelf) }}</dd></div>
       </dl>
       <p v-else-if="visible.receiptRemaining === 0" data-test="putaway-receipt-complete" role="status">{{ t('putawayPreview.receiptComplete') }}</p>
-      <p v-else-if="quantity !== null" data-test="putaway-quantity-unavailable" role="status">{{ t('putawayPreview.quantityUnavailable') }}</p>
+      <p v-else-if="visible.heldQuantity === 0" data-test="putaway-bench-empty" role="status">{{ t('putawayPreview.benchEmpty') }}</p>
+      <p v-else-if="quantity !== null" data-test="putaway-quantity-unavailable" role="status">
+        {{ limitSource ? t('putawayPreview.' + limitSource, { quantity: fmt(movable) }) : t('putawayPreview.quantityUnavailable') }}
+      </p>
     </template>
     <p v-else data-test="putaway-scope-unavailable" role="status">{{ t('putawayPreview.scopeUnavailable') }}</p>
   </section>

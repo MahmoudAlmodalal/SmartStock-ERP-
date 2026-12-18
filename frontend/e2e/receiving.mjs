@@ -636,6 +636,19 @@ async function receive(page, shelfSearch, shelfText, qty) {
     check("opening an earlier recorded receipt preserves another tab's newer pending reference without a stock write",
       await reference.innerText() === replacement &&
       await page.locator('[data-test="review"]').isDisabled() && posts === 1);
+    const latest = await other.evaluate(old => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
+      const previous = key && JSON.parse(localStorage.getItem(key));
+      if (previous?.operation_ref !== old) throw new Error("Missing the pending receipt fixture");
+      const next = { ...previous, operation_ref: crypto.randomUUID(), quantity: "4" };
+      localStorage.setItem(key, JSON.stringify(next));
+      return next.operation_ref;
+    }, replacement);
+    await pending.locator('[data-test="retry-pending"]').click();
+    await pending.locator('[data-test="pending-retry-notice"]').getByText(/Nothing was sent/).waitFor();
+    check("retry from a stale tab adopts the newer pending receipt without a stock write",
+      await reference.innerText() === latest && posts === 1 &&
+      await page.locator('[data-test="review"]').isDisabled());
   } finally {
     await page.context().close();
   }

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ReceiptRequest } from "./api";
-import { clearPending, loadPending, loadPendingSku, pendingKey, releaseRecordedPending, savePending } from "./pending";
+import { clearPending, inspectPending, loadPending, loadPendingSku, pendingKey, releaseRecordedPending, savePending } from "./pending";
 
 const request: ReceiptRequest = {
   company_id: "c1", product_id: "p", warehouse_id: "w", location_id: "l",
@@ -24,6 +24,8 @@ describe("pending receipt store", () => {
     savePending(localStorage, key, request, "SKU-101");
     expect(loadPending(localStorage, key)).toEqual(request);
     expect(loadPendingSku(localStorage, key, request)).toBe("SKU-101");
+    expect(inspectPending(localStorage, key, request.company_id)).toEqual(request);
+    expect(() => inspectPending(localStorage, key, "other")).toThrow("Unreadable pending receipt");
     expect(loadPendingSku(localStorage, key, { ...request, product_id: "other" })).toBe("");
     expect(loadPendingSku(localStorage, key, { ...request, operation_ref: "other" })).toBe("");
     expect(releaseRecordedPending(localStorage, key, { ...request, operation_ref: "earlier" })).toEqual(request);
