@@ -96,6 +96,10 @@ const busy = ref(false);
 const error = ref<ApiError | null>(null);
 const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean; serials?: boolean; batch?: boolean }>({});
 const result = ref<ReceiptResult | null>(null);
+const receiptPostingTime = computed(() => {
+  const value = result.value?.posted_at;
+  return typeof value === "string" && /Z$/.test(value) && Number.isFinite(Date.parse(value)) ? value : "";
+});
 const replayed = ref(false);
 const receiptReadOnly = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
@@ -1037,6 +1041,10 @@ const movementColumns=computed(()=>[
             <p v-else-if="replayed" class="text-sm">{{ t("receiptReplayed") }}</p>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt>{{ t("receiptRef") }}</dt><dd class="code">{{ result.movement_id }}</dd>
+              <template v-if="receiptPostingTime">
+                <dt>{{ t("colWhen") }} (UTC)</dt>
+                <dd><time :datetime="receiptPostingTime" data-test="receipt-posting-time">{{ when(receiptPostingTime) }}</time></dd>
+              </template>
               <dt>{{ t("colShelf") }}</dt><dd>{{ shelfName(result.location_id).warehouse }} <span class="code">{{ shelfName(result.location_id).code }}</span></dd>
               <dt>{{ t("colQty") }}</dt><dd class="num">{{ fmt(result.quantity) }} {{ unitLabel(result.unit) }}</dd>
             </dl>
