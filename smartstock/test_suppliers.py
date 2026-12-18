@@ -928,7 +928,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
         from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, record_partial_bill_fixture,
-                                                        record_partial_bill_payment_fixture, review_partial_bill_fixture)
+                                                        preview_partial_bill_selection_fixture, record_partial_bill_payment_fixture,
+                                                        review_partial_bill_fixture)
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
             self.skipTest("Partial supplier billing is a disposable rehearsal only.")
@@ -972,9 +973,34 @@ class TestSupplierInvoice(IntegrationTestCase):
                              [(child(initial), 6)])
             self.assertEqual(counts(), base)
             a = request(order, child(initial), 6, "600.00", "PARTIAL-SUPPLIER-BILL-A")
+            selection_a = {key: a[key] for key in ("company_id", "order_id", "lines")}
+            def preview_side_effects():
+                return (counts(), frappe.db.count("Payment Entry", {"company": company}),
+                        frappe.db.count("Payment Ledger Entry", {"company": company}),
+                        frappe.db.count(DOCTYPE, {"company": COMPANY_A}),
+                        frappe.db.count(AUDIT, {"company": COMPANY_A}))
+            before_preview = preview_side_effects()
+            with patch.dict(frappe.conf, {PROFILE: {}}):
+                self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture(selection_a)), "permission_denied")
+            preview_a = preview_partial_bill_selection_fixture(selection_a)
+            self.assertFalse(preview_a["posted"])
+            self.assertEqual((preview_a["currency"], preview_a["receipt_subtotal"]), ("EUR", "600.00"))
+            self.assertEqual([(row["receipt_line_id"], row["quantity"]) for row in preview_a["lines"]],
+                             [(child(initial), 6)])
+            for lines, error in (
+                ([{"receipt_line_id": child(initial), "quantity": 7}], "bill_exceeds_unbilled"),
+                ([{"receipt_line_id": child(initial), "quantity": True}], "invalid_bill_quantity"),
+                ([{"receipt_line_id": "NOT-A-RECEIPT-OF-THIS-ORDER", "quantity": 1}], "receipt_line_not_found"),
+                (selection_a["lines"] * 2, "duplicate_bill_line"),
+            ):
+                with self.subTest(preview=error):
+                    self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture({**selection_a, "lines": lines})),
+                                     error)
             with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture(selection_a)), "permission_denied")
                 self.assertEqual(code(self, lambda: record_partial_bill_fixture(a)), "permission_denied")
                 self.assertEqual(code(self, lambda: review_partial_bill_fixture(COMPANY_A, order)), "permission_denied")
+            self.assertEqual(preview_side_effects(), before_preview)
             real_get_doc = frappe.get_doc
 
             def fail_partial_claim(*args, **kwargs):
@@ -996,6 +1022,8 @@ class TestSupplierInvoice(IntegrationTestCase):
                              [(first["purchase_invoice"], "600.00")])
             self.assertEqual([(row["receipt_line_id"], row["billed_quantity"], row["unbilled_quantity"])
                               for row in early_review["receipt_lines"]], [(child(initial), 6, 0)])
+            self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture(selection_a)), "bill_exceeds_unbilled")
+            self.assertEqual(counts(), (base[0], base[1], base[2] + 1))
             self.assertEqual(record_partial_bill_fixture({**a, "reference": a["reference"].lower()}),
                              {**first, "replayed": True})
             self.assertEqual(code(self, lambda: record_partial_bill_fixture({**a, "amount": "601"})), "idempotency_conflict")
@@ -1016,13 +1044,24 @@ class TestSupplierInvoice(IntegrationTestCase):
             later = receive_supplier_order({**receive, "reference": "SECOND-PARTIAL-SUPPLIER-DELIVERY"})
             base = counts()
             rhs = request(order, child(later), 4, "440.00", "PARTIAL-SUPPLIER-BILL-B")
+            selection_b = {key: rhs[key] for key in ("company_id", "order_id", "lines")}
+            before_preview = preview_side_effects()
+            preview_b = preview_partial_bill_selection_fixture(selection_b)
+            self.assertEqual((preview_b["currency"], preview_b["receipt_subtotal"]), ("EUR", "440.00"))
+            self.assertEqual([(row["receipt_line_id"], row["quantity"]) for row in preview_b["lines"]],
+                             [(child(later), 4)])
+            self.assertEqual(counts(), base)
             link = frappe.db.get_value(SUPPLIER_BILL_LOT, {"supplier_order": order, "purchase_invoice": first["purchase_invoice"]}, "name")
             frappe.db.set_value(SUPPLIER_BILL_LOT, link, "receipt_line_id", child(later))
             try:
+                self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture(selection_b)),
+                                 "invoice_reconciliation_pending")
                 self.assertEqual(code(self, lambda: record_partial_bill_fixture(rhs)), "invoice_reconciliation_pending")
                 self.assertEqual(counts(), base)
             finally:
                 frappe.db.set_value(SUPPLIER_BILL_LOT, link, "receipt_line_id", child(initial))
+            self.assertEqual(preview_side_effects(), before_preview)
+            print("PASS private partial bill preview uses posted rates and refuses billed or unreconciled lots without writing")
             second = record_partial_bill_fixture(rhs)
             self.assertNotEqual(second["purchase_invoice"], first["purchase_invoice"])
             self.assertEqual(record_partial_bill_fixture(rhs), {**second, "replayed": True})

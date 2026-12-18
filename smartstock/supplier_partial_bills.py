@@ -11,7 +11,7 @@ from smartstock import payables
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.orders import _invalid
 from smartstock.supplier_bill_matching import (BillMatchError, BillSelection, ReceiptLotLine,
-                                               supplier_bill_reference_key, supplier_bill_request_fingerprint)
+                                               match_bill_lines, supplier_bill_reference_key, supplier_bill_request_fingerprint)
 from smartstock.supplier_bill_reconciliation import (InvoiceLotLink, PostedLotEvidence, SubmittedInvoiceLine,
                                                        match_after_reconciliation, verified_billed_quantities)
 
@@ -130,6 +130,37 @@ def _read_history(access, order, supplier, currency, source_rows, *, for_update=
     return lots, claimed_invoices, invoice_lines, links
 
 
+def _selected_lines(raw):
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
+        not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
+    ):
+        raise _invalid("lines", "Select exact posted receipt lines and whole quantities.")
+    return [BillSelection(row["receipt_line_id"], row["quantity"]) for row in raw]
+
+
+def preview_partial_bill_selection_fixture(payload):
+    """Review available units at posted rates; never create a native draft or bill."""
+    if not isinstance(payload, dict) or set(payload) != {"company_id", "order_id", "lines"}:
+        raise _invalid("lines", "Select exact posted receipt lines for the order.")
+    selected = _selected_lines(payload["lines"])
+    review = review_partial_bill_fixture(payload["company_id"], payload["order_id"])
+    available = {row["receipt_line_id"]: row for row in review["receipt_lines"]}
+    posted = [ReceiptLotLine(key, row["received_quantity"], Decimal(row["unit_rate"]))
+              for key, row in available.items()]
+    billed = {key: row["billed_quantity"] for key, row in available.items()}
+    try:
+        matched = match_bill_lines(posted, billed, selected)
+    except BillMatchError as error:
+        raise AccessError(error.code, 409, str(error)) from error
+    return {
+        "order_id": review["order_id"], "currency": review["currency"], "posted": False,
+        "receipt_subtotal": format(sum((line.amount for line in matched), Decimal(0)).quantize(payables.CENT), ".2f"),
+        "lines": [{"receipt_line_id": line.receipt_line_id, "stock_entry": available[line.receipt_line_id]["stock_entry"],
+                   "quantity": line.quantity, "unit_rate": format(line.unit_rate, "f"),
+                   "subtotal": format(line.amount.quantize(payables.CENT), ".2f")} for line in matched],
+    }
+
+
 def record_partial_bill_fixture(payload):
     """Fixture entry point using the SmartStock supplier order and native bill ledger; not whitelisted."""
     from smartstock.suppliers import _locked_order, _payment_amount, _receipts, _record_audit
@@ -138,12 +169,7 @@ def record_partial_bill_fixture(payload):
     if not isinstance(payload, dict) or set(payload) != expected:
         raise _invalid("lines", "Select the exact supplier receipt lines to bill.")
     access = _fixture_access(payload["company_id"])
-    raw = payload["lines"]
-    if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
-        not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
-    ):
-        raise _invalid("lines", "Select exact posted receipt lines and whole quantities.")
-    selected = [BillSelection(row["receipt_line_id"], row["quantity"]) for row in raw]
+    selected = _selected_lines(payload["lines"])
     amount = _payment_amount(payload["amount"])
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload["order_id"], "order_id"))
