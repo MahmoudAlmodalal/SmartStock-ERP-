@@ -214,6 +214,21 @@ await page.reload();
 await page.locator('[data-test="pending"]').waitFor();
 check("real: the new receipt stays blocked after reloading an unresolved reference",
   await page.locator('[data-test="review"]').isDisabled());
+{
+  let writes = 0;
+  const tally = request => { if (isFixturePost(request, "post_receipt")) writes++; };
+  page.on("request", tally);
+  try {
+    await page.locator('[data-test="receipt-check-result"]').click();
+    const result = page.locator('[data-test="receipt-result-status"]');
+    await result.getByText(new RegExp(sent.data.movement_id)).waitFor();
+    check("real: check a lost receipt acknowledgment without replaying or clearing the pending operation",
+      writes === 0 && await page.locator('[data-test="pending"]').isVisible() &&
+      await page.locator('[data-test="retry-pending"]').isEnabled());
+  } finally {
+    page.off("request", tally);
+  }
+}
 const replay = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="retry-pending"]'));
 await page.waitForSelector('[data-test="done"]', { timeout: 30000 });
 assert.deepEqual(replay.body, sent.body);
