@@ -80,6 +80,7 @@ function keep(value: BlindCountDraft) {
 
 const validLeaseState = (state: unknown): state is BlindCountState =>
   typeof state === "string" && ["active", "idle_warning", "expired", "not_acquired", "closed", "changed"].includes(state);
+const validStartLeaseState = (state: unknown): boolean => validLeaseState(state) && state !== "changed";
 
 function localStart() {
   if (!canAct() || !props.scope || draft.value || handoffId.value || lookupBusy.value
@@ -156,7 +157,7 @@ async function start() {
   try {
     const result = await api.startBlindCount(saved.request);
     if (!current) return;
-    if (!isBlindCountId(result?.baseline_id) || !validLeaseState(result.state) || result.state === "changed") {
+    if (!isBlindCountId(result?.baseline_id) || !validStartLeaseState(result.state)) {
       throw new ApiError("server", 502, "Invalid count start acknowledgement.");
     }
     if (keep({ request: saved.request, baseline_id: result.baseline_id })) {
