@@ -44,13 +44,13 @@ def _supplier_and_currency(access, order):
     return supplier, currency
 
 
-def _read_history(access, order, supplier, currency, source_rows):
+def _read_history(access, order, supplier, currency, source_rows, *, for_update=True):
     claims = frappe.db.get_values(DOCTYPE, {"company": access.company_id, "supplier_order": order.name},
                                   ["name", "native_supplier", "reference", "reference_key", "request_fingerprint",
-                                   "purchase_invoice", "currency", "amount"], as_dict=True, for_update=True)
+                                   "purchase_invoice", "currency", "amount"], as_dict=True, for_update=for_update)
     native_ids = frappe.db.get_values("Purchase Invoice", {
         "company": access.erpnext_company, "remarks": f"SmartStock supplier order {order.name}",
-    }, "name", as_dict=True, for_update=True)
+    }, "name", as_dict=True, for_update=for_update)
     invoice_ids = [row.purchase_invoice for row in claims]
     if len(invoice_ids) != len(set(invoice_ids)) or {row.name for row in native_ids} != set(invoice_ids):
         raise _unverified()
@@ -65,7 +65,7 @@ def _read_history(access, order, supplier, currency, source_rows):
             raise _unverified()
         head = frappe.db.get_value("Purchase Invoice", claim.purchase_invoice,
                                    ["company", "supplier", "currency", "docstatus", "is_return", "update_stock",
-                                    "bill_no", "grand_total"], as_dict=True, for_update=True)
+                                    "bill_no", "grand_total"], as_dict=True, for_update=for_update)
         if (not head or head.company != access.erpnext_company or head.supplier != supplier or head.currency != currency
             or head.docstatus != 1 or head.is_return or head.update_stock or head.bill_no != claim.reference
             or frappe.db.exists("Purchase Invoice", {"company": access.erpnext_company, "return_against": claim.purchase_invoice,
@@ -80,7 +80,7 @@ def _read_history(access, order, supplier, currency, source_rows):
         claimed_invoices[claim.purchase_invoice] = claim
         items = frappe.db.get_values("Purchase Invoice Item",
                                     {"parent": claim.purchase_invoice, "parenttype": "Purchase Invoice", "parentfield": "items"},
-                                    ["name", "item_code", "qty", "rate"], as_dict=True, for_update=True)
+                                    ["name", "item_code", "qty", "rate"], as_dict=True, for_update=for_update)
         if not items:
             raise _unverified()
         for item in items:
@@ -95,7 +95,7 @@ def _read_history(access, order, supplier, currency, source_rows):
     native_by_key = {(row.invoice_id, row.invoice_line_id): row for row in invoice_lines}
     linked = frappe.db.get_values(payables.SUPPLIER_BILL_LOT, {"company": access.company_id, "supplier_order": order.name},
                                   ["purchase_invoice", "invoice_line_id", "stock_entry", "receipt_line_id",
-                                   "billed_quantity", "unit_rate", "currency"], as_dict=True, for_update=True)
+                                   "billed_quantity", "unit_rate", "currency"], as_dict=True, for_update=for_update)
     links = []
     for link in linked:
         source = lots.get(link.receipt_line_id)
@@ -226,3 +226,65 @@ def record_partial_bill_payment_fixture(payload):
     except Exception:
         frappe.db.rollback(save_point=savepoint)
         raise
+
+def review_partial_bill_fixture(company_id, order_id):
+    """Read exact invoice balances and quantities for a single disposable order."""
+    from smartstock.suppliers import SUPPLIER_ORDER, _receipts
+
+    access = _fixture_access(company_id)
+    order_id = public_uuid(order_id, "order_id")
+    order = frappe.db.get_value(SUPPLIER_ORDER, {"name": order_id, "company": access.company_id},
+                                ["name", "supplier", "status", "purchase_invoice", "invoice_amount", "invoice_reference"],
+                                as_dict=True)
+    if not order:
+        raise AccessError("order_not_found", 404, "The supplier order was not found in this company.")
+    if order.status not in {"partial", "received"} or order.invoice_reference or order.invoice_amount or order.purchase_invoice:
+        raise _unverified()
+    supplier, currency = _supplier_and_currency(access, order)
+    receipts = payables.posted_receipt_bill_lines(access, _receipts(order.name), for_update=False)
+    lots, registered, lines, links = _read_history(access, order, supplier, currency, receipts, for_update=False)
+    posted = [PostedLotEvidence(ReceiptLotLine(row["receipt_line_id"], int(row["qty"]), row["rate"]), row["item_code"])
+              for row in receipts]
+    try:
+        billed = verified_billed_quantities(posted, lines, links, verified_invoice_coverage=True)
+    except BillMatchError as error:
+        raise _unverified() from error
+
+    summaries = []
+    if registered:
+        rows = frappe.get_all("Payment Ledger Entry", filters={"company": access.erpnext_company, "party_type": "Supplier",
+                              "party": supplier, "account_type": "Payable", "against_voucher_type": "Purchase Invoice",
+                              "against_voucher_no": ["in", sorted(registered)], "delinked": 0},
+                              fields=["against_voucher_no", "account_currency", "amount_in_account_currency"])
+        payable = {}
+        for row in rows:
+            if row.against_voucher_no not in registered or row.account_currency != currency:
+                raise _unverified()
+            try:
+                amount = Decimal(str(row.amount_in_account_currency))
+                if not amount.is_finite():
+                    raise _unverified()
+            except (InvalidOperation, ValueError):
+                raise _unverified() from None
+            payable[row.against_voucher_no] = payable.get(row.against_voucher_no, Decimal(0)) + amount
+
+        for invoice, claim in sorted(registered.items(), key=lambda pair: (pair[1].reference.casefold(), pair[0])):
+            outstanding = frappe.db.get_value("Purchase Invoice", {"name": invoice, "company": access.erpnext_company,
+                                              "supplier": supplier, "docstatus": 1}, "outstanding_amount")
+            try:
+                due = Decimal(str(outstanding))
+                amount = Decimal(claim.amount)
+                if (not due.is_finite() or not amount.is_finite() or not Decimal(0) <= due <= amount
+                    or invoice not in payable or payable[invoice].quantize(payables.CENT) != due.quantize(payables.CENT)):
+                    raise _unverified()
+            except (InvalidOperation, ValueError):
+                raise _unverified() from None
+            summaries.append({"purchase_invoice": invoice, "reference": claim.reference,
+                              "amount": format(amount, ".2f"), "outstanding_amount": format(due, ".2f")})
+    return {
+        "order_id": order.name, "currency": currency, "invoices": summaries,
+        "receipt_lines": [{"receipt_line_id": key, "stock_entry": row["stock_entry"], "product_id": row["product_id"],
+                           "received_quantity": int(row["qty"]), "billed_quantity": billed.get(key, 0),
+                           "unbilled_quantity": int(row["qty"]) - billed.get(key, 0),
+                           "unit_rate": format(row["rate"], "f")} for key, row in sorted(lots.items())],
+    }

@@ -927,7 +927,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
-        from smartstock.supplier_partial_bills import DOCTYPE, PROFILE, record_partial_bill_fixture, record_partial_bill_payment_fixture
+        from smartstock.supplier_partial_bills import (DOCTYPE, PROFILE, record_partial_bill_fixture,
+                                                        record_partial_bill_payment_fixture, review_partial_bill_fixture)
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
             self.skipTest("Partial supplier billing is a disposable rehearsal only.")
@@ -965,9 +966,15 @@ class TestSupplierInvoice(IntegrationTestCase):
             initial = receive_supplier_order({**receive, "reference": "FIRST-PARTIAL-SUPPLIER-DELIVERY",
                                               "lines": [{"product_id": PRODUCT_A, "quantity": 6}]})
             base = counts()
+            review_before_bill = review_partial_bill_fixture(COMPANY_A, order)
+            self.assertEqual(review_before_bill["invoices"], [])
+            self.assertEqual([(row["receipt_line_id"], row["unbilled_quantity"]) for row in review_before_bill["receipt_lines"]],
+                             [(child(initial), 6)])
+            self.assertEqual(counts(), base)
             a = request(order, child(initial), 6, "600.00", "PARTIAL-SUPPLIER-BILL-A")
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: record_partial_bill_fixture(a)), "permission_denied")
+                self.assertEqual(code(self, lambda: review_partial_bill_fixture(COMPANY_A, order)), "permission_denied")
             real_get_doc = frappe.get_doc
 
             def fail_partial_claim(*args, **kwargs):
@@ -984,6 +991,11 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertFalse(first["replayed"])
             self.assertEqual(counts(), (base[0], base[1], base[2] + 1))
             self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", order, "status"), "partial")
+            early_review = review_partial_bill_fixture(COMPANY_A, order)
+            self.assertEqual([(bill["purchase_invoice"], bill["outstanding_amount"]) for bill in early_review["invoices"]],
+                             [(first["purchase_invoice"], "600.00")])
+            self.assertEqual([(row["receipt_line_id"], row["billed_quantity"], row["unbilled_quantity"])
+                              for row in early_review["receipt_lines"]], [(child(initial), 6, 0)])
             self.assertEqual(record_partial_bill_fixture({**a, "reference": a["reference"].lower()}),
                              {**first, "replayed": True})
             self.assertEqual(code(self, lambda: record_partial_bill_fixture({**a, "amount": "601"})), "idempotency_conflict")
@@ -1048,6 +1060,20 @@ class TestSupplierInvoice(IntegrationTestCase):
                                     fields=["against_voucher_no", "amount_in_account_currency"])
             self.assertEqual([(row.against_voucher_no, Decimal(str(row.amount_in_account_currency))) for row in ledger],
                              [(first["purchase_invoice"], Decimal(-200))])
+            final_review = review_partial_bill_fixture(COMPANY_A, order)
+            self.assertEqual(final_review["currency"], "EUR")
+            self.assertEqual([(row["purchase_invoice"], row["outstanding_amount"]) for row in final_review["invoices"]],
+                             [(first["purchase_invoice"], "400.00"), (second["purchase_invoice"], "440.00")])
+            self.assertCountEqual([(row["receipt_line_id"], row["billed_quantity"], row["unbilled_quantity"])
+                                   for row in final_review["receipt_lines"]], [(child(initial), 6, 0), (child(later), 4, 0)])
+            frappe.db.set_value("Purchase Invoice", first["purchase_invoice"], "outstanding_amount", 401)
+            try:
+                self.assertEqual(code(self, lambda: review_partial_bill_fixture(COMPANY_A, order)),
+                                 "invoice_reconciliation_pending")
+            finally:
+                frappe.db.set_value("Purchase Invoice", first["purchase_invoice"], "outstanding_amount", 400)
+            self.assertEqual(counts(), stock_and_bills)
+            self.assertEqual(frappe.db.count("Payment Entry", {"company": company}), entries + 1)
         self.assertEqual(frappe.db.count(DOCTYPE, {"company": COMPANY_A, "supplier_order": order}), 2)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_payment"}), 1)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_bill_recorded"}), 2)
@@ -1063,6 +1089,8 @@ class TestSupplierInvoice(IntegrationTestCase):
                              (Decimal(amount), Decimal(outstanding), 0))
         print("PASS first supplier bill posted while four units remained open, then approved second lot billed separately", flush=True)
         print("PASS isolated partial-bill payment applies only to the selected first bill, balances 400 and 440", flush=True)
+        print("PASS partial bill review shows exact lots and reconciled invoice balances without writing stock or payment",
+              flush=True)
 
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
