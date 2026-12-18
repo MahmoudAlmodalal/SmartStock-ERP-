@@ -87,11 +87,12 @@ const error = ref<ApiError | null>(null);
 const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean; serials?: boolean; batch?: boolean }>({});
 const result = ref<ReceiptResult | null>(null);
 const replayed = ref(false);
+const receiptReadOnly = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
 const receiptResultBusy = ref(false);
-const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; reference: string }>();
+const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; receipt: ReceiptResult }>();
 let receiptResultTicket = 0;
 
 const caps = computed(() => ctx.value?.capabilities ?? []);
@@ -637,6 +638,7 @@ async function send(request: ReceiptRequest) {
     pending.value = null;
     result.value = data;
     replayed.value = status === 200;
+    receiptReadOnly.value = false;
     step.value = "done";
     await refresh();
   } catch (e) {
@@ -713,6 +715,13 @@ function confirm() {
   return send(request);
 }
 
+function matchesPendingReceipt(record: ReceiptResult | undefined, request: ReceiptRequest): record is ReceiptResult {
+  return typeof record?.movement_id === "string" && !!record.movement_id &&
+    record.operation_ref === request.operation_ref && record.warehouse_id === request.warehouse_id &&
+    record.location_id === request.location_id && record.product_id === request.product_id &&
+    record.quantity === request.quantity && record.unit === request.expected_unit_code;
+}
+
 async function checkPendingReceipt() {
   const request = pending.value;
   if (!request || receiptResultBusy.value || busy.value || expired.value || offline.value || !companyReady.value) return;
@@ -727,11 +736,8 @@ async function checkPendingReceipt() {
     if (!current()) return;
     if (reply?.status === "unconfirmed") {
       receiptResultCheck.value = { status: "unconfirmed" };
-    } else if (reply?.status === "recorded" && typeof reply.receipt?.movement_id === "string" && reply.receipt.movement_id &&
-        reply.receipt.operation_ref === request.operation_ref && reply.receipt.warehouse_id === request.warehouse_id &&
-        reply.receipt.location_id === request.location_id && reply.receipt.product_id === request.product_id &&
-        reply.receipt.quantity === request.quantity && reply.receipt.unit === request.expected_unit_code) {
-      receiptResultCheck.value = { status: "recorded", reference: reply.receipt.movement_id };
+    } else if (reply?.status === "recorded" && matchesPendingReceipt(reply.receipt, request)) {
+      receiptResultCheck.value = { status: "recorded", receipt: reply.receipt };
     } else {
       receiptResultCheck.value = { status: "error" };
     }
@@ -743,6 +749,36 @@ async function checkPendingReceipt() {
   } finally {
     if (current()) receiptResultBusy.value = false;
   }
+}
+
+function viewRecordedReceipt() {
+  const request = pending.value;
+  const checked = receiptResultCheck.value;
+  const savedKey = key.value;
+  if (!request || checked?.status !== "recorded" || !savedKey || !companyReady.value || expired.value ||
+      busy.value || receiptResultBusy.value || view.value !== "receiving" ||
+      !matchesPendingReceipt(checked.receipt, request)) return;
+  receiptDiscardError.value = false;
+  try {
+    // Surface blocked browser storage instead of assuming the saved reference was removed.
+    localStorage.getItem(savedKey);
+    clearPending(localStorage, savedKey, request.operation_ref);
+  } catch {
+    receiptDiscardError.value = true;
+    return;
+  }
+  const current = loadPending(localStorage, savedKey);
+  if (current) {
+    pending.value = current;
+    return;
+  }
+  pending.value = null;
+  result.value = checked.receipt;
+  replayed.value = false;
+  receiptReadOnly.value = true;
+  error.value = null;
+  step.value = "done";
+  if (!offline.value) void refresh();
 }
 
 function retryPending() {
@@ -937,12 +973,14 @@ const movementColumns=computed(()=>[
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <p v-if="receiptResultCheck" class="mt-1 text-sm" role="status" data-test="receipt-result-status">
-            {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.reference }) :
+            {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.receipt.movement_id }) :
               t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}
           </p>
           <div class="mt-3 flex flex-wrap gap-3">
             <button :class="[button, 'border border-slate-500']" :disabled="receiptResultBusy || busy || expired || offline"
               data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
+            <button v-if="receiptResultCheck?.status === 'recorded'" :class="[button, 'border border-slate-500']"
+              :disabled="busy || expired || receiptResultBusy" data-test="view-recorded-receipt" @click="viewRecordedReceipt">{{ t("viewRecordedReceipt") }}</button>
             <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
             <button :class="[button, 'border border-slate-500']" :disabled="busy || receiptResultBusy"
               data-test="discard-pending-receipt" @click="discardPending">{{ t("pendingDiscard") }}</button>
@@ -956,7 +994,8 @@ const movementColumns=computed(()=>[
 
           <div v-else-if="step === 'done' && result" role="status" class="space-y-3" data-test="done">
             <p class="font-semibold text-green-800 dark:text-green-300">✓ {{ t("receiptSaved") }}</p>
-            <p v-if="replayed" class="text-sm">{{ t("receiptReplayed") }}</p>
+            <p v-if="receiptReadOnly" class="text-sm" data-test="receipt-read-only">{{ t("receiptReadOnly") }}</p>
+            <p v-else-if="replayed" class="text-sm">{{ t("receiptReplayed") }}</p>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt>{{ t("receiptRef") }}</dt><dd class="code">{{ result.movement_id }}</dd>
               <dt>{{ t("colShelf") }}</dt><dd>{{ shelfName(result.location_id).warehouse }} <span class="code">{{ shelfName(result.location_id).code }}</span></dd>

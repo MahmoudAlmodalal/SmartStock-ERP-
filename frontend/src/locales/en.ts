@@ -151,6 +151,8 @@ export default {
   pendingBody: "The last request was not acknowledged. Retrying uses the same reference, so the stock is posted once.",
   pendingRetry: "Retry with the same reference",
   pendingCheckResult: "Check recorded receipt",
+  viewRecordedReceipt: "View recorded receipt",
+  receiptReadOnly: "Read from the receipt record. No stock was sent again.",
   pendingResultRecorded: "Recorded movement: {reference}. Keep the same reference if you retry.",
   pendingResultUnconfirmed: "No recorded result yet. Keep this reference; the receipt may still be processing.",
   pendingResultFailed: "Could not check the receipt. Keep this reference.",

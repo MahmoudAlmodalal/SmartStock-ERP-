@@ -438,6 +438,57 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.context().close();
 }
 
+// A confirmed receipt can be shown and released locally without another POST.
+{
+  const page = await open("single");
+  await page.selectOption('[data-test="product"]', { index: 1 });
+  await page.fill('[data-test="shelf-search"]', "A-01");
+  await page.getByRole("radio").first().check();
+  await page.fill('[data-test="quantity"]', "2");
+  await page.click('[data-test="review"]');
+  let posts = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) posts++;
+  });
+  await scenario({ dropNext: true });
+  await page.click('[data-test="confirm"]');
+  const pending = page.locator('[data-test="pending"]');
+  await pending.locator('[data-test="receipt-check-result"]').click();
+  const view = pending.locator('[data-test="view-recorded-receipt"]');
+  await view.waitFor();
+  const referenceText = await pending.locator('[data-test="receipt-result-status"]').innerText();
+  const reference = referenceText.match(/MOCK-SLE-\d+/)?.[0];
+  assert.ok(reference);
+  assert.equal(posts, 1);
+  await page.evaluate(() => {
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key.startsWith("smartstock:pending-receipt:")) throw new DOMException("Fixture storage blocked", "SecurityError");
+      return original.call(this, key);
+    };
+    addEventListener("smartstock-restore-storage", () => { Storage.prototype.getItem = original; }, { once: true });
+  });
+  try {
+    await view.click();
+    await pending.locator('[data-test="receipt-discard-error"]').waitFor();
+    check("opening a recorded receipt keeps the pending UI when the browser cannot access its reference",
+      await pending.isVisible() && posts === 1);
+  } finally {
+    await page.evaluate(() => dispatchEvent(new Event("smartstock-restore-storage")));
+  }
+  await view.click();
+  const done = page.locator('[data-test="done"]');
+  await done.locator('[data-test="receipt-read-only"]').waitFor();
+  assert.ok((await done.innerText()).includes(reference));
+  assert.equal(await pending.count(), 0);
+  await page.reload();
+  await page.locator('[data-test="review"]').waitFor();
+  await page.locator('[data-test="movement"]').waitFor();
+  check("opening the recorded receipt clears only the matched pending reference without another stock write",
+    posts === 1 && await pending.count() === 0 && await page.locator('[data-test="movement"]').count() === 1);
+  await page.context().close();
+}
+
 // 3. Uncertain submission: response dropped, reload, retry with the same reference.
 {
   const page = await open("both");

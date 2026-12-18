@@ -153,6 +153,8 @@ const de: typeof en = {
   pendingBody: "Die letzte Anfrage wurde nicht bestätigt. Beim erneuten Senden gilt dieselbe Referenz, die Ware wird nur einmal gebucht.",
   pendingRetry: "Mit derselben Referenz erneut senden",
   pendingCheckResult: "Buchung prüfen",
+  viewRecordedReceipt: "Gebuchten Wareneingang anzeigen",
+  receiptReadOnly: "Aus dem Wareneingang gelesen. Es wurde kein Bestand erneut gebucht.",
   pendingResultRecorded: "Gebuchte Bewegung: {reference}. Beim erneuten Senden dieselbe Referenz verwenden.",
   pendingResultUnconfirmed: "Noch keine Buchung bestätigt. Referenz behalten; der Wareneingang wird möglicherweise noch verarbeitet.",
   pendingResultFailed: "Buchung konnte nicht geprüft werden. Bitte die Referenz behalten.",
