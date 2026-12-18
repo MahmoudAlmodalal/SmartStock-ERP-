@@ -408,7 +408,11 @@ async function readStockBalances(id: string, search: string, requestedPage: numb
   };
   const result = await read(requestedPage);
   const last = Math.max(1, Math.ceil(result.total / result.page_size));
-  return current() && !result.balances.length && last < requestedPage ? read(last) : result;
+  if (!current() || result.balances.length || last >= requestedPage) return result;
+  // The original page is already known to be gone. If the fallback read
+  // fails, Retry should fetch this corrected page, not the missing one.
+  setStockSearchPage(last);
+  return read(last);
 }
 
 function retryStockRead() {

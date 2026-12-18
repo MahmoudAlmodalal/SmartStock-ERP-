@@ -4433,6 +4433,34 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   });
   check("stock recovers the last available page of a saved search on an Arabic phone",
     await filter.inputValue() === "DEMO" && await page.locator("[data-test=balance]").count() === 1);
+
+  const pageAttempts = [];
+  let cutPage = true;
+  const scopedPage = url => url.pathname.endsWith(".list_balances") && url.searchParams.get("company_id") === company &&
+    url.searchParams.get("search") === "DEMO";
+  const interruptCorrection = route => {
+    const pageNumber = new URL(route.request().url()).searchParams.get("page");
+    pageAttempts.push(pageNumber);
+    if (pageNumber === "2" && cutPage) {
+      cutPage = false;
+      return route.fulfill({ status: 503, json: { error: { code: "server", message: "Mock fallback read interrupted" } } });
+    }
+    return route.continue();
+  };
+  await page.route(scopedPage, interruptCorrection);
+  try {
+    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=DEMO&page=3"; });
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("page"), "2");
+    await retry.click();
+    await row.waitFor();
+    check("Stock retries the corrected page directly after its read fails",
+      JSON.stringify(pageAttempts) === JSON.stringify(["3", "2", "2"]) && await filter.inputValue() === "DEMO");
+  } finally {
+    await page.unroute(scopedPage, interruptCorrection);
+  }
   const refreshedPages = [];
   const readPage = request => {
     const url = new URL(request.url());

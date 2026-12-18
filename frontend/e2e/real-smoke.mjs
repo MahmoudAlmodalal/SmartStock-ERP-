@@ -281,6 +281,35 @@ await shot("real-balances-after-reload");
   } finally {
     page.off("request", countPages);
   }
+  const correctedAttempts = [];
+  const isSavedSearch = isBalanceSearch("A-01");
+  let interruptFirstPage = true;
+  const interruptCorrection = route => {
+    const number = new URL(route.request().url()).searchParams.get("page");
+    correctedAttempts.push(number);
+    if (number === "1" && interruptFirstPage) {
+      interruptFirstPage = false;
+      return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fallback fixture error" } } });
+    }
+    return route.continue();
+  };
+  await page.route(isSavedSearch, interruptCorrection);
+  try {
+    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=A-01&page=3"; });
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    const params = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
+    assert.equal(params.get("q"), "A-01");
+    assert.equal(params.has("page"), false);
+    await retry.click();
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.deepEqual(correctedAttempts, ["3", "1", "1"]);
+    check("real: Stock retries the corrected page directly after a fallback interruption", true);
+  } finally {
+    await page.unroute(isSavedSearch, interruptCorrection);
+  }
+
   const refreshRequests = [];
   const trackRefresh = request => {
     if (isBalanceSearch("A-01")(new URL(request.url()))) {
