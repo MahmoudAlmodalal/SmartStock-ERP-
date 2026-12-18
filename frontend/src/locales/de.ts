@@ -820,6 +820,7 @@ const de: typeof en = {
   supplierReceiptPostedCost: "Gebuchter Eingangswert ohne Steuern und Nebenkosten",
   supplierReceiptCostUnavailable: "Der ursprüngliche Eingangswert konnte nicht geprüft werden.",
   partialBillNativeUnits: "Menge für {sku} in {receipt} (bis zu {quantity} noch nicht abgerechnet)",
+  partialBillNativeRefresh: "Noch nicht abgerechnete Mengen aktualisieren",
   partialBillNativeInvalid: "Geben Sie eine Lieferantenreferenz und positive ganze Mengen innerhalb der noch nicht abgerechneten Mengen ein.",
   partialBillNativeEstimated: "Geschätzter Gesamtbetrag inklusive Steuern in ERPNext",
   supplierBillPreviewOpen: "Eingang zur Rechnungsprüfung ansehen",

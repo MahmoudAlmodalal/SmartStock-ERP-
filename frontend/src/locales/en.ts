@@ -818,6 +818,7 @@ export default {
   supplierReceiptPostedCost: "Posted receipt cost (before tax and added charges)",
   supplierReceiptCostUnavailable: "Original receipt cost could not be verified.",
   partialBillNativeUnits: "Units for {sku} in {receipt} (up to {quantity} still unbilled)",
+  partialBillNativeRefresh: "Refresh unbilled quantities",
   partialBillNativeInvalid: "Enter a supplier reference and positive whole quantities within the unbilled amounts.",
   partialBillNativeEstimated: "ERPNext estimated total including tax",
   supplierBillPreviewOpen: "Preview this receipt for billing",

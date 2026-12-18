@@ -208,11 +208,21 @@ async function previewPartialNativeBill(order: SupplierOrder) {
 async function togglePartialBillReview(order: SupplierOrder) {
   if (!order.partial_bill_review_available) return;
   resetPartialNativePreview();
-  const revision = ++partialBillReviewRevision;
   if (partialBillReview.value?.orderId === order.order_id && (partialBillReview.value.loading || partialBillReview.value.data)) {
+    partialBillReviewRevision++;
     partialBillReview.value = null;
     return;
   }
+  await readPartialBillReview(order);
+}
+async function refreshPartialBillAvailability(order: SupplierOrder) {
+  if (partialBillReview.value?.orderId !== order.order_id || partialBillReview.value.loading) return;
+  invalidatePartialNativePreview();
+  partialNativeQuantities.value.clear();
+  await readPartialBillReview(order);
+}
+async function readPartialBillReview(order: SupplierOrder) {
+  const revision = ++partialBillReviewRevision;
   const company = props.companyId;
   const current = () => revision === partialBillReviewRevision && company === props.companyId;
   partialBillReview.value = { orderId: order.order_id, loading: true };
@@ -1441,7 +1451,12 @@ const catalogColumns=computed(()=>[
               </button>
               <div v-if="partialBillReview?.orderId === o.order_id" data-test="partial-bill-review">
                 <p v-if="partialBillReview.loading" role="status">{{ t("loading") }}</p>
-                <p v-else-if="!partialBillReview.data" role="alert">{{ t("partialBillFixtureUnavailable") }}</p>
+                <div v-else-if="!partialBillReview.data">
+                  <p role="alert">{{ t("partialBillFixtureUnavailable") }}</p>
+                  <button type="button" :class="button" data-test="partial-bill-review-refresh" @click="refreshPartialBillAvailability(o)">
+                    {{ t("partialBillNativeRefresh") }}
+                  </button>
+                </div>
                 <template v-else>
                   <p>{{ t("partialBillFixtureReadOnly") }}</p>
                   <ul>
@@ -1472,7 +1487,12 @@ const catalogColumns=computed(()=>[
                       :disabled="partialNativePreview?.state === 'pending'" data-test="partial-bill-native-preview">{{ t("supplierBillPreviewSelected") }}</button>
                     <p v-if="partialNativePreview?.state === 'invalid'" role="alert">{{ t("partialBillNativeInvalid") }}</p>
                     <p v-else-if="partialNativePreview?.state === 'pending'" role="status">{{ t("loading") }}</p>
-                    <p v-else-if="partialNativePreview?.state === 'error'" role="alert">{{ t("supplierBillPreviewFailed") }}</p>
+                    <div v-else-if="partialNativePreview?.state === 'error'">
+                      <p role="alert">{{ t("supplierBillPreviewFailed") }}</p>
+                      <button type="button" :class="button" data-test="partial-bill-review-refresh" @click="refreshPartialBillAvailability(o)">
+                        {{ t("partialBillNativeRefresh") }}
+                      </button>
+                    </div>
                     <div v-else-if="partialNativePreview?.data" role="status" data-test="partial-bill-native-result">
                       <p>{{ t("supplierBillPreviewSubtotal") }}: <bdi>{{ partialNativePreview.data.receipt_subtotal }} {{ partialNativePreview.data.currency }}</bdi></p>
                       <p>{{ t("partialBillNativeEstimated") }}: <bdi>{{ partialNativePreview.data.native_grand_total }} {{ partialNativePreview.data.currency }}</bdi></p>

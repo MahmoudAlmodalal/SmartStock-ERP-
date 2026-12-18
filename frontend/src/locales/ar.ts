@@ -820,6 +820,7 @@ const ar: typeof en = {
   supplierReceiptPostedCost: "تكلفة الاستلام المسجّلة قبل الضريبة والمصاريف الإضافية",
   supplierReceiptCostUnavailable: "ما قدرنا نتحقق من تكلفة الاستلام الأصلية.",
   partialBillNativeUnits: "كمية {sku} من {receipt} (حتى {quantity} وحدة غير مفوترة)",
+  partialBillNativeRefresh: "حدّث الكميات غير المفوترة",
   partialBillNativeInvalid: "أدخل مرجع فاتورة المورد وكميات صحيحة وموجبة ضمن الكميات غير المفوترة.",
   partialBillNativeEstimated: "الإجمالي التقديري مع الضريبة في ERPNext",
   supplierBillPreviewOpen: "عاين دفعة الاستلام للفاتورة",

@@ -273,7 +273,7 @@ describe("catalog product editor", () => {
       partial_bill_review_available: true,
     };
     vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
-    vi.spyOn(api, "reviewPartialSupplierBills").mockResolvedValue({
+    const read = vi.spyOn(api, "reviewPartialSupplierBills").mockResolvedValue({
       order_id: order.order_id, currency: "EUR", invoices: [], native_preview_available: true,
       receipt_lines: [
         { receipt_line_id: "EXHAUSTED", stock_entry: "RECEIPT-1", product_id: "A", received_quantity: 6,
@@ -290,7 +290,8 @@ describe("catalog product editor", () => {
     const preview = vi.spyOn(api, "previewPartialSupplierBill")
       .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
       .mockResolvedValueOnce({ ...data, lines: [{ ...data.lines[0], stock_entry: "ANOTHER-RECEIPT" }] })
-      .mockResolvedValue(data);
+      .mockResolvedValueOnce(data)
+      .mockRejectedValue(new ApiError("unknown", 409, "Receive history changed"));
     const pay = vi.spyOn(api, "recordSupplierPayment");
     const bill = vi.spyOn(api, "recordSupplierInvoice");
     app.unmount();
@@ -329,6 +330,20 @@ describe("catalog product editor", () => {
     expect(result.textContent).toContain("20.00 EUR");
     expect(result.textContent).toContain("22.00 EUR");
     expect(result.textContent).toContain(translate(locale.value, "partialBillNativeEstimated"));
+    click("partial-bill-native-preview");
+    await flush();
+    expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    read.mockResolvedValueOnce({ order_id: order.order_id, currency: "EUR", invoices: [], native_preview_available: true,
+      receipt_lines: [{ receipt_line_id: "UNBILLED", stock_entry: "RECEIPT-2", product_id: "A", received_quantity: 2,
+        billed_quantity: 1, unbilled_quantity: 1, unit_rate: "10" }] });
+    click("partial-bill-review-refresh");
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(preview).toHaveBeenCalledTimes(4);
+    expect(root.querySelector<HTMLInputElement>('[data-test="partial-bill-native-qty"]')?.value).toBe("");
+    expect(root.querySelector<HTMLInputElement>('[data-test="partial-bill-native-reference"]')?.value).toBe("BILL-2");
+    expect(root.querySelector('[data-test="partial-bill-review"]')?.textContent).toContain(
+      translate(locale.value, "partialBillFixtureLot", { received: 2, billed: 1, unbilled: 1 }));
     expect(pay).not.toHaveBeenCalled();
     expect(bill).not.toHaveBeenCalled();
   });
