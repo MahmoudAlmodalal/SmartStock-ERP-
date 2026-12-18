@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 
-const site = "fixture-partial-bill-ui-ci-a.smartstock.localhost";
+const scenario = process.env.PARTIAL_CATALOG_CASE ?? "review";
+assert.ok(["review", "native-preview"].includes(scenario));
+const nativePreview = scenario === "native-preview";
+const site = nativePreview ? "fixture-partial-bill-preview-ci-a.smartstock.localhost" : "fixture-partial-bill-ui-ci-a.smartstock.localhost";
 const company = "a0000000-0000-4000-8000-000000000001";
 const method = "/api/method/smartstock.api.v1.review_partial_supplier_bills";
+const previewMethod = "/api/method/smartstock.api.v1.preview_partial_supplier_bill";
+const previewReference = "BROWSER-NATIVE-PREVIEW-ONLY";
 const { PARTIAL_CATALOG_PORT: port, PARTIAL_CATALOG_ORDER: order, PARTIAL_CATALOG_PASSWORD_FILE: passwordFile } = process.env;
 assert.match(port ?? "", /^[0-9]{1,5}$/);
 assert.ok(Number(port) >= 1 && Number(port) <= 65535);
@@ -24,6 +29,7 @@ async function session(login, expectedRole) {
   context.setDefaultTimeout(15000);
   await context.addInitScript(() => localStorage.setItem("smartstock:locale", "en"));
   let loginRequests = 0;
+  const previewRequests = [];
   const blocked = [];
   await context.route("**/*", route => {
     const request = route.request(), url = new URL(request.url());
@@ -31,6 +37,15 @@ async function session(login, expectedRole) {
     if (url.origin === home.origin && request.method() === "POST" && url.pathname === "/api/method/login" && loginRequests === 0) {
       loginRequests++;
       return route.continue();
+    }
+    if (nativePreview && url.origin === home.origin && request.method() === "POST" && url.pathname === previewMethod
+      && !url.search && previewRequests.length === 0) {
+      const body = request.postDataJSON();
+      if (body.company_id === company && body.order_id === order && body.reference === previewReference
+        && body.lines?.length === 1 && body.lines[0].quantity === 4 && typeof body.lines[0].receipt_line_id === "string") {
+        previewRequests.push(body);
+        return route.continue();
+      }
     }
     blocked.push(request.method());
     return route.abort("blockedbyclient");
@@ -51,8 +66,57 @@ async function session(login, expectedRole) {
   assert.equal(ctx.user.login, login);
   assert.equal(ctx.company_id, company);
   assert.equal(ctx.companies.find(r => r.company_id === company)?.role, expectedRole);
-  return { context, page, blocked };
+  return { context, page, blocked, previewRequests };
 }
+async function checkNativePreview(finance, viewer, panel, reviewResponse) {
+  const { message: review } = await reviewResponse.json();
+  assert.equal(review.native_preview_available, true);
+  assert.equal(review.invoices.length, 1);
+  assert.equal(review.invoices[0].reference, "BROWSER-PREVIEW-PREVIOUS-BILL");
+  const [lot] = review.receipt_lines;
+  assert.deepEqual([lot.received_quantity, lot.billed_quantity, lot.unbilled_quantity], [6, 2, 4]);
+  const field = panel.locator('[data-test="partial-bill-native-qty"]');
+  await field.waitFor();
+  assert.equal(await field.count(), 1);
+  await panel.locator('[data-test="partial-bill-native-reference"]').fill(previewReference);
+  const previewButton = panel.locator('[data-test="partial-bill-native-preview"]');
+  await field.fill("5");
+  await previewButton.click();
+  await panel.getByRole("alert").waitFor();
+  assert.equal(finance.previewRequests.length, 0);
+  await field.fill("٤");
+  const [response] = await Promise.all([
+    finance.page.waitForResponse(r => new URL(r.url()).origin === home.origin && new URL(r.url()).pathname === previewMethod
+      && r.request().method() === "POST"),
+    previewButton.click(),
+  ]);
+  assert.equal(response.status(), 200);
+  const { message: preview } = await response.json();
+  assert.equal(preview.posted, false);
+  assert.equal(preview.receipt_subtotal, "40.00");
+  assert.equal(preview.native_grand_total, "44.00");
+  assert.equal("confirmation" in preview, false);
+  assert.deepEqual(finance.previewRequests, [{ company_id: company, order_id: order, reference: previewReference,
+    lines: [{ receipt_line_id: lot.receipt_line_id, quantity: 4 }] }]);
+  const output = panel.locator('[data-test="partial-bill-native-result"]');
+  await output.waitFor();
+  assert.match(await output.innerText(), /Subtotal before tax and charges:.*40\.00 EUR.*ERPNext estimated total including tax:.*44\.00 EUR/s);
+  assert.equal(await finance.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  assert.equal(await viewer.page.locator('[data-test="partial-bill-native-controls"]').count(), 0);
+  const denied = await viewer.page.evaluate(async ({ previewMethod, body }) => {
+    const reply = await fetch(previewMethod, { method: "POST", cache: "no-store", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": window.csrf_token || "" },
+      body: JSON.stringify(body) });
+    const data = await reply.json();
+    return { status: reply.status, code: data.error?.code, total: data.message?.native_grand_total ?? null };
+  }, { previewMethod, body: finance.previewRequests[0] });
+  assert.deepEqual(denied, { status: 403, code: "permission_denied", total: null });
+  assert.equal(viewer.previewRequests.length, 1);
+  assert.deepEqual([...finance.blocked, ...viewer.blocked], []);
+  console.log("PASS dedicated Catalog shows exact native preview total only for authorized fixture Finance");
+}
+
 try {
   const finance = await session("administrator@smartstock.example.com", "Administrator");
   const viewer = await session("viewer@smartstock.example.com", "Viewer");
@@ -69,31 +133,39 @@ try {
     ]);
     assert.equal(read.status(), 200);
     const panel = finance.page.locator('[data-test="partial-bill-review"]');
-    const bills = panel.locator('[data-test="partial-bill-reviewed-invoice"]');
-    await bills.nth(1).waitFor();
-    assert.equal(await bills.count(), 2);
-    assert.match(await bills.nth(0).innerText(), /BROWSER-FIXTURE-BILL-A.*Outstanding 400\.00 EUR/s);
-    assert.match(await bills.nth(1).innerText(), /BROWSER-FIXTURE-BILL-B.*Outstanding 440\.00 EUR/s);
-    const lots = panel.locator('[data-test="partial-bill-reviewed-lot"]');
-    assert.equal(await lots.count(), 2);
-    const labels = await lots.allInnerTexts();
-    assert.ok(labels.some(label => label.includes("Received 6 · Billed 6 · Still unbilled 0")));
-    assert.ok(labels.some(label => label.includes("Received 4 · Billed 4 · Still unbilled 0")));
-    assert.equal(await panel.locator('form, [data-test="supplier-payment-submit"]').count(), 0);
-    assert.equal(await finance.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-
-    assert.equal(await viewer.page.locator('[data-test="partial-bill-review-open"]').count(), 0);
-    const denied = await viewer.page.evaluate(async ({ method, company, order }) => {
-      const reply = await fetch(method + "?" + new URLSearchParams({ company_id: company, order_id: order }), { cache: "no-store" });
-      const data = await reply.json();
-      return { status: reply.status, code: data.error?.code, hasBills: !!data.message?.invoices };
-    }, { method, company, order });
-    assert.deepEqual(denied, { status: 403, code: "permission_denied", hasBills: false });
-    assert.deepEqual([...finance.blocked, ...viewer.blocked], []);
-    console.log("PASS actual Catalog displays two native partial bill balances by authorized GET and denies a viewer");
+    if (nativePreview) {
+      await checkNativePreview(finance, viewer, panel, read);
+    } else {
+      await checkExistingBills(finance, viewer, panel);
+    }
   } finally {
     await Promise.all([finance.context.close(), viewer.context.close()]);
   }
 } finally {
   await browser.close();
+}
+
+async function checkExistingBills(finance, viewer, panel) {
+  const bills = panel.locator('[data-test="partial-bill-reviewed-invoice"]');
+  await bills.nth(1).waitFor();
+  assert.equal(await bills.count(), 2);
+  assert.match(await bills.nth(0).innerText(), /BROWSER-FIXTURE-BILL-A.*Outstanding 400\.00 EUR/s);
+  assert.match(await bills.nth(1).innerText(), /BROWSER-FIXTURE-BILL-B.*Outstanding 440\.00 EUR/s);
+  const lots = panel.locator('[data-test="partial-bill-reviewed-lot"]');
+  assert.equal(await lots.count(), 2);
+  const labels = await lots.allInnerTexts();
+  assert.ok(labels.some(label => label.includes("Received 6 · Billed 6 · Still unbilled 0")));
+  assert.ok(labels.some(label => label.includes("Received 4 · Billed 4 · Still unbilled 0")));
+  assert.equal(await panel.locator('form, [data-test="supplier-payment-submit"]').count(), 0);
+  assert.equal(await finance.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  assert.equal(await viewer.page.locator('[data-test="partial-bill-review-open"]').count(), 0);
+  const denied = await viewer.page.evaluate(async ({ method, company, order }) => {
+    const reply = await fetch(method + "?" + new URLSearchParams({ company_id: company, order_id: order }), { cache: "no-store" });
+    const data = await reply.json();
+    return { status: reply.status, code: data.error?.code, hasBills: !!data.message?.invoices };
+  }, { method, company, order });
+  assert.deepEqual(denied, { status: 403, code: "permission_denied", hasBills: false });
+  assert.deepEqual([...finance.blocked, ...viewer.blocked], []);
+  console.log("PASS actual Catalog displays two native partial bill balances by authorized GET and denies a viewer");
 }

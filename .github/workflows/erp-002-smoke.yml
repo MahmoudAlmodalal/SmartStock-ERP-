@@ -354,6 +354,19 @@ jobs:
           node frontend/e2e/partial-bill-catalog-smoke.mjs
           args=$(python3 -c 'import json,sys; print(json.dumps({"order_id":sys.argv[1]}))' "$order")
           runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_catalog_browser --kwargs "$args"
+      - name: Check native partial bill preview and unchanged fixture state in Catalog
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') }}
+        timeout-minutes: 8
+        run: |
+          site=fixture-partial-bill-preview-ci-a.smartstock.localhost
+          runtime/setup-tenant-fixtures partial-bill-preview-ci
+          order=$(runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.prepare_partial_bill_native_preview_browser | tail -1 | tr -d '"\r')
+          export PARTIAL_CATALOG_ORDER="$order"
+          export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-preview-ci/password
+          PARTIAL_CATALOG_CASE=native-preview node frontend/e2e/partial-bill-catalog-smoke.mjs
+          args=$(python3 -c 'import json,sys; print(json.dumps({"order_id":sys.argv[1]}))' "$order")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_native_preview_browser --kwargs "$args"
       - name: Collect logs on failure
         if: failure()
         run: |
