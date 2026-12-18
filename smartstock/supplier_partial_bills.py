@@ -2,6 +2,7 @@
 
 from decimal import Decimal, InvalidOperation
 import re
+from types import SimpleNamespace
 from uuid import uuid4
 
 import frappe
@@ -20,6 +21,17 @@ PROFILE = "smartstock_partial_supplier_bill_rehearsal"
 
 def _unverified():
     return AccessError("invoice_reconciliation_pending", 409, "The complete native invoice and receipt history could not be verified.")
+
+
+def _fixture_access(company_id):
+    if not frappe.in_test or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site):
+        raise AccessError("permission_denied", 403, "Partial supplier billing requires a disposable fixture.")
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    enabled = frappe.conf.get(PROFILE)
+    if (access.erpnext_company != "Fixture Company A" or "manage_invoices" not in access.capabilities
+        or not isinstance(enabled, dict) or enabled.get(access.company_id) is not True):
+        raise AccessError("permission_denied", 403, "Partial billing is not enabled for this fixture member.")
+    return access
 
 
 def _supplier_and_currency(access, order):
@@ -105,16 +117,10 @@ def record_partial_bill_fixture(payload):
     """Fixture entry point using the SmartStock supplier order and native bill ledger; not whitelisted."""
     from smartstock.suppliers import _locked_order, _payment_amount, _receipts, _record_audit
 
-    if not frappe.in_test or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site):
-        raise AccessError("permission_denied", 403, "Partial billing requires a disposable fixture.")
     expected = {"company_id", "order_id", "reference", "amount", "lines"}
     if not isinstance(payload, dict) or set(payload) != expected:
         raise _invalid("lines", "Select the exact supplier receipt lines to bill.")
-    access = require_company_access(public_uuid(payload["company_id"], "company_id"))
-    enabled = frappe.conf.get(PROFILE)
-    if (access.erpnext_company != "Fixture Company A" or "manage_invoices" not in access.capabilities
-        or not isinstance(enabled, dict) or enabled.get(access.company_id) is not True):
-        raise AccessError("permission_denied", 403, "Partial billing is not enabled for this fixture member.")
+    access = _fixture_access(payload["company_id"])
     raw = payload["lines"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
         not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
@@ -167,6 +173,56 @@ def record_partial_bill_fixture(payload):
                       "supplier_partial_bill_recorded", {},
                       {"purchase_invoice": bill, "amount": str(amount), "receipt_lines": len(billed_rows)})
         return {"order_id": order.name, "purchase_invoice": bill, "replayed": False}
+    except Exception:
+        frappe.db.rollback(save_point=savepoint)
+        raise
+
+def record_partial_bill_payment_fixture(payload):
+    """Post a synthetic payment against an exact verified lot bill, never its order header."""
+    from smartstock.suppliers import _locked_order, _payment_amount, _receipts, _record_audit
+
+    expected = {"company_id", "order_id", "purchase_invoice", "reference", "amount"}
+    if not isinstance(payload, dict) or set(payload) != expected:
+        raise _invalid("purchase_invoice", "Select the exact supplier invoice to pay.")
+    access = _fixture_access(payload["company_id"])
+    invoice, reference = payload["purchase_invoice"], payload["reference"]
+    if not isinstance(invoice, str) or not 1 <= len(invoice) <= 140 or invoice.strip() != invoice:
+        raise _invalid("purchase_invoice", "Select the exact supplier invoice to pay.")
+    if not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 64:
+        raise _invalid("reference", "Use 1 to 64 characters for the synthetic payment reference.")
+    reference = reference.strip()
+    amount = _payment_amount(payload["amount"])
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    order = _locked_order(access.company_id, public_uuid(payload["order_id"], "order_id"))
+    if order.status not in {"partial", "received"} or order.invoice_reference or order.invoice_amount or order.purchase_invoice:
+        raise _unverified()
+    supplier, currency = _supplier_and_currency(access, order)
+    receipts = payables.posted_receipt_bill_lines(access, _receipts(order.name, for_update=True))
+    _, registered, invoice_lines, links = _read_history(access, order, supplier, currency, receipts)
+    if invoice not in registered:
+        raise _unverified()
+    posted = [PostedLotEvidence(ReceiptLotLine(row["receipt_line_id"], int(row["qty"]), row["rate"]), row["item_code"])
+              for row in receipts]
+    try:
+        verified_billed_quantities(posted, invoice_lines, links, verified_invoice_coverage=True)
+    except BillMatchError as error:
+        raise _unverified() from error
+
+    # The fixture reference represents one payment, not a payment across multiple invoices.
+    previous = [(other, row) for other in registered for row in payables.invoice_payments(other, access.erpnext_company)
+                if (row.reference or "").casefold() == reference.casefold()]
+    if previous:
+        if len(previous) != 1 or previous[0][0] != invoice or Decimal(str(previous[0][1].amount)).quantize(payables.CENT) != amount:
+            raise AccessError("idempotency_conflict", 409, "This synthetic reference already belongs to a different payment allocation.")
+        return {"purchase_invoice": invoice, "payment_entry": previous[0][1].payment_entry, "replayed": True}
+    savepoint = "partial_bill_payment_" + uuid4().hex
+    frappe.db.savepoint(savepoint)
+    try:
+        payment = payables.post_payment(access, SimpleNamespace(purchase_invoice=invoice), reference, amount)
+        _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor,
+                      "supplier_partial_bill_payment_recorded", {},
+                      {"purchase_invoice": invoice, "payment_entry": payment, "amount": str(amount)})
+        return {"purchase_invoice": invoice, "payment_entry": payment, "replayed": False}
     except Exception:
         frappe.db.rollback(save_point=savepoint)
         raise
