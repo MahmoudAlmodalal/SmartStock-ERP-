@@ -56,3 +56,41 @@ describe("order list page sizes", () => {
     }
   });
 });
+
+describe("live verification reads", () => {
+  it.each([
+    {
+      endpoint: "trace_inventory",
+      read: () => api.traceInventory("company", "sku", "batch", "LOT-07", 2, "cursor"),
+      query: { company_id: "company", product_id: "sku", kind: "batch", identifier: "LOT-07", page: "2", after_movement: "cursor" },
+    },
+    {
+      endpoint: "get_invoice",
+      read: () => api.getInvoice("company", "order", "shipment"),
+      query: { company_id: "company", order_id: "order", shipment_id: "shipment" },
+    },
+    {
+      endpoint: "preview_blind_count_scope",
+      read: () => api.previewBlindCount({ company_id: "company", location_id: "shelf", product_id: "sku" }),
+      query: { company_id: "company", location_id: "shelf", product_id: "sku" },
+    },
+  ])("uses a new read-only request for each $endpoint recheck", async ({ endpoint, read, query }) => {
+    const fetchRead = vi.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ message: {} }),
+    });
+    vi.stubGlobal("fetch", fetchRead);
+    try {
+      await read();
+      await read();
+      expect(fetchRead).toHaveBeenCalledTimes(2);
+      for (const [url, options] of fetchRead.mock.calls) {
+        const parsed = new URL(url, "https://fixture.invalid");
+        expect(parsed.pathname).toBe("/api/method/smartstock.api.v1." + endpoint);
+        expect(Object.fromEntries(parsed.searchParams)).toEqual(query);
+        expect(options).toMatchObject({ method: "GET", cache: "no-store", body: undefined });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

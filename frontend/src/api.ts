@@ -647,7 +647,7 @@ export const api = {
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
   traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number, after_movement?: string) =>
-    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }).then((r) => r.data),
+    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }, "no-store").then((r) => r.data),
   product: (company_id: string, product_id: string) =>
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
   exportProducts: (company_id:string,product_ids:string[],locale:string)=>
@@ -733,13 +733,13 @@ export const api = {
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order, locale: locale.value }).then((r) => r.data.html),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
-  getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }).then((r) => r.data),
+  getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
   printInvoice: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
   stockReport: (company_id: string) =>
     call<{ filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }).then((r) => r.data),
   previewBlindCount: (scope: BlindCountSelection) =>
-    call<BlindCountScope>("GET", "preview_blind_count_scope", scope).then((r) => r.data),
+    call<BlindCountScope>("GET", "preview_blind_count_scope", scope, "no-store").then((r) => r.data),
   startBlindCount: (body: BlindCountStart) =>
     call<{ baseline_id: string; state: Exclude<BlindCountState, "changed"> }>("POST", "start_blind_count", body).then((r) => r.data),
   blindCountStatus: (scope: BlindCountBaseline) =>
