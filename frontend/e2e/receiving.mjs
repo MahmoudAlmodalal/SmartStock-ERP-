@@ -517,6 +517,25 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("reload preserves an unresolved reference and cannot submit or discard it",
     await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
     await page.locator('[data-test="review"]').isDisabled() && posts === 1);
+  const original = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
+    const saved = key && localStorage.getItem(key);
+    if (!key || !saved) throw new Error("Missing saved receipt fixture");
+    localStorage.setItem(key, "{broken receipt fixture");
+    return { key, saved };
+  });
+  await page.reload();
+  const blocked = page.locator('[data-test="pending-slot-blocked"]');
+  await blocked.waitFor();
+  check("an unreadable saved receipt blocks a new intake without sending a stock request",
+    await page.locator('[data-test="review"]').isDisabled() && posts === 1 &&
+    await page.locator('[data-test="confirm"]').count() === 0);
+  await page.evaluate(({ key, saved }) => localStorage.setItem(key, saved), original);
+  await blocked.locator('[data-test="pending-slot-recheck"]').click();
+  await panel.locator('[data-test="pending-operation-reference"]').waitFor();
+  check("reading the recovered storage slot restores the same pending reference without posting",
+    await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
+    await blocked.count() === 0 && await page.locator('[data-test="review"]').isDisabled() && posts === 1);
   await page.context().close();
 }
 

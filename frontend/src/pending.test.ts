@@ -26,6 +26,9 @@ describe("pending receipt store", () => {
     expect(loadPendingSku(localStorage, key, request)).toBe("SKU-101");
     expect(inspectPending(localStorage, key, request.company_id)).toEqual(request);
     expect(() => inspectPending(localStorage, key, "other")).toThrow("Unreadable pending receipt");
+    localStorage.setItem(key, JSON.stringify({ company_id: "c1", operation_ref: "partial-only" }));
+    expect(() => inspectPending(localStorage, key, "c1")).toThrow("Unreadable pending receipt");
+    savePending(localStorage, key, request, "SKU-101");
     expect(loadPendingSku(localStorage, key, { ...request, product_id: "other" })).toBe("");
     expect(loadPendingSku(localStorage, key, { ...request, operation_ref: "other" })).toBe("");
     expect(releaseRecordedPending(localStorage, key, { ...request, operation_ref: "earlier" })).toEqual(request);

@@ -157,6 +157,8 @@ const de: typeof en = {
   openPendingReceipt: "Offenen Wareneingang öffnen",
   pendingTitle: "Eine Buchung wartet auf Bestätigung",
   pendingBody: "Die letzte Anfrage wurde nicht bestätigt. Prüfe ihren Status und sende keinen neuen Wareneingang.",
+  pendingSlotBlocked: "Der Browser konnte den gespeicherten Wareneingang nicht lesen. Neue Buchungen sind gesperrt. Behalte die Daten und wende dich bei erneutem Fehler ans Betriebsteam.",
+  pendingSlotRecheck: "Gespeicherten Wareneingang erneut prüfen",
   pendingOperationsHandoff: "Gib diese Vorgangsreferenz an das Betriebsteam, damit es die Buchung prüfen kann. Lass den Vorgang bis zur Bestätigung offen.",
   pendingCheckNewer: "Ein anderer Tab hat eine neuere Referenz gespeichert. Prüfe sie, bevor du den Status abrufst.",
   pendingRetry: "Mit derselben Referenz erneut senden",

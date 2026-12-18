@@ -155,6 +155,8 @@ export default {
   openPendingReceipt: "Open pending receipt",
   pendingTitle: "A submission is waiting for confirmation",
   pendingBody: "The last request was not confirmed. Check its status; do not submit another receipt.",
+  pendingSlotBlocked: "This browser couldn't read the saved receipt. New receipts are blocked. Keep the saved data and ask Operations if checking again doesn't help.",
+  pendingSlotRecheck: "Check saved receipt again",
   pendingOperationsHandoff: "Give this operation reference to Operations so they can verify whether stock was posted. Keep the receipt pending until they confirm.",
   pendingCheckNewer: "Another tab saved a newer receipt reference. Review it before checking its status.",
   pendingRetry: "Retry with the same reference",

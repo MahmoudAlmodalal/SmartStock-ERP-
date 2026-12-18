@@ -27,7 +27,7 @@ import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
-import { clearPending, inspectPending, loadPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
+import { clearPending, inspectPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
 import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
@@ -95,6 +95,18 @@ const replayed = ref(false);
 const receiptReadOnly = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
+const pendingSlotBlocked = ref(false);
+function recoverLocalPending() {
+  const receiptKey = key.value;
+  if (!canReceive.value || !receiptKey) return;
+  try {
+    pending.value = inspectPending(localStorage, receiptKey, companyId.value);
+    pendingSlotBlocked.value = false;
+  } catch {
+    pendingSlotBlocked.value = true;
+  }
+}
+
 const receiptDiscardError = ref(false);
 const pendingCheckNotice = ref<"newer" | "blocked">();
 const receiptResultBusy = ref(false);
@@ -287,6 +299,7 @@ async function loadCompany() {
   balances.value = [];
   resetMovementHistory();
   pending.value = null;
+  pendingSlotBlocked.value = false;
   filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
   stockPage.value = pageFromStockRoute();
   step.value = "form";
@@ -304,7 +317,7 @@ async function loadCompany() {
     if (!views.value.includes(view.value) && view.value !== "blindCount") view.value = "home";
     localStorage.setItem("smartstock:company", id);
     syncHash();
-    if (canReceive.value) pending.value = loadPending(localStorage, key.value);
+    if (canReceive.value) recoverLocalPending();
     if (view.value !== "blindCount") await refresh();
   } catch (e) {
     if (!isCurrentCompany(id, epoch)) return;
@@ -625,7 +638,8 @@ function validate(): boolean {
 }
 
 function toReview() {
-  if (expired.value || busy.value || pending.value || receiptBarcodePending.value || !companyReady.value) return;
+  if (expired.value || busy.value || pending.value || pendingSlotBlocked.value ||
+      receiptBarcodePending.value || !companyReady.value) return;
   error.value = null;
   receiptStorageError.value = false;
   if (validate()) step.value = "review";
@@ -701,7 +715,7 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
-  if (expired.value || busy.value || pending.value || !companyReady.value || offline.value) return;
+  if (expired.value || busy.value || pending.value || pendingSlotBlocked.value || !companyReady.value || offline.value) return;
   if (!validate()) {
     step.value = "form";
     return;
@@ -1000,6 +1014,11 @@ const movementColumns=computed(()=>[
         <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Warehouse :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
+        <section v-if="pendingSlotBlocked && canReceive && view === 'receiving'" role="alert" class="panel" data-test="pending-slot-blocked">
+          <p>{{ t("pendingSlotBlocked") }}</p>
+          <button type="button" class="action" :disabled="expired || !companyReady || busy"
+            data-test="pending-slot-recheck" @click="recoverLocalPending">{{ t("pendingSlotRecheck") }}</button>
+        </section>
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <template v-if="receiptResultCheck?.status !== 'recorded'">
@@ -1101,7 +1120,7 @@ const movementColumns=computed(()=>[
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || receiptBarcodePending" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || pendingSlotBlocked || receiptBarcodePending" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
@@ -1112,7 +1131,7 @@ const movementColumns=computed(()=>[
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
               <p v-if="receiptStorageError" role="alert" class="text-sm text-red-800 dark:text-red-300" data-test="receipt-storage-error">{{ t("receiptStorageError") }}</p>
               <div class="flex gap-3">
-                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
+                <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="busy || offline || expired || !!pending || pendingSlotBlocked" data-test="confirm">{{ busy ? t("posting") : t("confirm") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="step = 'form'">{{ t("edit") }}</button>
               </div>
             </template>
@@ -1120,7 +1139,7 @@ const movementColumns=computed(()=>[
         </section>
 
         <Delivery v-if="view === 'receiving' && canReceive" :key="companyId+query.toString()" :delivery="query.get('delivery') ?? ''" :initial-shelf="query.get('shelf') ?? ''" :company="companyId" :login="ctx.user.login"
-          :products="products" :locations="locations" :blocked="!!pending || expired || busy" @posted="refresh" />
+          :products="products" :locations="locations" :blocked="!!pending || pendingSlotBlocked || expired || busy" @posted="refresh" />
         <AssignedPickPreview v-if="view === 'stock' && ctx.assigned_pick_preview === true && !expired"
           :key="companyId + ctx.user.login" :company-id="companyId" :login="ctx.user.login" @session-changed="noteSession" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">

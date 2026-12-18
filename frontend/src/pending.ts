@@ -45,8 +45,14 @@ export function inspectPending(
   const raw = storage.getItem(key);
   if (raw === null) return null;
   const saved: SavedPending | null = JSON.parse(raw);
-  if (!saved || typeof saved.operation_ref !== "string" || !saved.operation_ref ||
-      saved.company_id !== company) throw new Error("Unreadable pending receipt");
+  if (!saved || saved.company_id !== company ||
+      ![saved.operation_ref, saved.product_id, saved.warehouse_id, saved.location_id, saved.quantity, saved.expected_unit_code]
+        .every(value => typeof value === "string" && value.trim()) ||
+      (saved.serial_numbers !== undefined && (!Array.isArray(saved.serial_numbers) ||
+        !saved.serial_numbers.every(value => typeof value === "string"))) ||
+      (saved.batch_number !== undefined && typeof saved.batch_number !== "string")) {
+    throw new Error("Unreadable pending receipt");
+  }
   return asRequest(saved);
 }
 
