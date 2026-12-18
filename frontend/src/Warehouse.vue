@@ -5,6 +5,7 @@ import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
 
 const props = defineProps<{ companyId: string; warehouse?:string; initial?: string }>();
+const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const data = ref<ShelfContents | null>(null);
 const search = ref(props.initial ?? "");
 const searchInput = ref<HTMLInputElement>();
@@ -64,7 +65,11 @@ async function load(page=1) {
       data.value = result;
     }
   } catch (e) {
-    if (request === revision) error.value = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
+    if (request === revision) {
+      const failure = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
+      error.value = failure;
+      if (failure.code === "authentication_required") emit("session-changed", failure);
+    }
   } finally {
     if (request === revision) loaded.value = true;
   }

@@ -95,6 +95,25 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.fill('[data-test="shelf-search"]', "A-01");
   check("single-warehouse user sees one A-01", (await page.getByRole("radio").count()) === 1);
   check("no shelf in the restricted warehouse", !(await page.content()).includes("South Receiving"));
+
+  await page.click('[data-test="nav-warehouse"]');
+  await page.locator('[data-test="warehouse-shelf"]').first().waitFor();
+  const shelfContents = url => url.pathname.endsWith(".list_shelf_contents");
+  const expiredReply = route => route.fulfill({ status: 401, json: {
+    error: { code: "authentication_required", message: "Mock session ended" },
+  } });
+  await page.route(shelfContents, expiredReply);
+  try {
+    await page.locator('[data-test="warehouse-refresh-stock"]').click();
+    const expired = page.locator('[data-test="expired"]');
+    await expired.waitFor();
+    check("an expired warehouse refresh offers sign-in without displaying old stock or a retry",
+      await expired.locator('a[href="/smartstock"]').isVisible() &&
+      await page.locator('[data-test="warehouse-shelf"]').count() === 0 &&
+      await page.locator('[data-test="warehouse-retry"]').count() === 0);
+  } finally {
+    await page.unroute(shelfContents, expiredReply);
+  }
 }
 
 // 2. Both warehouses: search A-01, pick the second warehouse by name.

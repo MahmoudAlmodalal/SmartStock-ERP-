@@ -28,9 +28,9 @@ function shelf(code: string): ShelfContents {
 
 let root: HTMLDivElement;
 let app: App | undefined;
-function mount(warehouse?: string) {
+function mount(warehouse?: string, onSessionChanged?: (error: ApiError) => void) {
   root = document.createElement("div");
-  app = createApp(Warehouse, { companyId: "company", warehouse });
+  app = createApp(Warehouse, { companyId: "company", warehouse, onSessionChanged });
   app.mount(root);
 }
 function search(text: string) {
@@ -251,6 +251,35 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBeUndefined();
     expect(root.querySelector('[data-test="warehouse-denied"]')).not.toBeNull();
     expect(root.querySelector('[data-test="warehouse-retry"]')).toBeNull();
+  });
+
+  it("tells the app to show sign-in when refreshing the current warehouse loses authentication", async () => {
+    const reportSession = vi.fn();
+    const failure = new ApiError("authentication_required", 401, "sign in");
+    vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("A-01")).mockRejectedValueOnce(failure);
+    mount("WH-A", reportSession);
+    await finish();
+    expect(shownShelf()).toBe("A-01");
+    root.querySelector<HTMLButtonElement>('[data-test="warehouse-refresh-stock"]')!.click();
+    await finish();
+    expect(reportSession).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(shownShelf()).toBeUndefined();
+    expect(root.querySelector('[data-test="warehouse-retry"]')).toBeNull();
+  });
+
+  it("does not report old authentication failures or current warehouse permission denial as session expiry", async () => {
+    const reportSession = vi.fn();
+    const former = pending();
+    vi.spyOn(api, "shelfContents").mockReturnValueOnce(former.promise)
+      .mockRejectedValueOnce(new ApiError("permission_denied", 403, "not assigned"));
+    mount("WH-A", reportSession);
+    search("B-03");
+    former.reject(new ApiError("authentication_required", 401, "from the older search"));
+    await finish();
+    expect(reportSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(root.querySelector('[data-test="warehouse-denied"]')).not.toBeNull();
+    expect(reportSession).not.toHaveBeenCalled();
   });
 
   it("shows the current error and cancels queued searches when leaving the warehouse", async () => {
