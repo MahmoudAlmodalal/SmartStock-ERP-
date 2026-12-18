@@ -3,7 +3,7 @@ import frappe
 from smartstock import accounting, assembly, notifications, settings, suppliers, stock_count, stock_report, catalog, invoice, company_profile, invitations, locations, members, orders, picking, receipts
 from smartstock import assembly_inspections, assembly_parts, carrier_labels, customer_portal, inventory_trace, manufacturing, replenishment, repairs
 from smartstock import stock_reads as reads
-from smartstock import datev, operations_report, quotes, commerce, direct_sales, exports
+from smartstock import approval_wiring, datev, operations_report, quotes, commerce, direct_sales, exports
 from smartstock.access import AccessError, CompanyContext, get_context, save_dashboard_view
 
 
@@ -193,6 +193,20 @@ def decide_accounting_batch():
 
 def _body():
     return {k: v for k, v in frappe.form_dict.items() if k != "cmd"}
+
+
+@frappe.whitelist(methods=["POST"])
+def check_approval():
+    return _guard(lambda: approval_wiring.check_approval(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def list_eligible_approvers(company_id, operation, amount, currency, requester=None, branch_id=None):
+    return _guard(
+        lambda: approval_wiring.list_eligible_approvers(
+            company_id, operation, amount, currency, requester, branch_id
+        )
+    )
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
