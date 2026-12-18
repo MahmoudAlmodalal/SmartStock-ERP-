@@ -214,6 +214,42 @@ await page.reload();
 await page.locator('[data-test="pending"]').waitFor();
 check("real: the new receipt stays blocked after reloading an unresolved reference",
   await page.locator('[data-test="review"]').isDisabled());
+
+// Prove the normal ERPNext-facing operator screen fails closed when its local slot is unreadable.
+{
+  const recovery = await context.newPage();
+  let writes = 0;
+  recovery.on("request", request => { if (isFixturePost(request, "post_receipt")) writes++; });
+  let saved;
+  try {
+    await recovery.goto(page.url());
+    const pending = recovery.locator('[data-test="pending"]');
+    await pending.locator('[data-test="pending-operation-reference"]').waitFor();
+    saved = await recovery.evaluate(expected => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
+      const raw = key && localStorage.getItem(key);
+      if (!raw || JSON.parse(raw)?.operation_ref !== expected) throw new Error("Missing the original pending fixture reference");
+      localStorage.setItem(key, "{damaged synthetic fixture");
+      return { key, raw };
+    }, sent.body.operation_ref);
+    await recovery.reload();
+    const blocked = recovery.locator('[data-test="pending-slot-blocked"]');
+    await blocked.waitFor();
+    check("real: an unreadable local receipt reference blocks new receiving without a stock write",
+      await recovery.locator('[data-test="review"]').isDisabled() &&
+      await recovery.locator('[data-test="confirm"]').count() === 0 && writes === 0);
+    await recovery.evaluate(({ key, raw }) => localStorage.setItem(key, raw), saved);
+    await blocked.locator('[data-test="pending-slot-recheck"]').click();
+    const reference = pending.locator('[data-test="pending-operation-reference"]');
+    await reference.waitFor();
+    check("real: recovering the readable slot restores the same pending receipt without posting",
+      await reference.innerText() === sent.body.operation_ref && await blocked.count() === 0 &&
+      await recovery.locator('[data-test="review"]').isDisabled() && writes === 0);
+  } finally {
+    if (saved) await page.evaluate(({ key, raw }) => localStorage.setItem(key, raw), saved);
+    await recovery.close();
+  }
+}
 {
   let writes = 0;
   const tally = request => { if (isFixturePost(request, "post_receipt")) writes++; };
