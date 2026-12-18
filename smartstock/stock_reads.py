@@ -224,19 +224,23 @@ def list_balances(
     term = (search or "").strip()
     needle = term.casefold()
     names = {}
-    if needle and by_item:
-        names = dict(frappe.get_all("Item", {"name": ["in", list(by_item)]},
-                                    ["name", "item_name"], as_list=True))
+    # General balance rows only exist for products with a Bin in scope.
+    # An explicit product may still be displayed with zero stock.
+    if needle:
+        name_items = list(by_item) if product_id is not None else list(grouped)
+        if name_items:
+            names = dict(frappe.get_all("Item", {"name": ["in", name_items]},
+                                        ["name", "item_name"], as_list=True))
     for item, product in by_item.items():
         entries = grouped.get(item, [])
+        if product_id is None and not entries:
+            continue
         if needle and product.barcode != term and not any(needle in str(value).casefold() for value in (
             product.sku, names.get(item, ""), *(locations[e.warehouse].location_code for e in entries)
         )):
             continue
         total = sum((Decimal(str(e.actual_qty)) for e in entries), Decimal(0))
         reserved = sum((Decimal(str(e.reserved_stock or 0)) for e in entries), Decimal(0))
-        if product_id is None and not entries:
-            continue
         rows.append(
             {
                 "product_id": product.name,

@@ -115,6 +115,25 @@ class TestShelfContents(IntegrationTestCase):
             self.assertEqual(result["totals"]["on_hand"], "4")
             self.assertEqual(result["shelves"][0]["items"][0]["name"], label)
 
+    def test_balance_search_only_loads_names_for_relevant_stock(self):
+        with signed_in_as(ADMINISTRATOR):
+            extra = create_product({
+                "company_id": COMPANY_A,
+                "sku": "STOCK-UNSTOCKED-NAME",
+                "name": "Explicit zero quantity fixture",
+                "unit_code": "pcs",
+            })
+            extra_item = frappe.db.get_value("SmartStock Company Product", extra["product_id"], "item")
+            label = frappe.db.get_value("Item", ITEM_A, "item_name")
+            put_stock(4)
+            with acting_as(SINGLE_RECEIVER), patch.object(frappe, "get_all", wraps=frappe.get_all) as reads:
+                stocked = list_balances(COMPANY_A, search=label)["balances"]
+                zero = list_balances(COMPANY_A, product_id=extra["product_id"], search="zero quantity")["balances"]
+            names = [c.args[1]["name"][1] for c in reads.call_args_list if c.args and c.args[0] == "Item"]
+            self.assertEqual(names, [[ITEM_A], [extra_item]])
+            self.assertEqual([(b["name"], b["total_quantity"]) for b in stocked], [(label, "4")])
+            self.assertEqual([(b["name"], b["total_quantity"]) for b in zero], [("Explicit zero quantity fixture", "0")])
+
     def test_exact_barcode_reads_only_stock_in_assigned_warehouses(self):
         # Use one session for rollback; change only the app actor for the second read.
         code = "000918273645"
