@@ -18,7 +18,7 @@ function shelf(code: string): ShelfContents {
   return {
     staging: null,
     shelves: [{
-      location_id: code, location_code: code, label: "", warehouse_id: "warehouse",
+      location_id: code, location_code: code, label: "", warehouse_id: "WH-A",
       warehouse_name: "Warehouse", active: true, items: [], totals,
     }],
     totals: { ...totals, shelves: 1 }, page: 1, page_size: 100, total: 1,
@@ -165,6 +165,21 @@ describe("warehouse shelf search", () => {
     await finish();
     expect(fetch.mock.calls.map(call => call[2])).toEqual([1, 2, 1, 1]);
     expect(shownShelf()).toBe("RECOVERED");
+  });
+
+  it.each(["warehouse", "page"] as const)("rejects an inconsistent %s reply and retries the selected scope", async mismatch => {
+    const wrong = shelf("WRONG");
+    if (mismatch === "warehouse") wrong.shelves[0]!.warehouse_id = "WH-B";
+    else wrong.page = 3;
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(wrong).mockResolvedValueOnce(shelf("A-01"));
+    mount("WH-A");
+    await finish();
+    expect(shownShelf()).toBeUndefined();
+    expect(root.querySelector('[data-test="warehouse-total-on-hand"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!.click();
+    await finish();
+    expect(fetch.mock.calls).toEqual([["company", undefined, 1, "WH-A"], ["company", undefined, 1, "WH-A"]]);
+    expect(shownShelf()).toBe("A-01");
   });
 
   it("does not offer a retry or expose earlier warehouse data after permission is denied", async () => {

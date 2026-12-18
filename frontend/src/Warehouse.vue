@@ -17,6 +17,14 @@ let requestedPage = 1;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let revision = 0;
 
+function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string) {
+  if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
+    !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
+    (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse)))) {
+    throw new ApiError("server", 502, "Warehouse shelves did not match the requested page or warehouse.");
+  }
+}
+
 async function load(page=1) {
   const request = ++revision;
   requestedPage = page;
@@ -28,11 +36,15 @@ async function load(page=1) {
     const query = search.value.trim() || undefined;
     const result = await api.shelfContents(company, query, page, warehouse);
     if (request !== revision) return;
+    verifyPage(result, page, warehouse);
     const lastPage = Math.max(1, Math.ceil(result.total / result.page_size));
     if (!result.shelves.length && Number.isFinite(lastPage) && lastPage < page) {
       requestedPage = lastPage;
       const last = await api.shelfContents(company, query, lastPage, warehouse);
-      if (request === revision) data.value = last;
+      if (request === revision) {
+        verifyPage(last, lastPage, warehouse);
+        data.value = last;
+      }
     } else {
       data.value = result;
     }
