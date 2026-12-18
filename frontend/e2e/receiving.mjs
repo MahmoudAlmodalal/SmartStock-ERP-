@@ -122,6 +122,39 @@ async function receive(page, shelfSearch, shelfText, qty) {
     await page.unroute(delayedSearch, delay);
     await page.unroute(currentSearch, holdCurrent);
   }
+  // A failed balance lookup should retry only the same active search, not
+  // reload the context or show the previous search's balances.
+  const currentBalance = url => url.pathname.endsWith(".list_balances") && url.searchParams.get("search") === "B-03";
+  const seen = [];
+  const record = request => {
+    const url = new URL(request.url());
+    const endpoint = url.pathname.split(".").at(-1);
+    if (["list_balances", "list_locations", "list_products", "list_movements"].includes(endpoint)) seen.push([request.method(), url.href]);
+  };
+  let failed = false;
+  const interruptOnce = route => {
+    if (failed) return route.continue();
+    failed = true;
+    return route.fulfill({ status: 503, json: { error: { code: "server", message: "Mock balance read interrupted" } } });
+  };
+  await page.route(currentBalance, interruptOnce);
+  page.on("request", record);
+  try {
+    await page.fill('[data-test="stock-filter"]', "B-03");
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    await Promise.all([page.waitForResponse(response => currentBalance(new URL(response.url())) && response.ok()), retry.click()]);
+    await page.locator('[data-test="balance"]').first().waitFor();
+    check("retrying a failed warm Stock search rereads the exact balance scope without reloading the workspace",
+      seen.length === 2 && seen.every(([method, url]) => method === "GET" && currentBalance(new URL(url))) &&
+      seen[0][1] === seen[1][1] && await page.locator('[data-test="stock-filter"]').inputValue() === "B-03");
+  } finally {
+    page.off("request", record);
+    await page.unroute(currentBalance, interruptOnce);
+  }
+  await page.fill('[data-test="stock-filter"]', "A-01");
+  await page.locator('[data-test="balance"]').first().waitFor();
   const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
   const csvPath = await download.path();
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");

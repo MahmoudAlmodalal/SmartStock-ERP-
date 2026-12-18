@@ -411,6 +411,11 @@ async function readStockBalances(id: string, search: string, requestedPage: numb
   return current() && !result.balances.length && last < requestedPage ? read(last) : result;
 }
 
+function retryStockRead() {
+  if (view.value === "stock") refreshVisibleStock();
+  else if (view.value === "receiving") void refresh();
+}
+
 function refreshVisibleStock() {
   if (view.value !== "stock" || stockUpdating.value || expired.value || offline.value) return;
   void refreshStockSearch();
@@ -765,7 +770,9 @@ const movementColumns=computed(()=>[
         <a v-if="pending && canReceive && view !== 'receiving'" class="block panel underline" :href="formatRoute({companyId,view:'receiving'})">{{ t("pendingTitle") }}</a>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
           :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
-        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }} <button class="underline" @click="refresh">{{ t("retry") }}</button></div>
+        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
+          <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
+        </div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <template v-if="view === 'blindCount' && !expired">
           <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId"

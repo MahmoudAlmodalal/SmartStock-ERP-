@@ -304,6 +304,43 @@ await shot("real-balances-after-reload");
   } finally {
     page.off("request", trackRefresh);
   }
+
+  const transientSearch = isBalanceSearch("RAM-001");
+  const reads = [];
+  const record = request => {
+    const url = new URL(request.url());
+    const endpoint = url.pathname.split(".").at(-1);
+    if (url.origin === BASE && ["list_balances", "list_locations", "list_movements", "list_products"].includes(endpoint)) {
+      reads.push([request.method(), url.href]);
+    }
+  };
+  let interrupted = false;
+  const cutFirst = route => {
+    if (interrupted) return route.continue();
+    interrupted = true;
+    return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fixture read error" } } });
+  };
+  await page.route(transientSearch, cutFirst);
+  page.on("request", record);
+  try {
+    await page.locator('[data-test="stock-filter"]').fill("RAM-001");
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    const [recovered] = await Promise.all([
+      page.waitForResponse(response => transientSearch(new URL(response.url())) && response.ok()),
+      retry.click(),
+    ]);
+    const currentBalances = (await recovered.json()).message;
+    await page.locator('[data-test="balance"]').first().waitFor();
+    check("real: a Stock retry repeats only the same balance read after an interruption",
+      reads.length === 2 && reads[0][0] === "GET" && reads[1][0] === "GET" &&
+      reads[0][1] === reads[1][1] && transientSearch(new URL(reads[0][1])) &&
+      await page.locator('[data-test="balance"]').count() === currentBalances.balances.length);
+  } finally {
+    page.off("request", record);
+    await page.unroute(transientSearch, cutFirst);
+  }
   await page.click('[data-test="nav-receiving"]');
 }
 
