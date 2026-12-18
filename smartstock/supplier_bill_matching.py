@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
 import json
+import re
 
 
 class BillMatchError(ValueError):
@@ -121,3 +122,60 @@ def match_bill_lines(
             raise BillMatchError("bill_exceeds_unbilled", "This amount exceeds the received and unbilled units of this lot.")
         chosen[key] = MatchedBillLine(key, amount, receipt.posted_unit_rate)
     return tuple(chosen[key] for key in sorted(chosen))
+
+
+_REVIEW_DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?")
+
+
+def require_same_partial_bill_review(expected: dict, current: dict) -> None:
+    """Compare acknowledged and freshly verified fixture evidence; never post or grant authority.
+
+    Both records carry the exact company, order, supplier, reference and selected native
+    receipt lines at their posted rates. Call only after authorization. Fresh confirmation
+    must read current evidence under the posting transaction, not reuse a client snapshot.
+    """
+    fields = {"company_id", "order_id", "supplier_id", "reference", "currency", "receipt_subtotal", "native_grand_total", "lines"}
+    line_fields = {"receipt_line_id", "stock_entry", "quantity", "unit_rate"}
+
+    def bad():
+        return BillMatchError("invalid_bill_review", "Review the exact receipt lines and native total before confirming.")
+
+    def text_key(value, limit=140):
+        if not isinstance(value, str) or not 1 <= len(value) <= limit or value != value.strip():
+            raise bad()
+        return value
+
+    def money(value, *, allow_zero=False, scale=2):
+        if not isinstance(value, str) or not _REVIEW_DECIMAL.fullmatch(value):
+            raise bad()
+        result = Decimal(value)
+        if (result < 0 or (result == 0 and not allow_zero) or result != result.quantize(Decimal(1).scaleb(-scale))):
+            raise bad()
+        return result
+
+    def normalized(data):
+        if not isinstance(data, dict) or set(data) != fields:
+            raise bad()
+        currency = data["currency"]
+        if not isinstance(currency, str) or not re.fullmatch("[A-Z]{3}", currency):
+            raise bad()
+        lines = data["lines"]
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
+            raise bad()
+        exact_lines = {}
+        for line in lines:
+            if not isinstance(line, dict) or set(line) != line_fields:
+                raise bad()
+            lot = text_key(line["receipt_line_id"])
+            qty = line["quantity"]
+            if lot in exact_lines or type(qty) is not int or not 1 <= qty <= 999_999_999:
+                raise bad()
+            exact_lines[lot] = text_key(line["stock_entry"]), qty, money(line["unit_rate"], scale=4)
+        return (
+            text_key(data["company_id"]), text_key(data["order_id"]), text_key(data["supplier_id"]),
+            text_key(data["reference"], limit=64),
+            currency, money(data["receipt_subtotal"], allow_zero=True), money(data["native_grand_total"]), exact_lines,
+        )
+
+    if normalized(expected) != normalized(current):
+        raise BillMatchError("bill_review_changed", "Receipt values or the reviewed native total changed. Review the bill again.")
