@@ -289,6 +289,37 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("never displays another serial or batch from a wrong first reply", async () => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce(trace("WRONG-LABEL")).mockResolvedValueOnce(trace("PART"));
+    await setup();
+    await edit("PART");
+    await submit();
+    expect(result()).toBeUndefined();
+    expect(root.textContent).not.toContain("WRONG-LABEL");
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-lookup"]')!.click();
+    await flush();
+    expect(search.mock.calls).toEqual([1, 1].map(page => ["company", "product", "serial", "PART", page]));
+    expect(result()).toContain("PART");
+  });
+
+  it("keeps the last confirmed movement page and cursor when a reply has the wrong page", async () => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "A" })
+      .mockResolvedValueOnce({ ...trace("PART", 3, true), next_after_movement: "WRONG" })
+      .mockResolvedValueOnce(trace("PART", 2));
+    await setup();
+    await edit("PART");
+    await submit();
+    root.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent?.trim()).toContain("1");
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-page"]')!.click();
+    await flush();
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "A"], [2, "A"]]);
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent?.trim()).toContain("2");
+  });
+
   it("uses saved boundaries for next, retry and previous, and drops them on a fresh first page", async () => {
     const search = vi.spyOn(api, "traceInventory")
       .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "A" })

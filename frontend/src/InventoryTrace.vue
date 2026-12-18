@@ -65,6 +65,9 @@ async function search(page?: number) {
     const args = [props.companyId, criteria.productId, criteria.kind, criteria.identity, target] as const;
     const response = await (anchor ? api.traceInventory(...args, anchor) : api.traceInventory(...args));
     if (revision !== searchRevision) return;
+    if (response?.identifier !== criteria.identity || response.page !== target || !Array.isArray(response.movements)) {
+      throw new ApiError("server", 502, "The trace reply did not match the requested label and page.");
+    }
     for (const cachedPage of anchors.keys()) if (cachedPage > target) anchors.delete(cachedPage);
     if (response.next_after_movement) anchors.set(target + 1, response.next_after_movement);
     result.value = response;
