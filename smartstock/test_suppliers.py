@@ -1081,6 +1081,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         import re
         from datetime import timedelta
 
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+        from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice
         from erpnext.stock.doctype.repost_item_valuation.repost_item_valuation import repost
         from erpnext.stock.utils import get_valuation_method
         from smartstock.access import require_company_access
@@ -1130,6 +1132,27 @@ class TestSupplierInvoice(IntegrationTestCase):
             return (sum(e.actual_qty for e in entries), sum(cents(e.stock_value_difference) for e in entries),
                     -cents(departures[0].stock_value_difference), sum(cents(e.debit) - cents(e.credit) for e in expense))
 
+        def bills_and_payable_ledger(bills, supplier_name):
+            facts = {}
+            for bill in bills:
+                current = frappe.get_doc("Purchase Invoice", bill.name)
+                self.assertEqual((current.company, current.supplier, current.currency, current.docstatus, current.update_stock),
+                                 (company, supplier_name, currency, 1, 0))
+                self.assertEqual(len(current.items), 1)
+                line = current.items[0]
+                facts[current.name] = (line.purchase_receipt, line.pr_detail, line.item_code, line.qty,
+                                       cents(line.rate), cents(current.grand_total), cents(current.outstanding_amount))
+            rows = frappe.get_all("Payment Ledger Entry", filters={
+                "company": company, "party_type": "Supplier", "party": supplier_name, "account_type": "Payable",
+                "against_voucher_type": "Purchase Invoice", "against_voucher_no": ["in", list(facts)], "delinked": 0,
+            }, fields=["voucher_type", "voucher_no", "against_voucher_no", "amount_in_account_currency", "account_currency"])
+            ledger = {}
+            for row in rows:
+                self.assertEqual(row.account_currency, currency)
+                key = row.voucher_type, row.voucher_no, row.against_voucher_no
+                ledger[key] = ledger.get(key, Decimal(0)) + cents(row.amount_in_account_currency)
+            return facts, ledger
+
         with _as_erpnext():
             fixture_item = frappe.get_doc("Item", item)
             fixture_item.valuation_method = "FIFO"
@@ -1170,6 +1193,36 @@ class TestSupplierInvoice(IntegrationTestCase):
             delivery.insert()
             delivery.submit()
             self.assertEqual(inventory_and_expense(delivery), (8, Decimal("840.00"), Decimal("200.00"), Decimal("200.00")))
+
+            # The warehouse has already shipped two units from the first receipt.
+            # Finance records the original lot bills before the late freight adjustment.
+            bills = []
+            for index, receipt in enumerate(receipts, 1):
+                bill = make_purchase_invoice(receipt.name)
+                bill.update({"bill_no": f"SYNTH-LATE-FREIGHT-{index}", "bill_date": frappe.utils.nowdate(), "update_stock": 0})
+                bill.flags.ignore_permissions = True
+                bill.insert()
+                bill.submit()
+                bills.append(bill)
+            cash = frappe.db.get_value("Company", company, "default_cash_account")
+            self.assertTrue(cash)
+            payment = get_payment_entry("Purchase Invoice", bills[0].name, bank_account=cash, party_amount=200)
+            self.assertEqual(len(payment.references), 1)
+            self.assertEqual((payment.references[0].reference_name, cents(payment.references[0].allocated_amount)),
+                             (bills[0].name, Decimal(200)))
+            payment.update({"reference_no": "SYNTH-LATE-FREIGHT-PAYMENT", "reference_date": frappe.utils.nowdate()})
+            payment.flags.ignore_permissions = True
+            payment.insert()
+            payment.submit()
+            accounted = bills_and_payable_ledger(bills, supplier.name)
+            self.assertEqual(accounted, (
+                {bills[0].name: (first.name, first.items[0].name, item, 6, Decimal(100), Decimal(600), Decimal(400)),
+                 bills[1].name: (second.name, second.items[0].name, item, 4, Decimal(110), Decimal(440), Decimal(440))},
+                {("Purchase Invoice", bills[0].name, bills[0].name): Decimal(600),
+                 ("Purchase Invoice", bills[1].name, bills[1].name): Decimal(440),
+                 ("Payment Entry", payment.name, bills[0].name): Decimal(-200)},
+            ))
+            self.assertEqual(inventory_and_expense(delivery), (8, Decimal(840), Decimal(200), Decimal(200)))
 
             receipt_ids = [doc.name for doc in receipts]
             repost_scope = {"company": company, "voucher_type": "Purchase Receipt", "voucher_no": ["in", receipt_ids],
@@ -1212,6 +1265,9 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual([frappe.db.count(doctype, {"company": company}) for doctype in untouched], counts)
         self.assertEqual([cents(frappe.db.get_value("Purchase Receipt", name, "base_grand_total"))
                           for name in receipt_ids], [Decimal("600.00"), Decimal("440.00")])
+        self.assertEqual(bills_and_payable_ledger(bills, supplier.name), accounted)
+        print("PASS late FIFO freight: cost 212, eight units valued at 888, lot-linked bills and balances unchanged",
+              flush=True)
 
     def test_prior_supplier_credit_holds_whole_order_return_before_stock_or_credit_moves(self):
         import re
