@@ -35,7 +35,7 @@ import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
-import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
+import { clearPending, loadPending, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
 import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
@@ -102,6 +102,7 @@ const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
 const receiptResultBusy = ref(false);
+const pendingReferenceCopy = ref<"copied" | "manual">();
 const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; receipt: ReceiptResult }>();
 let receiptResultTicket = 0;
 
@@ -728,6 +729,22 @@ function confirm() {
   return send(request);
 }
 
+async function copyPendingReceiptReference() {
+  const reference = pending.value?.operation_ref;
+  const scope = key.value;
+  if (!reference || !scope || view.value !== "receiving") return;
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(reference);
+      copied = true;
+    }
+  } catch { /* The exact reference stays visible for copying manually. */ }
+  if (key.value === scope && pending.value?.operation_ref === reference && view.value === "receiving") {
+    pendingReferenceCopy.value = copied ? "copied" : "manual";
+  }
+}
+
 function matchesPendingReceipt(record: ReceiptResult | undefined, request: ReceiptRequest): record is ReceiptResult {
   return typeof record?.movement_id === "string" && !!record.movement_id &&
     record.operation_ref === request.operation_ref && record.warehouse_id === request.warehouse_id &&
@@ -772,15 +789,13 @@ function viewRecordedReceipt() {
       busy.value || receiptResultBusy.value || view.value !== "receiving" ||
       !matchesPendingReceipt(checked.receipt, request)) return;
   receiptDiscardError.value = false;
+  let current: ReceiptRequest | null;
   try {
-    // Surface blocked browser storage instead of assuming the saved reference was removed.
-    localStorage.getItem(savedKey);
-    clearPending(localStorage, savedKey, request.operation_ref);
+    current = releaseRecordedPending(localStorage, savedKey, request);
   } catch {
     receiptDiscardError.value = true;
     return;
   }
-  const current = loadPending(localStorage, savedKey);
   if (current) {
     pending.value = current;
     return;
@@ -834,6 +849,7 @@ watch([key, () => pending.value?.operation_ref, view], () => {
   receiptResultTicket++;
   receiptResultBusy.value = false;
   receiptResultCheck.value = undefined;
+  pendingReferenceCopy.value = undefined;
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
   serialText.value = batchNumber.value = "";
@@ -987,6 +1003,13 @@ const movementColumns=computed(()=>[
           <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ unitLabel(pending.expected_unit_code) }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
+          <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
+            <p>{{ t("pendingOperationReference") }} <bdi class="code break-all select-all" data-test="pending-operation-reference">{{ pending.operation_ref }}</bdi></p>
+            <button type="button" class="underline" data-test="copy-pending-operation-reference" @click="copyPendingReceiptReference">{{ t("copyPendingOperationReference") }}</button>
+          </div>
+          <p v-if="pendingReferenceCopy" class="text-sm" role="status" data-test="pending-reference-copy-status">
+            {{ t(pendingReferenceCopy === "copied" ? "pendingReferenceCopied" : "pendingReferenceCopyManually") }}
+          </p>
           <p v-if="receiptResultCheck" class="mt-1 text-sm" role="status" data-test="receipt-result-status">
             {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.receipt.movement_id }) :
               t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ReceiptRequest } from "./api";
-import { clearPending, loadPending, pendingKey, savePending } from "./pending";
+import { clearPending, loadPending, pendingKey, releaseRecordedPending, savePending } from "./pending";
 
 const request: ReceiptRequest = {
   company_id: "c1", product_id: "p", warehouse_id: "w", location_id: "l",
@@ -28,6 +28,37 @@ describe("pending receipt store", () => {
     expect(loadPending(localStorage, key)).toEqual(newer);
     clearPending(localStorage, key, newer.operation_ref);
     expect(loadPending(localStorage, key)).toBeNull();
+  });
+
+  it("releases only the recorded reference and reads the storage slot once", () => {
+    const key = pendingKey("o", "c", "u");
+    const newer = { ...request, operation_ref: "newer" };
+    savePending(localStorage, key, newer);
+    let reads = 0;
+    const storage = {
+      getItem: (k: string) => { reads++; return localStorage.getItem(k); },
+      removeItem: (k: string) => localStorage.removeItem(k),
+    };
+    expect(releaseRecordedPending(storage, key, request)).toEqual(newer);
+    expect(reads).toBe(1);
+    expect(loadPending(localStorage, key)).toEqual(newer);
+    expect(releaseRecordedPending(storage, key, newer)).toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it("does not interpret malformed or blocked storage as an empty pending slot", () => {
+    const key = pendingKey("o", "c", "u");
+    localStorage.setItem(key, "{unreadable");
+    expect(() => releaseRecordedPending(localStorage, key, request)).toThrow();
+    expect(localStorage.getItem(key)).toBe("{unreadable");
+    savePending(localStorage, key, request);
+    const blocked = new DOMException("Fixture storage blocked", "SecurityError");
+    const storage = {
+      getItem: (k: string) => localStorage.getItem(k),
+      removeItem: () => { throw blocked; },
+    };
+    expect(() => releaseRecordedPending(storage, key, request)).toThrow("Fixture storage blocked");
+    expect(loadPending(localStorage, key)).toEqual(request);
   });
 
   it("clears and ignores corrupt data", () => {
