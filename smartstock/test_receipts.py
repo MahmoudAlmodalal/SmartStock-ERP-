@@ -1,5 +1,7 @@
 """ERP-002C integration tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -94,6 +96,19 @@ class TestReceiptApi(IntegrationTestCase):
             ),
             2,
         )
+
+    def test_movement_receipt_attribution_uses_the_company_and_stock_entry(self):
+        with signed_in_as(SINGLE_RECEIVER):
+            status, posted = post_receipt(receipt(OP1, quantity="3"))
+            self.assertEqual(status, 201)
+            original = frappe.db.get_value(RECEIPT, {"company": COMPANY_A, "operation_ref": OP1}, "stock_entry")
+            self.assertTrue(original)
+            with patch.object(frappe, "get_all", wraps=frappe.get_all) as reads:
+                result = list_movements(COMPANY_A, product_id=PRODUCT_A, location_id=LOCATION_A1_A01)
+            scoped = [call.args[1] for call in reads.call_args_list if call.args and call.args[0] == RECEIPT]
+            self.assertEqual(scoped, [{"company": COMPANY_A, "stock_entry": ["in", [original]]}])
+            row = next(row for row in result["movements"] if row["movement_id"] == posted["movement_id"])
+            self.assertEqual((row["type"], row["operation_ref"], row["actor"]), ("receipt", OP1, SINGLE_RECEIVER))
 
     def test_missing_rate_writes_nothing(self):
         with signed_in_as(SINGLE_RECEIVER):

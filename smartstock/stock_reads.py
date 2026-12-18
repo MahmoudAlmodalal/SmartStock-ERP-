@@ -504,23 +504,21 @@ def list_movements(
         limit_start=offset,
         limit_page_length=size,
     )
-    receipts = (
-        {
-            r.stock_entry: r
-            for r in frappe.get_all(
-                "SmartStock Receipt",
-                {"stock_entry": ["in", [r.voucher_no for r in rows]]},
-                ["stock_entry", "operation_ref", "actor"],
-            )
-        }
-        if rows
-        else {}
-    )
+    # The receipt register only links Stock Entries on this branch.
+    receipt_entries = sorted({r.voucher_no for r in rows if r.voucher_type == "Stock Entry" and r.voucher_no})
+    receipts = {
+        receipt.stock_entry: receipt
+        for receipt in frappe.get_all(
+            "SmartStock Receipt",
+            {"company": company.company_id, "stock_entry": ["in", receipt_entries]},
+            ["stock_entry", "operation_ref", "actor"],
+        )
+    } if receipt_entries else {}
     warehouse_names = _warehouse_names(company, assigned, {locations[r.warehouse].warehouse for r in rows})
     out = []
     zone = ZoneInfo(frappe.utils.get_system_timezone()) if rows else None
     for r in rows:
-        receipt = receipts.get(r.voucher_no)
+        receipt = receipts.get(r.voucher_no) if r.voucher_type == "Stock Entry" else None
         location = locations[r.warehouse]
         out.append(
             {
