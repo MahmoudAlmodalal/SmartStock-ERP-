@@ -92,6 +92,32 @@ async function receive(page, shelfSearch, shelfText, qty) {
   }
 }
 
+// A shelf rejected by the server sends the operator back to choose a destination.
+{
+  const page = await open("single");
+  const sku = "a0000000-0000-4000-8002-000000000001";
+  await page.locator('[data-test="product"]').selectOption(sku);
+  await page.fill('[data-test="shelf-search"]', "A-01");
+  await page.getByRole("radio").first().check();
+  await page.fill('[data-test="quantity"]', "2");
+  await page.click('[data-test="review"]');
+  let attempted = 0;
+  const staleShelf = url => url.pathname.endsWith(".post_receipt");
+  await page.route(staleShelf, route => {
+    attempted++;
+    return route.fulfill({ status: 404, json: { error: { code: "location_not_found" } } });
+  });
+  await page.click('[data-test="confirm"]');
+  await page.locator('[data-test="review"]').waitFor();
+  assert.equal(await page.locator('input[name="shelf"]:checked').count(), 0);
+  assert.equal(await page.locator('[data-test="quantity"]').inputValue(), "2");
+  await page.click('[data-test="review"]');
+  check("a rejected receipt shelf returns to destination selection and never resends automatically",
+    attempted === 1 && await page.locator('[data-test="confirm"]').count() === 0 &&
+    await page.locator('[data-test="product"]').inputValue() === sku);
+  await page.context().close();
+}
+
 // 1. Two receipts, then reload shows both postings and total 15.
 {
   const page = await open("single");
@@ -3918,6 +3944,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await receiver.fill('[data-test="shelf-search"]', "A-01");
   await receiver.getByRole("radio").first().check();
   await receiver.fill('[data-test="quantity"]', "2");
+  await receiver.locator('[data-test="receipt-serials"]').fill("TEST-A\nTEST-B");
+  await receiver.locator('[data-test="receipt-batch"]').fill("TEST-LOT");
+  await receiver.getByRole("radio").nth(1).check();
+  await receiver.click('[data-test="review"]');
+  check("a direct receipt requires fresh serial and batch after switching to a different warehouse's same-code shelf",
+    await receiver.locator('[data-test="receipt-serials"]').inputValue() === "" &&
+    await receiver.locator('[data-test="receipt-batch"]').inputValue() === "" &&
+    await receiver.locator('[data-test="confirm"]').count() === 0);
+  await receiver.getByRole("radio").first().check();
   await receiver.locator('[data-test="receipt-serials"]').fill("TEST-A\nTEST-B");
   await receiver.locator('[data-test="receipt-batch"]').fill("TEST-LOT");
   await receiver.click('[data-test="review"]');

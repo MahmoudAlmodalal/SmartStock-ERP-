@@ -595,7 +595,7 @@ async function downloadReport() {
 function validate(): boolean {
   fieldErrors.value = {
     product: !product.value?.unit_code,
-    shelf: !selectedShelf.value,
+    shelf: !selectedShelf.value?.active,
     quantity: reviewedUnits.value === null,
     serials: needsSerial.value && (serialNumbers.value.length !== Number(reviewedUnits.value) || serialNumbers.value.length > 1000
       || serialNumbers.value.some((value) => !stockIdentifier.test(value))
@@ -649,8 +649,13 @@ async function send(request: ReceiptRequest) {
       step.value = "form";
     } else {
       pending.value = null;
-      step.value = failure.code === "unit_mismatch" ? "form" : "review";
-      if (failure.code === "unit_mismatch") {
+      const shelfUnavailable = failure.code === "location_not_found";
+      step.value = failure.code === "unit_mismatch" || shelfUnavailable ? "form" : "review";
+      if (shelfUnavailable) {
+        locationId.value = "";
+        fieldErrors.value = { ...fieldErrors.value, shelf: true };
+        await refresh();
+      } else if (failure.code === "unit_mismatch") {
         await refresh();
         const selected = receiptProduct.value;
         if (isCurrentReceipt() && selected && !products.value.some(row => row.product_id === selected.product_id)) {
@@ -667,10 +672,14 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
+  if (expired.value || busy.value || pending.value || !companyReady.value || offline.value) return;
+  if (!validate()) {
+    step.value = "form";
+    return;
+  }
   const unit = product.value?.unit_code;
   const units = reviewedUnits.value;
-  if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value || !units) return;
-  if (offline.value) return;
+  if (!unit || !selectedShelf.value || !units) return;
   const request: ReceiptRequest = {
     company_id: companyId.value,
     product_id: productId.value,
@@ -726,7 +735,9 @@ watch(companyId, (next, previous) => {
     loadCompany();
   }
 }, { flush: "sync" });
-watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => { serialText.value = batchNumber.value = ""; });
+watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
+  serialText.value = batchNumber.value = "";
+}, { flush: "sync" });
 watch(view, (next, previous) => {
   if (previous === "stock" && next !== "stock") {
     resetStockReport();

@@ -4518,6 +4518,36 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   }
 }
 
+// Direct receiving must bind captured serials to the final assigned shelf.
+{
+  const receiver = await context.newPage();
+  const tracked = "a0000000-0000-4000-8f00-000000000005";
+  const initialShelf = "a0000000-0000-4000-8003-000000000001";
+  const nextShelf = "a0000000-0000-4000-8003-000000000002";
+  let posts = 0;
+  receiver.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) posts++;
+  });
+  try {
+    await receiver.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
+    await receiver.locator('[data-test="receiving-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+    const picker = receiver.locator('[data-test="product"]');
+    await picker.locator(`option[value="${tracked}"]`).waitFor({ state: "attached" });
+    await picker.selectOption(tracked);
+    await receiver.locator(`input[name="shelf"][value="${initialShelf}"]`).check();
+    await receiver.locator('[data-test="quantity"]').fill("1");
+    const serials = receiver.locator('[data-test="receipt-serials"]');
+    await serials.fill("FIXTURE-DIRECT-SHELF-RECHECK");
+    await receiver.locator(`input[name="shelf"][value="${nextShelf}"]`).check();
+    await receiver.locator('[data-test="review"]').click();
+    check("real: a new direct-receipt shelf requires fresh serial capture without sending stock",
+      await serials.inputValue() === "" && await receiver.locator('[data-test="quantity"]').inputValue() === "1" &&
+      await receiver.locator('[data-test="confirm"]').count() === 0 && posts === 0);
+  } finally {
+    await receiver.close();
+  }
+}
+
 // Exercise the existing real shared-receiving path with a serialized fixture SKU.
 {
   const deliveryRead = url => url.pathname.endsWith(".delivery_lines");
