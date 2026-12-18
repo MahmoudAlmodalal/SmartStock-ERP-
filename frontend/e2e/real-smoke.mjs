@@ -246,6 +246,32 @@ await shot("real-balances-after-reload");
     await page.unroute(previous, holdPrevious);
     await page.unroute(current, holdCurrent);
   }
+  // Opening an old page after newer stock changes should keep the filter.
+  const watchedPages = [];
+  const countPages = request => {
+    const url = new URL(request.url());
+    if (isBalanceSearch("A-01")(url)) watchedPages.push(url.searchParams.get("page"));
+  };
+  page.on("request", countPages);
+  try {
+    const returned = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return isBalanceSearch("A-01")(url) && url.searchParams.get("page") === "1" && response.ok();
+    });
+    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=A-01&page=3"; });
+    const finalPage = (await (await returned).json()).message;
+    await page.waitForFunction(() => {
+      const params = new URLSearchParams(location.hash.split("?")[1]);
+      return params.get("q") === "A-01" && !params.has("page");
+    });
+    assert.deepEqual(watchedPages, ["3", "1"]);
+    assert.equal(finalPage.page, 1);
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), finalPage.balances.length);
+    check("real: an unavailable stock page returns to the remaining page of the same search", true);
+  } finally {
+    page.off("request", countPages);
+  }
   await page.click('[data-test="nav-receiving"]');
 }
 

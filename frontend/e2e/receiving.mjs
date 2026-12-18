@@ -4300,8 +4300,26 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.setViewportSize({width:390,height:844});
   await page.click("[data-test=nav-stock]");
   const filter=page.locator("[data-test=stock-filter]");
-  await filter.fill("DEMO-101");
   const row=page.locator("[data-test=balance]").filter({hasText:"DEMO-101"});
+  const pageReads = [];
+  const capture = request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith(".list_balances") && url.searchParams.get("search") === "DEMO") {
+      pageReads.push(url.searchParams.get("page"));
+    }
+  };
+  page.on("request", capture);
+  try {
+    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=DEMO&page=3"; });
+    await row.waitFor();
+    check("stock recovers the last available page of a saved search on an Arabic phone",
+      JSON.stringify(pageReads) === JSON.stringify(["3", "2"]) &&
+      new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("page") === "2" &&
+      await filter.inputValue() === "DEMO" && await page.locator("[data-test=balance]").count() === 1);
+  } finally {
+    page.off("request", capture);
+  }
+  await filter.fill("DEMO-101");
   await row.waitFor();
   check("Arabic phone finds product 101",await row.count()===1);
   await row.locator("a").first().click();

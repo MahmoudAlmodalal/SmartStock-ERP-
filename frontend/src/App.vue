@@ -137,18 +137,25 @@ function cancelStockTimer() {
   clearTimeout(stockTimer);
   stockTimer = undefined;
 }
-function searchStock(page = 1) {
+function pageFromStockRoute() {
+  const page = Number(query.value.get("page"));
+  return Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+function setStockSearchPage(page: number) {
   stockPage.value = page;
+  const params = new URLSearchParams();
+  if (filter.value.trim()) params.set("q", filter.value.trim());
+  if (page > 1) params.set("page", String(page));
+  query.value = params;
+  syncHash();
+}
+function searchStock(page = 1) {
+  setStockSearchPage(page);
   cancelStockTimer();
   // An older page or search must not settle during this search's debounce.
   refreshId++;
   stockFailed.value = false;
   stockUpdating.value = true;
-  const params = new URLSearchParams();
-  if (filter.value.trim()) params.set("q",filter.value.trim());
-  if (page > 1) params.set("page",String(page));
-  query.value = params;
-  syncHash();
   stockTimer = setTimeout(() => {
     stockTimer = undefined;
     if (view.value === "stock") void refreshStockSearch();
@@ -241,7 +248,7 @@ async function loadCompany() {
   movements.value = [];
   pending.value = null;
   filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
-  stockPage.value = Number(query.value.get("page")) || 1;
+  stockPage.value = pageFromStockRoute();
   step.value = "form";
   result.value = null;
   error.value = null;
@@ -345,7 +352,7 @@ function onHashChange() {
   query.value = new URLSearchParams(location.hash.split("?")[1]);
   if (route.view === "stock") {
     filter.value = query.value.get("q") ?? "";
-    stockPage.value = Number(query.value.get("page")) || 1;
+    stockPage.value = pageFromStockRoute();
     if (view.value === "stock") {
       cancelStockTimer();
       void refresh();
@@ -386,6 +393,20 @@ async function locationsForCompany(id:string,token:number) {
   }
   return result;
 }
+async function readStockBalances(id: string, search: string, requestedPage: number, current: () => boolean) {
+  const read = async (page: number) => {
+    const result = await api.balances(id, search, page);
+    if (result?.page !== page || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
+      !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.balances)) {
+      throw new ApiError("server", 502, "Stock balances did not match the requested page.");
+    }
+    return result;
+  };
+  const result = await read(requestedPage);
+  const last = Math.max(1, Math.ceil(result.total / result.page_size));
+  return current() && !result.balances.length && last < requestedPage ? read(last) : result;
+}
+
 async function refreshStockSearch() {
   // Shell/navigation loads still fetch shelf labels and recent movements. A
   // search or page change only needs a fresh set of balances once those exist.
@@ -397,8 +418,9 @@ async function refreshStockSearch() {
   stockFailed.value = false;
   stockUpdating.value = true;
   try {
-    const result = await api.balances(id, filter.value.trim(), stockPage.value);
+    const result = await readStockBalances(id, filter.value.trim(), stockPage.value, current);
     if (!current()) return;
+    if (stockPage.value !== result.page) setStockSearchPage(result.page);
     balances.value = result.balances;
     balanceTotal.value = result.total;
   } catch (e) {
@@ -420,18 +442,25 @@ async function refresh() {
     (!stockView || view.value === "stock");
   stockFailed.value = false;
   if (stockView) stockUpdating.value = true;
+  const requestedPage = stockView ? stockPage.value : 1;
+  const stockBalances = stockView
+    ? readStockBalances(id, filter.value.trim(), requestedPage, current)
+    : api.balances(id);
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     locationsForCompany(id,token),
-    api.balances(id, stockView ? filter.value.trim() : undefined, stockView ? stockPage.value : 1),
+    stockBalances,
     api.movements(id),
   ]).catch((e) => {
     if (current()) { noteSession(e); stockFailed.value = true; }
-    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value }, { movements: movements.value }] as const;
+    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, { movements: movements.value }] as const;
   });
   if (!current()) return;
   stockLookupsReady = !stockFailed.value;
-  if (stockView) stockUpdating.value = false;
+  if (stockView) {
+    stockUpdating.value = false;
+    if (!stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
+  }
   products.value = p.products;
   locations.value = l.locations;
   balanceTotal.value = b.total;
