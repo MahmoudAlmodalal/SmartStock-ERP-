@@ -280,7 +280,11 @@ function recordReplacement(installationId: string, evidence: ReplacementEvidence
 const sendReplacement = (attempt: RepairReplacementRequest) => run(async () => {
   try {
     const result = await api.recordRepairReplacement(attempt);
-    if (!result?.replacement_id) throw new ApiError("server", 502, "Missing replacement confirmation.");
+    if (typeof result?.replacement_id !== "string" || !replacementIdPattern.test(result.replacement_id)
+      || result.repair_id !== attempt.repair_id || result.installation_id !== attempt.installation_id
+      || result.operation_reference !== attempt.operation_reference) {
+      throw new ApiError("server", 502, "Missing or mismatched replacement confirmation.");
+    }
     replacementConfirmed.value = result.replacement_id;
   } catch (failure) {
     if (failure instanceof ApiError && ["validation_error", "repair_state", "idempotency_conflict"].includes(failure.code)) {

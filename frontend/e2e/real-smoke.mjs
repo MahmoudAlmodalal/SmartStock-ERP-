@@ -3933,6 +3933,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.reload();
       await replacementPending.getByText(oldSerial, { exact: true }).waitFor();
       assert.equal(replacementPosts, 1, "Reload must not automatically resend the recorded operation");
+      await admin.route(url => url.pathname.endsWith(".record_repair_replacement"), async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.installation_id = "a0000000-0000-4000-8000-000000000009";
+        await route.fulfill({ response, json: body });
+      }, { times: 1 });
+      const mismatched = await fixturePostReply(admin, "record_repair_replacement",
+        () => replacementPending.locator('[data-test="repair-replacement-retry"]').click());
+      await panel.getByRole("alert").filter({ hasText: "The server did not answer cleanly" }).waitFor();
+      check("real: a mismatched replacement confirmation keeps the same safe retry pending",
+        replacementPosts === 2 && mismatched.body.operation_reference === savedReplacement.body.operation_reference
+          && await replacementPending.count() === 1
+          && await panel.locator('[data-test="repair-replacement-confirmed"]').count() === 0);
       const replay = await fixturePostReply(admin, "record_repair_replacement",
         () => replacementPending.locator('[data-test="repair-replacement-retry"]').click(), { failNextRead: "repair_detail" });
       assert.deepEqual(replay, savedReplacement);
@@ -3945,7 +3958,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await replacementRow.getByText(oldSerial, { exact: true }).waitFor();
       assert.equal(await replacementRow.count(), 1);
       assert.equal(await preview.count(), 0, "Once recorded, the installation is no longer eligible");
-      assert.equal(replacementPosts, 2);
+      assert.equal(replacementPosts, 3);
       assertOriginalIssue(await tracePart(stockSerial));
       check("real: physical replacement requires the matching rescan and retries as one record without moving stock", true);
       check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === 2);

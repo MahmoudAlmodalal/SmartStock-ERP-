@@ -386,6 +386,8 @@ class TestRepairs(IntegrationTestCase):
             }]})
             self.assertEqual(frappe.db.count(repair_replacements.REPLACEMENT, {"repair": ticket["repair_id"]}), 0)
             saved_replacement = repair_replacements.record(replacement)
+            self.assertEqual(tuple(saved_replacement[key] for key in ("repair_id", "installation_id", "operation_reference")),
+                             tuple(replacement[key] for key in ("repair_id", "installation_id", "operation_reference")))
             self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": []})
             self.assertEqual(repair_replacements.record(replacement), saved_replacement)
             self.assertEqual(code(self, lambda: repair_replacements.record({**replacement, "operation_reference": str(uuid4())})),

@@ -46,7 +46,8 @@ def record(payload):
     if old:
         if any(old[field] != value for field, value in fields.items()):
             raise AccessError("idempotency_conflict", 409, "This replacement reference already has different evidence.")
-        return {"replacement_id": old.name}
+        return {"replacement_id": old.name, "repair_id": repair.name, "installation_id": installation_id,
+            "operation_reference": reference}
     _require_repair_posting(_repair_profile(access.company_id))
     if repair.status != "in_repair":
         raise AccessError("repair_state", 409, "Document the replacement while the repair is in progress.")
@@ -71,7 +72,8 @@ def record(payload):
                              "installed_serial": install.part_serial, "device_serial": repair.serial_number}).insert(ignore_permissions=True)
     _audit(access, repair, "repair_replacement_recorded", {"replacement": record.name, "installation": installation_id,
                                                            "slot": slot})
-    return {"replacement_id": record.name}
+    return {"replacement_id": record.name, "repair_id": repair.name, "installation_id": installation_id,
+            "operation_reference": reference}
 
 
 def _verified_issue_product(access, repair, install, *, write=False):
