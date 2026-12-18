@@ -220,7 +220,7 @@ def record_partial_bill_payment_fixture(payload):
     try:
         payment = payables.post_payment(access, SimpleNamespace(purchase_invoice=invoice), reference, amount)
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor,
-                      "supplier_partial_bill_payment_recorded", {},
+                      "supplier_partial_payment", {},
                       {"purchase_invoice": invoice, "payment_entry": payment, "amount": str(amount)})
         return {"purchase_invoice": invoice, "payment_entry": payment, "replayed": False}
     except Exception:

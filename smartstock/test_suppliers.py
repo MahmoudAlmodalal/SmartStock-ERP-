@@ -1025,6 +1025,14 @@ class TestSupplierInvoice(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: record_partial_bill_payment_fixture(payment)), "permission_denied")
             self.assertEqual(code(self, lambda: record_partial_bill_payment_fixture({**payment, "purchase_invoice": "OTHER-FIXTURE-BILL"})),
                              "invoice_reconciliation_pending")
+            with patch("smartstock.suppliers._record_audit", side_effect=RuntimeError("Synthetic payment audit failure")):
+                with self.assertRaisesRegex(RuntimeError, "payment audit failure"):
+                    record_partial_bill_payment_fixture(payment)
+            self.assertEqual(frappe.db.count("Payment Entry", {"company": company}), entries)
+            for verified, outstanding in ((first, 600), (second, 440)):
+                value = frappe.db.get_value("Purchase Invoice", verified["purchase_invoice"], "outstanding_amount")
+                self.assertEqual(Decimal(str(value)), Decimal(outstanding))
+            self.assertEqual(counts(), stock_and_bills)
             paid = record_partial_bill_payment_fixture(payment)
             self.assertFalse(paid["replayed"])
             self.assertEqual(record_partial_bill_payment_fixture(payment), {**paid, "replayed": True})
@@ -1041,7 +1049,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual([(row.against_voucher_no, Decimal(str(row.amount_in_account_currency))) for row in ledger],
                              [(first["purchase_invoice"], Decimal(-200))])
         self.assertEqual(frappe.db.count(DOCTYPE, {"company": COMPANY_A, "supplier_order": order}), 2)
-        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_bill_payment_recorded"}), 1)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_payment"}), 1)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_bill_recorded"}), 2)
         lines = frappe.get_all(SUPPLIER_BILL_LOT, filters={"company": COMPANY_A, "supplier_order": order},
                                fields=["purchase_invoice", "receipt_line_id", "billed_quantity", "unit_rate"])
