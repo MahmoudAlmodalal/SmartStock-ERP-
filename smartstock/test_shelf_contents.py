@@ -1,5 +1,6 @@
 """Shelf-first warehouse view tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -104,6 +105,21 @@ class TestShelfContents(IntegrationTestCase):
                 self.assertEqual({row["location_id"] for row in rows}, {LOCATION_A1_A01})
                 self.assertEqual({row["sku"] for row in rows}, {"RAM-001"})
                 self.assertEqual(sorted(int(row["quantity"]) for row in rows), list(range(1, 13)))
+
+    def test_movement_time_is_utc_using_the_site_timezone(self):
+        with signed_in_as(ADMINISTRATOR):
+            shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+            ledger_filters = {"warehouse": shelf, "item_code": ITEM_A}
+            prior = set(frappe.get_all("Stock Ledger Entry", ledger_filters, pluck="name"))
+            put_stock(1)
+            current = set(frappe.get_all("Stock Ledger Entry", ledger_filters, pluck="name"))
+            movement, = current - prior
+            # Pin only the synthetic ledger row; the test has no site settings to reset.
+            frappe.db.set_value("Stock Ledger Entry", movement, "posting_datetime", datetime(2026, 7, 1, 0, 30))
+            with acting_as(SINGLE_RECEIVER), patch.object(frappe.utils, "get_system_timezone", return_value="Europe/Berlin"):
+                result = list_movements(COMPANY_A, location_id=LOCATION_A1_A01, product_id=PRODUCT_A, page_size=100)
+            row = next(r for r in result["movements"] if r["movement_id"] == movement)
+            self.assertEqual(row["posted_at"], "2026-06-30T22:30:00Z")
 
     def test_warehouse_reads_item_names_in_one_company_batch(self):
         with signed_in_as(ADMINISTRATOR):

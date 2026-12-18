@@ -1,7 +1,9 @@
 """Company-scoped catalog and stock reads. Authorization runs before filters, counts and pages."""
 
+from datetime import timezone
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import frappe
 
@@ -14,6 +16,13 @@ LOCATION = "SmartStock Location"
 QUARANTINE = "SmartStock Returns Quarantine"
 WAREHOUSE = "SmartStock Warehouse"
 ASSIGNMENT = "SmartStock Warehouse Assignment"
+
+
+def movement_timestamp(posted, zone):
+    """ERPNext stores the ledger's posting day and time in the site's local zone."""
+    if posted.tzinfo is None:
+        posted = posted.replace(tzinfo=zone)
+    return posted.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _require(company_id: str, capability: str):
@@ -496,13 +505,14 @@ def list_movements(
         else {}
     )
     out = []
+    zone = ZoneInfo(frappe.utils.get_system_timezone()) if rows else None
     for r in rows:
         receipt = receipts.get(r.voucher_no)
         location = locations[r.warehouse]
         out.append(
             {
                 "movement_id": r.name,
-                "posted_at": r.posting_datetime.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "posted_at": movement_timestamp(r.posting_datetime, zone),
                 "type": "receipt" if receipt else "other",
                 "operation_ref": receipt.operation_ref if receipt else None,
                 "actor": receipt.actor if receipt else None,
