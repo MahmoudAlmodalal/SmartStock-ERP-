@@ -19,6 +19,7 @@ from smartstock.fixture_data import (
 )
 from smartstock.picking import confirm_pick
 from smartstock.stock_reads import list_shelf_contents
+from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_picking import reserved_orders
 from smartstock.test_receiving import signed_in_as
@@ -84,14 +85,15 @@ class TestShelfContents(IntegrationTestCase):
             self.assertEqual(list_shelf_contents(COMPANY_A, search="nothing-here")["shelves"], [])
 
     def test_exact_barcode_reads_only_stock_in_assigned_warehouses(self):
+        # Keep the seeded balances in the same transaction across both actors.
         code = "000918273645"
-        with signed_in_as(ADMINISTRATOR):
+        with acting_as(ADMINISTRATOR):
             frappe.db.set_value("SmartStock Company Product", PRODUCT_A, "barcode", code)
             put_stock(4)
             put_stock(6, LOCATION_A2_A01)
             all_stock = list_shelf_contents(COMPANY_A, search=code)
             self.assertEqual(all_stock["totals"]["on_hand"], "10")
-        with signed_in_as(SINGLE_RECEIVER):
+        with acting_as(SINGLE_RECEIVER):
             result = list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1, search=f" {code} ")
             assigned = list_shelf_contents(COMPANY_A, search=code)
             self.assertEqual(assigned["totals"]["on_hand"], "4")
