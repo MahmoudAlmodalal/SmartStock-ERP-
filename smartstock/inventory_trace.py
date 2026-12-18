@@ -97,7 +97,7 @@ def trace(company_id, product_id, kind, identifier, page=None, page_size=None, a
         installation_history = device_installation_summary(access, identifier)
         component_check = latest(access, product_id, identifier)
     return {
-        "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
+        "product_id": product_id, "kind": kind, "sku": product.sku, "identifier": identifier, "warranty_expiry": warranty, "page": page, "has_more": has_more,
         "next_after_movement": movements[-1].name if has_more and movements[-1].posting_datetime and movements[-1].creation else None,
         "original_assembly": original_assembly, "repair_history": repair_history, "installation_history": installation_history, "latest_component_check": component_check,
         "movements": [{

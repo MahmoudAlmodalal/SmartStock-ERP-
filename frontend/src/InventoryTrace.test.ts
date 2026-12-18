@@ -6,7 +6,7 @@ import { locale } from "./i18n";
 
 const product = { product_id: "product", sku: "TRACE-001", active: true, name: "Fixture", unit_code: "pcs", tracking: "serial_batch" as const };
 const trace = (identifier: string, page = 1, hasMore = false): Trace => ({
-  sku: "TRACE-001", identifier, page, has_more: hasMore, warranty_expiry: null, movements: [],
+  product_id: product.product_id, kind: "serial", sku: "TRACE-001", identifier, page, has_more: hasMore, warranty_expiry: null, movements: [],
 });
 function pending() {
   let resolve!: (response: Trace) => void;
@@ -64,7 +64,7 @@ describe("inventory trace search", () => {
     const archived = { ...product, product_id: "archived", sku: "TRACE-101", active: false, tracking: "batch" as const };
     const untracked = { ...product, product_id: "ordinary", sku: "ORDINARY", tracking: "none" as const };
     const catalog = vi.spyOn(api, "catalog").mockResolvedValue({ products: [untracked, archived], total: 2 });
-    const search = vi.spyOn(api, "traceInventory").mockResolvedValue({ ...trace("LOT-101"), sku: archived.sku });
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValue({ ...trace("LOT-101"), product_id: archived.product_id, kind: "batch", sku: archived.sku });
     await setup([]);
     const sku = root.querySelector<HTMLInputElement>('[data-test="trace-sku-search"]')!;
     sku.value = "TRACE-101";
@@ -140,7 +140,7 @@ describe("inventory trace search", () => {
   it("requires a fresh scan after changing product or switching between serial and batch", async () => {
     const replacementProduct = { ...product, product_id: "replacement", sku: "TRACE-002" };
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("OLD"))
-      .mockResolvedValueOnce({ ...trace("NEW-LOT"), sku: replacementProduct.sku });
+      .mockResolvedValueOnce({ ...trace("NEW-LOT"), product_id: replacementProduct.product_id, kind: "batch", sku: replacementProduct.sku });
     await setup([product, replacementProduct]);
     await edit("OLD");
     await submit();
@@ -289,9 +289,11 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("never displays another serial or batch from a wrong first reply", async () => {
+  it.each([
+    { identifier: "WRONG-LABEL" }, { product_id: "OTHER-PRODUCT" }, { kind: "batch" as const },
+  ])("never displays trace history from a first reply with a different scope (%o)", async (different) => {
     const search = vi.spyOn(api, "traceInventory")
-      .mockResolvedValueOnce(trace("WRONG-LABEL")).mockResolvedValueOnce(trace("PART"));
+      .mockResolvedValueOnce({ ...trace("PART"), ...different }).mockResolvedValueOnce(trace("PART"));
     await setup();
     await edit("PART");
     await submit();

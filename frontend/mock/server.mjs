@@ -1391,7 +1391,7 @@ createServer(async (req, res) => {
         movement_id: row.movement_id, posting_date: row.posted_at.slice(0, 10), warehouse: WAREHOUSES[row.warehouse_id].name,
         voucher_type: "Stock Entry", voucher_no: row.movement_id, quantity: bySerial ? "1" : row.quantity, invoices: [], work_order: null,
       }));
-      return send(res, 200, { message: { sku: product.sku, identifier, page: 1, has_more: false, warranty_expiry: null, movements } });
+      return send(res, 200, { message: { product_id: product.product_id, kind: bySerial ? "serial" : "batch", sku: product.sku, identifier, page: 1, has_more: false, warranty_expiry: null, movements } });
     }
     case "inbox": {
       if(company(companyId)!==true) return;

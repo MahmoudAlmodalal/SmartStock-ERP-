@@ -292,6 +292,7 @@ export interface ObservedComponentSlots {
   observed_slots: { slot: string; product_id: string; sku: string | null; part_serial: string }[];
 }
 export interface InventoryTrace {
+  product_id: string; kind: "serial" | "batch";
   sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
   original_assembly?: OriginalAssembly | null;
   latest_component_check?: ObservedComponentSlots | null;
