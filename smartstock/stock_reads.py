@@ -504,6 +504,14 @@ def list_movements(
         if rows
         else {}
     )
+    parents = sorted({assigned[locations[r.warehouse].warehouse]["erpnext"] for r in rows})
+    warehouse_names = {
+        warehouse.name: warehouse.warehouse_name
+        for warehouse in frappe.get_all(
+            "Warehouse", {"name": ["in", parents], "company": company.erpnext_company},
+            ["name", "warehouse_name"],
+        )
+    } if parents else {}
     out = []
     zone = ZoneInfo(frappe.utils.get_system_timezone()) if rows else None
     for r in rows:
@@ -519,7 +527,9 @@ def list_movements(
                 "product_id": by_item[r.item_code].name,
                 "sku": by_item[r.item_code].sku,
                 "warehouse_id": location.warehouse,
+                "warehouse_name": warehouse_names.get(assigned[location.warehouse]["erpnext"], ""),
                 "location_id": location.name,
+                "location_code": location.location_code,
                 "unit": by_item[r.item_code].unit_code,
                 "quantity": format_quantity(Decimal(str(r.actual_qty))),
             }

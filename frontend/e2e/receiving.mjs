@@ -4645,7 +4645,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       keys: [], pinned: "shelf",
     },
   } } }));
-  await page.click('[data-test="nav-stock"]');
+  const isLocations = url => url.pathname.endsWith(".list_locations") && url.searchParams.get("company_id") === company;
+  const staleLocations = async route => {
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    const payload = await response.json();
+    assert.ok(payload.message.locations.length);
+    for (const location of payload.message.locations) {
+      location.warehouse_name = "Old fixture warehouse label";
+      location.location_code = "OLD-SHELF";
+    }
+    await route.fulfill({ response, json: payload });
+  };
+  await page.route(isLocations, staleLocations);
+  await Promise.all([
+    page.waitForResponse(response => isLocations(new URL(response.url())) && response.ok()),
+    page.click('[data-test="nav-stock"]'),
+  ]);
   const history = page.locator('[data-test="movement-history"]');
   const next = history.getByRole("button", { name: "Next", exact: true });
   await next.waitFor();
@@ -4655,6 +4671,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await history.locator('[data-test="movement"]').first().getByText("RAM-001", { exact: true }).isVisible() &&
     await history.locator("thead th.pinned").getByRole("button", { name: "Shelf", exact: true }).isVisible() &&
     await history.locator("thead th").count() === 4);
+  check("movement history shows the authorized warehouse and shelf despite stale location labels",
+    await history.locator('[data-test="movement"]').first().getByText("North Receiving · A-01", { exact: true }).isVisible() &&
+    !(await history.locator('[data-test="movement"]').first().innerText()).includes("Old fixture warehouse label"));
   const isHistoryPage = (url, number) => url.pathname.endsWith(".list_movements") &&
     url.searchParams.get("page") === number && url.searchParams.get("company_id") === company;
   const attempts = [];

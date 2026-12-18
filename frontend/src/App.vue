@@ -758,7 +758,7 @@ const movementColumns=computed(()=>[
   {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
   {id:"shelf",title:t("colShelf"),value:(m:Movement)=>{
     const location = shelfName(m.location_id);
-    return [location.warehouse, location.code].filter(Boolean).join(" · ");
+    return [m.warehouse_name || location.warehouse, m.location_code || location.code].filter(Boolean).join(" · ");
   }},
   {id:"quantity",title:t("colQty"),value:(m:Movement)=>Number(m.quantity),display:(m:Movement)=>movementQuantityFormat.value.format(Number(m.quantity))},
   {id:"actor",title:t("colActor"),value:(m:Movement)=>m.actor??"–"},

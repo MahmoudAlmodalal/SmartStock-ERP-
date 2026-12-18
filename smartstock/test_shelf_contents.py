@@ -95,6 +95,9 @@ class TestShelfContents(IntegrationTestCase):
             for quantity in range(1, 13):
                 put_stock(quantity, LOCATION_A1_A01)
             put_stock(99, LOCATION_A2_A01)
+            parent = frappe.db.get_value("SmartStock Warehouse", WAREHOUSE_A1, "warehouse")
+            expected_name = frappe.db.get_value("Warehouse", parent, "warehouse_name")
+            self.assertTrue(expected_name)
             with acting_as(SINGLE_RECEIVER):
                 latest = list_movements(COMPANY_A, page=1, page_size=10)
                 older = list_movements(COMPANY_A, page=2, page_size=10)
@@ -104,6 +107,8 @@ class TestShelfContents(IntegrationTestCase):
                 self.assertEqual(len({row["movement_id"] for row in rows}), 12)
                 self.assertEqual({row["location_id"] for row in rows}, {LOCATION_A1_A01})
                 self.assertEqual({row["sku"] for row in rows}, {"RAM-001"})
+                self.assertEqual({row["warehouse_name"] for row in rows}, {expected_name})
+                self.assertEqual({row["location_code"] for row in rows}, {"A-01"})
                 self.assertEqual(sorted(int(row["quantity"]) for row in rows), list(range(1, 13)))
 
     def test_movement_time_is_utc_using_the_site_timezone(self):
