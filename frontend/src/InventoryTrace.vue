@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LabelButton from "./LabelButton.vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import { api, type ApiError, type InventoryTrace, type Product } from "./api";
+import { api, ApiError, type InventoryTrace, type Product } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { displayDate, numberFormat, t } from "./i18n";
 
@@ -20,6 +20,12 @@ const busy = ref(false);
 const identifier = computed(() => identity.value.trim());
 const validIdentifier = (value: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(value);
 const invalidIdentifier = computed(() => !!identifier.value && !validIdentifier(identifier.value));
+const canRetryLookup = computed(() => {
+  const failure = error.value;
+  return !!failure && !result.value && !!productId.value && validIdentifier(identifier.value) &&
+    (failure.code === "network" || failure.status === 429 || failure.status >= 500) &&
+    !["permission_denied", "authentication_required", "company_inactive"].includes(failure.code);
+});
 let searchRevision = 0;
 watch(productId, () => {
   identity.value = "";
@@ -60,14 +66,27 @@ async function search(page?: number) {
     const args = [props.companyId, criteria.productId, criteria.kind, criteria.identity, target] as const;
     const response = await (anchor ? api.traceInventory(...args, anchor) : api.traceInventory(...args));
     if (revision !== searchRevision) return;
+    if (response?.identifier !== criteria.identity || response.product_id !== criteria.productId || response.kind !== criteria.kind ||
+      response.page !== target || !Array.isArray(response.movements)) {
+      throw new ApiError("server", 502, "The trace reply did not match the requested label and page.");
+    }
     for (const cachedPage of anchors.keys()) if (cachedPage > target) anchors.delete(cachedPage);
     if (response.next_after_movement) anchors.set(target + 1, response.next_after_movement);
     result.value = response;
     query.value = criteria;
   } catch (e) {
     if (revision === searchRevision) {
-      error.value = e as ApiError;
-      if (anchor && error.value.code === "validation_error" && error.value.fields?.after_movement) {
+      const failure = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
+      const accessDenied = failure.status === 401 || failure.status === 403
+        || ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code);
+      if (accessDenied) {
+        // A refused page also invalidates previously visible figures and cursor history.
+        clearSearch();
+        error.value = failure;
+        return;
+      }
+      error.value = failure;
+      if (anchor && failure.code === "validation_error" && failure.fields?.after_movement) {
         restartRequired.value = true;
       } else if (page !== undefined && result.value) failedPage.value = page;
     }
@@ -105,6 +124,8 @@ async function search(page?: number) {
         @click="search()">{{ t("trackingRestart") }}</button>
       <button v-else-if="failedPage !== null" type="button" :class="button" data-test="trace-retry-page"
         @click="search(failedPage)">{{ t("retry") }}</button>
+      <button v-else-if="canRetryLookup" type="button" :class="button" data-test="trace-retry-lookup"
+        @click="search()">{{ t("retry") }}</button>
     </div>
     <p role="status" aria-atomic="true" data-test="trace-confirmed-page" :class="result ? 'text-sm font-medium' : 'sr-only'">
       {{ result ? t("trackingMovementPage", { page: numberFormat.format(result.page) }) : "" }}

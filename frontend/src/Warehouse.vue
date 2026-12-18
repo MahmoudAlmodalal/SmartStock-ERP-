@@ -2,31 +2,96 @@
 import LabelButton from "./LabelButton.vue";
 import SupplierRmas from "./SupplierRmas.vue";
 import Pager from "./Pager.vue";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, unitLabel, t } from "./i18n";
+import { formatRoute } from "./route";
 
-const props = defineProps<{ companyId: string; warehouse?:string; initial?: string }>();
+const props = defineProps<{ companyId: string; warehouse?: string; initial?: string; shelf?: string }>();
+const warehouseLink = computed(() => formatRoute({ companyId: props.companyId, view: "warehouse" }) +
+  (props.warehouse ? "?" + new URLSearchParams({ warehouse: props.warehouse }) : ""));
+const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const data = ref<ShelfContents | null>(null);
 const search = ref(props.initial ?? "");
+const searchInput = ref<HTMLInputElement>();
+const filtered = computed(() => search.value.trim().length > 0);
+function clearSearch() {
+  search.value = "";
+  searchInput.value?.focus();
+}
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
+const canRetry = computed(() => {
+  const failure = error.value;
+  return !!failure && (failure.code === "network" || failure.status === 429 || failure.status >= 500);
+});
+let requestedPage = 1;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let revision = 0;
 
+function submitSearch() {
+  // A scanner or keyboard Enter can commit a queued search immediately.
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  timer = undefined;
+  void load();
+}
+
+
+function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string, shelf?: string) {
+  if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
+    !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
+    (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse))) ||
+    (shelf && (result.staging || result.total > 1 || result.shelves.length > 1 ||
+      result.shelves.some(row => row.location_id !== shelf)))) {
+    throw new ApiError("server", 502, "Warehouse shelves did not match the requested page or warehouse.");
+  }
+}
+
 async function load(page=1) {
   const request = ++revision;
+  requestedPage = page;
+  loaded.value = false;
   error.value = null;
   try {
-    const result = await api.shelfContents(props.companyId, search.value.trim() || undefined, page,props.warehouse);
-    if (request === revision) data.value = result;
+    const company = props.companyId;
+    const warehouse = props.warehouse;
+    const shelf = props.shelf;
+    const query = search.value.trim() || undefined;
+    const read = (pageNumber: number) => shelf
+      ? api.shelfContents(company, query, pageNumber, warehouse, shelf)
+      : api.shelfContents(company, query, pageNumber, warehouse);
+    const result = await read(page);
+    if (request !== revision) return;
+    verifyPage(result, page, warehouse, shelf);
+    const lastPage = Math.max(1, Math.ceil(result.total / result.page_size));
+    if (!result.shelves.length && Number.isFinite(lastPage) && lastPage < page) {
+      requestedPage = lastPage;
+      const last = await read(lastPage);
+      if (request === revision) {
+        verifyPage(last, lastPage, warehouse, shelf);
+        data.value = last;
+      }
+    } else {
+      data.value = result;
+    }
   } catch (e) {
-    if (request === revision) error.value = e as ApiError;
+    if (request === revision) {
+      const failure = e instanceof ApiError ? e : new ApiError("unknown", 0, "");
+      error.value = failure;
+      if (failure.code === "authentication_required") emit("session-changed", failure);
+    }
   } finally {
     if (request === revision) loaded.value = true;
   }
 }
-onMounted(()=>load());
+function retry() {
+  if (canRetry.value) void load(requestedPage);
+}
+function refresh() {
+  if (loaded.value && !error.value && data.value) void load(data.value.page);
+}
+onMounted(() => load());
 onBeforeUnmount(() => {
   revision++;
   clearTimeout(timer);
@@ -38,7 +103,7 @@ watch(search, () => {
   clearTimeout(timer);
   loaded.value = false;
   error.value = null;
-  timer = setTimeout(() => load(), 250);
+  timer = setTimeout(() => { timer = undefined; void load(); }, 250);
 }, { flush: "sync" });
 
 const num = (q: string) => numberFormat.value.format(Number(q));
@@ -51,17 +116,32 @@ const input = "field";
     <div :class="card">
       <h2 class="text-lg font-semibold">{{ t("warehouseTitle") }}</h2>
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseIntro") }}</p>
-      <label class="mt-3 block text-sm font-medium">
-        {{ t("warehouseSearch") }}
-        <input v-model="search" :class="input" type="search" data-test="warehouse-search" />
-      </label>
+      <div v-if="shelf" class="mt-3 flex flex-wrap items-center gap-2">
+        <span class="text-sm">{{ t("warehouseOpenedShelf") }}</span>
+        <a :href="warehouseLink" class="action" data-test="warehouse-all-shelves">{{ t("warehouseAllShelves") }}</a>
+      </div>
+      <form data-test="warehouse-search-form" @submit.prevent="submitSearch">
+        <label class="mt-3 block text-sm font-medium">
+          {{ t("warehouseSearch") }}
+          <input ref="searchInput" v-model="search" :class="input" type="search" data-test="warehouse-search" @keydown.enter.prevent="submitSearch" />
+        </label>
+      </form>
+      <button type="button" class="action mt-2" :disabled="!loaded || !!error || !data"
+        data-test="warehouse-refresh-stock" @click="refresh">{{ t("warehouseRefreshStock") }}</button>
 
-      <p v-if="error" role="alert" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900" data-test="warehouse-denied">
-        ✕ {{ t("errors." + error.code) }}
-      </p>
+      <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
+        <p role="alert" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>
+        <button v-if="canRetry" type="button" class="action mt-2" data-test="warehouse-retry" @click="retry">{{ t("retry") }}</button>
+      </div>
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
         <Pager :total="data.total" :page="data.page" @change="load"/>
+        <div v-if="filtered" class="mt-3 flex flex-wrap items-center gap-2">
+          <p role="status" data-test="warehouse-filtered-totals">{{ t("warehouseFilteredTotals") }}</p>
+          <button type="button" class="action" data-test="warehouse-clear-search" @click="clearSearch">
+            {{ t("warehouseClearSearch") }}
+          </button>
+        </div>
         <dl class="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4" data-test="warehouse-stats">
           <div>
             <dt class="text-slate-600 dark:text-slate-300">{{ t("statShelves") }}</dt>

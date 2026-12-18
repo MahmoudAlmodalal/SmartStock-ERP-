@@ -64,6 +64,21 @@ class TestSupplierOrders(IntegrationTestCase):
             self.assertEqual((listed[0]["lines"][0]["sku"], listed[0]["lines"][0]["product_name"]), labels)
         self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_order_created"}), 1)
 
+    def test_exact_supplier_order_lookup_returns_only_the_requested_order(self):
+        from uuid import uuid4
+
+        request = {"company_id": COMPANY_A, "supplier_id": self.supplier, "product_id": PRODUCT_A}
+        first = create_supplier_order({**request, "quantity": 1})
+        second = create_supplier_order({**request, "quantity": 2})
+        with acting_as(VIEWER):
+            listed = list_supplier_orders(COMPANY_A, first["order_id"])["orders"]
+            self.assertEqual([row["order_id"] for row in listed], [first["order_id"]])
+            self.assertEqual(listed[0]["receipt_stock_entries"], [])
+            self.assertEqual(list_supplier_orders(COMPANY_A, str(uuid4()))["orders"], [])
+            self.assertEqual(code(self, lambda: list_supplier_orders(COMPANY_A, "")), "validation_error")
+        self.assertEqual({row["order_id"] for row in list_supplier_orders(COMPANY_A)["orders"]},
+                         {first["order_id"], second["order_id"]})
+
     def test_bad_supplier_product_and_quantity_are_rejected(self):
         import uuid
 
@@ -1189,6 +1204,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(float(fully_paid["outstanding_amount"]), 0)
             self.assertEqual(sorted(float(row["amount"]) for row in fully_paid["payments"]), [15, 25])
             self.assertEqual(len(record_supplier_payment(payment)["payments"]), 2)
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["native_payment_allocations"]["count"], 2)
             with acting_as(VIEWER):
                 visible = next(row for row in list_supplier_orders(COMPANY_A)["orders"] if row["order_id"] == self.order)
                 self.assertEqual((visible["outstanding_amount"], visible["payments"]), (None, []))

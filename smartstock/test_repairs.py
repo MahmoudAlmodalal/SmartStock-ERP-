@@ -1,4 +1,6 @@
+from base64 import b64decode
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -77,6 +79,11 @@ class TestRepairs(IntegrationTestCase):
             with patch.dict(frappe.conf, {"smartstock_repairs": {COMPANY_A: {"diagnosis_only": True}}}):
                 self.assertEqual(repairs.issue_invoice({**base, "fee": "80.00"})["invoice"], invoice["invoice"])
                 self.assertIn("Reparatur", repairs.print_invoice(**base)["html"])
+                arabic = repairs.print_invoice(**base, locale="ar")["html"]
+                self.assertIn('lang="ar" dir="rtl"', arabic)
+                self.assertIn("الصيانة", arabic)
+                self.assertIn(invoice["invoice"], arabic)
+                self.assertRegex(arabic, r"<td>80(?:\.0+)?</td>")
             self.assertEqual(balance(), ("4", "4", "0"))
             profile, period = test_invoice.TestReturn("shipped").datev_fixture([invoice["invoice"]])
             self.assertEqual(float(summary(**period)["sales"][0]["total"]), 80)
@@ -90,7 +97,18 @@ class TestRepairs(IntegrationTestCase):
                                                "user": contact, "active": True})["grant_id"]
             with acting_as(contact):
                 self.assertEqual(customer_portal.list_repairs(grant)["repairs"][0]["status"], "returned")
-                self.assertIn(invoice["invoice"], customer_portal.repair_invoice(grant, received["repair_id"], format="html")["html"])
+                for locale, direction, label in (("de", "ltr", "Reparatur"), ("en", "ltr", "Repair"),
+                                                  ("ar", "rtl", "الصيانة")):
+                    with self.subTest(locale=locale):
+                        html = customer_portal.repair_invoice(grant, received["repair_id"], format="html", locale=locale)["html"]
+                        self.assertIn(f'lang="{locale}" dir="{direction}"', html)
+                        self.assertIn(invoice["invoice"], html)
+                        self.assertIn(label, html)
+                        self.assertRegex(html, r"<td>80(?:\.0+)?</td>")
+                pdf = customer_portal.repair_invoice(grant, received["repair_id"], locale="ar")["pdf_base64"]
+                self.assertTrue(b64decode(pdf).startswith(b"%PDF-"))
+                self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"], locale="xx")),
+                                 "validation_error")
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repairs.list_repairs(COMPANY_A)), "permission_denied")
                 self.assertEqual(code(self, lambda: customer_portal.repair_invoice(grant, received["repair_id"])), "portal_not_found")
@@ -287,7 +305,8 @@ class TestRepairs(IntegrationTestCase):
             frappe.db.set_value(repair_component_checks.CHECK, before_replacement["component_check_id"], "creation", "2023-01-01 10:00:00")
             frappe.db.set_value(repairs.INSTALLATION, posted_install["installation_id"], "creation", "2024-01-01 10:00:00")
             candidate_scope = {**base, "installation_id": posted_install["installation_id"]}
-            self.assertEqual(repair_replacements.candidates(**candidate_scope), {"candidates": []})
+            candidate_echo = {"repair_id": base["repair_id"], "installation_id": posted_install["installation_id"]}
+            self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": []})
             self.assertEqual(repairs.record_installation(install), posted_install)
             self.assertEqual(code(self, lambda: repairs.record_installation({**install, "evidence_reference": "DIFFERENT-CHECK"})),
                              "idempotency_conflict")
@@ -336,6 +355,8 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "components": invalid})),
                                  "validation_error")
             first_check = repair_component_checks.record(snapshot)
+            self.assertEqual((first_check["repair_id"], first_check["operation_reference"]),
+                             (snapshot["repair_id"], snapshot["operation_reference"]))
             self.assertEqual(repair_component_checks.record({**snapshot, "components": snapshot["components"][::-1]}), first_check)
             self.assertEqual(code(self, lambda: repair_component_checks.record({**snapshot, "components": [observed_b]})),
                              "idempotency_conflict")
@@ -361,13 +382,15 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: repair_replacements.record(replacement)), "permission_denied")
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repair_replacements.candidates(**candidate_scope)), "permission_denied")
-            self.assertEqual(repair_replacements.candidates(**candidate_scope), {"candidates": [{
+            self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": [{
                 "slot": "MEMORY-2", "observed_before_serial": removed_serial, "installed_serial": request["part_serial"],
                 "before_check_id": before_replacement["component_check_id"], "after_check_id": first_check["component_check_id"],
             }]})
             self.assertEqual(frappe.db.count(repair_replacements.REPLACEMENT, {"repair": ticket["repair_id"]}), 0)
             saved_replacement = repair_replacements.record(replacement)
-            self.assertEqual(repair_replacements.candidates(**candidate_scope), {"candidates": []})
+            self.assertEqual(tuple(saved_replacement[key] for key in ("repair_id", "installation_id", "operation_reference")),
+                             tuple(replacement[key] for key in ("repair_id", "installation_id", "operation_reference")))
+            self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": []})
             self.assertEqual(repair_replacements.record(replacement), saved_replacement)
             self.assertEqual(code(self, lambda: repair_replacements.record({**replacement, "operation_reference": str(uuid4())})),
                              "repair_state")
@@ -389,7 +412,7 @@ class TestRepairs(IntegrationTestCase):
             self.assertEqual(inventory_trace.trace(COMPANY_A, host_product, "serial", host_serial)
                              ["installation_history"]["checks"][0]["stock_issue_state"], "cancelled")
 
-    def test_repair_invoice_requires_approval_for_the_total_with_tax(self):
+    def test_repair_invoice_preserves_fee_cents_and_requires_approval_for_total_with_tax(self):
         with signed_in_as(ADMINISTRATOR):
             company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
             customer = create_customer({"company_id": COMPANY_A, "display_name": "Fixture capped service",
@@ -412,7 +435,7 @@ class TestRepairs(IntegrationTestCase):
                 invoice.append("taxes", {"charge_type": "On Net Total", "account_head": tax.name,
                                          "description": "Fixture tax", "rate": 20})
 
-            request = {**base, "fee": "80.00"}
+            request = {**base, "fee": "80.25"}
             approval = {**base, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T09:00:00Z",
                         "channel": "written", "evidence_reference": "FIXTURE-FEE-ESTIMATE", "currency": "EUR",
                         "max_gross": "85", "parts": []}
@@ -428,13 +451,19 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual({doctype: frappe.db.count(doctype) for doctype in doctypes}, counts)
                 self.assertIsNone(repairs.repair_detail(**base)["invoice"])
                 repairs.record_approval({**approval, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T10:00:00Z",
-                                         "max_gross": "96.00", "evidence_reference": "FIXTURE-FEE-RENEWED"})
+                                         "max_gross": "96.29", "evidence_reference": "FIXTURE-FEE-BELOW-TOTAL"})
+                self.assertEqual(code(self, lambda: repairs.issue_invoice(request)), "repair_charge_approval_required")
+                self.assertEqual({doctype: frappe.db.count(doctype) for doctype in doctypes}, counts)
+                repairs.record_approval({**approval, "operation_reference": str(uuid4()), "approved_at": "2025-01-01T11:00:00Z",
+                                         "max_gross": "96.30", "evidence_reference": "FIXTURE-FEE-RENEWED"})
                 invoice = repairs.issue_invoice(request)
-                self.assertEqual((float(invoice["net_total"]), float(invoice["total"])), (80, 96))
+                self.assertEqual((Decimal(invoice["net_total"]), Decimal(invoice["total"])), (Decimal("80.25"), Decimal("96.30")))
+                self.assertEqual(Decimal(invoice["lines"][0]["rate"]), Decimal("80.25"))
+                self.assertEqual(repairs.issue_invoice({**request, "fee": "080.25"}), invoice)
+                self.assertEqual(code(self, lambda: repairs.issue_invoice({**request, "fee": "80.26"})), "idempotency_conflict")
                 shared = repairs.repair_detail(**base)["invoice_summary"]
-                self.assertEqual(shared["total"], "96.00")
+                self.assertEqual(shared["total"], "96.30")
                 self.assertEqual(set(shared["items"][0]), {"name", "quantity"})
-                self.assertEqual(repairs.issue_invoice(request), invoice)
                 self.assertEqual(frappe.db.count("Sales Invoice"), counts["Sales Invoice"] + 1)
                 self.assertEqual(frappe.db.count("Stock Entry"), counts["Stock Entry"])
 

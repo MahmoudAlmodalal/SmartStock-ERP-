@@ -8,12 +8,13 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.commerce import currency_info
+from smartstock.access import AccessError
 from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, PRODUCT_A, PRODUCT_B, VIEWER
 from smartstock.invoice import issue_invoice
 from smartstock.orders import PRODUCT, confirm_order
 from smartstock.picking import confirm_pick, dispatch_order
-from smartstock.quotes import CUSTOMER, QUOTE, convert_quote, create_customer, create_quote, get_quote, list_sales, print_quote, save_price_list
+from smartstock.quotes import CUSTOMER, QUOTE, convert_quote, create_customer, create_quote, get_price_list, get_quote, list_sales, print_quote, save_price_list
 from smartstock.test_orders import code, put_stock
 from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
@@ -45,7 +46,7 @@ class TestQuotes(IntegrationTestCase):
                 for value in (quote["quote_id"], quote["valid_until"], "RAM-001", "15.50", "31.00"):
                     self.assertIn(value, rendered)
                 self.assertTrue(print_quote(COMPANY_A, quote["quote_id"], "pdf", locale=language)["pdf_base64"].startswith("JVBER"))
-            save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "prices": {PRODUCT_A: "28"}})
+            save_price_list({"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": "Spring", "expected_revision": price_list["revision"], "prices": {PRODUCT_A: "28"}})
             update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "sales_rate": "32"})
             request = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
             original = frappe.get_doc(QUOTE, quote["quote_id"])
@@ -75,6 +76,28 @@ class TestQuotes(IntegrationTestCase):
             self.assertEqual(float(invoice["total"]), 31)
             self.assertEqual(frappe.db.get_value("Sales Invoice", invoice["invoice"], "customer"), customer_doc)
 
+    def test_price_list_keeps_the_existing_two_hundred_override_limit(self):
+        with signed_in_as(ADMINISTRATOR):
+            before = list_sales(COMPANY_A)["price_lists"]
+            too_many = {f"10000000-0000-4000-8000-{index:012}": "10.00" for index in range(201)}
+            self.assertEqual(code(self, lambda: save_price_list(
+                {"company_id": COMPANY_A, "title": "Oversize fixture list", "prices": too_many})), "validation_error")
+            self.assertEqual(list_sales(COMPANY_A)["price_lists"], before)
+
+    def test_stale_price_list_is_rejected_and_exact_read_shows_the_newer_price(self):
+        with signed_in_as(ADMINISTRATOR):
+            base = {"company_id": COMPANY_A, "title": "Concurrent fixture list"}
+            initial = save_price_list({**base, "prices": {PRODUCT_A: "15.50"}})
+            target = {**base, "price_list_id": initial["price_list_id"]}
+            first_editor = get_price_list(COMPANY_A, initial["price_list_id"])
+            second_editor = get_price_list(COMPANY_A, initial["price_list_id"])
+            first = save_price_list({**target, "expected_revision": first_editor["revision"], "prices": {PRODUCT_A: "17.50"}})
+            self.assertNotEqual(first["revision"], initial["revision"])
+            stale = {**target, "expected_revision": second_editor["revision"], "prices": {PRODUCT_A: "99.00"}}
+            self.assertEqual(code(self, lambda: save_price_list(stale)), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: save_price_list({**target, "prices": {PRODUCT_A: "99.00"}})), "idempotency_conflict")
+            self.assertEqual(get_price_list(COMPANY_A, initial["price_list_id"]), first)
+
     def test_archived_price_is_identified_and_requires_explicit_removal(self):
         with signed_in_as(ADMINISTRATOR):
             sku = frappe.db.get_value(PRODUCT, PRODUCT_A, "sku")
@@ -94,7 +117,7 @@ class TestQuotes(IntegrationTestCase):
             })
             frappe.db.set_value(PRODUCT, PRODUCT_A, "active", 0)
             try:
-                form = {"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": price_list["title"]}
+                form = {"company_id": COMPANY_A, "price_list_id": price_list["price_list_id"], "title": price_list["title"], "expected_revision": price_list["revision"]}
                 self.assertEqual(code(self, lambda: save_price_list({**form, "prices": prices})), "validation_error")
                 reopened = next(row for row in list_sales(COMPANY_A)["price_lists"] if row["price_list_id"] == price_list["price_list_id"])
                 self.assertEqual(reopened["archived_product_ids"], [PRODUCT_A])
@@ -129,6 +152,23 @@ class TestQuotes(IntegrationTestCase):
             new_quote = create_quote({**request, "operation_ref": str(uuid4())})
             self.assertNotEqual(new_quote["quote_id"], original["quote_id"])
             self.assertEqual(new_quote["total"], "64.00")
+
+    def test_quote_identifies_submitted_unavailable_product_without_creating_quote(self):
+        with signed_in_as(ADMINISTRATOR):
+            customer = self.customer()
+            before = frappe.db.count(QUOTE, {"company": COMPANY_A})
+            product = create_product({"company_id": COMPANY_A, "sku": "QUOTE-ARCHIVE",
+                                      "name": "Synthetic archive case", "unit_code": "pcs"})
+            update_product({"company_id": COMPANY_A, "product_id": product["product_id"], "active": 0})
+            for unavailable_id in (product["product_id"], PRODUCT_B):
+                with self.assertRaises(AccessError) as captured:
+                    create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                  "valid_until": frappe.utils.getdate().isoformat(),
+                                  "lines": [{"product_id": unavailable_id, "quantity": 2}]})
+                self.assertEqual(captured.exception.code, "validation_error")
+                self.assertEqual(captured.exception.fields,
+                                 {"lines": "Use active company products.", "product_id": unavailable_id})
+            self.assertEqual(frappe.db.count(QUOTE, {"company": COMPANY_A}), before)
 
     def test_quote_refuses_cross_company_products_expiry_and_viewer(self):
         with signed_in_as(ADMINISTRATOR):

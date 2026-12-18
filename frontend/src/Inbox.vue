@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { Bell, X } from "@lucide/vue";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { publicReference } from "./displayCode";
 import { label } from "./navigation";
 import { t } from "./i18n";
@@ -25,28 +25,53 @@ const categories = computed(() => [
   ...Object.entries(alerts).filter(([, view]) => props.views.includes(view))
     .map(([key]) => ({ key, title: t("inbox." + key) })),
 ]);
-const category = (e: Events[number]) => Object.hasOwn(alerts, e.kind) ? e.kind : e.view;
+const category = (e: Events[number]) => e.kind && Object.hasOwn(alerts, e.kind) ? e.kind : e.view;
 const title = (e: Events[number]) => category(e) === e.view ? label(e.view) : t("inbox." + e.kind);
+const ready=ref(false);
+const canSave=computed(()=>ready.value&&!failed.value&&!busy.value);
 const enabled = computed(() => events.value.filter(e => props.views.includes(e.view) && !muted.value.includes(category(e))));
 const unread=computed(()=>enabled.value.filter(e=>!read.value.includes(e.id)));
 let revision=0;
 let timer:ReturnType<typeof setInterval>;
+function handleFailure(failure: unknown) {
+  failed.value = true;
+  if (failure instanceof ApiError && (
+    failure.status === 401 || failure.status === 403 ||
+    ["authentication_required", "permission_denied", "company_inactive"].includes(failure.code)
+  )) {
+    events.value = [];
+    read.value = [];
+    muted.value = [];
+    revision = 0;
+    ready.value = false;
+  }
+}
+function checkAccess<T>(request: Promise<T>): Promise<T> {
+  return request.catch(failure => {
+    handleFailure(failure);
+    throw failure;
+  });
+}
 async function load(){
   if(busy.value) return;
   busy.value=true;
   try {
-    const [data,pref]=await Promise.all([api.inbox(props.company),api.preference(props.company,"alerts")]);
+    const [data, pref] = await Promise.allSettled([
+      checkAccess(api.inbox(props.company)), checkAccess(api.preference(props.company, "alerts")),
+    ]);
     now.value = Date.now();
-    events.value=data;
-    read.value=Array.isArray(pref.value.read)?pref.value.read:[];
-    muted.value=Array.isArray(pref.value.muted)?pref.value.muted:[];
-    revision=pref.revision;
+    if (data.status !== "fulfilled" || pref.status !== "fulfilled") return;
+    events.value = data.value;
+    read.value = Array.isArray(pref.value.value.read) ? pref.value.value.read : [];
+    muted.value = Array.isArray(pref.value.value.muted) ? pref.value.value.muted : [];
+    revision = pref.value.revision;
+    ready.value=true;
     failed.value=false;
-  } catch { failed.value=true; events.value=[]; }
+  } catch (failure) { handleFailure(failure); }
   finally {busy.value=false;}
 }
 async function save(ids:string[], mute?:string){
-  if(busy.value) return;
+  if(!canSave.value) return;
   busy.value=true;
   const next=[...new Set([...read.value,...ids])].slice(-400);
   const categories=mute?muted.value.includes(mute)?muted.value.filter(v=>v!==mute):[...muted.value,mute]:muted.value;
@@ -56,8 +81,13 @@ async function save(ids:string[], mute?:string){
     read.value=next;
     muted.value=categories;
     failed.value=false;
-  }catch{failed.value=true;}
+  }catch(failure){handleFailure(failure);}
   finally{busy.value=false;}
+}
+function toggleMute(event: Event, view: string) {
+  // Keep the control in sync with the acknowledged server preference.
+  (event.currentTarget as HTMLInputElement).checked = !muted.value.includes(view);
+  void save([], view);
 }
 function follow(e:Events[number]){
   void save([e.id]);
@@ -80,20 +110,21 @@ onBeforeUnmount(()=>clearInterval(timer));
   <dialog ref="dialog" class="palette" :aria-label="t('activityInbox')">
     <header><strong class="grow">{{ t("activityInbox") }}</strong><button @click="dialog?.close()" :aria-label="t('cancel')"><X/></button></header>
     <section class="choices space-y-2">
-      <button v-if="failed" @click="load">{{ t("syncFailed") }} · {{ t("retry") }}</button>
-      <fieldset :disabled="busy" class="flex flex-wrap gap-4">
+      <button v-if="failed" :disabled="busy" data-test="inbox-retry" @click="load">{{ t("syncFailed") }} · {{ t("retry") }}</button>
+      <fieldset :disabled="!canSave" class="flex flex-wrap gap-4">
         <label v-for="v in categories" :key="v.key">
-          <input type="checkbox" :checked="!muted.includes(v.key)" @change="save([],v.key)"/> {{ v.title }}
+          <input type="checkbox" :checked="!muted.includes(v.key)" :data-test="'inbox-mute-'+v.key" @change="toggleMute($event,v.key)"/> {{ v.title }}
         </label>
         <label><input v-model="onlyNew" type="checkbox"/> {{ t("onlyNew") }}</label>
       </fieldset>
-      <button v-if="unread.length" :disabled="busy" @click="save(unread.map(e=>e.id))">{{ t("seenAll") }}</button>
+      <button v-if="unread.length" :disabled="!canSave" data-test="inbox-mark-all" @click="save(unread.map(e=>e.id))">{{ t("seenAll") }}</button>
       <p v-if="!busy && !failed && !(onlyNew?unread:enabled).length">{{ t("emptyInbox") }}</p>
       <button v-for="event in (onlyNew?unread:enabled)" :key="event.id" :disabled="busy" @click="follow(event)">
         <b v-if="!read.includes(event.id)">●</b>
         <span class="min-w-0 grow text-start">
           <strong class="block">{{ title(event) }}</strong>
           <span class="break-words">{{ summary(event) }}</span>
+        <small v-if="event.source"><bdi>{{ event.source }}</bdi></small>
         </span>
         <small class="shrink-0">{{ relativeTime(event.time, now) }}</small>
       </button>

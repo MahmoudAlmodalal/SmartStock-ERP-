@@ -189,12 +189,45 @@ test("operator browser smoke matches Bench credentials and checks login identity
     "77f865a4e9770414cefe090096ef6afa15eccede0b0940dddbc6c0d9fdaa2946");
   const company = "a0000000-0000-4000-8000-000000000001";
   const context = { user: { login: persons[0].login }, company_id: company,
-    companies: [{ company_id: company, role: "Administrator" }], capabilities: ["manage_orders"] };
+    companies: [{ company_id: company, role: "Administrator" }], capabilities: ["view_stock", "manage_orders"] };
   assert.equal(confirmedOperator(context, persons[0]), true);
   assert.equal(confirmedOperator(context, persons[1]), false);
   assert.equal(confirmedOperator({ ...context, capabilities: [] }, persons[0]), false);
   assert.equal(confirmedOperator({ ...context, companies: [...context.companies, { company_id: "other" }] }, persons[0]), false);
   assert.equal(confirmedOperator({ ...context, user: { login: persons[9].login },
     companies: [{ company_id: company, role: "Warehouse Employee" }] }, persons[9]), false);
+  const employee = { ...context, user: { login: persons[9].login },
+    companies: [{ company_id: company, role: "Warehouse Employee" }], capabilities: ["view_stock"] };
+  assert.equal(confirmedOperator(employee, persons[9]), true);
+  assert.equal(confirmedOperator({ ...employee, capabilities: [] }, persons[9]), false);
   assert.throws(() => roster("invalid"));
+});
+
+test("fixture overlap requires genuinely intersecting browser-request intervals", async () => {
+  const { intervalsOverlap } = await import("./pilot-write-overlap-smoke.mjs");
+  const a = { started_us: 100, finished_us: 200 };
+  assert.equal(intervalsOverlap(a, { started_us: 150, finished_us: 240 }), true);
+  assert.equal(intervalsOverlap(a, { started_us: 200, finished_us: 240 }), false);
+  assert.equal(intervalsOverlap(a, { started_us: 150, finished_us: 150 }), false);
+  assert.equal(intervalsOverlap(a, { started_us: 150 }), false);
+});
+
+test("full-fixture browser smoke selects distinct seeded stock beyond the first 100", async () => {
+  const { searchSkus } = await import("./pilot-operator-read-smoke.mjs");
+  const full = searchSkus("full");
+  assert.equal(new Set(full).size, 2);
+  assert.ok(full.every(sku => /^BENCH-PILOT-[0-9]{5}$/.test(sku) && Number(sku.slice(-5)) > 100 && Number(sku.slice(-5)) <= 5000));
+  assert.ok(searchSkus("small").every(sku => Number(sku.slice(-5)) <= 2));
+  assert.throws(() => searchSkus("production"));
+});
+
+test("full-fixture stock results must match the exact SKU and intended warehouse shelf", async () => {
+  const { matchesSeededWarehouse } = await import("./pilot-operator-read-smoke.mjs");
+  const sku = "BENCH-PILOT-05000";
+  const warehouse_id = "a0000000-0000-4000-8001-000000000001";
+  const row = { sku, total_quantity: "1", locations: [{ warehouse_id, location_code: "A-01", quantity: "1" }] };
+  assert.equal(matchesSeededWarehouse({ balances: [row] }, sku), true);
+  assert.equal(matchesSeededWarehouse({ balances: [row] }, "BENCH-PILOT-0500"), false);
+  assert.equal(matchesSeededWarehouse({ balances: [row, row] }, sku), false);
+  assert.equal(matchesSeededWarehouse({ balances: [{ ...row, locations: [{ ...row.locations[0], warehouse_id: "other" }] }] }, sku), false);
 });

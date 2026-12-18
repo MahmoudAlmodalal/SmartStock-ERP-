@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import LocalDate from "./LocalDate.vue";
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ManufacturingOverview } from "./api";
 import { displayDate, numberFormat, t } from "./i18n";
+import { wholeUnitQuantity } from "./unit-quantity";
 
 const props = defineProps<{ companyId: string; userLogin?: string; businessDate?: string; input: string; button: string }>();
 const start = ref("");
@@ -13,7 +14,8 @@ watch(() => props.businessDate, (day) => {
   if (!start.value) start.value = day.slice(0, 8) + "01";
   if (!end.value) end.value = day;
 }, { immediate: true });
-const report = ref<ManufacturingOverview | null>(null);
+const displayed = ref<{ start: string; end: string; report: ManufacturingOverview } | null>(null);
+const report = computed(() => displayed.value?.report ?? null);
 const busy = ref(false);
 const error = ref<ApiError | null>(null);
 const selected = ref("");
@@ -22,9 +24,14 @@ const arranging = ref(false);
 const search = ref("");
 const bom = ref("");
 const planned = ref("");
-const quantity = ref(1);
+const quantity = ref("1");
+const releaseQuantity = computed(() => {
+  const units = wholeUnitQuantity(quantity.value);
+  return units !== null && units >= 1 && units <= 9999 ? units : null;
+});
 const choices = ref<{ name: string; item_name: string }[]>([]);
 const scheduled = ref<Awaited<ReturnType<typeof api.scheduleBuild>> | null>(null);
+const releasedRefresh = ref<{ start: string; end: string; work: string } | null>(null);
 type ScheduleRequest = Parameters<typeof api.scheduleBuild>[0];
 type PendingBuild = { request: ScheduleRequest; label: string };
 const pending = ref<PendingBuild | null>(null);
@@ -45,6 +52,7 @@ onMounted(() => {
 });
 
 async function run(action: () => Promise<void>) {
+  if (busy.value) return;
   busy.value = true;
   error.value = null;
   try {
@@ -56,8 +64,10 @@ async function run(action: () => Promise<void>) {
   }
 }
 const load = () => run(async () => {
-  if (!start.value || !end.value) return;
-  report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
+  if (releasedRefresh.value || !start.value || !end.value) return;
+  const period = { start: start.value, end: end.value };
+  const report = await api.manufacturingOverview(props.companyId, period.start, period.end);
+  displayed.value = { ...period, report };
   selected.value = "";
 });
 const findBoms = () => run(async () => {
@@ -65,7 +75,7 @@ const findBoms = () => run(async () => {
   if (!choices.value.some((candidate) => candidate.name === bom.value)) bom.value = "";
 });
 function toggleSchedule() {
-  if (pending.value) return;
+  if (pending.value || releasedRefresh.value || busy.value) return;
   arranging.value = !arranging.value;
   if (arranging.value && !choices.value.length) void findBoms();
 }
@@ -95,9 +105,22 @@ function restoreDraft(build: PendingBuild) {
   }
   bom.value = request.bom;
   planned.value = request.planned_start;
-  quantity.value = request.quantity;
+  quantity.value = String(request.quantity);
   arranging.value = true;
 }
+
+async function refreshReleased() {
+  const lookup = releasedRefresh.value;
+  if (!lookup) return;
+  const updated = await api.manufacturingOverview(props.companyId, lookup.start, lookup.end);
+  if (!Array.isArray(updated?.work_orders) || !updated.work_orders.some(row => row.work_order === lookup.work)) {
+    throw new ApiError("server", 502, "Released work order not yet visible in the plan.");
+  }
+  displayed.value = { start: lookup.start, end: lookup.end, report: updated };
+  selected.value = lookup.work;
+  releasedRefresh.value = null;
+}
+const retryReleased = () => run(refreshReleased);
 
 const sendBuild = (build: PendingBuild) => run(async () => {
   let reply: Awaited<ReturnType<typeof api.scheduleBuild>>;
@@ -121,18 +144,19 @@ const sendBuild = (build: PendingBuild) => run(async () => {
   if (reply.work_order) {
     arranging.value = false;
     const day = build.request.planned_start.slice(0, 10);
-    if (!start.value || !end.value || day < start.value || day > end.value) start.value = end.value = day;
-    report.value = await api.manufacturingOverview(props.companyId, start.value, end.value);
-    selected.value = reply.work_order;
+    const rangeDays = (Date.parse(end.value) - Date.parse(start.value)) / 86400000;
+    if (!(rangeDays >= 0 && rangeDays <= 90) || day < start.value || day > end.value) start.value = end.value = day;
+    releasedRefresh.value = { start: start.value, end: end.value, work: reply.work_order };
+    await refreshReleased();
   }
 });
 
 function schedule() {
-  if (busy.value || pending.value || !bom.value || !planned.value
-    || !Number.isInteger(quantity.value) || quantity.value < 1 || quantity.value > 9999) return;
+  const units = releaseQuantity.value;
+  if (busy.value || pending.value || releasedRefresh.value || !bom.value || !planned.value || units === null) return;
   storageIssue.value = null;
   const build: PendingBuild = {
-    request: { company_id: props.companyId, bom: bom.value, quantity: quantity.value,
+    request: { company_id: props.companyId, bom: bom.value, quantity: units,
       planned_start: planned.value, operation_reference: crypto.randomUUID() },
     label: choices.value.find(row => row.name === bom.value)?.item_name ?? bom.value,
   };
@@ -161,10 +185,10 @@ function retryBuild() {
   <section class="space-y-3" data-test="manufacturing-plan">
     <h3 class="font-semibold">{{ t("manufacturingTitle") }}</h3>
     <form class="flex flex-wrap items-end gap-2" @submit.prevent="load">
-      <label>{{ t("datevStart") }}<LocalDate v-model="start" :class="input" type="date" required data-test="planning-period-start" /></label>
-      <label>{{ t("datevEnd") }}<LocalDate v-model="end" :class="input" type="date" :min="start" required data-test="planning-period-end" /></label>
-      <button :class="button" :disabled="busy || !start || !end">{{ t("reportApplyPeriod") }}</button>
-      <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy || !!pending" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
+      <label>{{ t("datevStart") }}<LocalDate v-model="start" :class="input" type="date" required :disabled="!!releasedRefresh" data-test="planning-period-start" /></label>
+      <label>{{ t("datevEnd") }}<LocalDate v-model="end" :class="input" type="date" :min="start" required :disabled="!!releasedRefresh" data-test="planning-period-end" /></label>
+      <button :class="button" :disabled="busy || !!releasedRefresh || !start || !end">{{ t("reportApplyPeriod") }}</button>
+      <button type="button" :class="button" :aria-expanded="arranging" :disabled="busy || !!pending || !!releasedRefresh" data-test="planning-schedule-open" @click="toggleSchedule">{{ t("manufacturingScheduleBuild") }}</button>
     </form>
     <p v-if="storageIssue" role="alert" data-test="planning-storage-error">{{ t(storageIssue === "cleanup" ? "manufacturingCleanupError" : "manufacturingStorageError") }}</p>
     <div v-if="pending" class="space-y-2" data-test="planning-pending">
@@ -186,18 +210,29 @@ function retryBuild() {
             <option v-for="entry in choices" :key="entry.name" :value="entry.name">{{ entry.item_name }} · {{ entry.name }}</option>
           </select>
         </label>
-        <label>{{ t("quantity") }}<input v-model.number="quantity" :class="input" type="number" min="1" max="9999" step="1" required></label>
+        <label>{{ t("quantity") }}
+          <input v-model="quantity" :class="input" type="text" inputmode="numeric" dir="ltr" required
+            :aria-invalid="releaseQuantity === null" data-test="planning-quantity">
+          <span v-if="releaseQuantity === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("manufacturingReleaseQuantity") }}</span>
+        </label>
         <label>{{ t("manufacturingStart") }}<LocalDate v-model="planned" :class="input" type="datetime-local" required data-test="planning-time" /></label>
-        <button :class="button" :disabled="busy">{{ t("manufacturingRelease") }}</button>
+        <button :class="button" :disabled="busy || releaseQuantity === null" data-test="planning-release">{{ t("manufacturingRelease") }}</button>
       </form>
     </template>
     <p v-if="scheduled?.work_order" role="status">{{ t("manufacturingReleased") }} <span class="code">{{ scheduled.work_order }}</span></p>
     <ul v-if="scheduled?.shortages.length" role="status" class="space-y-1 text-amber-900 dark:text-amber-200">
       <li v-for="shortage in scheduled.shortages" :key="shortage.item_code">{{ t("orderMissing") }} · {{ shortage.item_code }} × {{ shortage.missing }}</li>
     </ul>
+    <div v-if="releasedRefresh" class="space-y-2" data-test="planning-release-readback">
+      <p role="status">{{ t("manufacturingPlanRefresh") }}</p>
+      <button type="button" :class="button" :disabled="busy" data-test="planning-reload-released" @click="retryReleased">{{ t("manufacturingReloadPlan") }}</button>
+    </div>
     <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t("errors." + error.code) }}</p>
-    <p v-if="report && !report.work_orders.length">{{ t("manufacturingEmpty") }}</p>
-    <template v-if="report?.capacity.length">
+    <p v-if="!releasedRefresh && displayed" class="subtle" aria-live="polite" data-test="planning-applied-period">
+      {{ t("manufacturingDisplayedPeriod") }}: <bdi dir="ltr">{{ displayed.start }} – {{ displayed.end }}</bdi>
+    </p>
+    <p v-if="!releasedRefresh && report && !report.work_orders.length">{{ t("manufacturingEmpty") }}</p>
+    <template v-if="!releasedRefresh && report?.capacity.length">
       <h4 class="font-medium">{{ t("manufacturingCapacity") }}</h4>
       <ul class="space-y-1 text-sm">
         <li v-for="slot in report.capacity" :key="slot.workstation + slot.date">
@@ -205,7 +240,7 @@ function retryBuild() {
         </li>
       </ul>
     </template>
-    <ul v-if="report?.work_orders.length" class="space-y-2">
+    <ul v-if="!releasedRefresh && report?.work_orders.length" class="space-y-2">
       <li v-for="work in report.work_orders" :key="work.work_order" class="rounded border border-slate-300 p-3 dark:border-slate-600">
         <button type="button" :class="button" :aria-expanded="selected === work.work_order" @click="selected = selected === work.work_order ? '' : work.work_order">
           <span class="code">{{ work.work_order }}</span> · {{ work.sku }} · {{ t("manufacturingProduced", { actual: value(work.produced_quantity), planned: value(work.quantity) }) }}

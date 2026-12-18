@@ -129,6 +129,27 @@ export async function runBlindCountSmoke({ context, stockObserver, base, check, 
     check("real: the mandatory recount opens a blank field and does not reveal the first observation", true);
 
     await recount("observed").fill("٢");
+    const recountReadsBefore = reads.filter(name => name === "blind_recount_status").length;
+    const postsBeforeReturn = posts.length;
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await recount("observed").waitFor({ state: "detached" });
+    await recount("save").waitFor({ state: "detached" });
+    const returned = page.waitForResponse(response =>
+      response.request().method() === "GET" && new URL(response.url()).pathname === methodPath + "blind_recount_status");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pageshow"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const fresh = await returned;
+    assert.equal(fresh.status(), 200);
+    const freshScope = new URL(fresh.url()).searchParams;
+    assert.equal(freshScope.get("company_id"), COMPANY);
+    assert.equal(freshScope.get("baseline_id"), opened.data.baseline_id);
+    await recount("observed").waitFor();
+    assert.equal(await recount("observed").inputValue(), "٢");
+    assert.equal(reads.filter(name => name === "blind_recount_status").length, recountReadsBefore + 1);
+    assert.equal(posts.length, postsBeforeReturn);
+    check("real: the Arabic phone rechecks the same blind recount on return and keeps the unsent observation", true);
     const recounted = await fixturePostReply(page, "save_blind_recount", () => recount("save").click(), { loseReply: true });
     assert.deepEqual(Object.keys(recounted.data), ["attempt_id"]);
     assert.match(recounted.data.attempt_id, uuid);
@@ -302,6 +323,27 @@ export async function runBlindReviewSmoke({ supervisor, counter, stockObserver, 
     assert.equal(await review(page, "rehearsal").count(), 0);
     check("real: the reviewer sees exact shelf reservations without a shortfall estimate while counts disagree", true);
     await page.screenshot({ path: shots + "/real-blind-count-review.png", fullPage: true });
+
+    const countReviewReads = () => calls.filter(([verb, method]) => verb === "GET" && method === "find_blind_count_review").length;
+    assert.equal(countReviewReads(), 1);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    await review(page, "evidence").waitFor({ state: "detached" });
+    await review(page, "reservations").waitFor({ state: "detached" });
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    assert.equal(await review(page, "result").count(), 0);
+    assert.equal(countReviewReads(), 1);
+    const reopened = page.waitForResponse(r => new URL(r.url()).pathname === methodPath + "find_blind_count_review");
+    await review(page, "open").click();
+    assert.equal((await reopened).status(), 200);
+    await review(page, "evidence").waitFor();
+    assert.equal(countReviewReads(), 2);
+    assert.deepEqual(await review(page, "evidence").locator("dd").allTextContents(), numbers);
+    assert.deepEqual(await inventory(stockObserver, HANDOFF_LOCATION), before);
+    check("real: leaving the review hides evidence until the supervisor chooses a fresh ERPNext read", true);
 
     await page.locator(field("shelf")).selectOption(LOCATION);
     await review(page, "evidence").waitFor({ state: "detached" });

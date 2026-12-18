@@ -7,6 +7,8 @@ import { quoteSummary } from "./whatsapp";
 import ProfitMargin from "./ProfitMargin.vue";
 import { lockedRate, profitAccess, type Estimate } from "./profit";
 import { computed, inject, watch, onBeforeUnmount, onMounted, ref } from "vue";
+import { salesPriceInput } from "./sales-price-keypad";
+import { wholeUnitQuantity } from "./unit-quantity";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { api, ApiError, type PortalContact, type Product, type QuoteSubmission, type SalesPriceList, type SalesQuote } from "./api";
 import { displayDate, t } from "./i18n";
@@ -52,21 +54,62 @@ const address = ref("");
 const country = ref("");
 const buyerType = ref<"b2b" | "b2c">("b2b");
 const priceListId = ref("");
+const priceListRevision = ref<string>();
+const priceListConflict = ref(false);
+const priceListReadMismatch = ref(false);
+const priceListReadUnavailable = ref(false);
+type PriceSaveAttempt = { id: string; title?: string; prices?: Record<string, string> };
+const pendingPriceSave = ref<PriceSaveAttempt | null>(null);
+const priceSaveKey = "smartstock:pending-price-list:" + JSON.stringify([props.companyId, props.userLogin ?? ""]);
+const priceSaveStorageError = ref(false);
+const priceListReadAfterReload = ref(false);
+function clearPriceSaveMarker() {
+  try {
+    sessionStorage.removeItem(priceSaveKey);
+    priceSaveStorageError.value = false;
+    return true;
+  } catch {
+    priceSaveStorageError.value = true;
+    return false;
+  }
+}
 const priceListName = ref("");
 const prices = ref<Record<string, string>>({});
 const priceProduct = ref<SkuSelection | null>(null);
 const priceSkus = ref<Record<string, string>>({});
 const archivedPriceIds = ref<string[]>([]);
 const archivedPrices = computed(() => new Set(archivedPriceIds.value.filter(id => id in prices.value)));
-const canSavePrices = computed(() => !busy.value && !!priceListName.value.trim()
-  && !!Object.keys(prices.value).length && !archivedPrices.value.size);
+// Match the server's existing limit for distinct price overrides, not the catalog size.
+const PRICE_LIST_LIMIT = 200;
+const priceCount = computed(() => Object.keys(prices.value).length);
+const canSavePrices = computed(() => !busy.value && !pendingPriceSave.value && !priceSaveStorageError.value && !priceListConflict.value && !!priceListName.value.trim()
+  && priceCount.value > 0 && priceCount.value <= PRICE_LIST_LIMIT && !archivedPrices.value.size);
 const price = ref("");
+const normalizedPrice = computed(() => salesPriceInput(price.value));
+const canStagePrice = computed(() => !!priceProduct.value && (priceCount.value < PRICE_LIST_LIMIT
+  || Object.hasOwn(prices.value, priceProduct.value.product_id)));
 const quoteCustomer = ref("");
 const quoteList = ref("");
+const proposedQuoteList = ref<string | null>(null);
 const draftExpiry = ref("");
 const validUntil = computed({ get: () => draftExpiry.value || today.value, set: (value: string) => { draftExpiry.value = value; } });
 const quoteProduct = ref<SkuSelection | null>(null);
+// Keep existing workspace drafts numeric. An invalid edit is saved as zero
+// so a restored form asks for re-entry instead of guessing a quantity.
 const quoteQuantity = ref(1);
+const quantityEdit = ref<{ raw: string; units: number } | null>(null);
+const quoteQuantityText = computed({
+  get: () => quantityEdit.value?.units === quoteQuantity.value
+    ? quantityEdit.value.raw : quoteQuantity.value > 0 ? String(quoteQuantity.value) : "",
+  set: (raw: string) => {
+    const value = wholeUnitQuantity(raw);
+    const units = value !== null && value >= 1 && value <= 999999 ? value : 0;
+    quantityEdit.value = { raw, units };
+    quoteQuantity.value = units;
+  },
+});
+const validQuoteQuantity = computed(() => Number.isInteger(quoteQuantity.value) &&
+  quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
 const lookupReference = ref("");
 const searchedQuote = ref<SalesQuote | null>();
 const visibleQuotes = computed(() => searchedQuote.value === undefined ? data.value?.quotes ?? []
@@ -93,6 +136,36 @@ function savedEstimate(quote: SalesQuote): Estimate {
     lines: quote.lines.map(l => ({quantity: l.quantity, cost: data.value?.pricing?.[l.product_id]?.cost})),
   };
 }
+const draftRows = ref<HTMLUListElement>();
+const unavailableDraftLine = computed(() => {
+  const failure = error.value;
+  if (failure?.code !== "validation_error" || !failure.fields?.lines || !failure.fields.product_id) return undefined;
+  return lines.value.find(line => line.product_id === failure.fields?.product_id);
+});
+watch(unavailableDraftLine, line => {
+  if (line) draftRows.value?.querySelector<HTMLElement>('[data-test="quote-line-unavailable"]')?.focus();
+}, { flush: "post" });
+function removeDraftLine(line: DraftLine) {
+  if (busy.value || lineEdit.value || pendingQuote.value) return;
+  if (line.product_id === unavailableDraftLine.value?.product_id) error.value = undefined;
+  lines.value = lines.value.filter(row => row.product_id !== line.product_id);
+}
+const lineEdit = ref<{ productId: string; raw: string }>();
+const lineEditUnits = computed(() => {
+  const units = wholeUnitQuantity(lineEdit.value?.raw ?? "");
+  return units !== null && units >= 1 && units <= 999999 ? units : null;
+});
+function editDraftLine(line: DraftLine) {
+  if (busy.value || pendingQuote.value || lineEdit.value) return;
+  lineEdit.value = { productId: line.product_id, raw: String(line.quantity) };
+}
+function confirmLineEdit() {
+  const edit = lineEdit.value;
+  const units = lineEditUnits.value;
+  if (busy.value || pendingQuote.value || !edit || units === null) return;
+  lines.value = lines.value.map(line => line.product_id === edit.productId ? { ...line, quantity: units } : line);
+  lineEdit.value = undefined;
+}
 const pendingQuote = ref<PendingQuote | null>(null);
 const quoteStorageError = ref<"blocked" | "cleanup" | null>(null);
 const resolvedQuote = ref<"saved" | "rejected" | null>(null);
@@ -108,7 +181,7 @@ function readPendingQuote(): PendingQuote | null {
 const stagedIds = computed(() => lines.value.map(line => line.product_id));
 const canAddLine = computed(() => !!quoteProduct.value && lines.value.length < 20
   && !stagedIds.value.includes(quoteProduct.value.product_id)
-  && Number.isInteger(quoteQuantity.value) && quoteQuantity.value >= 1 && quoteQuantity.value <= 999999);
+  && validQuoteQuantity.value);
 const skuOf = (id: string) => priceSkus.value[id] ?? products.value.find(p => p.product_id === id)?.sku ?? id;
 const customerOf = (id: string) => data.value?.customers.find(row => row.customer_id === id)?.display_name ?? "";
 async function loadPortalContacts() {
@@ -141,6 +214,10 @@ function applyBusinessDate(date: string) {
 onMounted(() => run(async () => {
   const [sales, catalog] = await Promise.all([api.sales(props.companyId,term.value), api.catalog(props.companyId)]);
   applyBusinessDate(sales.business_date);
+  try {
+    const id = sessionStorage.getItem(priceSaveKey);
+    if (id && /^[0-9a-z-]{1,64}$/i.test(id)) pendingPriceSave.value = { id };
+  } catch { priceSaveStorageError.value = true; }
   try { pendingQuote.value = readPendingQuote(); }
   catch { quoteStorageError.value = "blocked"; }
   data.value = sales;
@@ -155,7 +232,11 @@ const addCustomer = () => run(async () => {
 });
 
 function selectPriceList(existing?: SalesPriceList) {
+  priceListReadAfterReload.value = false;
   priceListId.value = existing?.price_list_id ?? "";
+  priceListRevision.value = existing?.revision;
+  priceListConflict.value = false;
+  priceListReadMismatch.value = false;
   priceListName.value = existing?.title ?? "";
   prices.value = { ...existing?.prices };
   priceSkus.value = { ...existing?.product_skus };
@@ -166,8 +247,9 @@ function selectPriceList(existing?: SalesPriceList) {
 
 function addPrice() {
   const product = priceProduct.value;
-  if (busy.value || !product || !/^\d+(\.\d{1,2})?$/.test(price.value.trim()) || Number(price.value) <= 0) return;
-  prices.value[product.product_id] = price.value.trim();
+  const exact = normalizedPrice.value;
+  if (busy.value || !product || !canStagePrice.value || exact === null) return;
+  prices.value[product.product_id] = exact;
   priceSkus.value[product.product_id] = product.sku;
   priceProduct.value = null;
   price.value = "";
@@ -175,11 +257,94 @@ function addPrice() {
 
 const savePrices = () => {
   if (!canSavePrices.value) return;
+  const attempt = { id: priceListId.value, title: priceListName.value.trim(), prices: { ...prices.value } };
   return run(async () => {
-    const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: priceListName.value, price_list_id: priceListId.value || undefined, prices: prices.value });
-    data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
-    quoteList.value = submitted.price_list_id;
-    selectPriceList(submitted);
+    if (attempt.id) {
+      try {
+        // Only the opaque list identifier survives a reload, not the draft.
+        sessionStorage.setItem(priceSaveKey, attempt.id);
+      } catch {
+        priceSaveStorageError.value = true;
+        return;
+      }
+    }
+    try {
+      const submitted = await api.saveSalesPriceList({ company_id: props.companyId, title: attempt.title,
+        price_list_id: attempt.id || undefined, expected_revision: priceListRevision.value, prices: attempt.prices });
+      data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== submitted.price_list_id), submitted];
+      if (attempt.id && !clearPriceSaveMarker()) { pendingPriceSave.value = attempt; return; }
+      selectPriceList(submitted);
+    } catch (failure) {
+      if (attempt.id && failure instanceof ApiError && failure.uncertain) {
+        pendingPriceSave.value = attempt;
+        return;
+      }
+      if (attempt.id && !clearPriceSaveMarker()) { pendingPriceSave.value = attempt; return; }
+      if ((failure as ApiError).code !== "idempotency_conflict") throw failure;
+      priceListConflict.value = true;
+    }
+  });
+};
+
+// Compare normalized decimal strings, never binary floats. The operator can
+// review a different saved list, but this read never sends another write.
+function priceFingerprint(prices: Record<string, string>) {
+  return JSON.stringify(Object.keys(prices).sort().map(id => {
+    const exact = salesPriceInput(prices[id]);
+    if (exact === null) return [id, null];
+    const [whole, cents = ""] = exact.split(".");
+    return [id, whole.replace(/^0+(?=\d)/, "") + "." + cents.padEnd(2, "0")];
+  }));
+}
+
+const checkPriceSave = () => {
+  const attempt = pendingPriceSave.value;
+  if (!attempt || busy.value) return;
+  return run(async () => {
+    priceListReadUnavailable.value = false;
+    let latest: SalesPriceList;
+    try {
+      latest = await api.salesPriceList(props.companyId, attempt.id);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 404 && failure.code === "quote_not_found") {
+        priceListReadUnavailable.value = true;
+        // Remove the stale choice without silently changing an open quote draft.
+        data.value!.price_lists = data.value!.price_lists.filter(row => row.price_list_id !== attempt.id);
+        return;
+      }
+      throw failure;
+    }
+    if (latest.price_list_id !== attempt.id || !latest.revision) throw new ApiError("unknown", 500, "Unexpected price list.");
+    if (!clearPriceSaveMarker()) return;
+    if (attempt.prices && (latest.title !== attempt.title || priceFingerprint(latest.prices) !== priceFingerprint(attempt.prices))) {
+      pendingPriceSave.value = null;
+      priceListReadMismatch.value = true;
+      priceListConflict.value = true;
+      return;
+    }
+    data.value!.price_lists = [...data.value!.price_lists.filter(row => row.price_list_id !== attempt.id), latest];
+    pendingPriceSave.value = null;
+    selectPriceList(latest);
+    priceListReadAfterReload.value = !attempt.prices;
+  });
+};
+
+const discardUnavailablePriceSave = () => {
+  if (busy.value || !pendingPriceSave.value || !priceListReadUnavailable.value) return;
+  if (!clearPriceSaveMarker()) return;
+  pendingPriceSave.value = null;
+  priceListReadUnavailable.value = false;
+  selectPriceList();
+};
+
+const reloadPriceList = () => {
+  const listId = priceListId.value;
+  if (!listId || busy.value || !priceListConflict.value) return;
+  return run(async () => {
+    const latest = await api.salesPriceList(props.companyId, listId);
+    if (latest.price_list_id !== listId || !latest.revision) throw new ApiError("unknown", 500, "Unexpected price list.");
+    data.value!.price_lists = data.value!.price_lists.map(row => row.price_list_id === listId ? latest : row);
+    selectPriceList(latest);
   });
 };
 
@@ -188,10 +353,35 @@ function addLine() {
   if (busy.value || !product || !canAddLine.value) return;
   lines.value.push({ product_id: product.product_id, sku: product.sku, quantity: quoteQuantity.value });
   quoteProduct.value = null;
+  quantityEdit.value = null;
   quoteQuantity.value = 1;
 }
 
-const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && !!quoteCustomer.value && !!lines.value.length
+const selectedQuotePriceList = computed(() => data.value?.price_lists.find(list => list.price_list_id === quoteList.value));
+const unavailableQuoteList = computed(() => !!quoteList.value && !!data.value && !selectedQuotePriceList.value);
+function quoteLineUsesOverride(productId: string) {
+  const list = selectedQuotePriceList.value;
+  return !!list && Object.hasOwn(list.prices, productId);
+}
+function requestQuoteList(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const next = select.value;
+  select.value = quoteList.value;
+  if (busy.value || pendingQuote.value || next === quoteList.value) return;
+  if (next && !data.value?.price_lists.some(list => list.price_list_id === next)) return;
+  if (lines.value.length) proposedQuoteList.value = next;
+  else quoteList.value = next;
+}
+
+function confirmQuoteList() {
+  const next = proposedQuoteList.value;
+  if (next === null || busy.value || pendingQuote.value) return;
+  if (next && !data.value?.price_lists.some(list => list.price_list_id === next)) return;
+  quoteList.value = next;
+  proposedQuoteList.value = null;
+}
+
+const canSaveQuote = computed(() => !busy.value && !pendingQuote.value && proposedQuoteList.value === null && !lineEdit.value && !unavailableQuoteList.value && !!quoteCustomer.value && !!lines.value.length
   && !!today.value && !!validUntil.value && validUntil.value >= today.value);
 
 function clearPendingQuote(attempt: PendingQuote) {
@@ -318,13 +508,19 @@ const download = (quote: SalesQuote) => run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 const findQuotes=()=>run(async()=>{data.value=await api.sales(props.companyId,term.value);});
-const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
+const { status: quoteDraft, canRetryRead, retryRead } = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,validUntil:draftExpiry,quoteProduct,quoteQuantity,lines});
 </script>
 
 <template>
   <section class="space-y-4" data-test="sales-quotes">
     <h2 class="text-xl font-semibold">{{ t("navQuotes") }}</h2>
-    <p v-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
+    <p v-if="error?.code === 'invoice_rate_missing'" role="alert" class="rounded border border-red-600 p-3" data-test="quote-missing-sales-price">
+      {{ error.fields?.sku ? t("quoteMissingSalesPriceSku", { sku: error.fields.sku }) : t("quoteMissingSalesPrice") }}
+    </p>
+    <p v-else-if="unavailableDraftLine" role="alert" class="rounded border border-red-600 p-3" data-test="quote-unavailable-draft-sku">
+      {{ t("quoteUnavailableDraftSku", { sku: unavailableDraftLine.sku }) }}
+    </p>
+    <p v-else-if="error" role="alert" class="rounded border border-red-600 p-3">{{ t("errors." + error.code) }} <span v-if="error.fields">{{ Object.values(error.fields).join(" ") }}</span></p>
     <template v-if="data">
       <SectionLinks :sections="['quoteAddCustomer', 'quotePriceLists', 'quoteNew']" />
       <form :class="card" @submit.prevent="addCustomer">
@@ -360,32 +556,47 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
 
       <div :class="card">
         <h3 id="quotePriceLists" tabindex="-1" class="font-semibold">{{ t("quotePriceLists") }}</h3>
-        <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
-          <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
-          <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
-        </div>
-        <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
-        <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
-          search-test="quote-price" select-test="quote-price-product"
-          :input-class="input" :button-class="button" />
-        <div class="flex flex-wrap items-end gap-2">
-          <label>{{ t("productSalesRate") }}<input v-model="price" inputmode="decimal" :class="input" data-test="quote-price-value"></label>
-          <button type="button" :class="button" :disabled="busy || !priceProduct || !(Number(price) > 0)" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
-        </div>
-        <ul v-if="Object.keys(prices).length" class="space-y-1" data-test="quote-price-lines">
-          <li v-for="(amount, id) in prices" :key="id">
-            {{ skuOf(id) }} · {{ amount }}
-            <span v-if="archivedPrices.has(id)" class="font-medium" data-test="quote-price-archived">({{ t("archived") }})</span>
-            <button type="button" class="underline" :disabled="busy" @click="delete prices[id]">{{ t("quoteRemove") }}</button>
-          </li>
-        </ul>
-        <p v-if="archivedPrices.size" role="status" data-test="quote-price-archived-help">{{ t("quotePriceArchivedHelp") }}</p>
-        <button type="button" :class="button" :disabled="!canSavePrices" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
+        <p v-if="priceSaveStorageError" role="alert" data-test="price-list-save-storage">{{ t("priceListSaveStorage") }}</p>
+        <p v-if="priceListReadAfterReload" role="status" data-test="price-list-save-review">{{ t("priceListSaveReview") }}</p>
+        <p v-if="pendingPriceSave" role="alert" data-test="price-list-save-pending">{{ t(priceListReadUnavailable ? "priceListReadUnavailable" : "priceListSavePending") }}</p>
+        <button v-if="pendingPriceSave && priceListReadUnavailable" type="button" :class="button" :disabled="busy" data-test="price-list-discard-unavailable" @click="discardUnavailablePriceSave">{{ t("priceListDiscardUnavailable") }}</button>
+        <button v-if="pendingPriceSave" type="button" :class="button" :disabled="busy" data-test="price-list-check-save" @click="checkPriceSave">{{ t("priceListCheckSave") }}</button>
+        <fieldset class="min-w-0 space-y-2" aria-labelledby="quotePriceLists" :disabled="busy || !!pendingPriceSave" :aria-busy="busy" data-test="quote-price-fieldset">
+          <div v-if="data.price_lists.length" class="flex flex-wrap gap-2">
+            <button v-for="row in data.price_lists" :key="row.price_list_id" type="button" :class="button" @click="selectPriceList(row)">{{ row.title }}</button>
+            <button v-if="priceListId" :class="button" type="button" @click="selectPriceList()">{{ t("quoteNewPriceList") }}</button>
+          </div>
+          <p v-if="priceListConflict" role="alert" class="text-red-800 dark:text-red-300" data-test="price-list-conflict">{{ t(priceListReadMismatch ? "priceListReadMismatch" : "priceListConflict") }}</p>
+          <button v-if="priceListConflict" type="button" :class="button" :disabled="busy" data-test="price-list-reload" @click="reloadPriceList">{{ t("productEditLoadLatest") }}</button>
+          <label>{{ t("quotePriceListName") }}<input v-model="priceListName" :class="input" maxlength="100" data-test="quote-price-list-name"></label>
+          <ActiveSkuPicker v-model="priceProduct" :company-id="companyId" :products="products"
+            search-test="quote-price" select-test="quote-price-product"
+            :input-class="input" :button-class="button" />
+          <div class="flex flex-wrap items-end gap-2">
+            <label>{{ t("productSalesRate") }}
+              <input v-model="price" inputmode="decimal" dir="ltr" :class="input" :aria-invalid="price !== '' && normalizedPrice === null" data-test="quote-price-value">
+              <span v-if="price !== '' && normalizedPrice === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteInvalidPrice") }}</span>
+            </label>
+            <button type="button" :class="button" :disabled="busy || !canStagePrice || normalizedPrice === null" data-test="quote-price-add" @click="addPrice">{{ t("quoteSetPrice") }}</button>
+          </div>
+          <p role="status" class="text-sm" data-test="quote-price-count">{{ t("priceListCount", { count: priceCount, limit: PRICE_LIST_LIMIT }) }}</p>
+          <p v-if="priceCount >= PRICE_LIST_LIMIT" class="text-sm text-amber-800 dark:text-amber-200" data-test="quote-price-limit">{{ t("priceListLimit") }}</p>
+          <ul v-if="priceCount" class="space-y-1" data-test="quote-price-lines">
+            <li v-for="(amount, id) in prices" :key="id">
+              {{ skuOf(id) }} · {{ amount }}
+              <span v-if="archivedPrices.has(id)" class="font-medium" data-test="quote-price-archived">({{ t("archived") }})</span>
+              <button type="button" class="underline" :disabled="busy" @click="delete prices[id]">{{ t("quoteRemove") }}</button>
+            </li>
+          </ul>
+          <p v-if="archivedPrices.size" role="status" data-test="quote-price-archived-help">{{ t("quotePriceArchivedHelp") }}</p>
+          <button type="button" :class="button" :disabled="!canSavePrices" data-test="quote-price-list-save" @click="savePrices">{{ t("save") }}</button>
+        </fieldset>
       </div>
 
       <div :class="card">
         <h3 id="quoteNew" tabindex="-1" class="font-semibold">{{ t("quoteNew") }}</h3>
         <small v-if="quoteDraft" role="status">{{ t(quoteDraft) }}</small>
+    <button v-if="canRetryRead" type="button" :class="button" data-test="quotes-draft-retry" @click="retryRead">{{ t("draftReloadSaved") }}</button>
         <p v-if="quoteStorageError" role="alert" data-test="quote-storage-error">{{ t(quoteStorageError === "cleanup" ? "quoteCleanupError" : "quoteStorageError") }}</p>
         <div v-if="pendingQuote && resolvedQuote" class="space-y-2" data-test="quote-resolved">
           <p role="status">{{ t(resolvedQuote === "saved" ? "quoteSavedBeforeCleanup" : "quoteRejectedBeforeCleanup") }}</p>
@@ -399,7 +610,7 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
         <template v-else>
         <div class="grid gap-3 sm:grid-cols-3">
           <label>{{ t("quoteCustomer") }}<select v-model="quoteCustomer" :class="input" data-test="quote-select-customer"><option value="">–</option><option v-for="customer in data.customers" :key="customer.customer_id" :value="customer.customer_id">{{ customer.display_name }} · {{ customer.destination_country }}</option></select></label>
-          <label>{{ t("quotePriceListName") }}<select v-model="quoteList" :class="input" data-test="quote-select-price-list"><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
+          <label>{{ t("quotePriceListName") }}<select :value="quoteList" :disabled="busy || proposedQuoteList !== null" @change="requestQuoteList" :class="input" data-test="quote-select-price-list"><option v-if="unavailableQuoteList" :value="quoteList" disabled>{{ t("quoteListUnavailable") }}</option><option value="">{{ t("quoteCatalogPrice") }}</option><option v-for="row in data.price_lists" :key="row.price_list_id" :value="row.price_list_id">{{ row.title }}</option></select></label>
           <label v-if="currencies.length>1">{{ t("quickCurrency") }}<select v-model="currency" data-test="quote-currency" class="field"><option v-for="c in currencies" :key="c">{{ c }}</option></select></label>
           <label>{{ t("quoteValidUntil") }}<LocalDate v-model="validUntil" type="date" :min="today" :class="input" data-test="quote-valid-until" /></label>
         </div>
@@ -407,10 +618,43 @@ const quoteDraft = useDraft(props.companyId,"quote",{quoteCustomer,quoteList,val
           :excluded-ids="stagedIds" search-test="quote" select-test="quote-product"
           :input-class="input" :button-class="button" />
         <div class="flex flex-wrap items-end gap-2">
-          <label>{{ t("quantity") }}<input v-model.number="quoteQuantity" type="number" min="1" max="999999" :class="input" data-test="quote-quantity"></label>
+          <label>{{ t("quantity") }}
+            <input v-model="quoteQuantityText" type="text" inputmode="numeric" dir="ltr" :class="input"
+              :aria-invalid="!validQuoteQuantity" data-test="quote-quantity">
+            <span v-if="!validQuoteQuantity" class="block text-sm text-red-800 dark:text-red-300">{{ t("quoteWholeQuantity") }}</span>
+          </label>
           <button type="button" :class="button" :disabled="busy || !canAddLine" data-test="quote-line-add" @click="addLine">{{ t("quoteAddLine") }}</button>
         </div>
-        <ul v-if="lines.length" class="space-y-1" data-test="quote-draft-lines"><li v-for="line in lines" :key="line.product_id">{{ line.sku }} × {{ line.quantity }} <button type="button" class="underline" @click="lines = lines.filter(row => row !== line)">{{ t("quoteRemove") }}</button></li></ul>
+        <ul v-if="lines.length" ref="draftRows" class="space-y-1" data-test="quote-draft-lines">
+          <li v-for="line in lines" :key="line.product_id"
+            :tabindex="unavailableDraftLine?.product_id === line.product_id ? -1 : undefined"
+            :data-test="unavailableDraftLine?.product_id === line.product_id ? 'quote-line-unavailable' : undefined"
+            :class="{ 'rounded border border-red-600 p-2': unavailableDraftLine?.product_id === line.product_id }">
+            {{ line.sku }} × {{ line.quantity }}
+            <span v-if="unavailableDraftLine?.product_id === line.product_id" class="text-sm font-semibold">
+              {{ t("quoteUnavailableLine") }}
+            </span>
+            <span v-if="!unavailableQuoteList" class="text-sm" data-test="quote-line-price-source">
+              {{ quoteLineUsesOverride(line.product_id) ? t("quoteLineListPrice") : t("quoteCatalogPrice") }}
+            </span>
+            <div v-if="lineEdit?.productId === line.product_id" class="flex flex-wrap gap-2">
+              <label>{{ t("quantity") }} <input v-model="lineEdit.raw" type="text" inputmode="numeric" dir="ltr"
+                :class="input" :aria-invalid="lineEditUnits === null" data-test="quote-line-edit-units" /></label>
+              <span v-if="lineEditUnits === null" role="status">{{ t("quoteWholeQuantity") }}</span>
+              <button type="button" :class="button" :disabled="busy || lineEditUnits === null" data-test="quote-line-apply" @click="confirmLineEdit">{{ t("quoteApplyQuantity") }}</button>
+              <button type="button" :class="button" data-test="quote-line-cancel-edit" @click="lineEdit = undefined">{{ t("cancel") }}</button>
+            </div>
+            <button v-else type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-edit" @click="editDraftLine(line)">{{ t("quoteEditQuantity") }}</button>
+            <button type="button" class="underline" :disabled="busy || !!lineEdit" data-test="quote-line-remove" @click="removeDraftLine(line)">{{ t("quoteRemove") }}</button>
+          </li>
+        </ul>
+        <p v-if="lines.length && selectedQuotePriceList" class="text-sm">{{ t("quoteCatalogFallback") }}</p>
+        <div v-if="proposedQuoteList !== null" class="space-y-2" data-test="quote-source-review">
+          <p role="status">{{ t("quoteSourceReview") }}</p>
+          <button type="button" :class="button" :disabled="busy" data-test="quote-source-confirm" @click="confirmQuoteList">{{ t("quoteSourceConfirm") }}</button>
+          <button type="button" :class="button" :disabled="busy" data-test="quote-source-cancel" @click="proposedQuoteList = null">{{ t("cancel") }}</button>
+        </div>
+        <p v-if="unavailableQuoteList" role="alert" data-test="quote-list-unavailable">{{ t("quoteListUnavailableHelp") }}</p>
         <ProfitMargin v-if="allowed" :input="draftEstimate" />
         <button type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="!canSaveQuote" data-test="quote-create" @click="saveQuote">{{ t("quoteCreate") }}</button>
         </template>

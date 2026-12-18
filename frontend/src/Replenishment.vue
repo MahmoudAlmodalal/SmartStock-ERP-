@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { api, ApiError, type Product, type ReorderRule, type Supplier } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { t } from "./i18n";
+import { wholeUnitQuantity } from "./unit-quantity";
 
 const props = defineProps<{ highlight?: string; companyId: string; userLogin: string; coverageRevision: number; products: Product[]; suppliers: Supplier[]; input: string; button: string }>();
 const emit = defineEmits<{ draft: [] }>();
@@ -10,13 +11,24 @@ const rules = ref<ReorderRule[]>([]);
 const busy = ref(false);
 const refreshing = ref(false);
 const refreshError = ref(false);
+const ruleReadbackProduct = ref("");
 let readRevision = 0;
 const error = ref<ApiError | null>(null);
 const product = shallowRef<SkuSelection | null>(null);
 const supplier = ref("");
-const minimum = ref(0);
-const target = ref(1);
-const lead = ref(0);
+const minimum = ref("0");
+const target = ref("1");
+const lead = ref("0");
+function boundedWhole(text: string, maximum: number): number | null {
+  const quantity = wholeUnitQuantity(text);
+  return quantity !== null && quantity <= maximum ? quantity : null;
+}
+const minimumUnits = computed(() => boundedWhole(minimum.value, 999999));
+const targetUnits = computed(() => boundedWhole(target.value, 1000000));
+const leadDays = computed(() => boundedWhole(lead.value, 365));
+const invalidTarget = computed(() => targetUnits.value === null || targetUnits.value < 1 ||
+  (minimumUnits.value !== null && targetUnits.value <= minimumUnits.value));
+const validThresholds = computed(() => minimumUnits.value !== null && !invalidTarget.value && leadDays.value !== null);
 type ReorderRequest = Parameters<typeof api.createReorderDraft>[0];
 type ReorderAttempt = { request: ReorderRequest; sku: string };
 const draftKey = "smartstock:pending-reorder-draft:" + JSON.stringify([props.companyId, props.userLogin]);
@@ -52,6 +64,10 @@ async function refresh() {
     rules.value = latest;
     if (props.highlight && revision === 1) requestAnimationFrame(() =>
       document.querySelector<HTMLElement>('[data-test="replenishment"] .highlighted')?.scrollIntoView?.({ block: "center" }));
+    if (ruleReadbackProduct.value) {
+      if (product.value?.product_id === ruleReadbackProduct.value) loadRuleFields(ruleReadbackProduct.value);
+      ruleReadbackProduct.value = "";
+    }
     return true;
   } catch {
     if (revision === readRevision) refreshError.value = true;
@@ -85,9 +101,9 @@ function toggle() {
 function loadRuleFields(id: string | undefined) {
   const rule = rules.value.find((r) => r.product_id === id);
   supplier.value = rule?.supplier ? rule.supplier_id : "";
-  minimum.value = rule?.minimum ?? 0;
-  target.value = rule?.target ?? 1;
-  lead.value = rule?.lead_days ?? 0;
+  minimum.value = String(rule?.minimum ?? 0);
+  target.value = String(rule?.target ?? 1);
+  lead.value = String(rule?.lead_days ?? 0);
 }
 
 watch(() => product.value?.product_id, loadRuleFields, { flush: "sync" });
@@ -102,13 +118,19 @@ function chooseRule(rule: ReorderRule) {
 
 function save(remove = false) {
   const productId = product.value?.product_id;
-  if (!productId || busy.value) return;
+  if (!productId || busy.value || refreshing.value || refreshError.value) return;
+  const body = { company_id: props.companyId, product_id: productId };
+  const min = minimumUnits.value, max = targetUnits.value, days = leadDays.value;
+  const ruleSupplier = supplier.value;
+  if (!remove && (!ruleSupplier || min === null || max === null || invalidTarget.value || days === null)) return;
   return run(async () => {
-    const body = { company_id: props.companyId, product_id: productId };
-    await api.setReorderRule(remove ? { ...body, supplier_id: null } : {
-      ...body, supplier_id: supplier.value, minimum: minimum.value, target: target.value, lead_days: lead.value,
-    });
-    if (await refresh() && product.value?.product_id === productId) loadRuleFields(productId);
+    if (remove) {
+      await api.setReorderRule({ ...body, supplier_id: null });
+    } else if (min !== null && max !== null && days !== null) {
+      await api.setReorderRule({ ...body, supplier_id: ruleSupplier, minimum: min, target: max, lead_days: days });
+    }
+    ruleReadbackProduct.value = productId;
+    await refresh();
   });
 }
 
@@ -169,7 +191,7 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
       <p v-if="savedDraft" role="status" data-test="reorder-draft-saved">{{ t("supplierDraftSaved") }}</p>
       <p v-if="error" role="alert" class="text-red-800 dark:text-red-300">{{ t('errors.' + error.code) }}</p>
       <form @submit.prevent="save()">
-        <fieldset class="grid gap-2 sm:grid-cols-2" :disabled="busy">
+        <fieldset class="grid gap-2 sm:grid-cols-2" :disabled="busy || refreshing || refreshError">
           <div class="space-y-2 sm:col-span-2">
             <ActiveSkuPicker v-model="product" :company-id="companyId" :products="products" required
               :input-class="input" :button-class="button" search-test="reorder" select-test="reorder-product" />
@@ -180,18 +202,24 @@ const retryDraft = () => pending.value && postDraft(pending.value, true);
               <option v-for="s in suppliers" :key="s.supplier_id" :value="s.supplier_id">{{ s.name }}</option>
             </select>
           </label>
-          <label>{{ t("reorderMinimum") }}<input v-model.number="minimum" :class="input" type="number" min="0" max="999999" step="1" required></label>
-          <label>{{ t("reorderTarget") }}<input v-model.number="target" :class="input" type="number" :min="minimum + 1" max="1000000" step="1" required></label>
-          <label>{{ t("reorderLead") }}<input v-model.number="lead" :class="input" type="number" min="0" max="365" step="1" required></label>
+          <label>{{ t("reorderMinimum") }}<input v-model="minimum" :class="input" type="text" inputmode="numeric"
+            dir="ltr" :aria-invalid="minimumUnits === null" required data-test="reorder-minimum"></label>
+          <label>{{ t("reorderTarget") }}<input v-model="target" :class="input" type="text" inputmode="numeric"
+            dir="ltr" :aria-invalid="invalidTarget" required data-test="reorder-target"></label>
+          <label>{{ t("reorderLead") }}<input v-model="lead" :class="input" type="text" inputmode="numeric"
+            dir="ltr" :aria-invalid="leadDays === null" required data-test="reorder-lead"></label>
+          <p v-if="!validThresholds" class="text-sm text-red-800 dark:text-red-300 sm:col-span-2" data-test="reorder-threshold-error">
+            {{ t("reorderInvalidThresholds") }}
+          </p>
           <div class="flex items-end gap-2">
-            <button :class="[button, 'border border-slate-500']" :disabled="busy">{{ t("save") }}</button>
+            <button :class="[button, 'border border-slate-500']" :disabled="!validThresholds" data-test="reorder-save">{{ t("save") }}</button>
             <button v-if="rules.some((r) => r.product_id === product?.product_id)" type="button" :class="[button, 'border border-slate-500']" :disabled="busy" @click="save(true)">{{ t("reorderRemove") }}</button>
           </div>
         </fieldset>
       </form>
       <p v-if="refreshing" role="status">{{ t("loading") }}</p>
       <div v-else-if="refreshError" class="space-y-2" data-test="replenishment-refresh-error">
-        <p role="alert">{{ t("reorderRefreshError") }}</p>
+        <p role="alert">{{ t(ruleReadbackProduct ? "reorderRuleSavedRefresh" : "reorderRefreshError") }}</p>
         <button type="button" :class="[button, 'border border-slate-500']" :disabled="busy" data-test="replenishment-retry" @click="refresh">{{ t("retry") }}</button>
       </div>
       <ul v-else class="space-y-2">

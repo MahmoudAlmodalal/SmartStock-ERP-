@@ -175,6 +175,7 @@ def seed() -> dict[str, int]:
             company=company,
             sku="RAM-001",
             item=item,
+            barcode="000918273645" if product_id == data.PRODUCT_A else None,
             unit_code="pcs",
             approved_rate=data.APPROVED_RATE,
             active=1,
@@ -571,16 +572,17 @@ def set_browser_diagnosis_membership(action: str):
 def seed_browser_assembly(profile="untracked") -> str:
     """Seed a separate one-device BOM and component balance for each browser profile."""
     _require_browser_fixture()
-    if profile not in ("untracked", "tracked", "component_check"):
+    if profile not in ("untracked", "tracked", "component_check", "planning"):
         raise ValueError("Use a supported disposable browser fixture profile.")
     gated = profile == "tracked"
-    tracked = profile != "untracked"
+    tracked = profile in ("tracked", "component_check")
     company_id = data.COMPANY_B if gated else data.COMPANY_A
     location_id = data.LOCATION_B_A01 if gated else data.LOCATION_A1_A01
-    code_family = {"untracked": "BUILD", "tracked": "TRACKED", "component_check": "CHECK"}[profile]
-    prefix = {"untracked": "SS-BROWSER", "tracked": "SS-BROWSER-TRACKED", "component_check": "SS-BROWSER-CHECK"}[profile]
+    code_family = {"untracked": "BUILD", "tracked": "TRACKED", "component_check": "CHECK", "planning": "PLAN"}[profile]
+    prefix = {"untracked": "SS-BROWSER", "tracked": "SS-BROWSER-TRACKED", "component_check": "SS-BROWSER-CHECK",
+              "planning": "SS-BROWSER-PLAN"}[profile]
     part_item, device_item = f"{prefix}-PART", f"{prefix}-DEVICE"
-    first_product = {"untracked": 1, "tracked": 3, "component_check": 6}[profile]
+    first_product = {"untracked": 1, "tracked": 3, "component_check": 6, "planning": 8}[profile]
     if gated and frappe.conf.get("smartstock_require_assembly_inspection", {}).get(company_id) is not True:
         raise ValueError("The tracked browser fixture requires Company B's inspection policy.")
     if tracked:
@@ -613,6 +615,21 @@ def seed_browser_assembly(profile="untracked") -> str:
     bom.submit()
     frappe.db.commit()
     return bom.name
+
+
+def seed_browser_repair_invoice_item() -> str:
+    """Create a non-stock service item only on the isolated browser fixture."""
+    _require_browser_fixture()
+    company = frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company")
+    if company != "Fixture Company A":
+        raise ValueError("The exact synthetic company is required for the repair service item.")
+    item = "SS-BROWSER-REPAIR-SERVICE"
+    if not frappe.db.exists("Item", item):
+        group = frappe.db.get_value("Item Group", {"is_group": 0})
+        _record("Item", item, item_code=item, item_name="Synthetic browser repair service", item_group=group,
+                stock_uom="Nos", is_stock_item=0, is_sales_item=1, disabled=0)
+        frappe.db.commit()
+    return item
 
 
 def seed_browser_repair_serials() -> str:

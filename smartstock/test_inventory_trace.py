@@ -211,6 +211,7 @@ class TestInventoryTrace(IntegrationTestCase):
                 product_id, serial, native_batch, movement = own
                 for kind, identity in (("serial", serial), ("batch", lot), ("batch", native_batch)):
                     result = trace(COMPANY_A, product_id, kind, identity)
+                    self.assertEqual((result["product_id"], result["kind"], result["identifier"]), (product_id, kind, identity))
                     self.assertEqual([(row["movement_id"], row["quantity"]) for row in result["movements"]], [(movement, "1")])
                 self.assertEqual(trace(COMPANY_A, product_id, "serial", other[1])["movements"], [])
                 self.assertEqual(trace(COMPANY_A, product_id, "batch", other[2])["movements"], [])

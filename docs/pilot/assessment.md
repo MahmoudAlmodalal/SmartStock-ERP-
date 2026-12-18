@@ -15,6 +15,8 @@ The example models the five-line stocked order and eight-line PC parts pick. Exp
 
 ## Collect observations
 
+Before switching, use the [count-only coverage planning worksheet](coverage-planning.md) to spot groups that may not yield enough comparable jobs. It does not replace the official chronological matching.
+
 Create a **separate** file outside the repository using the full evidence example as a schema:
 ```sh
 python3 -m smartstock.pilot --rounds-example > /tmp/smartstock-count-cycle-example.json

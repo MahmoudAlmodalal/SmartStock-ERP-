@@ -68,6 +68,23 @@ class TestCatalog(IntegrationTestCase):
                 self.assertNotIn("approved_rate", found)
                 self.assertEqual(code(self, lambda: find_by_barcode(COMPANY_A, "NOPE")), "product_not_found")
 
+    def test_stale_product_editor_cannot_overwrite_a_newer_rename_or_price(self):
+        with signed_in_as(ADMINISTRATOR):
+            pid = new(approved_rate="5.00")["product_id"]
+            target = {"company_id": COMPANY_A, "product_id": pid}
+            initial = get_product(COMPANY_A, pid)
+            update_product({**target, "name": "Renamed in another tab", "revision": initial["revision"]})
+            renamed = get_product(COMPANY_A, pid)
+            self.assertNotEqual(initial["revision"], renamed["revision"])
+            update_product({**target, "sales_rate": "17.50", "revision": renamed["revision"]})
+            revised = get_product(COMPANY_A, pid)
+            self.assertNotEqual(renamed["revision"], revised["revision"])
+            before = frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid})
+            self.assertEqual(code(self, lambda: update_product({**target, "name": initial["name"],
+                "sales_rate": "99.00", "revision": initial["revision"]})), "idempotency_conflict")
+            self.assertEqual(get_product(COMPANY_A, pid), revised)
+            self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "membership": pid}), before)
+
     def test_archive_hides_the_barcode_and_is_audited(self):
         with signed_in_as(ADMINISTRATOR):
             pid = new(barcode="ABC-2")["product_id"]

@@ -12,7 +12,7 @@ from smartstock.members import AUDIT
 from smartstock.orders import ORDER, WAITING, _invalid
 from smartstock.receipt_rules import page_window
 from smartstock.stock_reads import LOCATION, PRODUCT, WAREHOUSE, _assigned_warehouses
-from smartstock.stock_report import _cell, stock_totals
+from smartstock.stock_report import _cell, _warehouse_names, stock_totals
 from smartstock.suppliers import SUPPLIER_ORDER
 
 
@@ -94,10 +94,13 @@ def stock_ageing(company_id, as_of):
         frappe.get_all(WAREHOUSE, {"company": access.company_id}, pluck="name")
         if "manage_catalog" in access.capabilities else list(_assigned_warehouses(access))
     )
+    labels = _warehouse_names(warehouses)
     shelves = {
-        row.erpnext_warehouse: row.location_code
-        for row in frappe.get_all(LOCATION, {"warehouse": ["in", warehouses]}, ["erpnext_warehouse", "location_code"])
-    } if warehouses else {}
+        row.erpnext_warehouse: (labels[row.warehouse], row.location_code)
+        for row in frappe.get_all(
+            LOCATION, {"warehouse": ["in", list(labels)]}, ["erpnext_warehouse", "warehouse", "location_code"],
+        )
+    } if labels else {}
     skus = {
         row.item: row.sku for row in frappe.get_all(PRODUCT, {"company": access.company_id}, ["item", "sku"])
     }
@@ -113,13 +116,10 @@ def stock_ageing(company_id, as_of):
             company=access.erpnext_company, to_date=str(cutoff), range="30, 60, 90", show_warehouse_wise_stock=1,
         ))
         names = [column["fieldname"] for column in columns]
-        parents = {w.name: w.parent_warehouse or w.name for w in frappe.get_all(
-            "Warehouse", {"company": access.erpnext_company, "name": ["in", list(shelves)]},
-            ["name", "parent_warehouse"],
-        )}
         for row in rows:
             data = dict(zip(names, row))
             warehouse, sku = data.get("warehouse"), skus.get(data.get("item_code"))
-            if warehouse in parents and sku:
-                writer.writerow([_cell(sku), _cell(parents[warehouse]), _cell(shelves[warehouse]), *(data[field] for field in fields)])
+            if warehouse in shelves and sku:
+                label, shelf = shelves[warehouse]
+                writer.writerow([_cell(sku), _cell(label), _cell(shelf), *(data[field] for field in fields)])
     return {"filename": f"stock-ageing-{cutoff}.csv", "csv": output.getvalue()}

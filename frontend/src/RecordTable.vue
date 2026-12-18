@@ -57,9 +57,12 @@ onMounted(async()=>{
     if(!revision) return;
     const ids=props.columns.map(c=>c.id);
     const list=value.settings;
-    if(!Array.isArray(list)||list.length!==ids.length||new Set(list.map(s=>s.id)).size!==ids.length ||
-       !list.some(s=>!s.hidden)||list.some(s=>!ids.includes(s.id)||typeof s.hidden!=="boolean"||!Number.isInteger(s.width)||s.width<0||s.width>500)) return;
-    settings.value=list;
+    if(!Array.isArray(list)||!list.length||
+       list.some(s=>!s||!ids.includes(s.id)||typeof s.hidden!=="boolean"||!Number.isInteger(s.width)||s.width<0||s.width>500)||
+       new Set(list.map(s=>s.id)).size!==list.length||!list.some(s=>!s.hidden)) return;
+    // Preserve older layouts when a new column is introduced.
+    const stored = new Set(list.map(s => s.id));
+    settings.value=[...list,...defaults().filter(setting=>!stored.has(setting.id))];
     if(Array.isArray(value.keys)) keys.value=value.keys.filter(k=>ids.includes(k?.id)&&typeof k.desc==="boolean");
     if(typeof value.pinned==="string" && ids.includes(value.pinned)) pinned.value=value.pinned;
   }catch{status.value="syncFailed";}

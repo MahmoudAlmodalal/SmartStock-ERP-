@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api, type RepairReplacementCandidate, type RepairReplacementRequest } from "./api";
 import { t } from "./i18n";
 
@@ -14,8 +14,11 @@ const selected = ref<RepairReplacementCandidate | null>(null);
 const removed = ref("");
 const evidence = ref("");
 const checked = ref(false);
-const canConfirm = computed(() => !!selected.value && !props.disabled && checked.value
+const detailsMatch = computed(() => !!selected.value
   && removed.value === selected.value.observed_before_serial && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(evidence.value));
+const canConfirm = computed(() => !props.disabled && detailsMatch.value && checked.value);
+watch([removed, evidence], () => { checked.value = false; }, { flush: "sync" });
+watch(() => [props.companyId, props.repairId, props.installationId], close, { flush: "sync" });
 
 function select(candidate: RepairReplacementCandidate | null) {
   selected.value = candidate;
@@ -45,7 +48,9 @@ async function open() {
   try {
     const data = await api.repairReplacementCandidates(props.companyId, props.repairId, props.installationId);
     if (current !== request) return;
-    if (!Array.isArray(data?.candidates)) throw new Error("Missing replacement candidates.");
+    if (data?.repair_id !== props.repairId || data.installation_id !== props.installationId || !Array.isArray(data.candidates)) {
+      throw new Error("Missing or mismatched replacement candidates.");
+    }
     results.value = data.candidates;
   } catch {
     if (current === request) failed.value = true;
@@ -93,7 +98,7 @@ async function open() {
                 data-test="repair-replacement-evidence">
             </label>
             <label class="block">
-              <input v-model="checked" type="checkbox" required data-test="repair-replacement-attest">
+              <input v-model="checked" type="checkbox" :disabled="!detailsMatch" required data-test="repair-replacement-attest">
               {{ t("repairReplacementAttest") }}
             </label>
             <button :class="button" :disabled="!canConfirm" data-test="repair-replacement-save">{{ t("save") }}</button>

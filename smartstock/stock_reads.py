@@ -9,7 +9,7 @@ import frappe
 
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.receipt_rules import format_quantity, page_window
-from smartstock.shelf_rules import items_view, shelf_view, summarize
+from smartstock.shelf_rules import items_view, product_matches, shelf_view, summarize
 
 PRODUCT = "SmartStock Company Product"
 LOCATION = "SmartStock Location"
@@ -59,6 +59,22 @@ def _assigned_warehouses(company) -> dict[str, dict[str, str]]:
         ["name", "warehouse"],
     )
     return {row.name: {"erpnext": row.warehouse, "name": row.warehouse} for row in rows}
+
+
+def _warehouse_names(company, assigned, warehouse_ids):
+    """Resolve the distinct authorized parents used by the current page."""
+    parents = {wid: assigned[wid]["erpnext"] for wid in warehouse_ids}
+    if not parents:
+        return {}
+    names = {
+        warehouse.name: warehouse.warehouse_name
+        for warehouse in frappe.get_all(
+            "Warehouse",
+            {"name": ["in", sorted(set(parents.values()))], "company": company.erpnext_company},
+            ["name", "warehouse_name"],
+        )
+    }
+    return {wid: names.get(parent, "") for wid, parent in parents.items()}
 
 
 def _scope_warehouse(assigned: dict, warehouse_id: str | None) -> list[str]:
@@ -160,12 +176,8 @@ def list_locations(
     assigned = _assigned_warehouses(company)
     scope = _scope_warehouse(assigned, warehouse_id)
     rows = _locations(company, assigned, scope, search=search)
-    names = {
-        wid: frappe.db.get_value(
-            "Warehouse", assigned[wid]["erpnext"], "warehouse_name"
-        )
-        for wid in scope
-    }
+    selected = rows[offset : offset + size]
+    names = _warehouse_names(company, assigned, {row.warehouse for row in selected})
     return {
         "locations": [
             {
@@ -176,7 +188,7 @@ def list_locations(
                 "label": r.label or "",
                 "active": bool(r.active),
             }
-            for r in rows[offset : offset + size]
+            for r in selected
         ],
         "page": page,
         "page_size": size,
@@ -207,7 +219,7 @@ def list_balances(
             "company": company.company_id,
             **({"name": public_uuid(product_id, "product_id")} if product_id else {}),
         },
-        ["name", "sku", "item", "unit_code"],
+        ["name", "sku", "item", "unit_code", "barcode"],
         order_by="sku asc, name asc",
     )
     by_item = {p.item: p for p in products}
@@ -230,21 +242,26 @@ def list_balances(
         grouped.setdefault(row.item_code, []).append(row)
     # Total the whole authorized balance first, then page at product level.
     rows = []
-    needle = (search or "").strip().casefold()
+    term = (search or "").strip()
+    needle = term.casefold()
     names = {}
-    if needle and by_item:
-        names = dict(frappe.get_all("Item", {"name": ["in", list(by_item)]},
-                                    ["name", "item_name"], as_list=True))
+    # General balance rows only exist for products with a Bin in scope.
+    # An explicit product may still be displayed with zero stock.
+    if needle:
+        name_items = list(by_item) if product_id is not None else list(grouped)
+        if name_items:
+            names = dict(frappe.get_all("Item", {"name": ["in", name_items]},
+                                        ["name", "item_name"], as_list=True))
     for item, product in by_item.items():
         entries = grouped.get(item, [])
-        if needle and not any(needle in str(value).casefold() for value in (
+        if product_id is None and not entries:
+            continue
+        if needle and product.barcode != term and not any(needle in str(value).casefold() for value in (
             product.sku, names.get(item, ""), *(locations[e.warehouse].location_code for e in entries)
         )):
             continue
         total = sum((Decimal(str(e.actual_qty)) for e in entries), Decimal(0))
         reserved = sum((Decimal(str(e.reserved_stock or 0)) for e in entries), Decimal(0))
-        if product_id is None and not entries:
-            continue
         rows.append(
             {
                 "product_id": product.name,
@@ -297,6 +314,7 @@ def list_shelf_contents(
     search=None,
     page=None,
     page_size=None,
+    location_id=None,
 ):
     """Shelf-first warehouse contents: what sits where, with live totals.
 
@@ -312,23 +330,30 @@ def list_shelf_contents(
             WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"]
         )
     }
+    location_filters: dict[str, Any] = {"warehouse": ["in", scope or [""]]}
+    if location_id:
+        location_filters["name"] = public_uuid(location_id, "location_id")
     locations = frappe.get_all(
         LOCATION,
-        {"warehouse": ["in", scope or [""]]},
+        location_filters,
         ["name", "warehouse", "location_code", "label", "erpnext_warehouse", "active"],
         order_by="location_code asc, name asc",
     )
+    if location_id and not locations:
+        raise AccessError("location_not_found", 404, "The shelf was not found in this warehouse.")
     products = {
         p.item: p
         for p in frappe.get_all(
             PRODUCT,
             {"company": company.company_id},
-            ["name", "sku", "item", "unit_code"],
+            ["name", "sku", "item", "unit_code", "barcode"],
         )
     }
-    item_names = {
-        item: frappe.db.get_value("Item", item, "item_name") for item in products
-    }
+    # Batch names for the authorized company's products; large catalogs should
+    # not issue a separate Item read for every SKU on each shelf search.
+    item_names = dict(frappe.get_all(
+        "Item", {"name": ["in", list(products)]}, ["name", "item_name"], as_list=True,
+    )) if products else {}
     by_erp = {row.erpnext_warehouse: row for row in locations}
     bins = (
         frappe.get_all(
@@ -348,7 +373,8 @@ def list_shelf_contents(
             {
                 "product_id": product.name,
                 "sku": product.sku,
-                "name": item_names[product.item],
+                "name": item_names.get(product.item),
+                "barcode": product.barcode,
                 "unit_code": product.unit_code,
                 "quantity": row.actual_qty,
                 "reserved_quantity": row.reserved_stock or 0,
@@ -367,22 +393,24 @@ def list_shelf_contents(
     ]
     rows, totals = shelf_view(shelves, grouped, search)
     rmas = []
-    if not warehouse_id and "manage_catalog" in company.capabilities:
+    if not warehouse_id and not location_id and "manage_catalog" in company.capabilities:
         from smartstock.supplier_rma import listing
 
         rmas = listing(company, products, search)
-    if not warehouse_id:
-        needle = (search or "").strip().casefold()
+    term = (search or "").strip()
+    if not warehouse_id and not location_id:
+        needle = term.casefold()
         matching_products = {
             product.item for product in products.values()
             if needle in " ".join([product.sku, item_names.get(product.item) or "", QUARANTINE]).casefold()
+            or product.barcode == term
         }
         totals["unavailable"] = format_quantity(sum(
             (Decimal(str(row.actual_qty)) for row in quarantine_stock(company) if row.item_code in matching_products),
             Decimal(0),
         ))
     staging = None
-    if warehouse_id is None and products:
+    if not warehouse_id and not location_id and products:
         abbr = frappe.db.get_value("Company", company.erpnext_company, "abbr")
         staging_rows = frappe.get_all(
             "Bin",
@@ -392,15 +420,15 @@ def list_shelf_contents(
             },
             ["item_code", "actual_qty", "reserved_stock"],
         )
-        needle = (search or "").strip().upper()
         staging_rows = [
             row
             for row in staging_rows
             if (row.actual_qty or row.reserved_stock)
-            and (
-                not needle
-                or needle in products[row.item_code].sku.upper()
-                or needle in (item_names[products[row.item_code].item] or "").upper()
+            and product_matches(
+                term,
+                products[row.item_code].sku,
+                item_names.get(row.item_code),
+                products[row.item_code].barcode,
             )
         ]
         if staging_rows:
@@ -409,7 +437,7 @@ def list_shelf_contents(
                     {
                         "product_id": products[row.item_code].name,
                         "sku": products[row.item_code].sku,
-                        "name": item_names[products[row.item_code].item],
+                        "name": item_names.get(row.item_code),
                         "unit_code": products[row.item_code].unit_code,
                         "quantity": row.actual_qty,
                         "reserved_quantity": row.reserved_stock or 0,
@@ -486,11 +514,12 @@ def list_movements(
     for voucher, field in (("Stock Entry", "stock_entry"), ("Purchase Receipt", "purchase_receipt")):
         refs = [r.voucher_no for r in rows if r.voucher_type == voucher]
         if refs:
-            for receipt in frappe.get_all("SmartStock Receipt", {"company": company_id, field: ["in", refs]},
+            for receipt in frappe.get_all("SmartStock Receipt", {"company": company.company_id, field: ["in", refs]},
                                           [field, "operation_ref", "actor"]):
                 receipts[voucher, receipt[field]] = receipt
     out = []
     zone = ZoneInfo(frappe.utils.get_system_timezone())
+    warehouse_names = _warehouse_names(company, assigned, {locations[r.warehouse].warehouse for r in rows})
     for r in rows:
         receipt = receipts.get((r.voucher_type, r.voucher_no))
         location = locations[r.warehouse]
@@ -502,8 +531,11 @@ def list_movements(
                 "operation_ref": receipt.operation_ref if receipt else None,
                 "actor": receipt.actor if receipt else None,
                 "product_id": by_item[r.item_code].name,
+                "sku": by_item[r.item_code].sku,
                 "warehouse_id": location.warehouse,
+                "warehouse_name": warehouse_names[location.warehouse],
                 "location_id": location.name,
+                "location_code": location.location_code,
                 "unit": by_item[r.item_code].unit_code,
                 "quantity": format_quantity(Decimal(str(r.actual_qty))),
             }

@@ -64,6 +64,42 @@ describe("blind start recovery", () => {
     expect(resume).toHaveBeenCalledWith({ company_id: company, baseline_id: baseline });
   });
 
+  it("retains the original start reference if the lease acknowledgement is malformed", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(token);
+    const start = vi.spyOn(api, "startBlindCount")
+      .mockResolvedValueOnce({ baseline_id: baseline, state: "unexpected" as never })
+      .mockResolvedValueOnce({ baseline_id: baseline, state: "active" });
+    mount("counter");
+    await settle();
+    button("blind-count-start")!.click();
+    await settle();
+    expect(loadBlindCountDraft(sessionStorage, company, "counter")).toEqual({ request });
+    button("blind-count-retry-start")!.click();
+    await settle();
+    expect(start.mock.calls).toEqual([[request], [request]]);
+    expect(loadBlindCountDraft(sessionStorage, company, "counter")?.baseline_id).toBe(baseline);
+  });
+
+  it("requires a read to confirm the lease when resume returns an unconfirmed state", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(token);
+    vi.spyOn(api, "startBlindCount").mockResolvedValue({ baseline_id: baseline, state: "expired" });
+    const resume = vi.spyOn(api, "resumeBlindCount").mockResolvedValue({ state: "expired" as never });
+    const read = vi.spyOn(api, "blindCountStatus").mockResolvedValue({ state: "active" });
+    mount("counter");
+    await settle();
+    button("blind-count-start")!.click();
+    await settle();
+    button("blind-count-resume")!.click();
+    await settle();
+    expect(button("blind-count-resume")).toBeNull();
+    expect(host.querySelector('[data-test="blind-count-state"]')?.getAttribute("data-state")).toBe("checking");
+    button("blind-count-check")!.click();
+    await settle();
+    expect(resume).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledExactlyOnceWith({ company_id: company, baseline_id: baseline });
+    expect(host.querySelector('[data-test="blind-count-state"]')?.getAttribute("data-state")).toBe("active");
+  });
+
   it("does not show another login's draft and hides a stale login after focus", async () => {
     storeBlindCountDraft(sessionStorage, "original", { request });
     vi.spyOn(api, "previewBlindCount").mockResolvedValue(scope);
@@ -82,6 +118,60 @@ describe("blind start recovery", () => {
     expect(changed).toHaveBeenCalledOnce();
     expect(button("blind-count-retry-start")).toBeNull();
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it("authenticates one mobile return before reopening the same unsent recount", async () => {
+    const refScope = { company_id: company, baseline_id: baseline };
+    const recount = vi.spyOn(api, "blindRecountStatus").mockResolvedValueOnce({ state: "required", scope })
+      .mockResolvedValueOnce({ state: "required", scope }).mockResolvedValueOnce({ state: "changed" });
+    const save = vi.spyOn(api, "saveBlindRecount");
+    let finish!: (value: Awaited<ReturnType<typeof api.context>>) => void;
+    const currentSession = { user: { login: "counter", name: "Counter" }, companies: [],
+      company_id: company, blind_count_workspace: true };
+    const auth = vi.spyOn(api, "context").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(currentSession);
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    sessionStorage.setItem(blindRecountHandoffKey(company, "counter"), baseline);
+    mount("counter");
+    await settle();
+    button("blind-recount-begin")!.click();
+    await settle();
+    const observed = () => host.querySelector<HTMLInputElement>('[data-test="blind-recount-observed"]');
+    observed()!.value = "٣";
+    observed()!.dispatchEvent(new Event("input"));
+    const leave = async () => {
+      hidden = true;
+      window.dispatchEvent(new Event("pagehide"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await settle();
+      expect(observed()).toBeNull();
+    };
+    const enter = async () => {
+      hidden = false;
+      window.dispatchEvent(new Event("pageshow"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+    };
+
+    await leave();
+    await enter();
+    expect(auth).toHaveBeenCalledExactlyOnceWith(company);
+    expect(recount).toHaveBeenCalledExactlyOnceWith(refScope);
+    expect(observed()).toBeNull();
+    finish(currentSession);
+    await settle();
+    expect(recount.mock.calls).toEqual([[refScope], [refScope]]);
+    expect(observed()?.value).toBe("٣");
+
+    await leave();
+    await enter();
+    expect(auth.mock.calls).toEqual([[company], [company]]);
+    expect(recount.mock.calls).toEqual([[refScope], [refScope], [refScope]]);
+    expect(observed()).toBeNull();
+    expect(button("blind-recount-save")).toBeNull();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("does not send when the draft cannot be stored", async () => {

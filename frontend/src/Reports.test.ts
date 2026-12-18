@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { t } from "./i18n";
 import Reports from "./Reports.vue";
 
@@ -78,6 +78,49 @@ describe("stock ageing report download", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["permission_denied", 403], ["authentication_required", 401], ["company_inactive", 409],
+  ] as const)("clears the previous summary and comparison after %s", async (code, status) => {
+    const operations = vi.mocked(api.operationsSummary);
+    const base = { business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+      sales: [{ currency: "EUR", total: "501" }], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" } };
+    operations.mockResolvedValueOnce(base)
+      .mockResolvedValueOnce({ ...base, sales: [{ currency: "EUR", total: "702" }] })
+      .mockRejectedValueOnce(new ApiError(code, status, "The report is no longer available."));
+    vi.spyOn(api, "backlog").mockResolvedValue([]);
+    await mount();
+    const compare = [...root.querySelectorAll("button")].find(b => b.textContent?.includes(t("priorPeriod")))!;
+    compare.click();
+    await flush();
+    expect(root.textContent).toContain("501 EUR");
+    expect(root.textContent).toContain("702");
+    root.querySelector('[data-test="reports-summary-period"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(root.textContent).not.toContain("501 EUR");
+    expect(root.textContent).not.toContain("702");
+    expect(root.querySelector('[data-test="reports-summary-period"]')).toBeNull();
+    expect(root.querySelector('[data-test="reports-summary-access-error"]')?.textContent).toBe(t("errors." + code));
+    expect(root.querySelector('[data-test="reports-summary-retry"]')).toBeNull();
+    expect(root.querySelector('[data-test="reports-backlog-history"]')).not.toBeNull();
+    expect(operations).toHaveBeenCalledTimes(3);
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last verified period visible during a temporary summary failure", async () => {
+    vi.mocked(api.operationsSummary).mockRejectedValueOnce(new ApiError("network", 0, "Temporary"));
+    await mount();
+    root.querySelector<HTMLButtonElement>('[data-test="reports-summary-retry"]')!.click();
+    await flush();
+    vi.mocked(api.operationsSummary).mockRejectedValueOnce(new ApiError("server", 503, "Temporary"));
+    root.querySelector('[data-test="reports-summary-period"]')!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(root.textContent).toContain("2026-12-01 – 2026-12-12");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe(t("loadFailed"));
+    expect(root.querySelector('[data-test="reports-summary-access-error"]')).toBeNull();
+    expect(download()).toBeDefined();
+  });
+
   it("uses the site date and month even when the browser still shows December", async () => {
     vi.setSystemTime(new Date("2026-12-31T22:30:00Z"));
     const summary = {
@@ -137,6 +180,96 @@ describe("stock ageing report download", () => {
     plan.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     expect(overview).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-05");
+  });
+
+  it("announces only the pending summary while an initial retry leaves audit rows usable", async () => {
+    const summary = {
+      business_date: "2026-12-12", period_start: "2026-12-01", period_end: "2026-12-12",
+      sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
+    };
+    let resolve!: (result: typeof summary) => void;
+    const pending = new Promise<typeof summary>(done => { resolve = done; });
+    const summaryRead = vi.mocked(api.operationsSummary).mockRejectedValueOnce(new Error("Offline")).mockReturnValueOnce(pending);
+    const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce({
+      rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Existing audit action", actor: "operator", target_user: "warehouse" }],
+      total: 1, page: 1, page_size: 20,
+    });
+    const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
+    await mount();
+    const loading = () => root.querySelector('[data-test="reports-summary-loading"]');
+    const retry = root.querySelector<HTMLButtonElement>('[data-test="reports-summary-retry"]')!;
+    expect(loading()).toBeNull();
+    retry.click();
+    await flush();
+    expect(loading()?.getAttribute("role")).toBe("status");
+    expect(loading()?.textContent).toBe(t("reportLoadingSummary"));
+    expect(root.textContent).toContain("Existing audit action");
+    expect(auditRead).toHaveBeenCalledTimes(1);
+    expect(backlogRead).toHaveBeenCalledTimes(1);
+    resolve(summary);
+    await flush();
+    expect(loading()).toBeNull();
+    expect(download().disabled).toBe(false);
+    expect(summaryRead.mock.calls).toEqual([["company-a"], ["company-a"]]);
+  });
+
+  it("keeps the displayed audit page on failure and retries the requested page without touching other reports", async () => {
+    const summaryRead = vi.mocked(api.operationsSummary);
+    const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
+    const row = (name: string) => ({
+      name, creation: "2026-12-12 10:00:00", action: name, actor: "operator", target_user: "warehouse",
+    });
+    const first = { rows: [row("Newest audit action")], total: 21, page: 1, page_size: 20 };
+    const second = { ...first, rows: [row("Earlier audit action")], page: 2 };
+    const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new Error("Temporary read failure")).mockResolvedValueOnce(second);
+    await mount();
+    const panel = root.querySelector('[data-test="reports-audit"]')!;
+    const pager = () => panel.querySelector('[data-test="reports-audit-page"]');
+    const action = (label: string) => [...panel.querySelectorAll("button")].find(button => button.textContent?.trim() === t(label))!;
+    expect(pager()?.textContent).toBe(t("ordersPage", { page: 1, pages: 2 }));
+    expect(action("reportPrevious").disabled).toBe(true);
+    action("reportNext").click();
+    await flush();
+    expect(panel.textContent).toContain("Newest audit action");
+    expect(pager()?.textContent).toBe(t("ordersPage", { page: 1, pages: 2 }));
+    action("reportRetryAudit").click();
+    await flush();
+    expect(panel.textContent).not.toContain("Newest audit action");
+    expect(panel.textContent).toContain("Earlier audit action");
+    expect(pager()?.textContent).toBe(t("ordersPage", { page: 2, pages: 2 }));
+    expect(action("reportNext").disabled).toBe(true);
+    expect(auditRead.mock.calls).toEqual([["company-a", 1], ["company-a", 2], ["company-a", 2]]);
+    expect(summaryRead).toHaveBeenCalledTimes(1);
+    expect(backlogRead).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["permission_denied", 403, "permission_denied"],
+    ["authentication_required", 401, "authentication_required"],
+    ["company_inactive", 409, "company_inactive"],
+    ["unknown", 403, "permission_denied"],
+  ] as const)("clears the previous audit page and stops retry on access refusal (%s)", async (code, status, label) => {
+    const backlogRead = vi.spyOn(api, "backlog").mockResolvedValue([]);
+    const auditRead = vi.mocked(api.operationsAudit).mockResolvedValueOnce({
+      rows: [{ name: "audit-1", creation: "2026-12-12 10:00:00", action: "Prior audit event", actor: "operator", target_user: "warehouse" }],
+      total: 21, page: 1, page_size: 20,
+    }).mockRejectedValueOnce(new ApiError(code, status, "Audit unavailable"));
+    await mount();
+    const panel = root.querySelector('[data-test="reports-audit"]')!;
+    expect(panel.textContent).toContain("Prior audit event");
+    const next = [...panel.querySelectorAll("button")].find(button => button.textContent?.trim() === t("reportNext"))!;
+    next.click();
+    await flush();
+    expect(panel.textContent).not.toContain("Prior audit event");
+    expect(panel.querySelector('[role="alert"]')?.textContent).toBe(t("errors." + label));
+    expect(panel.querySelector("button")).toBeNull();
+    expect(panel.querySelector('[data-test="reports-audit-page"]')).toBeNull();
+    expect(download().disabled).toBe(false);
+    expect(vi.mocked(api.operationsSummary)).toHaveBeenCalledTimes(1);
+    expect(backlogRead).toHaveBeenCalledTimes(1);
+    expect(auditRead.mock.calls).toEqual([["company-a", 1], ["company-a", 2]]);
   });
 
   it("downloads the file and releases its URL while the view remains active", async () => {

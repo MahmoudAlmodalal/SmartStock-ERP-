@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LabelButton from "./LabelButton.vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { api, type Build } from "./api";
 import { t } from "./i18n";
 
@@ -20,22 +20,60 @@ const selected = ref("");
 const serial = ref("");
 const reason = ref("");
 const inspected = ref(false);
+const returnContents = computed(() => JSON.stringify([
+  props.companyId, props.build.work_order, props.build.status, props.build.can_cancel, props.build.return_revision,
+  props.build.components.map(part =>
+    JSON.stringify([part.item_code, part.quantity, [...part.serials].sort()])).sort(),
+]));
+watch(returnContents, () => { inspected.value = false; }, { flush: "sync" });
 const cancelling = ref(false);
 const part = computed(() => props.build.components.find((c) => c.item_code === selected.value));
 const failed = computed(() => props.build.failures.at(-1));
 const sku = (item: string) => props.build.skus?.[item] ?? item;
 const request = () => ({ company_id: props.companyId, work_order: props.build.work_order });
-const pick = () => props.run(() => api.pickBuild({
-  ...request(), serial_numbers: scanned.value, operation_reference: crypto.randomUUID(),
-}));
-const quarantine = () => props.run(() => api.failBuildComponent({
-  ...request(), item_code: selected.value, serial: serial.value, reason: reason.value.trim(),
-  operation_reference: crypto.randomUUID(),
-}));
-const replace = () => props.run(() => api.replaceBuildComponent({
-  ...request(), item_code: failed.value!.item_code, serial: serial.value.trim(),
-  operation_reference: crypto.randomUUID(),
-}));
+const scope = computed(() => JSON.stringify([props.companyId, props.build.work_order, props.build.status]));
+const selectedEvidence = computed(() => JSON.stringify([scope.value, selected.value, part.value?.quantity,
+  [...(part.value?.serials ?? [])].sort()]));
+const canQuarantine = computed(() => !props.busy && !!part.value && !!reason.value.trim() &&
+  (props.build.status === "picked" || (props.build.status === "return_pending" && props.build.can_cancel)) &&
+  (!part.value.serials.length || part.value.serials.includes(serial.value)));
+watch(scope, () => {
+  scans.value = "";
+  selected.value = "";
+  cancelling.value = false;
+}, { flush: "sync" });
+watch(selectedEvidence, () => {
+  serial.value = "";
+  reason.value = "";
+}, { flush: "sync" });
+const pick = () => {
+  if (props.busy || props.build.status !== "released" || !matches.value) return;
+  return props.run(() => api.pickBuild({
+    ...request(), serial_numbers: scanned.value, operation_reference: crypto.randomUUID(),
+  }));
+};
+const quarantine = () => {
+  if (!canQuarantine.value) return;
+  return props.run(() => api.failBuildComponent({
+    ...request(), item_code: selected.value, serial: serial.value, reason: reason.value.trim(),
+    operation_reference: crypto.randomUUID(),
+  }));
+};
+const replace = () => {
+  const failure = failed.value;
+  if (props.busy || props.build.status !== "paused" || !failure || (failure.serial && !serial.value.trim())) return;
+  return props.run(() => api.replaceBuildComponent({
+    ...request(), item_code: failure.item_code, serial: serial.value.trim(),
+    operation_reference: crypto.randomUUID(),
+  }));
+};
+const returnParts = () => {
+  if (props.busy || !props.build.can_cancel || props.build.status !== "return_pending" || !inspected.value) return;
+  const revision = props.build.return_revision;
+  return props.run(() => api.confirmBuildReturn({
+    ...request(), inspected: true, ...(revision ? { return_revision: revision } : {}),
+  }));
+};
 const input = "block rounded border border-slate-500 px-2 min-h-11 max-w-full dark:bg-slate-800";
 const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabled:opacity-50";
 </script>
@@ -75,7 +113,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
       <summary class="cursor-pointer py-2 font-medium" data-test="build-fault">{{ t("buildFault") }}</summary>
       <form class="flex flex-wrap items-end gap-2" @submit.prevent="quarantine">
         <label>{{ t("buildPart") }}
-          <select v-model="selected" required :class="input" data-test="build-part" dir="ltr" @change="serial = ''">
+          <select v-model="selected" required :class="input" data-test="build-part" dir="ltr">
             <option disabled value="">—</option>
             <option v-for="c in build.components" :key="sku(c.item_code)" :value="c.item_code">{{ sku(c.item_code) }} × {{ c.quantity }}</option>
           </select>
@@ -89,7 +127,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
         <label>{{ t("buildReason") }}
           <input v-model="reason" :class="input" data-test="build-reason" required maxlength="140" dir="auto" />
         </label>
-        <button :class="button" :disabled="busy || !part || !reason.trim() || (!!part.serials.length && !serial)" data-test="build-quarantine">{{ t("buildQuarantine") }}</button>
+        <button :class="button" :disabled="!canQuarantine" data-test="build-quarantine">{{ t("buildQuarantine") }}</button>
       </form>
     </details>
     <template v-if="build.status === 'paused' && failed">
@@ -105,7 +143,7 @@ const button = "rounded border border-slate-500 px-3 min-h-11 font-medium disabl
     <div v-if="build.can_cancel && build.status === 'return_pending'" class="flex flex-wrap items-center gap-3">
       <label><input v-model="inspected" type="checkbox" data-test="build-inspect" /> {{ t("buildInspected") }}</label>
       <button type="button" :class="button" :disabled="busy || !inspected" data-test="build-return"
-        @click="run(() => api.confirmBuildReturn({ ...request(), inspected: true }))">{{ t("buildReturn") }}</button>
+        @click="returnParts">{{ t("buildReturn") }}</button>
     </div>
     <div v-else-if="build.can_cancel && ['released', 'picked', 'paused'].includes(build.status)" class="flex flex-wrap items-center gap-2">
       <button v-if="!cancelling" type="button" :class="button" :disabled="busy" data-test="build-cancel" @click="cancelling = true">{{ t("buildCancel") }}</button>

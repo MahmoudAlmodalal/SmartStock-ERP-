@@ -5,21 +5,33 @@ import WhatsAppShare from "./WhatsAppShare.vue";
 import { orderSummary } from "./whatsapp";
 import ActionDropdown from "./ActionDropdown.vue";
 import Pager from "./Pager.vue";
+import { wholeUnitQuantity } from "./unit-quantity";
+import { chosenShipmentQuantities, shipmentLimit, shipmentUnitQuantity, type ShipmentQuantityChoice } from "./shipment-quantity";
+import { chosenReturnQuantities, returnLotQuantity, type ReturnChoice } from "./return-quantity";
+import { readReturnAttempt, returnAttemptKey, type ReturnAttempt } from "./return-receipt-attempt";
+import { readReturnInspection, restoreInspectionScope, returnInspectionKey, type RecordedInspection, type ReturnInspectionScope } from "./return-inspection-readback";
+import { importDraftFingerprint, importHoldKey, readImportHold, storeImportHold } from "./import-hold-marker";
+import { cancellationHoldKey, clearCancellationHold, readCancellationHolds, readOrderCancellation, rememberCancellationHold, type CancellationTarget, type RecordedCancellation } from "./cancel-order-readback";
+import { readOrderConfirmation } from "./confirm-order-readback";
 import { useListing } from "./useListing";
 import PCBuilder from "./PCBuilder.vue";
 import { orderLabel, publicReference } from "./displayCode";
 import QuickOrder from "./QuickOrder.vue";
 import Quotes from "./Quotes.vue";
+import { formatRoute } from "./route";
+import SectionLinks from "./SectionLinks.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BillingDetails, type ImportResult, type ImportReview, type Invoice, type Order, type OrderShipment, type PickLine, type PortalReturn, type ReturnLine, type ReturnOption, type ShipmentReturn } from "./api";
 import CarrierLabel from "./CarrierLabel.vue";
 import AssemblyInspectionStatus from "./AssemblyInspectionStatus.vue";
+import AssignedPickHandoff from "./AssignedPickHandoff.vue";
 import BuildExceptions from "./BuildExceptions.vue";
 import SerialLookup from "./SerialLookup.vue";
 import orderImportTemplate from "./order-import-template.csv?raw";
-import { displayDate, numberFormat, t } from "./i18n";
+import { displayDate, locale, numberFormat, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialInvoice?: string; initialOrderReference?: string; caps?: string[] }>();
+const props = defineProps<{ companyId: string; initial?:string; status?:string; userLogin: string; billingRequired?: boolean; initialInvoice?: string; initialOrderReference?: string; initialOrderId?: string; assignedReferenceIssuance?: boolean; printingAllowed?: boolean; caps?: string[] }>();
+const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const entry = ref("ordersTitle");
 const lookupOpened = ref(false);
 const tabs = computed(() => ["ordersTitle", "newDirect",
@@ -40,6 +52,7 @@ async function orderSaved(code?: string | null, message = t("quoteConverted")) {
   orderHeading.value?.focus();
 }
 const orders = ref<Order[]>([]);
+const pinnedOrder = computed(() => props.initialOrderId?.trim().toLowerCase() ?? "");
 const inspectionTarget = ref("");
 const orderHeading = ref<HTMLElement>();
 const orderFilters = ref<HTMLFormElement>();
@@ -85,11 +98,37 @@ const importBlocked = computed(() => actionsBlocked.value || fileReading.value |
 const MAX_IMPORT_BYTES = 1_000_000; // Same preflight limit as the order parser.
 let fileReadRevision = 0;
 const result = ref<ImportResult | null>(null);
-const importUnconfirmed = ref(false);
+const importStorageIssue = ref(false);
+const importFingerprintMismatch = ref(false);
+const importKey = importHoldKey(props.companyId, props.userLogin);
+let restoredImport: string | null = null;
+try { restoredImport = readImportHold(sessionStorage, importKey); }
+catch { importStorageIssue.value = true; }
+const holdFingerprint = ref(restoredImport);
+const importUnconfirmed = ref(!!restoredImport);
+const importDraftReselect = ref(!!restoredImport);
+const importNeedsReconciliation = ref(false);
+const importAlreadyPresent = ref(false);
+const importDraftLocked = computed(() => actionsBlocked.value || (importUnconfirmed.value && !importDraftReselect.value));
+function releaseImportHold() {
+  try {
+    // Clean up only the marker we recorded or restored for this view.
+    if (readImportHold(sessionStorage, importKey) !== holdFingerprint.value) throw new Error("Seller import hold changed.");
+    sessionStorage.removeItem(importKey);
+    holdFingerprint.value = null;
+    importStorageIssue.value = false;
+    return true;
+  } catch {
+    importStorageIssue.value = true;
+    return false;
+  }
+}
 const importFieldErrors = ref<Partial<Record<"seller_account" | "marketplace" | "file_text", string>>>({});
 // A reply describes one set of inputs only; clear synchronously before setting a save result.
 watch([seller, marketplace, fileText], ([name, market, text], [oldName, oldMarket, oldText]) => {
   result.value = null;
+  importAlreadyPresent.value = false;
+  importFingerprintMismatch.value = false;
   if (name !== oldName) delete importFieldErrors.value.seller_account;
   if (market !== oldMarket) delete importFieldErrors.value.marketplace;
   if (text !== oldText) delete importFieldErrors.value.file_text;
@@ -105,15 +144,17 @@ let reviewRevision = 0;
 const picklist = ref<{ order_id: string; lines: PickLine[]; picked: PickLine[] } | null>(null);
 const loadingPickOrder = ref("");
 let pickListRevision = 0;
-onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; });
-const collect = ref<Record<string, number | string>>({});
+let printRevision = 0;
+watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, locale],
+  () => { ++printRevision; }, { flush: "sync" });
+onBeforeUnmount(() => { ++pickListRevision; ++reviewRevision; ++fileReadRevision; ++printRevision; ++inspectionRecoveryRevision; ++cancellationReadRevision; ++confirmationReadRevision; });
+const collect = ref<Record<string, string>>({});
 const collectSerials = ref<Record<string, string>>({});
 const lineKey = (line: PickLine) => line.reservation_id ?? (line.location_id + ":" + line.sku);
 const scans = (line: PickLine) => (collectSerials.value[lineKey(line)] ?? "").split(/[\r\n,]+/).map((serial) => serial.trim()).filter(Boolean);
 function collectedQuantity(line: PickLine): number {
   if (line.requires_serials) return scans(line).length;
-  const value = collect.value[lineKey(line)];
-  return value === "" ? NaN : Number(value);
+  return wholeUnitQuantity(collect.value[lineKey(line)] ?? "") ?? NaN;
 }
 const serialFormat = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
 function invalidCollected(line: PickLine): boolean {
@@ -143,10 +184,15 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
   requestedOrderQuery = query;
   requestedOrderStatus = status;
   try {
-    const listing = (status === "waiting" || /^SO-/i.test(query) || (props.initial && query === props.initial && !props.initialOrderReference))
+    const id = pinnedOrder.value;
+    const listing = id ? api.orderById(props.companyId, id) : (status === "waiting" || /^SO-/i.test(query) || (props.initial && query === props.initial && !props.initialOrderReference))
       ? api.orders(props.companyId, page, "", "", query, status) : status ? api.orders(props.companyId, page, query, status) :
       query ? api.orders(props.companyId, page, query) : api.orders(props.companyId, page);
     const list = await listing;
+    if (id && (!Array.isArray(list?.orders) || list.total !== list.orders.length || list.orders.length > 1 ||
+      list.orders.some(row => row.order_id !== id))) {
+      throw new ApiError("server", 502, "The requested order could not be verified.");
+    }
     const size = list.page_size ?? 100;
     const lastPage = Math.max(1, Math.ceil(list.total / size));
     if (page > lastPage && !list.orders.length) {
@@ -158,6 +204,7 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
     }
     const nextPage = list.page ?? page;
     const viewChanged = nextPage !== orderPage.value || query !== appliedOrderQuery.value || status !== appliedOrderStatus.value;
+    const openingLinkedOrder = !!id && !loaded.value && list.orders.length === 1;
     if (viewChanged) closeOrderPanels();
     appliedOrderQuery.value = query;
     appliedOrderStatus.value = status;
@@ -167,9 +214,11 @@ async function load(page = orderPage.value, query = appliedOrderQuery.value, sta
     orders.value = list.orders;
     refreshError.value = null;
     loaded.value = true;
-    if (viewChanged) {
+    if (viewChanged || openingLinkedOrder) {
       await nextTick();
-      orderHeading.value?.focus();
+      const heading = orderHeading.value;
+      if (!openingLinkedOrder || document.activeElement === document.body ||
+        heading?.closest('[data-test="orders"]')?.contains(document.activeElement)) heading?.focus();
     }
   } catch (e) {
     refreshError.value = e as ApiError;
@@ -272,7 +321,7 @@ async function openImportFile(event: Event) {
   const picker = event.target as HTMLInputElement;
   const file = picker.files?.[0];
   picker.value = "";
-  if (!file || actionsBlocked.value) return;
+  if (!file || importDraftLocked.value) return;
   resetFileRead();
   selectedFile.value = file.name;
   const revision = fileReadRevision;
@@ -295,26 +344,62 @@ async function openImportFile(event: Event) {
 }
 
 function send(dry: boolean) {
-  if (importBlocked.value) return;
+  if (importBlocked.value || (!dry && (importUnconfirmed.value || importStorageIssue.value || holdFingerprint.value))) return;
   const draft = { company_id: props.companyId, seller_account: seller.value.trim(), marketplace: marketplace.value.trim(), file_text: fileText.value };
   result.value = null;
   importFieldErrors.value = {};
   let createdOrders = false;
   return run(async () => {
+    importFingerprintMismatch.value = false;
+    if (!dry || importUnconfirmed.value) {
+      let fingerprint: string;
+      try { fingerprint = await importDraftFingerprint(draft, crypto.subtle); }
+      catch { importStorageIssue.value = true; return READ_ONLY_ORDER_ACTION; }
+      if (dry) {
+        if (!holdFingerprint.value || fingerprint !== holdFingerprint.value) {
+          importFingerprintMismatch.value = true;
+          return READ_ONLY_ORDER_ACTION;
+        }
+        importDraftReselect.value = false;
+      } else {
+        try {
+          if (readImportHold(sessionStorage, importKey) !== null) throw new Error("Another seller import is held.");
+          storeImportHold(sessionStorage, importKey, fingerprint);
+          holdFingerprint.value = fingerprint;
+        } catch { importStorageIssue.value = true; return READ_ONLY_ORDER_ACTION; }
+      }
+    }
     try {
       const response = await api.importOrders({ ...draft, dry_run: dry ? "1" : "0" });
+      if (!response || response.dry_run !== dry || !Array.isArray(response.problems)) {
+        throw new ApiError("server", 502, "Missing seller import acknowledgement.");
+      }
       if (!dry) {
         selectedFile.value = "";
+        releaseImportHold();
         fileText.value = "";
         createdOrders = response.orders_new > 0;
+      } else if (importUnconfirmed.value) {
+        // The preview can observe identical orders already present, but cannot attribute a past write.
+        const allPresent = response.dry_run === true && response.orders_new === 0 && response.orders_review === 0
+          && Number.isSafeInteger(response.orders_duplicate) && response.orders_duplicate > 0
+          && response.problems.length === 0 && (response.problems_total ?? 0) === 0;
+        importNeedsReconciliation.value = !allPresent;
+        if (allPresent && releaseImportHold()) {
+          fileText.value = "";
+          importUnconfirmed.value = false;
+          importDraftReselect.value = false;
+          importAlreadyPresent.value = true;
+        }
       }
       result.value = response;
-      importUnconfirmed.value = false;
     } catch (problem) {
-      if (!dry && problem instanceof ApiError && problem.uncertain) {
+      if (!dry && (problem instanceof TypeError || (problem instanceof ApiError && problem.uncertain))) {
         importUnconfirmed.value = true;
+        importNeedsReconciliation.value = false;
         return;
       }
+      if (!dry) releaseImportHold();
       if (!(problem instanceof ApiError) || problem.code !== "validation_error" || !problem.fields) throw problem;
       const { seller_account, marketplace: market, file_text } = problem.fields;
       if (!seller_account && !market && !file_text) throw problem;
@@ -364,11 +449,96 @@ function paymentSaved() {
   });
 }
 const billingReview = ref<{ orderId: string; shipment?: OrderShipment; details: BillingDetails } | null>(null);
-const issueInvoice = (o: Order, billing?: BillingDetails, shipmentId?: string) =>
+type InvoiceMarker = { orderId: string; shipmentId?: string };
+type InvoiceIssueScope = InvoiceMarker & { orderLabel?: string; deliveryNote?: string };
+const invoiceIssueKey = "smartstock:pending-sales-invoice:" + JSON.stringify([props.companyId, props.userLogin]);
+const invoiceIssueStorage = ref<"blocked" | "cleanup" | null>(null);
+const invoiceMarkerId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const pendingInvoiceIssue = ref<InvoiceIssueScope | null>(null);
+const invoiceNotYetFound = ref<InvoiceIssueScope | null>(null);
+const recoveredInvoiceNumber = ref("");
+const sameInvoiceScope = (a: InvoiceMarker, b: InvoiceMarker) =>
+  a.orderId === b.orderId && a.shipmentId === b.shipmentId;
+
+function readInvoiceMarker(): InvoiceMarker | null {
+  const raw = sessionStorage.getItem(invoiceIssueKey);
+  if (raw === null) return null;
+  const item = JSON.parse(raw) as InvoiceMarker;
+  if (!item || typeof item !== "object" || Object.keys(item).some(key => key !== "orderId" && key !== "shipmentId")
+    || typeof item.orderId !== "string" || !invoiceMarkerId.test(item.orderId)
+    || (item.shipmentId !== undefined && (typeof item.shipmentId !== "string" || !invoiceMarkerId.test(item.shipmentId)))) {
+    throw new Error("Invalid invoice verification reference.");
+  }
+  return { orderId: item.orderId, shipmentId: item.shipmentId };
+}
+try { pendingInvoiceIssue.value = readInvoiceMarker(); }
+catch { invoiceIssueStorage.value = "blocked"; }
+
+function releaseInvoiceMarker(scope: InvoiceMarker) {
+  try {
+    const saved = readInvoiceMarker();
+    if (saved && !sameInvoiceScope(saved, scope)) throw new Error("Invoice verification reference changed.");
+    if (saved) sessionStorage.removeItem(invoiceIssueKey);
+    pendingInvoiceIssue.value = null;
+    invoiceIssueStorage.value = null;
+  } catch { invoiceIssueStorage.value = "cleanup"; }
+}
+const invoiceReferenceLabel = (scope: InvoiceIssueScope) => {
+  const order = orders.value.find(row => row.order_id === scope.orderId);
+  return scope.deliveryNote || order?.shipments?.find(row => row.shipment_id === scope.shipmentId)?.delivery_note
+    || scope.orderLabel || order?.external_order_id || "";
+};
+function exactInvoice(data: Invoice, scope: InvoiceIssueScope): Invoice {
+  if (data?.order_id !== scope.orderId || (data.shipment_id ?? undefined) !== scope.shipmentId || !data.invoice?.trim()
+    || !data.delivery_note?.trim() || (scope.deliveryNote && data.delivery_note !== scope.deliveryNote)
+    || !data.synchronization || !Array.isArray(data.lines)) {
+    throw new ApiError("server", 502, "Missing or mismatched invoice acknowledgement.");
+  }
+  return data;
+}
+function recordIssuedInvoice(scope: InvoiceIssueScope, data: Invoice) {
+  invoicePanel.value = { order_id: scope.orderId, shipmentId: scope.shipmentId, data };
+  if (billingReview.value?.orderId === scope.orderId &&
+    billingReview.value.shipment?.shipment_id === scope.shipmentId) billingReview.value = null;
+}
+const issueInvoice = (o: Order, billing?: BillingDetails, shipment?: OrderShipment) =>
   run(async () => {
-    const data = await api.issueInvoice({ company_id: props.companyId, order_id: o.order_id, operation_reference: crypto.randomUUID(), billing, shipment_id: shipmentId });
-    invoicePanel.value = { order_id: o.order_id, shipmentId, data };
-    billingReview.value = null;
+    if (pendingInvoiceIssue.value) return READ_ONLY_ORDER_ACTION;
+    invoiceNotYetFound.value = null;
+    recoveredInvoiceNumber.value = "";
+    const scope: InvoiceIssueScope = {
+      orderId: o.order_id, orderLabel: o.external_order_id, shipmentId: shipment?.shipment_id, deliveryNote: shipment?.delivery_note,
+    };
+    try {
+      const existing = readInvoiceMarker();
+      if (existing) {
+        pendingInvoiceIssue.value = existing;
+        invoiceIssueStorage.value = null;
+        return READ_ONLY_ORDER_ACTION;
+      }
+      if (!invoiceMarkerId.test(scope.orderId) || (scope.shipmentId && !invoiceMarkerId.test(scope.shipmentId))) {
+        throw new Error("Invalid invoice verification scope.");
+      }
+      // Record only opaque IDs before the POST. Do not persist the billing form, names, or amounts.
+      sessionStorage.setItem(invoiceIssueKey, JSON.stringify({ orderId: scope.orderId, shipmentId: scope.shipmentId }));
+      pendingInvoiceIssue.value = scope;
+      invoiceIssueStorage.value = null;
+    } catch {
+      invoiceIssueStorage.value = "blocked";
+      return READ_ONLY_ORDER_ACTION;
+    }
+    try {
+      const data = await api.issueInvoice({ company_id: props.companyId, order_id: scope.orderId,
+        operation_reference: crypto.randomUUID(), billing, shipment_id: scope.shipmentId });
+      recordIssuedInvoice(scope, exactInvoice(data, scope));
+      releaseInvoiceMarker(scope);
+    } catch (e) {
+      if (e instanceof ApiError && !e.uncertain) {
+        releaseInvoiceMarker(scope);
+        throw e;
+      }
+      return READ_ONLY_ORDER_ACTION;
+    }
   });
 const invoiceChoice = ref("");
 const billableShipments = (order: Order) => (order.shipments ?? []).filter(
@@ -379,25 +549,53 @@ function chooseInvoice(order: Order) {
   if (shipments.length === 1) beginInvoice(order, shipments[0]);
   else invoiceChoice.value = invoiceChoice.value === order.order_id ? "" : order.order_id;
 }
+const checkIssuedInvoice = () => run(async () => {
+  const scope = pendingInvoiceIssue.value;
+  if (!scope) return READ_ONLY_ORDER_ACTION;
+  if (invoiceIssueStorage.value === "cleanup") {
+    releaseInvoiceMarker(scope);
+    return READ_ONLY_ORDER_ACTION;
+  }
+  try {
+    const data = exactInvoice(await api.getInvoice(props.companyId, scope.orderId, scope.shipmentId), scope);
+    recordIssuedInvoice(scope, data);
+    recoveredInvoiceNumber.value = data.invoice;
+    releaseInvoiceMarker(scope);
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "invoice_not_found" || e.status !== 404) throw e;
+    invoiceNotYetFound.value = scope;
+    releaseInvoiceMarker(scope);
+  }
+});
 function beginInvoice(order: Order, shipment?: OrderShipment) {
   invoiceChoice.value = "";
-  if (!props.billingRequired) return issueInvoice(order, undefined, shipment?.shipment_id);
+  if (actionsBlocked.value || pendingInvoiceIssue.value) return;
+  if (!props.billingRequired) return issueInvoice(order, undefined, shipment);
+  if (billingReview.value?.orderId === order.order_id &&
+    billingReview.value.shipment?.shipment_id === shipment?.shipment_id) return;
   billingReview.value = { orderId: order.order_id, shipment, details: { country: "", buyer_type: "b2c", name: "" } };
 }
 function confirmInvoice(order: Order, billing: BillingDetails) {
-  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing, billingReview.value?.shipment?.shipment_id);
+  if (pendingInvoiceIssue.value) return;
+  void issueInvoice(order, billing.buyer_type === "b2c" ? { country: billing.country, buyer_type: "b2c", name: billing.name } : billing, billingReview.value?.shipment);
 }
 const showInvoice = (o: Order, shipmentId?: string) =>
   run(async () => {
-    invoicePanel.value = invoicePanel.value?.order_id === o.order_id && invoicePanel.value.shipmentId === shipmentId
-      ? null : { order_id: o.order_id, shipmentId, data: await api.getInvoice(props.companyId, o.order_id, shipmentId) };
+    if (invoicePanel.value?.order_id === o.order_id && invoicePanel.value.shipmentId === shipmentId) {
+      invoicePanel.value = null;
+      return READ_ONLY_ORDER_ACTION;
+    }
+    const shipment = shipmentId ? o.shipments?.find(row => row.shipment_id === shipmentId) : undefined;
+    const expectedInvoice = shipmentId ? shipment?.sales_invoice : o.sales_invoice;
+    const data = exactInvoice(await api.getInvoice(props.companyId, o.order_id, shipmentId), {
+      orderId: o.order_id, shipmentId, deliveryNote: shipment?.delivery_note,
+    });
+    if (expectedInvoice && data.invoice !== expectedInvoice) {
+      throw new ApiError("server", 502, "The reply identifies a different invoice.");
+    }
+    invoicePanel.value = { order_id: o.order_id, shipmentId, data };
+    return READ_ONLY_ORDER_ACTION;
   });
-const refreshInvoiceStatus = () => run(async () => {
-  const panel = invoicePanel.value;
-  if (!panel) return;
-  const data = await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId);
-  if (invoicePanel.value === panel) panel.data.synchronization = data.synchronization;
-});
 const earlier = ref<"" | "posted" | "not_posted">("");
 const earlierRef = ref("");
 const failureReason = computed(() => {
@@ -407,35 +605,82 @@ const failureReason = computed(() => {
   if (sync.last_failure_code === "closed_period") return t("closedPeriod");
   return t("destinationRejected");
 });
+const invoiceStatusUnverified = ref(false);
+function requireInvoiceStatusRead() {
+  invoiceStatusUnverified.value = true;
+  earlier.value = "";
+  earlierRef.value = "";
+}
+const refreshInvoiceStatus = () => run(async () => {
+  const panel = invoicePanel.value;
+  if (!panel) return READ_ONLY_ORDER_ACTION;
+  try {
+    const data = exactInvoice(await api.getInvoice(props.companyId, panel.order_id, panel.shipmentId), {
+      orderId: panel.order_id, shipmentId: panel.shipmentId, deliveryNote: panel.data.delivery_note,
+    });
+    if (invoicePanel.value !== panel) return READ_ONLY_ORDER_ACTION;
+    if (data.invoice !== panel.data.invoice) throw new ApiError("server", 502, "The reply identifies a different invoice.");
+    panel.data.synchronization = data.synchronization;
+    invoiceStatusUnverified.value = false;
+  } catch (failure) {
+    if (invoicePanel.value === panel) requireInvoiceStatusRead();
+    if (failure instanceof ApiError && ["authentication_required", "permission_denied"].includes(failure.code)) throw failure;
+  }
+  return READ_ONLY_ORDER_ACTION;
+});
 const transferStatus = computed(() => invoicePanel.value?.data.synchronization.status);
 watch([invoicePanel, transferStatus], () => {
   earlier.value = "";
   earlierRef.value = "";
 });
+watch(invoicePanel, () => { invoiceStatusUnverified.value = false; });
 const canRetryTransfer = computed(() => {
   const sync = invoicePanel.value?.data.synchronization;
-  return !!sync && !["DATEV","generic"].includes(sync.destination) && (
+  return !invoiceStatusUnverified.value && !!sync && !["DATEV","generic"].includes(sync.destination) && (
     sync.status === "pending" || (sync.status === "needs_reconciliation" &&
       (earlier.value === "not_posted" || (earlier.value === "posted" && !!earlierRef.value.trim())))
   );
 });
 function retryTransfer() {
-  const data = invoicePanel.value?.data;
-  if (!data || busy.value || !canRetryTransfer.value) return;
+  const panel = invoicePanel.value;
+  const data = panel?.data;
+  if (!panel || !data || actionsBlocked.value || !canRetryTransfer.value) return;
   const earlierPosting = earlier.value;
   const body = { company_id: props.companyId, invoice: data.invoice, operation_reference: crypto.randomUUID() };
   const payload = transferStatus.value === "needs_reconciliation" && earlierPosting
     ? { ...body, earlier_posting: earlierPosting, external_reference: earlierPosting === "posted" ? earlierRef.value.trim() : undefined }
     : body;
+  const destination = data.synchronization.destination;
   return run(async () => {
-    const r = await api.retryTransfer(payload);
-    data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference, last_failure_code: r.last_failure_code };
+    try {
+      const r = await api.retryTransfer(payload);
+      if (invoicePanel.value !== panel) return READ_ONLY_ORDER_ACTION;
+      if (r?.invoice !== data.invoice || r.destination !== destination ||
+        !["pending", "in_flight", "needs_reconciliation", "confirmed"].includes(r.status) ||
+        (r.status === "confirmed" && (typeof r.external_reference !== "string" || !r.external_reference.trim()))) {
+        throw new ApiError("server", 502, "Missing exact accounting transfer acknowledgement.");
+      }
+      data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference, last_failure_code: r.last_failure_code };
+    } catch (failure) {
+      if (failure instanceof ApiError && !failure.uncertain && failure.code !== "transfer_not_retryable") throw failure;
+      if (invoicePanel.value === panel) requireInvoiceStatusRead();
+      return READ_ONLY_ORDER_ACTION;
+    }
   });
 }
-type QuantityChoice = Pick<ReturnOption, "item_code" | "sku" | "quantity"> & { selected: number | string };
-type ReturnChoice = ReturnOption & { selected: number | string; selectedSerials: string[]; lotQuantities: Record<string, number> };
+type QuantityChoice = ShipmentQuantityChoice & Pick<ReturnOption, "sku">;
 const returnSelection = ref<{ orderId: string; shipment?: OrderShipment; lines: ReturnChoice[] } | null>(null);
-const returnReferences = new Map<string, string>();
+const selectedReturnLines = computed(() => chosenReturnQuantities(returnSelection.value?.lines ?? []));
+const returnKey = returnAttemptKey(props.companyId, props.userLogin);
+const returnStorageError = ref(false);
+const returnSettled = ref(false);
+const receivedReturn = ref<{ orderLabel: string; voucher: string } | null>(null);
+function recoverReturn(): ReturnAttempt | null {
+  try { return readReturnAttempt(sessionStorage, returnKey, props.companyId); }
+  catch { returnStorageError.value = true; return null; }
+}
+const pendingReturn = ref<ReturnAttempt | null>(recoverReturn());
+const returnBlocked = computed(() => actionsBlocked.value || !!pendingReturn.value || returnStorageError.value);
 const returnHistory = ref<{ orderId: string; shipment?: OrderShipment; rows: ShipmentReturn[] } | null>(null);
 function historyIsOpen(o: Order, shipment?: OrderShipment) {
   return returnHistory.value?.orderId === o.order_id && returnHistory.value.shipment?.shipment_id === shipment?.shipment_id;
@@ -450,59 +695,160 @@ const showReturnHistory = (o: Order, shipment?: OrderShipment) => run(async () =
 });
 const showReturnSelection = (o: Order, shipment?: OrderShipment) => run(async () => {
   const { lines } = await api.returnableItems(props.companyId, o.order_id, shipment?.shipment_id);
-  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: 0, selectedSerials: [], lotQuantities: {} })) };
+  returnSelection.value = { orderId: o.order_id, shipment, lines: lines.map((line) => ({ ...line, selected: "0", selectedSerials: [], lotQuantities: {} })) };
 });
 const returnShipment = (o: Order, lines?: ReturnLine[], shipment?: OrderShipment) => run(async () => {
-  const key = JSON.stringify([o.order_id, shipment?.shipment_id, lines]);
-  const reference = returnReferences.get(key) ?? crypto.randomUUID();
-  returnReferences.set(key, reference);
-  await api.returnShipment({ company_id: props.companyId, order_id: o.order_id, shipment_id: shipment?.shipment_id, operation_reference: reference, lines });
-  returnReferences.delete(key);
-  returnSelection.value = null;
-  if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
-  if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
+  if (pendingReturn.value || returnStorageError.value) return READ_ONLY_ORDER_ACTION;
+  const delivery = shipment?.delivery_note;
+  const request = { company_id: props.companyId, order_id: o.order_id, shipment_id: shipment?.shipment_id,
+    operation_reference: crypto.randomUUID(), lines };
+  const attempt = { request, orderLabel: o.external_order_id, delivery };
+  try {
+    const saved = readReturnAttempt(sessionStorage, returnKey, props.companyId);
+    if (saved) { pendingReturn.value = saved; return READ_ONLY_ORDER_ACTION; }
+    sessionStorage.setItem(returnKey, JSON.stringify(attempt));
+  } catch {
+    returnStorageError.value = true;
+    return READ_ONLY_ORDER_ACTION;
+  }
+  pendingReturn.value = attempt;
+  receivedReturn.value = null;
+  await postReturnReceipt(attempt, false);
 });
-const chosenQuantities = (lines: QuantityChoice[]) => lines.filter((line) => Number(line.selected) > 0)
-  .map((line) => ({ item_code: line.item_code, quantity: Number(line.selected) }));
-function chosenReturns(lines: ReturnChoice[]): ReturnLine[] {
-  return lines.map((line) => {
-    if (line.tracking === "serial") {
-      return { item_code: line.item_code, quantity: line.selectedSerials.length, serial_numbers: [...line.selectedSerials].sort() };
-    }
-    if (line.tracking === "batch") {
-      const batches = Object.fromEntries(Object.entries(line.lotQuantities).filter(([, qty]) => qty > 0));
-      return { item_code: line.item_code, quantity: Object.values(batches).reduce((sum, qty) => sum + qty, 0), batches };
-    }
-    return { item_code: line.item_code, quantity: Number(line.selected) };
-  }).filter((line) => line.quantity > 0);
+
+function clearReturnAttempt(attempt: ReturnAttempt) {
+  try {
+    const current = readReturnAttempt(sessionStorage, returnKey, props.companyId);
+    if (current?.request.operation_reference === attempt.request.operation_reference) sessionStorage.removeItem(returnKey);
+    pendingReturn.value = current && current.request.operation_reference !== attempt.request.operation_reference ? current : null;
+    returnStorageError.value = returnSettled.value = false;
+  } catch { returnStorageError.value = true; }
 }
+
+async function postReturnReceipt(attempt: ReturnAttempt, retry: boolean) {
+  let result;
+  try {
+    result = await api.returnShipment(attempt.request);
+    if (result?.order_id !== attempt.request.order_id || (attempt.delivery && result.delivery_note !== attempt.delivery) || !result.delivery_return
+      || !["return_inspection", "partially_returned", "returned"].includes(result.status)) {
+      throw new ApiError("server", 502, "Missing acknowledgement for the selected return.");
+    }
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.uncertain) return;
+    if (!retry && failure instanceof ApiError && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
+      returnSettled.value = true;
+      clearReturnAttempt(attempt);
+    }
+    throw failure;
+  }
+  receivedReturn.value = { orderLabel: attempt.orderLabel, voucher: result.delivery_return };
+  returnSettled.value = true;
+  clearReturnAttempt(attempt);
+  returnSelection.value = null;
+  const o = orders.value.find(row => row.order_id === attempt.request.order_id);
+  const shipment = o?.shipments?.find(row => row.shipment_id === attempt.request.shipment_id);
+  if (o && (!attempt.request.shipment_id || shipment) && historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
+  if (o && portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
+}
+
+const retryReturnReceipt = () => run(async () => {
+  const attempt = pendingReturn.value;
+  if (!attempt) return READ_ONLY_ORDER_ACTION;
+  if (returnSettled.value) { clearReturnAttempt(attempt); return READ_ONLY_ORDER_ACTION; }
+  await postReturnReceipt(attempt, true);
+});
 function submitReturnSelection(o: Order) {
   const selection = returnSelection.value;
-  if (!selection) return;
-  const lines = chosenReturns(selection.lines);
-  if (lines.length) void returnShipment(o, lines, selection.shipment);
+  const lines = selectedReturnLines.value;
+  if (selection?.orderId !== o.order_id || returnBlocked.value || !lines?.length) return;
+  void returnShipment(o, lines, selection.shipment);
 }
+const inspectionKey = returnInspectionKey(props.companyId, props.userLogin);
+function restorePendingInspection(): ReturnInspectionScope | null {
+  try { return restoreInspectionScope(sessionStorage, inspectionKey, props.companyId); }
+  catch { return null; }
+}
+const pendingInspection = ref(restorePendingInspection());
+const inspectionNeedsOpenTab = ref(false);
+const inspectionEvidence = ref<{ voucher: string; result: Extract<RecordedInspection, { status: "recorded" }> } | null>(null);
+const inspectionReadState = ref<"unconfirmed" | "quarantined" | null>(null);
+const inspectionBlocked = computed(() => returnBlocked.value || !!pendingInspection.value);
+let inspectionRecoveryRevision = 0;
 const inspectReturn = (o: Order, disposition: "restock" | "scrap", shipment?: OrderShipment) => run(async () => {
-  await api.inspectReturn({
+  if (pendingReturn.value || returnStorageError.value || pendingInspection.value) return READ_ONLY_ORDER_ACTION;
+  const scope = {
     company_id: props.companyId,
     order_id: o.order_id,
     shipment_id: shipment?.shipment_id,
-    operation_reference: crypto.randomUUID(),
-    return_id: (shipment ? shipment.return_id : o.partial_return_id) || undefined,
-    disposition,
-    location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
-  });
+    return_id: (shipment ? shipment.return_id : o.partial_return_id) ?? null,
+    delivery_return: (shipment ? shipment.delivery_return : o.delivery_return) ?? "",
+  };
+  const revision = ++inspectionRecoveryRevision;
+  inspectionEvidence.value = null;
+  inspectionReadState.value = null;
+  try {
+    const ack = await api.inspectReturn({
+      company_id: scope.company_id,
+      order_id: scope.order_id,
+      shipment_id: scope.shipment_id,
+      operation_reference: crypto.randomUUID(),
+      return_id: scope.return_id || undefined,
+      disposition,
+      location_id: disposition === "restock" ? selectedReturnShelf.value[shipment?.shipment_id ?? o.order_id] : undefined,
+    });
+    if (!ack || !["partially_returned", "returned"].includes(ack.status)) throw new ApiError("server", 502, "Missing inspection acknowledgement.");
+  } catch (failure) {
+    if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
+    if (!(failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) || !scope.delivery_return) throw failure;
+    pendingInspection.value = scope;
+    try {
+      sessionStorage.setItem(inspectionKey, JSON.stringify(scope));
+      inspectionNeedsOpenTab.value = false;
+    } catch { inspectionNeedsOpenTab.value = true; }
+    return READ_ONLY_ORDER_ACTION;
+  }
+  if (revision !== inspectionRecoveryRevision) return READ_ONLY_ORDER_ACTION;
   if (historyIsOpen(o, shipment)) await refreshReturnHistory(o, shipment);
   if (portalReturns.value?.orderId === o.order_id) await loadPortalReturns(o);
 });
-async function printInvoice(o: Order, shipmentId?: string) {
+const checkReturnInspection = () => run(async () => {
+  const scope = pendingInspection.value;
+  if (!scope || scope.company_id !== props.companyId) return READ_ONLY_ORDER_ACTION;
+  const revision = ++inspectionRecoveryRevision;
+  const result = await readReturnInspection(scope, api.returnHistory);
+  if (revision !== inspectionRecoveryRevision || pendingInspection.value !== scope || props.companyId !== scope.company_id) return READ_ONLY_ORDER_ACTION;
+  if (result.status !== "recorded") {
+    inspectionReadState.value = result.status;
+    return READ_ONLY_ORDER_ACTION;
+  }
+  inspectionEvidence.value = { voucher: scope.delivery_return, result };
+  pendingInspection.value = null;
+  inspectionNeedsOpenTab.value = false;
+  try { sessionStorage.removeItem(inspectionKey); } catch { /* A restored marker can only read again. */ }
+  const order = orders.value.find(row => row.order_id === scope.order_id);
+  const shipment = order?.shipments?.find(row => row.shipment_id === scope.shipment_id);
+  if (order && (!scope.shipment_id || shipment) && historyIsOpen(order, shipment)) await refreshReturnHistory(order, shipment);
+  if (order && portalReturns.value?.orderId === order.order_id) await loadPortalReturns(order);
+});
+async function openPrint(fetchHtml: () => Promise<string>) {
+  if (props.printingAllowed === false) return;
+  const revision = ++printRevision;
   error.value = null;
   try {
-    window.open(URL.createObjectURL(new Blob([await api.printInvoice(props.companyId, o.order_id, shipmentId)], { type: "text/html" })), "_blank");
+    const html = await fetchHtml();
+    if (revision !== printRevision) return;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    try {
+      window.open(url, "_blank", "noopener");
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
   } catch (e) {
-    error.value = e as ApiError;
+    if (revision === printRevision) error.value = e as ApiError;
   }
 }
+const printInvoice = (o: Order, shipmentId?: string) =>
+  openPrint(() => api.printInvoice(props.companyId, o.order_id, shipmentId));
 const buildShort = ref<Record<string, { item_code: string; missing: number }[]>>({});
 const assemble = (o: Order) =>
   run(async () => {
@@ -590,10 +936,119 @@ const confirmBuildSerial = (o: Order) => run(async () => {
   pendingTrackedCompletion.value = attempt;
   await sendTrackedCompletion(attempt);
 });
-const confirm = (o: Order) => run(() => api.confirmOrder({ company_id: props.companyId, order_id: o.order_id }));
-const cancel = (o: Order) => run(() => {
+const confirmationStorageIssue = ref(false);
+const confirmationKey = "smartstock:pending-order-confirmations:" + JSON.stringify([props.companyId, props.userLogin]);
+function recoverConfirmations() {
+  try {
+    return new Map(readCancellationHolds(sessionStorage, confirmationKey, props.companyId)
+      .map(target => [target.orderId, { target, shortage: false }]));
+  } catch {
+    confirmationStorageIssue.value = true;
+    return new Map<string, { target: CancellationTarget; shortage: boolean }>();
+  }
+}
+const confirmationHolds = ref(recoverConfirmations());
+function releaseConfirmation(target: CancellationTarget) {
+  try {
+    clearCancellationHold(sessionStorage, confirmationKey, target);
+    confirmationHolds.value.delete(target.orderId);
+    confirmationStorageIssue.value = false;
+  } catch { confirmationStorageIssue.value = true; }
+}
+const pendingConfirmations = computed(() => [...confirmationHolds.value.values()]);
+const confirmationEvidence = ref<{ target: CancellationTarget; salesOrder: string } | null>(null);
+let confirmationReadRevision = 0;
+
+const confirm = (o: Order) => run(async () => {
+  if (confirmationStorageIssue.value || confirmationHolds.value.has(o.order_id) || heldCancellations.value.has(o.order_id)) return READ_ONLY_ORDER_ACTION;
+  const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
+  const revision = ++confirmationReadRevision;
+  confirmationEvidence.value = null;
+  try { rememberCancellationHold(sessionStorage, confirmationKey, target); }
+  catch { confirmationStorageIssue.value = true; return READ_ONLY_ORDER_ACTION; }
+  confirmationHolds.value.set(target.orderId, { target, shortage: false });
+  try {
+    const reply = await api.confirmOrder({ company_id: target.companyId, order_id: target.orderId });
+    if (reply?.order_id !== target.orderId || !["confirmed", "shortage"].includes(reply.status)) {
+      throw new ApiError("server", 502, "Missing order confirmation acknowledgement.");
+    }
+  } catch (failure) {
+    if (revision !== confirmationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+    if (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) return READ_ONLY_ORDER_ACTION;
+    releaseConfirmation(target);
+    throw failure;
+  }
+  if (revision === confirmationReadRevision && props.companyId === target.companyId) releaseConfirmation(target);
+});
+
+const checkConfirmation = (target: CancellationTarget) => run(async () => {
+  if (props.companyId !== target.companyId || !confirmationHolds.value.has(target.orderId)) return READ_ONLY_ORDER_ACTION;
+  const revision = ++confirmationReadRevision;
+  const recorded = await readOrderConfirmation(target, api.cancellationOrderLookup);
+  if (revision !== confirmationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+  if (recorded.status !== "confirmed") {
+    confirmationHolds.value.set(target.orderId, { target, shortage: recorded.status === "shortage" });
+    return READ_ONLY_ORDER_ACTION;
+  }
+  releaseConfirmation(target);
+  confirmationEvidence.value = { target, salesOrder: recorded.salesOrder };
+});
+const cancellationKey = cancellationHoldKey(props.companyId, props.userLogin);
+const cancellationStorageWarning = ref(false);
+function recoverCancellations() {
+  try {
+    return new Map(readCancellationHolds(sessionStorage, cancellationKey, props.companyId).map(target => [target.orderId, target]));
+  } catch {
+    cancellationStorageWarning.value = true;
+    return new Map<string, CancellationTarget>();
+  }
+}
+const heldCancellations = ref(recoverCancellations());
+function releaseCancellation(target: CancellationTarget) {
+  try {
+    clearCancellationHold(sessionStorage, cancellationKey, target);
+    heldCancellations.value.delete(target.orderId);
+    checkedUnresolved.value.delete(target.orderId);
+    cancellationStorageWarning.value = false;
+  } catch { cancellationStorageWarning.value = true; }
+}
+const pendingCancellations = computed(() => [...heldCancellations.value.values()]);
+const checkedUnresolved = ref(new Set<string>());
+const cancellationEvidence = ref<{ target: CancellationTarget; status: Exclude<RecordedCancellation, "unconfirmed"> } | null>(null);
+let cancellationReadRevision = 0;
+const cancel = (o: Order) => run(async () => {
+  if (heldCancellations.value.has(o.order_id) || cancellationStorageWarning.value) return READ_ONLY_ORDER_ACTION;
   if (loadingPickOrder.value === o.order_id || picklist.value?.order_id === o.order_id) closePickList();
-  return api.cancelOrder({ company_id: props.companyId, order_id: o.order_id });
+  const target = { companyId: props.companyId, orderId: o.order_id, orderReference: o.external_order_id };
+  const revision = ++cancellationReadRevision;
+  cancellationEvidence.value = null;
+  try { rememberCancellationHold(sessionStorage, cancellationKey, target); }
+  catch { cancellationStorageWarning.value = true; return READ_ONLY_ORDER_ACTION; }
+  heldCancellations.value.set(target.orderId, target);
+  try {
+    const reply = await api.cancelOrder({ company_id: target.companyId, order_id: target.orderId });
+    if (reply?.order_id !== target.orderId || !["cancelled", "return_pending"].includes(reply.status)) {
+      throw new ApiError("server", 502, "Missing cancellation acknowledgement.");
+    }
+  } catch (failure) {
+    if (revision !== cancellationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+    if (failure instanceof TypeError || (failure instanceof ApiError && failure.uncertain)) return READ_ONLY_ORDER_ACTION;
+    releaseCancellation(target);
+    throw failure;
+  }
+  if (revision === cancellationReadRevision && props.companyId === target.companyId) releaseCancellation(target);
+});
+const checkCancellation = (target: CancellationTarget) => run(async () => {
+  if (props.companyId !== target.companyId || !heldCancellations.value.has(target.orderId)) return READ_ONLY_ORDER_ACTION;
+  const revision = ++cancellationReadRevision;
+  const status = await readOrderCancellation(target, api.cancellationOrderLookup);
+  if (revision !== cancellationReadRevision || props.companyId !== target.companyId) return READ_ONLY_ORDER_ACTION;
+  if (status === "unconfirmed") {
+    checkedUnresolved.value.add(target.orderId);
+    return READ_ONLY_ORDER_ACTION;
+  }
+  releaseCancellation(target);
+  cancellationEvidence.value = { target, status };
 });
 function closePickList() {
   pickListRevision++;
@@ -602,7 +1057,7 @@ function closePickList() {
 }
 function openPickList(o: Order, data: Awaited<ReturnType<typeof api.pickList>>) {
   picklist.value = { order_id: o.order_id, lines: data.lines, picked: data.picked ?? [] };
-  collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), line.quantity]));
+  collect.value = Object.fromEntries(data.lines.map((line) => [lineKey(line), String(line.quantity)]));
   collectSerials.value = {};
 }
 const showPickList = async (o: Order) => {
@@ -647,24 +1102,9 @@ const pickCollected = (o: Order) =>
     await api.confirmPick({ company_id: props.companyId, order_id: o.order_id, picked });
     picklist.value = null;
   });
-async function printParts(o: Order) {
-  error.value = null;
-  try {
-    const html = await api.printBuildPickList(props.companyId, o.work_order ?? "");
-    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
-  } catch (e) {
-    error.value = e as ApiError;
-  }
-}
-async function print(o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) {
-  error.value = null;
-  try {
-    const html = await api.printDocument(props.companyId, o.order_id, document, shipmentId);
-    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
-  } catch (e) {
-    error.value = e as ApiError;
-  }
-}
+const printParts = (o: Order) => openPrint(() => api.printBuildPickList(props.companyId, o.work_order ?? ""));
+const print = (o: Order, document: "pick_list" | "delivery_note", shipmentId?: string) =>
+  openPrint(() => api.printDocument(props.companyId, o.order_id, document, shipmentId));
 type ShipmentLine = { item_code: string; quantity: number };
 type DispatchAttempt = {
   request: { company_id: string; order_id: string; operation_reference: string; lines: ShipmentLine[] };
@@ -674,6 +1114,12 @@ const shipmentKey = "smartstock:pending-shipment:" + JSON.stringify([props.compa
 const pendingShipment = ref<DispatchAttempt | null>(readPendingShipment());
 const shipmentStorageError = ref(false);
 const dispatchSelection = ref<{ orderId: string; lines: QuantityChoice[] } | null>(null);
+const selectedShipmentLines = computed(() => chosenShipmentQuantities(dispatchSelection.value?.lines ?? []));
+function submitSelectedShipment(o: Order) {
+  const lines = selectedShipmentLines.value;
+  if (actionsBlocked.value || pendingShipment.value || dispatchSelection.value?.orderId !== o.order_id || !lines?.length) return;
+  void dispatchShipment(o, lines);
+}
 
 function validShipmentLines(lines: unknown): lines is ShipmentLine[] {
   return Array.isArray(lines) && lines.length >= 1 && lines.length <= 100 &&
@@ -750,7 +1196,7 @@ const dispatch = (o: Order) => run(async () => {
 const chooseShipment = (o: Order) => run(async () => {
   if (pendingShipment.value) return;
   const { lines } = await api.shipmentOptions(props.companyId, o.order_id);
-  dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: 0 })) };
+  dispatchSelection.value = { orderId: o.order_id, lines: lines.map((line) => ({ ...line, selected: "0" })) };
 });
 const dispatchShipment = (o: Order, lines?: ShipmentLine[]) => run(async () => {
   if (pendingShipment.value) return;
@@ -812,6 +1258,26 @@ onMounted(() => {
       <button type="button" :class="[button, 'mt-2 border border-slate-500']" :disabled="busy" data-test="orders-refresh" @click="retryLoad()">{{ t("ordersRefreshRetry") }}</button>
     </div>
     <template v-if="loaded && error?.code !== 'permission_denied' && refreshError?.code !== 'permission_denied' && refreshError?.code !== 'authentication_required'">
+      <p v-if="invoiceIssueStorage" role="alert" data-test="invoice-issue-storage">
+        {{ t(invoiceIssueStorage === 'cleanup' ? "repairActivityCleanupError" : "invoiceIssueStorageBlocked") }}
+      </p>
+      <div v-if="pendingInvoiceIssue" class="space-y-2 rounded border border-amber-600 p-3" data-test="invoice-issue-pending">
+        <p v-if="invoiceIssueStorage !== 'cleanup'" role="status">
+          {{ t(invoiceReferenceLabel(pendingInvoiceIssue) ? "invoiceIssueUnclear" : "invoiceIssueUnclearReload",
+            { reference: invoiceReferenceLabel(pendingInvoiceIssue) }) }}
+        </p>
+        <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+          data-test="invoice-issue-check" @click="checkIssuedInvoice">
+          {{ t(invoiceIssueStorage === 'cleanup' ? "quoteRetryCleanup" : "invoiceIssueCheck") }}
+        </button>
+      </div>
+      <p v-if="invoiceNotYetFound" role="status" data-test="invoice-issue-not-found">
+        {{ t(invoiceReferenceLabel(invoiceNotYetFound) ? "invoiceIssueNotFound" : "invoiceIssueNotFoundReload",
+          { reference: invoiceReferenceLabel(invoiceNotYetFound) }) }}
+      </p>
+      <p v-if="recoveredInvoiceNumber" role="status" data-test="invoice-issue-recovered">
+        {{ t("invoiceIssueRecovered", { invoice: recoveredInvoiceNumber }) }}
+      </p>
       <p v-if="shipmentStorageError" role="alert" data-test="shipment-storage-error">{{ t("shipmentStorageError") }}</p>
       <div v-if="pendingShipment" :class="[card, 'space-y-2 border-amber-600']" data-test="shipment-pending">
         <p role="alert">{{ t("shipmentPending", { order: orders.find(o => o.order_id === pendingShipment?.request.order_id)?.display_code || publicReference(pendingShipment.orderLabel) || t("ordersTitle") }) }}</p>
@@ -832,18 +1298,18 @@ onMounted(() => {
         <button type="button" :class="[button, 'border border-slate-500 px-3']" data-test="import-template" @click="downloadImportTemplate()">{{ t("importTemplate") }}</button>
         <div>
           <label class="block"><span class="font-medium">{{ t("importSeller") }}</span>
-            <input v-model="seller" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.seller_account ? true : undefined" :aria-describedby="importFieldErrors.seller_account ? 'orders-import-seller-error' : undefined" autocomplete="off" :class="input" data-test="import-seller" />
+            <input v-model="seller" :readonly="importDraftLocked" :aria-invalid="importFieldErrors.seller_account ? true : undefined" :aria-describedby="importFieldErrors.seller_account ? 'orders-import-seller-error' : undefined" autocomplete="off" :class="input" data-test="import-seller" />
           </label>
           <p v-if="importFieldErrors.seller_account" id="orders-import-seller-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importSellerInvalid") }}</p>
         </div>
         <div>
           <label class="block"><span class="font-medium">{{ t("importMarketplace") }}</span>
-            <input v-model="marketplace" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.marketplace ? true : undefined" :aria-describedby="importFieldErrors.marketplace ? 'orders-import-marketplace-error' : undefined" autocomplete="off" :class="input" data-test="import-marketplace" />
+            <input v-model="marketplace" :readonly="importDraftLocked" :aria-invalid="importFieldErrors.marketplace ? true : undefined" :aria-describedby="importFieldErrors.marketplace ? 'orders-import-marketplace-error' : undefined" autocomplete="off" :class="input" data-test="import-marketplace" />
           </label>
           <p v-if="importFieldErrors.marketplace" id="orders-import-marketplace-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ t("importMarketplaceInvalid") }}</p>
         </div>
         <label class="block"><span class="font-medium">{{ t("importChooseFile") }}</span>
-          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="actionsBlocked" class="sr-only peer" data-test="import-picker" @change="openImportFile" />
+          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" :disabled="importDraftLocked" class="sr-only peer" data-test="import-picker" @change="openImportFile" />
           <span class="action mx-2 inline-block cursor-pointer peer-focus-visible:ring-2 peer-disabled:opacity-50">{{ t("chooseFile") }}</span>
           <bdi role="status">{{ selectedFile || t("noFile") }}</bdi>
         </label>
@@ -851,18 +1317,25 @@ onMounted(() => {
         <p v-if="fileReadError" role="alert" class="text-sm text-red-900 dark:text-red-300" data-test="import-read-error">{{ t(fileReadError) }}</p>
         <div>
           <label class="block"><span class="font-medium">{{ t("importFile") }}</span>
-            <textarea dir="ltr" v-model="fileText" :readonly="actionsBlocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
+            <textarea dir="ltr" v-model="fileText" :readonly="importDraftLocked" :aria-invalid="importFieldErrors.file_text ? true : undefined" :aria-describedby="importFieldErrors.file_text ? 'orders-import-file-error' : undefined" rows="5" spellcheck="false" :class="[input, 'font-mono text-sm']" data-test="import-file" @input="resetFileRead"></textarea>
           </label>
           <p v-if="importFieldErrors.file_text" id="orders-import-file-error" role="alert" class="mt-1 text-sm text-red-900 dark:text-red-300">{{ importFieldErrors.file_text }}</p>
         </div>
         <div class="flex gap-2">
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="importBlocked" data-test="import-preview" @click="send(true)">{{ t("importPreview") }}</button>
-          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked" data-test="import-run">{{ t("importRun") }}</button>
+          <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="importBlocked || importUnconfirmed || importStorageIssue || !!holdFingerprint" data-test="import-run">{{ t("importRun") }}</button>
         </div>
-        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t("importUnconfirmed") }}</p>
+        <p v-if="importStorageIssue" role="alert" data-test="import-hold-storage">{{ t("importHoldStorage") }}</p>
+        <p v-if="importFingerprintMismatch" role="alert" data-test="import-hold-mismatch">{{ t("importHoldMismatch") }}</p>
+        <p v-if="importUnconfirmed" role="alert" class="rounded border border-amber-600 p-3 text-sm" data-test="import-unconfirmed">{{ t(importDraftReselect ? "importHoldReselect" : importNeedsReconciliation ? "importNeedsReconciliation" : "importUnconfirmed") }}</p>
+        <p v-if="importAlreadyPresent" role="status" data-test="import-already-present">{{ t("importAlreadyPresent") }}</p>
         <div v-if="result" role="status" class="rounded border border-slate-400 p-3 text-sm" data-test="import-result">
           <p class="font-medium">{{ result.dry_run ? t("importPreviewNote") : t("importDoneNote") }}</p>
           <p><span data-test="import-new">{{ t("importNew") }}: {{ result.orders_new }}</span> · <span data-test="import-dup">{{ t("importDuplicate") }}: {{ result.orders_duplicate }}</span> · <span data-test="import-review">{{ t("importReview") }}: {{ result.orders_review }}</span></p>
+          <div v-if="importUnconfirmed && importNeedsReconciliation && result.preview_missing_order_refs?.length" class="mt-2" data-test="import-missing-refs">
+            <p>{{ t("importMissingRefs", { shown: numberFormat.format(result.preview_missing_order_refs.length), total: numberFormat.format(result.orders_new) }) }}</p>
+            <ul class="list-disc ps-5"><li v-for="ref in result.preview_missing_order_refs" :key="ref"><bdi class="code">{{ ref }}</bdi></li></ul>
+          </div>
           <p v-if="(result.problems_total ?? 0) > result.problems.length" class="mt-2 font-medium" data-test="import-problem-limit">
             {{ t("importProblemLimit", { shown: numberFormat.format(result.problems.length), total: numberFormat.format(result.problems_total ?? result.problems.length) }) }}
           </p>
@@ -906,7 +1379,9 @@ onMounted(() => {
           <SerialLookup v-if="lookupOpened" :company="companyId" />
         </details>
         <h2 id="ordersTitle" ref="orderHeading" tabindex="-1" class="mb-3 text-xl font-semibold">{{ t("ordersTitle") }}</h2>
-        <form ref="orderFilters" class="clear-both pt-2 mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
+        <a v-if="pinnedOrder" :href="formatRoute({ companyId, view: 'orders' })" :class="[button, 'mb-3 inline-block']"
+          data-test="orders-open-all">{{ t("ordersOpenAll") }}</a>
+        <form v-else ref="orderFilters" class="clear-both pt-2 mb-3 flex flex-wrap items-end gap-2" @submit.prevent="searchOrders()">
           <label class="basis-full grow sm:basis-52"><span>{{ t("ordersSearchLabel") }}</span>
             <input v-model="orderQuery" :readonly="actionsBlocked" maxlength="60" autocomplete="off" :class="input" data-test="orders-search" />
           </label>
@@ -922,15 +1397,61 @@ onMounted(() => {
         </form>
         <p aria-live="polite" aria-atomic="true" class="mb-3 text-sm" data-test="orders-range">
           <span v-if="orders.length">{{ orderRange }}</span>
-          <span v-else data-test="orders-empty">{{ t(appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
+          <span v-else data-test="orders-empty">{{ t(pinnedOrder ? "ordersLinkedMissing" : appliedOrderStatus ? "ordersFilterEmpty" : appliedOrderQuery ? "ordersSearchEmpty" : "ordersEmpty") }}</span>
+        </p>
+        <p v-if="returnStorageError" role="alert" data-test="return-receipt-storage">{{ t(returnSettled ? "returnReceiptCleanup" : "returnReceiptStorage") }}</p>
+        <div v-if="pendingReturn" class="my-2 space-y-2" data-test="return-receipt-pending">
+          <p v-if="!returnSettled" role="status">{{ t("returnReceiptPending") }} <bdi>{{ pendingReturn.orderLabel }}</bdi><template v-if="pendingReturn.delivery"> · <bdi>{{ pendingReturn.delivery }}</bdi></template></p>
+          <button type="button" :class="button" :disabled="actionsBlocked" data-test="return-receipt-retry" @click="retryReturnReceipt">
+            {{ t(returnSettled ? "quoteRetryCleanup" : "returnReceiptRetry") }}
+          </button>
+        </div>
+        <p v-if="receivedReturn" role="status" data-test="return-receipt-confirmed">{{ t("returnReceiptSaved") }}
+          <bdi>{{ receivedReturn.orderLabel }}</bdi> · <bdi>{{ receivedReturn.voucher }}</bdi>
+        </p>
+        <div v-if="pendingInspection" class="my-2 space-y-2" data-test="return-inspection-pending">
+          <p role="status">{{ t(inspectionReadState === "quarantined" ? "returnInspectionStillQuarantined" : "returnInspectionUnconfirmed") }}
+            <bdi>{{ pendingInspection.delivery_return }}</bdi>
+          </p>
+          <p v-if="inspectionNeedsOpenTab" role="alert">{{ t("returnInspectionKeepTab") }}</p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="return-inspection-recheck" @click="checkReturnInspection">
+            {{ t("returnInspectionCheck") }}
+          </button>
+        </div>
+        <p v-if="inspectionEvidence" role="status" class="my-2" data-test="return-inspection-recorded">
+          {{ t("returnInspectionRecorded") }} <bdi>{{ inspectionEvidence.voucher }}</bdi> · {{ t(inspectionEvidence.result.disposition === "restock" ? "returnRestocked" : "returnScrapped") }}
+          <template v-if="inspectionEvidence.result.stock_entry"> · {{ t("returnInspectionStockEntry") }} <bdi>{{ inspectionEvidence.result.stock_entry }}</bdi></template>
+          <template v-if="inspectionEvidence.result.credit_note"> · {{ t("creditNote") }} <bdi>{{ inspectionEvidence.result.credit_note }}</bdi></template>
         </p>
         <div v-if="pendingTrackedCompletion && !busy" class="mt-2 space-y-2" data-test="build-serial-pending">
           <p role="status">{{ t("buildSerialPending") }} <bdi>{{ pendingTrackedCompletion.request.device_serial }}</bdi></p>
           <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
             @click="retryTrackedCompletion" data-test="build-serial-retry">{{ t("buildSerialRetry") }}</button>
         </div>
+        <p v-if="confirmationStorageIssue" role="alert" data-test="order-confirm-storage">{{ t("orderConfirmStorage") }}</p>
+        <div v-for="hold in pendingConfirmations" :key="hold.target.orderId" data-test="order-confirm-pending" class="my-2 space-y-2">
+          <p role="status">{{ t(hold.shortage ? "orderConfirmShortageRead" : "orderConfirmUnconfirmed") }} <bdi>{{ hold.target.orderReference }}</bdi></p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+            data-test="order-confirm-check" @click="checkConfirmation(hold.target)">{{ t("orderConfirmCheck") }}</button>
+        </div>
+        <p v-if="confirmationEvidence" role="status" class="my-2" data-test="order-confirm-readback">
+          <bdi>{{ confirmationEvidence.target.orderReference }}</bdi> · {{ t("orderConfirmRecorded") }} <bdi>{{ confirmationEvidence.salesOrder }}</bdi>
+        </p>
+        <p v-if="cancellationStorageWarning" role="alert" data-test="order-cancel-storage">{{ t("orderCancelStorage") }}</p>
+        <div v-for="target in pendingCancellations" :key="target.orderId" data-test="order-cancel-pending" class="my-2 space-y-2">
+          <p role="status">{{ t(checkedUnresolved.has(target.orderId) ? "orderCancelStillUnconfirmed" : "orderCancelUnconfirmed") }}
+            <bdi>{{ target.orderReference }}</bdi>
+          </p>
+          <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked"
+            data-test="order-cancel-check" @click="checkCancellation(target)">{{ t("orderCancelCheck") }}</button>
+        </div>
+        <p v-if="cancellationEvidence" role="status" data-test="order-cancel-readback" class="my-2">
+          <bdi>{{ cancellationEvidence.target.orderReference }}</bdi> ·
+          {{ t(cancellationEvidence.status === "cancelled" ? "orderCancelObserved" : "orderCancelStagingObserved") }}
+        </p>
         <ul class="space-y-3">
           <li v-for="o in orders" :key="o.order_id" class="rounded border border-slate-300 p-3 text-sm dark:border-slate-600" data-test="order">
+            <fieldset :disabled="heldCancellations.has(o.order_id) || confirmationHolds.has(o.order_id)" class="min-w-0">
             <div class="flex flex-wrap items-center gap-3">
               <bdi dir="ltr" class="code font-semibold" data-test="order-ref">{{ orderLabel(o) }}</bdi>
               <bdi v-if="o.display_code && publicReference(o.external_order_id) && o.external_order_id !== o.display_code" class="code" data-test="order-external">{{ o.external_order_id }}</bdi>
@@ -941,14 +1462,14 @@ onMounted(() => {
               <div class="ms-auto flex flex-wrap gap-2" data-test="order-actions">
                 <WhatsAppShare v-if="o.status === 'confirmed' || (o.status === 'picked' && o.build?.status === 'completed' && o.ready_for_pickup)"
                   :disabled="actionsBlocked" :phone="o.customer_phone" :summary="orderSummary(o)" />
-                <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
+                <button v-if="o.status === 'imported' || o.status === 'shortage'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || confirmationStorageIssue" data-test="order-confirm" @click="confirm(o)">{{ t("orderConfirm") }}</button>
                 <button v-if="o.status === 'assembling' && o.build?.status === 'picked'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingTrackedCompletion || buildSerialForm?.orderId === o.order_id" data-test="build-complete" @click="completeBuild(o)">{{ t("buildComplete") }}</button>
-                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="o.status === 'dispatched' && !o.sales_invoice && !o.shipments?.length" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingInvoiceIssue" data-test="invoice-issue" @click="beginInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <button v-if="['confirmed', 'picking'].includes(o.status)" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-pick" @click="pick(o)">{{ t("orderPick") }}</button>
                 <button v-if="o.status === 'picked'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="order-dispatch" @click="dispatch(o)">{{ t("orderDispatch") }}</button>
                 <button v-if="o.status === 'partially_dispatched'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-dispatch-remaining" @click="dispatchShipment(o)">{{ t("shipmentDispatchRemaining") }}</button>
                 <button v-if="o.status === 'return_pending'" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="order-return" @click="giveBack(o)">{{ t("orderConfirmReturn") }}</button>
-                <button v-if="o.status === 'dispatched' && billableShipments(o).length" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked" data-test="shipment-invoice" @click="chooseInvoice(o)">{{ t("invoiceIssue") }}</button>
+                <button v-if="o.status === 'dispatched' && billableShipments(o).length" type="button" :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingInvoiceIssue" data-test="shipment-invoice" @click="chooseInvoice(o)">{{ t("invoiceIssue") }}</button>
                 <ActionDropdown :label="t('orderDocuments')" test="order-documents">
                   <button v-if="o.status === 'assembling'" type="button" :disabled="actionsBlocked" data-test="build-print" @click="printParts(o)">{{ t("buildPrint") }}</button>
                   <button v-if="['confirmed', 'picking', 'picked', 'return_pending', 'partially_dispatched', 'dispatched'].includes(o.status)" type="button" :disabled="actionsBlocked" data-test="order-print-picklist" @click="print(o, 'pick_list')">{{ t("orderPrintPickList") }}</button>
@@ -973,12 +1494,12 @@ onMounted(() => {
                   <button v-if="o.work_order" type="button"
                     :aria-expanded="inspectionTarget === o.order_id" data-test="assembly-inspection-open"
                     @click="inspectionTarget = inspectionTarget === o.order_id ? '' : o.order_id">{{ t("buildInspectionTitle") }}</button>
-                  <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :disabled="actionsBlocked" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
-                  <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :disabled="actionsBlocked" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
+                  <button v-if="!o.shipments?.length && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :disabled="returnBlocked" data-test="shipment-return" @click="returnShipment(o)">{{ t(o.status === 'partially_returned' ? "returnRemaining" : "shipmentReturn") }}</button>
+                  <button v-if="o.sales_invoice && ['dispatched', 'partially_returned'].includes(o.status)" type="button" :disabled="returnBlocked" data-test="return-select-lines" @click="showReturnSelection(o)">{{ t("returnSelectLines") }}</button>
                   <button v-if="o.delivery_return" type="button" :disabled="actionsBlocked" :aria-expanded="returnHistory?.orderId === o.order_id" @click="showReturnHistory(o)">{{ t("returnHistory") }}</button>
                   <button v-if="o.channel === 'direct'" type="button" :disabled="actionsBlocked" :aria-expanded="portalReturns?.orderId === o.order_id" @click="showPortalReturns(o)">{{ t("portalCustomerReturns") }}</button>
                   <button v-if="['picked', 'partially_dispatched'].includes(o.status)" type="button" :disabled="actionsBlocked || !!pendingShipment" data-test="shipment-select" @click="chooseShipment(o)">{{ t("shipmentSelect") }}</button>
-                  <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :disabled="actionsBlocked" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
+                  <button v-if="['imported', 'shortage', 'confirmed', 'picking', 'picked'].includes(o.status)" type="button" :disabled="actionsBlocked || cancellationStorageWarning" data-test="order-cancel" @click="cancel(o)">{{ t("orderCancel") }}</button>
                   <section v-for="shipment in o.shipments" :key="shipment.shipment_id" data-test="shipment-actions">
                     <h4 class="code">{{ shipment.delivery_note }}</h4>
                     <button v-if="o.status !== 'dispatched' && !shipment.sales_invoice && shipment.status === 'dispatched'" type="button" :disabled="actionsBlocked" @click="beginInvoice(o, shipment)">{{ t("invoiceIssue") }}</button>
@@ -1028,12 +1549,17 @@ onMounted(() => {
             <AssemblyInspectionStatus @changed="retryLoad()" v-if="o.work_order && inspectionTarget === o.order_id"
               :key="companyId + ':' + o.order_id" :company-id="companyId" :order-id="o.order_id" />
             <CarrierLabel v-if="!refreshError && carrierTarget === o.order_id" :company-id="companyId" :order-id="o.order_id" :input="input" :button="button" />
-            <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="dispatchShipment(o, chosenQuantities(dispatchSelection!.lines))">
-              <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex items-center gap-2">
-                <span><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("shipmentMaximum") }} {{ line.quantity }}</span>
-                <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required>
+            <form v-if="dispatchSelection?.orderId === o.order_id && ['picked', 'partially_dispatched'].includes(o.status)" class="mt-3 space-y-2" data-test="shipment-quantities" @submit.prevent="submitSelectedShipment(o)">
+              <label v-for="line in dispatchSelection.lines" :key="line.item_code" class="flex flex-wrap items-center gap-2">
+                <span><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("shipmentMaximum") }} {{ shipmentLimit(line.quantity) }}</span>
+                <input v-model="line.selected" :class="[input, 'max-w-24']" type="text" inputmode="numeric" dir="ltr"
+                  :aria-invalid="shipmentUnitQuantity(line.selected, line.quantity) === null"
+                  required data-test="shipment-line-quantity">
+                <span v-if="shipmentUnitQuantity(line.selected, line.quantity) === null" class="text-sm text-red-800 dark:text-red-300">
+                  {{ t("pickInvalidQuantity", { maximum: shipmentLimit(line.quantity) }) }}
+                </span>
               </label>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !chosenQuantities(dispatchSelection.lines).length">{{ t("orderDispatch") }}</button>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingShipment || !selectedShipmentLines?.length">{{ t("orderDispatch") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="dispatchSelection = null">{{ t("cancel") }}</button>
             </form>
             <div v-if="invoiceChoice === o.order_id" class="mt-2 flex flex-wrap items-center gap-2" data-test="invoice-choice">
@@ -1062,11 +1588,11 @@ onMounted(() => {
                 <label>{{ t("billingVerification") }}<input v-model="billingReview.details.verification_reference" maxlength="140" :class="input"></label>
               </template>
               <div class="flex gap-2">
-                <button :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked">{{ t("invoiceIssue") }}</button>
+                <button :class="[button, 'bg-blue-700 text-white']" :disabled="actionsBlocked || !!pendingInvoiceIssue">{{ t("invoiceIssue") }}</button>
                 <button type="button" :class="[button, 'border border-slate-500']" @click="billingReview = null">{{ t("cancel") }}</button>
               </div>
             </form>
-            <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" @submit.prevent="submitReturnSelection(o)">
+            <form v-if="returnSelection?.orderId === o.order_id" class="mt-3 space-y-2" data-test="return-quantities" @submit.prevent="submitReturnSelection(o)">
               <p v-if="returnSelection.shipment" class="code">{{ returnSelection.shipment.delivery_note }}</p>
               <fieldset v-for="line in returnSelection.lines" :key="line.item_code" class="rounded border border-slate-300 p-2 dark:border-slate-600">
                 <legend class="px-1"><bdi dir="ltr">{{ line.sku }}</bdi> · {{ t("returnMaximum") }} {{ line.quantity }}</legend>
@@ -1079,13 +1605,19 @@ onMounted(() => {
                 <div v-else-if="line.tracking === 'batch'" class="flex flex-wrap gap-2">
                   <label v-for="lot in line.batches" :key="lot.batch_id">
                     <span class="code">{{ lot.batch_number }}</span> · {{ t("returnMaximum") }} {{ lot.quantity }}
-                    <input v-model.number="line.lotQuantities[lot.batch_id]" :class="[input, 'max-w-24']" type="number" min="0" :max="lot.quantity" step="1" placeholder="0">
+                    <input v-model="line.lotQuantities[lot.batch_id]" :class="[input, 'max-w-24']" type="text" inputmode="numeric"
+                      dir="ltr" placeholder="0" :aria-invalid="returnLotQuantity(line.lotQuantities[lot.batch_id], lot.quantity) === null"
+                      data-test="return-lot-quantity">
                   </label>
                 </div>
-                <label v-else>{{ t("quantity") }} <input v-model.number="line.selected" :class="[input, 'max-w-24']" type="number" min="0" :max="line.quantity" step="1" required></label>
+                <label v-else>{{ t("quantity") }} <input v-model="line.selected" :class="[input, 'max-w-24']"
+                  type="text" inputmode="numeric" dir="ltr" :aria-invalid="shipmentUnitQuantity(line.selected, line.quantity) === null"
+                  required data-test="return-line-quantity"></label>
                 <SerialLookup v-if="line.selectedSerials.length" :company="companyId" :scanned="line.selectedSerials.at(-1)" />
               </fieldset>
-              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="actionsBlocked || !chosenReturns(returnSelection.lines).length">{{ t("shipmentReturn") }}</button>
+              <p v-if="selectedReturnLines === null" class="text-sm text-red-800 dark:text-red-300">{{ t("returnInvalidSelection") }}</p>
+              <button :class="[button, 'me-2 bg-blue-700 text-white']" :disabled="returnBlocked || !selectedReturnLines?.length"
+                data-test="return-selected-submit">{{ t("shipmentReturn") }}</button>
               <button type="button" :class="[button, 'border border-slate-500']" @click="returnSelection = null">{{ t("cancel") }}</button>
             </form>
             <template v-for="shipment in (o.shipments?.length ? o.shipments : [undefined])" :key="shipment?.shipment_id ?? o.order_id">
@@ -1100,8 +1632,8 @@ onMounted(() => {
                   </option>
                 </select>
               </label>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
-              <button type="button" :class="[button, 'border border-slate-500']" :disabled="actionsBlocked" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="inspectionBlocked || !selectedReturnShelf[shipment?.shipment_id ?? o.order_id]" data-test="return-restock" @click="inspectReturn(o, 'restock', shipment)">{{ t("returnRestock") }}</button>
+              <button type="button" :class="[button, 'border border-slate-500']" :disabled="inspectionBlocked" data-test="return-scrap" @click="inspectReturn(o, 'scrap', shipment)">{{ t("returnScrap") }}</button>
             </div>
             </template>
             <ul v-if="returnHistory?.orderId === o.order_id" class="mt-2 space-y-2" data-test="return-history">
@@ -1115,6 +1647,10 @@ onMounted(() => {
                 <p v-if="entry.credit_note">{{ t("creditNote") }} <span class="code">{{ entry.credit_note }}</span></p>
               </li>
             </ul>
+            <AssignedPickHandoff
+              v-if="assignedReferenceIssuance && o.status === 'confirmed' && picklist?.order_id === o.order_id"
+              :company-id="companyId" :order-id="o.order_id" :login="userLogin" :blocked="actionsBlocked"
+              @session-changed="emit('session-changed', $event)" />
             <table v-if="picklist?.order_id === o.order_id" class="mt-2 text-sm" data-test="picklist">
               <tr v-for="l in picklist.lines" :key="lineKey(l)"><td class="pe-3"><span class="code">{{ l.location_code }}</span></td><td class="pe-3"><span class="code">{{ l.sku }}</span></td><td class="pe-3">{{ l.name }}</td><td>× {{ l.quantity }}</td>
                 <td class="ps-3">
@@ -1122,7 +1658,7 @@ onMounted(() => {
                     <textarea dir="ltr" v-model="collectSerials[lineKey(l)]" rows="2" :class="input" :aria-invalid="invalidCollected(l)" data-test="pick-scan-serials"></textarea>
                     <span>{{ scans(l).length }} / {{ l.quantity }}</span>
                   </label>
-                  <label v-else>{{ t("orderCollected") }} <input v-model.number="collect[lineKey(l)]" type="number" min="0" :max="l.quantity" inputmode="numeric" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
+                  <label v-else>{{ t("orderCollected") }} <input v-model="collect[lineKey(l)]" type="text" inputmode="numeric" dir="ltr" :aria-invalid="invalidCollected(l)" class="ms-1 min-h-11 w-20 rounded border border-slate-500 bg-white px-2 dark:bg-slate-800" data-test="collect-qty" /></label>
                   <p v-if="invalidCollected(l)" class="text-sm text-red-800 dark:text-red-300">
                     {{ t(l.requires_serials ? "pickInvalidSerials" : "pickInvalidQuantity", { maximum: l.quantity }) }}
                   </p>
@@ -1137,6 +1673,9 @@ onMounted(() => {
               <p v-if="invoicePanel.data.billing">{{ invoicePanel.data.billing.name }} · {{ invoicePanel.data.billing.country }} · {{ t("billingTax") }} {{ invoicePanel.data.tax_total }} {{ invoicePanel.data.currency }}</p>
               <p v-if="invoicePanel.data.synchronization.external_reference" data-test="invoice-external">{{ t("syncReference") }}: {{ invoicePanel.data.synchronization.external_reference }}</p>
               <button type="button" :class="[button, 'mt-1 border border-slate-500']" :disabled="actionsBlocked" data-test="transfer-refresh" @click="refreshInvoiceStatus">{{ t("syncRefresh") }}</button>
+              <p v-if="invoiceStatusUnverified" role="alert" data-test="transfer-unverified">
+                {{ t("syncStateUnverified") }}
+              </p>
               <div v-if="!['DATEV','generic'].includes(invoicePanel.data.synchronization.destination) && ['pending', 'needs_reconciliation'].includes(invoicePanel.data.synchronization.status)" class="mt-1">
                 <template v-if="invoicePanel.data.synchronization.status === 'needs_reconciliation'">
                   <label class="me-2">{{ t("syncEarlier") }}
@@ -1162,6 +1701,7 @@ onMounted(() => {
             </div>
             <p v-for="(l, index) in o.status === 'picking' && picklist?.order_id === o.order_id ? picklist.picked : []" :key="index" class="mt-1 text-sm" data-test="picked-line">✓ {{ t("orderInStaging") }}: <span class="code">{{ l.sku }}</span> × {{ l.quantity }}</p>
             <p v-for="s in o.shortages" :key="s.seller_sku" class="mt-1 text-red-900 dark:text-red-300" data-test="order-shortage">! {{ t("orderMissing") }}: <span class="code">{{ s.seller_sku }}</span> × {{ s.missing }}</p>
+            </fieldset>
           </li>
         </ul>
         <nav v-if="lastOrderPage > 1" :aria-label="t('ordersTitle')" class="mt-4 flex flex-wrap items-center gap-3">

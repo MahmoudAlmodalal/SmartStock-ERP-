@@ -112,6 +112,8 @@ it("shows saved and live quote margins to management and clears them on role cha
   await flush();
   expect(root.textContent).toContain("250.00 ILS (20.00%)");
   await change("[data-test=quote-select-price-list]", "promo");
+  root.querySelector<HTMLButtonElement>("[data-test=quote-source-confirm]")!.click();
+  await flush();
   expect(root.textContent).toContain("−100.00 ILS");
   await change("[data-test=quote-currency]", "USD");
   expect(root.textContent).toContain("−50.00 USD");

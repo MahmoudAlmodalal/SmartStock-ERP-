@@ -17,7 +17,9 @@ const saving = ref(false);
 const saveError = ref("");
 const confirmed = ref("");
 const pending = ref<AssemblyInspectionRequest | null>(null);
-const valid = computed(() => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(deviceSerial.value) && checks.value.every(row =>
+const differentLabel = computed(() => recording.value && !!inspection.value?.latest
+  && inspection.value.latest.device_serial !== deviceSerial.value);
+const valid = computed(() => !differentLabel.value && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/.test(deviceSerial.value) && checks.value.every(row =>
   !!row.result && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(row.evidence_reference)));
 
 function start() {
@@ -101,8 +103,14 @@ onMounted(load);
     <p v-if="saveError" role="alert">{{ t("errors." + saveError) }}</p>
     <button v-if="pending && !saving" type="button" class="min-h-11 rounded border px-3"
       data-test="assembly-inspection-retry" @click="submit">{{ t("buildInspectionRetry") }}</button>
+    <div v-if="differentLabel" class="space-y-2">
+      <p role="alert" data-test="assembly-inspection-label-conflict">{{ t("buildInspectionLabelConflict") }}</p>
+      <button type="button" class="min-h-11 rounded border px-3"
+        :disabled="saving || loading || !!pending || !inspection?.can_record"
+        data-test="assembly-inspection-restart" @click="start">{{ t("buildInspectionRestartLabel") }}</button>
+    </div>
     <form v-if="recording" autocomplete="off" data-test="assembly-inspection-form" @submit.prevent="record">
-      <fieldset :disabled="saving || !!pending || !inspection?.can_record" class="space-y-2">
+      <fieldset :disabled="saving || loading || !!pending || !inspection?.can_record || differentLabel" class="space-y-2">
         <legend class="font-medium">{{ t("buildInspectionRecord") }}</legend>
         <p>{{ t("buildInspectionEvidenceOnly") }}</p>
         <label class="block">{{ t("buildInspectionScannedLabel") }}

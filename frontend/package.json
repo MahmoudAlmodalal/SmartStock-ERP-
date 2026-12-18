@@ -8,7 +8,7 @@
     "mock": "node mock/server.mjs",
     "build": "vue-tsc --noEmit && vite build",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "node --test e2e/browser-scope.node-check.mjs && vitest run"
   },
   "dependencies": {
     "@bwip-js/browser": "^4.11.4",

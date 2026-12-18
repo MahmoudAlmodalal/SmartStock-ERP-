@@ -6,7 +6,7 @@ import { locale } from "./i18n";
 
 const product = { product_id: "product", sku: "TRACE-001", active: true, name: "Fixture", unit_code: "pcs", tracking: "serial_batch" as const };
 const trace = (identifier: string, page = 1, hasMore = false): Trace => ({
-  sku: "TRACE-001", identifier, page, has_more: hasMore, warranty_expiry: null, movements: [],
+  product_id: product.product_id, kind: "serial", sku: "TRACE-001", identifier, page, has_more: hasMore, warranty_expiry: null, movements: [],
 });
 function pending() {
   let resolve!: (response: Trace) => void;
@@ -64,7 +64,7 @@ describe("inventory trace search", () => {
     const archived = { ...product, product_id: "archived", sku: "TRACE-101", active: false, tracking: "batch" as const };
     const untracked = { ...product, product_id: "ordinary", sku: "ORDINARY", tracking: "none" as const };
     const catalog = vi.spyOn(api, "catalog").mockResolvedValue({ products: [untracked, archived], total: 2 });
-    const search = vi.spyOn(api, "traceInventory").mockResolvedValue({ ...trace("LOT-101"), sku: archived.sku });
+    const search = vi.spyOn(api, "traceInventory").mockResolvedValue({ ...trace("LOT-101"), product_id: archived.product_id, kind: "batch", sku: archived.sku });
     await setup([]);
     const sku = root.querySelector<HTMLInputElement>('[data-test="trace-sku-search"]')!;
     sku.value = "TRACE-101";
@@ -79,6 +79,40 @@ describe("inventory trace search", () => {
     await submit();
     expect(search).toHaveBeenCalledExactlyOnceWith("company", archived.product_id, "batch", "LOT-101", 1);
     expect(result()).toBe("TRACE-101 · LOT-101");
+  });
+
+  it("retries an interrupted first trace read with the same item and serial", async () => {
+    const read = vi.spyOn(api, "traceInventory")
+      .mockRejectedValueOnce(new ApiError("network", 0, "Fixture connection interrupted"))
+      .mockResolvedValueOnce(trace("SER/001"));
+    await setup();
+    await edit(" SER/001 ");
+    await submit();
+    expect(result()).toBeUndefined();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-lookup"]')!.click();
+    await flush();
+    expect(read.mock.calls).toEqual([
+      ["company", "product", "serial", "SER/001", 1],
+      ["company", "product", "serial", "SER/001", 1],
+    ]);
+    expect(result()).toContain("SER/001");
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).toBeNull();
+  });
+
+  it("does not offer a retry for a refused read and removes a failed lookup on edit", async () => {
+    vi.spyOn(api, "traceInventory")
+      .mockRejectedValueOnce(new ApiError("permission_denied", 403, "Fixture unassigned"))
+      .mockRejectedValueOnce(new ApiError("network", 0, "Fixture connection interrupted"));
+    await setup();
+    await edit("FIRST");
+    await submit();
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).toBeNull();
+    await edit("SECOND");
+    await submit();
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).not.toBeNull();
+    await edit("THIRD");
+    expect(root.querySelector('[data-test="trace-retry-lookup"]')).toBeNull();
+    expect(result()).toBeUndefined();
   });
 
   it("ignores a delayed serial result after the operator changes the lookup", async () => {
@@ -106,7 +140,7 @@ describe("inventory trace search", () => {
   it("requires a fresh scan after changing product or switching between serial and batch", async () => {
     const replacementProduct = { ...product, product_id: "replacement", sku: "TRACE-002" };
     const search = vi.spyOn(api, "traceInventory").mockResolvedValueOnce(trace("OLD"))
-      .mockResolvedValueOnce({ ...trace("NEW-LOT"), sku: replacementProduct.sku });
+      .mockResolvedValueOnce({ ...trace("NEW-LOT"), product_id: replacementProduct.product_id, kind: "batch", sku: replacementProduct.sku });
     await setup([product, replacementProduct]);
     await edit("OLD");
     await submit();
@@ -255,6 +289,39 @@ describe("inventory trace search", () => {
     expect(root.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it.each([
+    { identifier: "WRONG-LABEL" }, { product_id: "OTHER-PRODUCT" }, { kind: "batch" as const },
+  ])("never displays trace history from a first reply with a different scope (%o)", async (different) => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART"), ...different }).mockResolvedValueOnce(trace("PART"));
+    await setup();
+    await edit("PART");
+    await submit();
+    expect(result()).toBeUndefined();
+    expect(root.textContent).not.toContain("WRONG-LABEL");
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-lookup"]')!.click();
+    await flush();
+    expect(search.mock.calls).toEqual([1, 1].map(page => ["company", "product", "serial", "PART", page]));
+    expect(result()).toContain("PART");
+  });
+
+  it("keeps the last confirmed movement page and cursor when a reply has the wrong page", async () => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "A" })
+      .mockResolvedValueOnce({ ...trace("PART", 3, true), next_after_movement: "WRONG" })
+      .mockResolvedValueOnce(trace("PART", 2));
+    await setup();
+    await edit("PART");
+    await submit();
+    root.querySelector<HTMLButtonElement>('[data-test="trace-next"]')!.click();
+    await flush();
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent?.trim()).toContain("1");
+    root.querySelector<HTMLButtonElement>('[data-test="trace-retry-page"]')!.click();
+    await flush();
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "A"], [2, "A"]]);
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent?.trim()).toContain("2");
+  });
+
   it("uses saved boundaries for next, retry and previous, and drops them on a fresh first page", async () => {
     const search = vi.spyOn(api, "traceInventory")
       .mockResolvedValueOnce({ ...trace("PART", 1, true), next_after_movement: "A" })
@@ -278,6 +345,35 @@ describe("inventory trace search", () => {
     await click('[data-test="trace-prev"]');
     await click('[data-test="trace-next"]');
     expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "A"], [2, "A"], [3, "B"], [2, "A"], [1], [2, "NEW"]]);
+  });
+
+  it.each([
+    ["authentication_required", 401],
+    ["permission_denied", 403],
+    ["company_inactive", 409],
+  ] as const)("clears visible trace evidence and cursor on %s", async (code, status) => {
+    const search = vi.spyOn(api, "traceInventory")
+      .mockResolvedValueOnce({ ...trace("PART", 1, true), original_assembly: original,
+        latest_component_check: componentCheck, next_after_movement: "EARLIER" })
+      .mockRejectedValueOnce(new ApiError(code, status, "Access is no longer available"))
+      .mockResolvedValueOnce(trace("PART"));
+    await setup();
+    await edit("PART");
+    await submit();
+    expect(originalPanel()).not.toBeNull();
+    expect(componentPanel()).not.toBeNull();
+    const next = root.querySelector<HTMLButtonElement>('[data-test="trace-next"]')!;
+    next.click();
+    await flush();
+    expect(root.querySelector('[role="alert"]')).not.toBeNull();
+    expect(result()).toBeUndefined();
+    expect(originalPanel()).toBeNull();
+    expect(componentPanel()).toBeNull();
+    expect(root.querySelector('[data-test="trace-confirmed-page"]')?.textContent).toBe("");
+    expect(root.querySelector('[data-test="trace-retry-page"]')).toBeNull();
+    await submit();
+    expect(result()).toContain("PART");
+    expect(search.mock.calls.map(call => call.slice(4))).toEqual([[1], [2, "EARLIER"], [1]]);
   });
 
   it("returns to page one instead of silently shifting when the server rejects a boundary", async () => {

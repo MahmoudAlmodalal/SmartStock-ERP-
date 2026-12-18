@@ -18,6 +18,7 @@ export type ApiErrorCode =
   | "supplier_order_changed"
   | "supplier_credit_review_required"
   | "stale_price_proposal"
+  | "stale_company_profile"
   | "supplier_price_proposal_exists"
   | "stock_in_use"
   | "unit_mismatch"
@@ -38,6 +39,7 @@ export type ApiErrorCode =
   | "order_state"
   | "shipment_not_found"
   | "carrier_configuration"
+  | "carrier_quote_expired"
   | "carrier_unavailable"
   | "carrier_review"
   | "tracking_setup"
@@ -78,6 +80,7 @@ export type ApiErrorCode =
   | "bom_mismatch"
   | "bom_not_approved"
   | "work_order_state"
+  | "build_return_changed"
   | "build_serial_unsupported"
   | "assembly_inspection_state"
   | "assembly_inspection_serial"
@@ -119,12 +122,14 @@ const KNOWN: ApiErrorCode[] = [
   "receivables_configuration", "advance_active",
   "exchange_rate_missing", "exchange_rate_changed", "accounting_conflict", "accounting_review",
   "stale_price_proposal",
+  "stale_company_profile",
   "supplier_price_proposal_exists",
   "invoice_rate_missing",
   "invoice_billing_review",
   "order_state",
   "shipment_not_found",
   "carrier_configuration",
+  "carrier_quote_expired",
   "carrier_unavailable",
   "carrier_review",
   "tracking_setup",
@@ -165,6 +170,7 @@ const KNOWN: ApiErrorCode[] = [
   "bom_mismatch",
   "bom_not_approved",
   "work_order_state",
+  "build_return_changed",
   "build_serial_unsupported",
   "assembly_inspection_state",
   "assembly_inspection_serial",
@@ -292,10 +298,15 @@ export interface Context {
   sales_billing_required?: boolean;
   blind_count_workspace?: boolean;
   blind_count_review?: boolean;
+  assigned_pick_preview?: boolean;
+  assigned_pick_reference_issuance?: boolean;
   supplier_price_review?: boolean;
 }
+export interface AssignedPickLine { sku: string; shelf: string; quantity: number }
+export interface AssignedPickPreview { order_id: string; lines: AssignedPickLine[] }
+export interface AssignedPickReferenceResult { reference: string; lines: AssignedPickLine[] }
 export interface Member { user: string; name: string; role: string; active: boolean; can_receive: boolean; configure_pc?: boolean; assemble_pc?: boolean; pick_orders?: boolean; dispatch_orders?: boolean; enabled: boolean }
-export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number }
+export interface CompanyProfile { company_id: string; name: string; legal_name: string; contact_email: string; address: string; notify_dispatch: boolean; max_line_quantity: number; profile_revision: string }
 export interface Invitation { invitation_id: string; email: string; role: string; can_receive: boolean; expires_at: string }
 export type TrackingMode = "none" | "serial" | "batch" | "serial_batch";
 export interface Product { revision?:string; product_id: string; sku: string; name: string; unit_code: string; active: boolean; barcode?: string; tracking?: TrackingMode }
@@ -323,6 +334,7 @@ export interface ObservedComponentSlots {
   observed_slots: { slot: string; product_id: string; sku: string | null; part_serial: string }[];
 }
 export interface InventoryTrace {
+  product_id: string; kind: "serial" | "batch";
   sku: string; identifier: string; warranty_expiry: string | null; page: number; has_more: boolean;
   original_assembly?: OriginalAssembly | null;
   latest_component_check?: ObservedComponentSlots | null;
@@ -381,7 +393,7 @@ export interface RepairReplacement {
 export type RepairDetail = Repair & { customer_phone?: string | null; invoice_summary?: (SaleTotal & {items: {name: string; quantity: number}[]}) | null; replacements?: RepairReplacement[]; installations?: RepairInstallation[]; requires_approval: boolean; current_approval: RepairApprovalSummary | null; parts_cost: string; labor_cost: string; currency: string; activities: ({ activity_id: string; kind: "parts"; stock_entry: string; product_id: string; sku?: string | null; quantity: number; stock_issue_state?: "posted" | "cancelled" | "unverified"; part_serial?: string } | { activity_id: string; kind: "labor"; minutes: number; hourly_cost: string })[] };
 type PortalScope = { account_id: string; order_id: string; shipment_id?: string };
 export interface SalesCustomer { phone?: string | null; customer_id: string; display_name: string; destination_country: string }
-export interface SalesPriceList { price_list_id: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
+export interface SalesPriceList { price_list_id: string; revision?: string; title: string; prices: Record<string, string>; product_skus?: Record<string, string>; archived_product_ids?: string[] }
 export type QuoteSubmission = {
   currency?:string;
   company_id: string;
@@ -416,6 +428,7 @@ export interface Build {
   work_order: string;
   status: "released" | "picked" | "paused" | "return_pending" | "completed" | "cancelled";
   can_cancel: boolean;
+  return_revision?: string;
   skus?: Record<string, string>;
   finished_sku?: string;
   finished_serials?: string[];
@@ -432,7 +445,7 @@ type ComponentAction = BuildRequest & { item_code: string; serial: string; opera
 export interface SaleTotal { total: string; currency: string }
 export interface Order extends PaymentBalance { sale?: SaleTotal | null; ready_for_pickup?: boolean; display_code?: string; order_source?:string; recipient_name?:string; customer_phone?:string; notes?:string; currency?:string; order_id: string; channel?: string; external_order_id: string; seller_account: string; marketplace: string; status: string; marketplace_hold?: string | null; sales_order: string | null; build?: Build | null; work_order?: string | null; sales_invoice?: string | null; credit_note?: string | null; delivery_return?: string | null; partial_return_id?: string | null; shipments?: OrderShipment[]; shortages: { seller_sku: string; missing: number }[]; lines: { seller_sku: string; quantity: number }[] }
 export interface OrderShipment { shipment_id: string; delivery_note: string; sales_invoice: string | null; status: string; return_id: string | null; delivery_return: string | null; lines: (ReturnLine & { sku: string })[] }
-export interface CarrierLabel { carrier: string; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
+export interface CarrierLabel { carrier: string; quote_expired?: boolean; status: "quoted" | "requesting" | "needs_review" | "rejected" | "ready"; rate_id: string; amount: string; currency: string; service: string; reference: string | null; transaction_id: string | null; tracking_number: string | null }
 type ShipmentScope = { company_id: string; order_id: string; shipment_id?: string };
 export interface ReturnLine { item_code: string; quantity: number; serial_numbers?: string[]; batches?: Record<string, number> }
 export interface ReturnOption {
@@ -444,7 +457,7 @@ export interface BillingDetails { country: string; buyer_type: "b2b" | "b2c"; na
 export interface InboxEvent {
   id: string;
   view: "receiving" | "orders" | "catalog" | "repairs" | "finance" | "warehouse";
-  kind: "order" | "repair" | "purchase" | "receipt" | "export" | "lowStock" | "quarantine" | "sync";
+  kind?: "order" | "repair" | "purchase" | "receipt" | "export" | "lowStock" | "quarantine" | "sync";
   label: string;
   time: string;
   status?: string;
@@ -462,8 +475,9 @@ export interface InboxEvent {
   reason?: string | null;
   start?: string;
   end?: string;
+  source?: string;
 }
-
+export interface Invoice extends PaymentBalance { base_currency?:string; base_total?:string; exchange_rate?:string; order_id: string; shipment_id?: string | null; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: InvoiceSync; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface InvoiceSync { status: string; destination: string; external_reference?: string | null; last_failure_code?: string | null }
 export interface Invoice extends PaymentBalance { base_currency?:string; base_total?:string; exchange_rate?:string; order_id: string; invoice: string; delivery_note: string; currency: string; total: string; net_total?: string; tax_total?: string; billing?: BillingDetails | null; synchronization: InvoiceSync; lines: { item_code: string; quantity: number; rate: string; amount: string; serial_numbers?: string[]; batch_numbers?: string[] }[] }
 export interface CurrencyInfo {base_currency:string; sales_currency:string; purchase_currency:string; currencies:string[]; rate?:string}
@@ -485,7 +499,7 @@ export interface ManufacturingOverview {
 }
 export interface AuditRow { name: string; creation: string; action: string; actor: string; target_user: string }
 export interface PickLine { reservation_id?: string; sku: string; name: string; location_code: string; location_id: string; quantity: number; requires_serials?: boolean; serial_numbers?: string[] }
-export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; problems_total?: number; problems: { row: number; reason: string; detail?: string; order_id?: string }[] }
+export interface ImportResult { dry_run: boolean; rows: number; orders_new: number; orders_duplicate: number; orders_review: number; preview_missing_order_refs?: string[]; problems_total?: number; problems: { row: number; reason: string; detail?: string; order_id?: string }[] }
 export interface ImportReview { review_id: string; external_order_id: string; row: number; reason: string; detail: string; source_ref: string }
 export interface Supplier { supplier_id: string; name: string; email: string; active: boolean }
 export interface ReorderRule { product_id: string; sku: string; supplier_id: string; supplier: string | null; minimum: number; target: number; lead_days: number; available: string; incoming: number; suggested: number }
@@ -564,7 +578,8 @@ export interface ShelfContents {
 }
 export interface Movement {
   movement_id: string; posted_at: string; type: string; operation_ref: string | null;
-  actor: string | null; product_id: string; warehouse_id: string; location_id: string; unit: string; quantity: string;
+  actor: string | null; product_id: string; sku?: string; warehouse_id: string; warehouse_name?: string;
+  location_id: string; location_code?: string; unit: string; quantity: string;
 }
 export interface Page<K extends string, T> { page: number; page_size: number; total: number; items?: T; [key: string]: unknown }
 export interface DeliveryLine {
@@ -663,7 +678,7 @@ export const api = {
   saveAccounting: (body:Record<string,unknown>) => call<CommerceSettings>("POST","save_accounting_settings",body).then(r=>r.data),
   previewAccounting: (body:Record<string,unknown>) => call<BatchSummary>("POST","preview_accounting_batch",body).then(r=>r.data),
   exportAccounting: (body:Record<string,unknown>) => call<DatevBatch>("POST","create_accounting_batch",body).then(r=>r.data),
-  accountingBatches: (company_id:string) => call<{batches:DatevBatch[]}>("GET","list_accounting_batches",{company_id}).then(r=>r.data),
+  accountingBatches: (company_id:string, batch_id?:string) => call<{batches:DatevBatch[]}>("GET","list_accounting_batches",{company_id, batch_id}).then(r=>r.data),
   accountingFile: (company_id:string,batch_id:string) => call<{filename:string;file_base64:string}>("GET","download_accounting_batch",{company_id,batch_id}).then(r=>r.data),
   decideAccounting: (body:Record<string,unknown>) => call<DatevBatch>("POST","decide_accounting_batch",body).then(r=>r.data),
   inbox: (company_id:string) =>
@@ -677,7 +692,7 @@ export const api = {
   repairs: (company_id: string, page = 1, serial_number = "", search?:string) =>
     call<{ repairs: Repair[]; page: number; has_more: boolean; diagnosis_only: boolean }>("GET", "list_repairs", { company_id, page, serial_number, search }).then((r) => r.data),
   repairDetail: (company_id: string, repair_id: string) =>
-    call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }).then((r) => r.data),
+    call<RepairDetail>("GET", "repair_detail", { company_id, repair_id }, "no-store").then((r) => r.data),
   repairIntakeResult: (company_id: string, operation_reference: string) =>
     call<{ repair_id: string | null; display_code?: string }>("GET", "repair_intake_result", { company_id, operation_reference }).then((r) => r.data),
   receiveRepair: (body: { company_id: string; customer_id: string; device: string; serial_number: string; intake_condition: string; operation_reference: string }) =>
@@ -687,14 +702,14 @@ export const api = {
   updateRepair: (body: { company_id: string; repair_id: string; status: Repair["status"]; diagnosis?: string }) =>
     call<Repair>("POST", "update_repair", body).then((r) => r.data),
   recordRepairComponentCheck: (body: RepairComponentCheckRequest) =>
-    call<{ component_check_id: string }>("POST", "record_repair_component_check", { ...body }).then((r) => r.data),
+    call<{ component_check_id: string; repair_id: string; operation_reference: string }>("POST", "record_repair_component_check", { ...body }).then((r) => r.data),
   recordRepairInstallation: (body: RepairInstallationRequest) =>
     call<{ installation_id: string }>("POST", "record_repair_installation", { ...body }).then((r) => r.data),
   repairReplacementCandidates: (company_id: string, repair_id: string, installation_id: string) =>
-    call<{ candidates: RepairReplacementCandidate[] }>("GET", "repair_replacement_candidates",
-      { company_id, repair_id, installation_id }).then((r) => r.data),
+    call<{ repair_id: string; installation_id: string; candidates: RepairReplacementCandidate[] }>("GET", "repair_replacement_candidates",
+      { company_id, repair_id, installation_id }, "no-store").then((r) => r.data),
   recordRepairReplacement: (body: RepairReplacementRequest) =>
-    call<{ replacement_id: string }>("POST", "record_repair_replacement", { ...body }).then((r) => r.data),
+    call<{ replacement_id: string; repair_id: string; installation_id: string; operation_reference: string }>("POST", "record_repair_replacement", { ...body }).then((r) => r.data),
   issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string; part_serial?: string }) =>
     call<{ activity_id: string; stock_entry: string; part_serial?: string }>("POST", "issue_repair_part", body).then((r) => r.data),
   recordRepairLabor: (body: { company_id: string; repair_id: string; minutes: number; hourly_cost: string; operation_reference: string }) =>
@@ -702,14 +717,14 @@ export const api = {
   issueRepairInvoice: (body: { company_id: string; repair_id: string; fee: string; billing?: BillingDetails }) =>
     call<Invoice>("POST", "issue_repair_invoice", body).then((r) => r.data),
   printRepairInvoice: (company_id: string, repair_id: string) =>
-    call<{ html: string }>("GET", "print_repair_invoice", { company_id, repair_id }).then((r) => r.data.html),
+    call<{ html: string }>("GET", "print_repair_invoice", { company_id, repair_id, locale: locale.value }).then((r) => r.data.html),
   portalAccounts: () => call<{ accounts: PortalAccount[] }>("GET", "portal_accounts", {}).then((r) => r.data),
   portalOrders: (account_id: string, page: number, search?:string) =>
     call<{ orders: PortalOrder[]; page: number; has_more: boolean }>("GET", "portal_orders", { account_id, page, search }).then((r) => r.data),
   portalRepairs: (account_id: string, page: number, search?:string) =>
     call<{ repairs: (Pick<Repair, "repair_id" | "display_code" | "device" | "serial_number" | "status" | "invoice"> & { reference: string })[]; page: number; has_more: boolean }>("GET", "portal_repairs", { account_id, page, search }).then((r) => r.data),
   portalRepairInvoice: (account_id: string, repair_id: string) =>
-    call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id }).then((r) => r.data),
+    call<{ pdf_base64: string }>("GET", "portal_repair_invoice", { account_id, repair_id, locale: locale.value }).then((r) => r.data),
   portalDocument: (scope: PortalScope, kind: "invoice" | "delivery_note") =>
     call<{ pdf_base64: string }>("GET", "portal_document", { ...scope, kind, format: "pdf", locale: locale.value }).then((r) => r.data),
   portalWarranties: (scope: PortalScope) =>
@@ -743,13 +758,15 @@ export const api = {
   locations: (company_id: string, search?: string, page=1) =>
     call<{ locations: Location[]; total: number }>("GET", "list_locations", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   balances: (company_id: string, search?: string, page = 1) =>
-    call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }).then((r) => r.data),
+    call<{ balances: Balance[]; page: number; page_size: number; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }, "no-store").then((r) => r.data),
   advanceRma: (company_id: string, unit_key: string, status: string, receipt?: string) =>
     call("POST", "advance_supplier_rma", { company_id, unit_key, status, receipt }),
-  shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string) =>
-    call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, search, page, page_size: 100 }).then((r) => r.data),
-  movements: (company_id: string) =>
-    call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
+  shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string, location_id?: string) =>
+    call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, location_id, search, page, page_size: 100 }, "no-store").then((r) => r.data),
+  movements: (company_id: string, page = 1, product_id?: string) =>
+    call<{ movements: Movement[]; page: number; page_size: number; total: number }>(
+      "GET", "list_movements", { company_id, page, page_size: 10, product_id }, "no-store",
+    ).then((r) => r.data),
   members: (company_id: string) =>
     call<{ members: Member[]; total: number }>("GET", "list_members", { company_id }).then((r) => r.data),
   updateMember: (body: { company_id: string; user: string; role?: string; active?: number; can_receive?: number; configure_pc?: number; assemble_pc?: number; pick_orders?: number; dispatch_orders?: number }) =>
@@ -759,24 +776,32 @@ export const api = {
   createProduct: (body: { company_id: string; sku: string; name: string; unit_code: string; barcode?: string; tracking?: TrackingMode }) =>
     call<Product>("POST", "create_product", body).then((r) => r.data),
   traceInventory: (company_id: string, product_id: string, kind: string, identifier: string, page: number, after_movement?: string) =>
-    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }).then((r) => r.data),
+    call<InventoryTrace>("GET", "trace_inventory", { company_id, product_id, kind, identifier, page, after_movement }, "no-store").then((r) => r.data),
   product: (company_id: string, product_id: string) =>
     call<Product & { approved_rate: string | null; sales_rate?: string | null }>("GET", "get_product", { company_id, product_id }).then((r) => r.data),
   exportProducts: (company_id:string,product_ids:string[],locale:string)=>
     call<{file:string}>("POST","export_products",{company_id,product_ids,locale}).then(r=>r.data.file),
   updateProduct: (body: { revision?:string; company_id: string; product_id: string; name?: string; barcode?: string; approved_rate?: string; sales_rate?: string; active?: number }) =>
     call<Product>("POST", "update_product", body).then((r) => r.data),
-  orders: (company_id: string, page = 1, order_reference = "", status = "", search?:string, stage?:string) =>
+  orders: (company_id: string, page = 1, order_reference = "", status = "", search?:string, stage?:string, pageSize = 100) =>
     call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
-      company_id, page, page_size: 100, order_reference, status, search, stage,
+      company_id, page, page_size: pageSize, order_reference, status, search, stage,
     }).then((r) => r.data),
+  orderById: (company_id: string, order_id: string) =>
+    call<{ orders: Order[]; total: number; page?: number; page_size?: number }>("GET", "list_orders", {
+      company_id, order_id, page: 1, page_size: 1,
+    }, "no-store").then(r => r.data),
+  cancellationOrderLookup: (company_id: string, order_reference: string) =>
+    call<{ orders: Order[] }>("GET", "list_orders", { company_id, order_reference }, "no-store").then(r => r.data),
   sales: (company_id: string, search?:string) =>
     call<{ business_date: string; pricing?: Record<string, {cost: number | null; price: number | null}>; customers: SalesCustomer[]; price_lists: SalesPriceList[]; quotes: SalesQuote[] }>("GET", "list_sales", { company_id, search }).then((r) => r.data),
   getSalesQuote: (company_id: string, quote_id: string) =>
     call<SalesQuote>("GET", "get_sales_quote", { company_id, quote_id }).then((r) => r.data),
   createSalesCustomer: (body: { company_id: string; display_name: string; shipping_address: string; destination_country: string; buyer_type?: "b2b" | "b2c" }) =>
     call<SalesCustomer>("POST", "create_sales_customer", body).then((r) => r.data),
-  saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; prices: Record<string, string> }) =>
+  salesPriceList: (company_id: string, price_list_id: string) =>
+    call<SalesPriceList>("GET", "get_sales_price_list", { company_id, price_list_id }).then((r) => r.data),
+  saveSalesPriceList: (body: { company_id: string; title: string; price_list_id?: string; expected_revision?: string; prices: Record<string, string> }) =>
     call<SalesPriceList>("POST", "save_sales_price_list", body).then((r) => r.data),
   createSalesQuote: (body: QuoteSubmission) =>
     call<SalesQuote>("POST", "create_sales_quote", body).then((r) => r.data),
@@ -804,6 +829,8 @@ export const api = {
     call<SupplierInvoiceLotEvidence>("GET", "supplier_invoice_lot_evidence", { company_id, order_id }, "no-store").then((r) => r.data),
   supplierOrders: (company_id: string): Promise<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }> =>
     call<{ orders: SupplierOrder[]; pricing_currency?: string; amendment_proposals?: true }>("GET", "list_supplier_orders", { company_id }, "no-store").then((r) => r.data),
+  supplierOrderLookup: (company_id: string, order_id: string) =>
+    call<{ orders: SupplierOrder[] }>("GET", "list_supplier_orders", { company_id, order_id }, "no-store").then(r => r.data),
   supplierOutstandingPrice: (company_id: string, order_id: string, product_id: string) =>
     call<SupplierPriceSnapshot>("GET", "supplier_outstanding_price", { company_id, order_id, product_id }, "no-store").then((r) => r.data),
   proposeSupplierPrice: (body: SupplierPriceProposalRequest) =>
@@ -839,13 +866,13 @@ export const api = {
     call<PaymentBalance & { payment_entry: string }>("POST", "record_customer_payment", { ...body }).then(r => r.data),
   issueInvoice: (body: { company_id: string; order_id: string; operation_reference: string; billing?: BillingDetails; shipment_id?: string }) =>
     call<Invoice>("POST", "issue_invoice", body).then((r) => r.data),
-  getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }).then((r) => r.data),
+  getInvoice: (company_id: string, order_id: string, shipment_id?: string) => call<Invoice>("GET", "get_invoice", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
   printInvoice: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ html: string }>("GET", "print_invoice", { company_id, order_id, shipment_id, locale: locale.value }).then((r) => r.data.html),
   stockReport: (company_id: string) =>
-    call<{ filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }).then((r) => r.data),
+    call<{ company_id: string; filename: string; csv: string; rows: number }>("GET", "stock_report_csv", { company_id }, "no-store").then((r) => r.data),
   previewBlindCount: (scope: BlindCountSelection) =>
-    call<BlindCountScope>("GET", "preview_blind_count_scope", scope).then((r) => r.data),
+    call<BlindCountScope>("GET", "preview_blind_count_scope", scope, "no-store").then((r) => r.data),
   startBlindCount: (body: BlindCountStart) =>
     call<{ baseline_id: string; state: Exclude<BlindCountState, "changed"> }>("POST", "start_blind_count", body).then((r) => r.data),
   blindCountStatus: (scope: BlindCountBaseline) =>
@@ -872,15 +899,15 @@ export const api = {
   returnableItems: (company_id: string, order_id: string, shipment_id?: string) =>
     call<{ lines: ReturnOption[] }>("GET", "returnable_items", { company_id, order_id, shipment_id }).then((r) => r.data),
   returnHistory: (company_id: string, order_id: string, shipment_id?: string) =>
-    call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id, shipment_id }).then((r) => r.data),
+    call<{ returns: ShipmentReturn[] }>("GET", "return_history", { company_id, order_id, shipment_id }, "no-store").then((r) => r.data),
   returnShipment: (body: { company_id: string; order_id: string; operation_reference: string; shipment_id?: string; lines?: ReturnLine[] }) =>
-    call<{ status: string; credit_note: string | null }>("POST", "return_shipment", body).then((r) => r.data),
+    call<{ order_id: string; delivery_note: string; delivery_return: string; status: string; credit_note: string | null }>("POST", "return_shipment", body).then((r) => r.data),
   returnLocations: (company_id: string) =>
     call<{ locations: Pick<Location, "location_id" | "location_code" | "warehouse_name">[] }>("GET", "return_locations", { company_id }).then((r) => r.data),
   inspectReturn: (body: { company_id: string; order_id: string; operation_reference: string; disposition: "restock" | "scrap"; location_id?: string; return_id?: string; shipment_id?: string }) =>
     call<{ status: string; credit_note: string | null }>("POST", "inspect_return", body).then((r) => r.data),
-  datevBatches: (company_id: string) =>
-    call<{ batches: DatevBatch[] }>("GET", "list_datev_batches", { company_id }).then((r) => r.data),
+  datevBatches: (company_id: string, batch_id?: string) =>
+    call<{ batches: DatevBatch[] }>("GET", "list_datev_batches", { company_id, batch_id }, "no-store").then((r) => r.data),
   createDatevBatch: (body: { company_id: string; period_start: string; period_end: string }) =>
     call<DatevBatch>("POST", "create_datev_batch", body).then((r) => r.data),
   downloadDatevBatch: (company_id: string, batch_id: string) =>
@@ -890,7 +917,7 @@ export const api = {
   operationsSummary: (company_id: string, period_start?: string, period_end?: string) =>
     call<OperationsSummary>("GET", "operations_summary", { company_id, period_start, period_end }).then((r) => r.data),
   manufacturingOverview: (company_id: string, period_start: string, period_end: string) =>
-    call<ManufacturingOverview>("GET", "manufacturing_overview", { company_id, period_start, period_end }).then((r) => r.data),
+    call<ManufacturingOverview>("GET", "manufacturing_overview", { company_id, period_start, period_end }, "no-store").then((r) => r.data),
   manufacturingBoms: (company_id: string, search?: string) =>
     call<{ boms: { name: string; item_name: string }[] }>("GET", "manufacturing_boms", { company_id, search }).then((r) => r.data),
   scheduleBuild: (body: { company_id: string; bom: string; quantity: number; planned_start: string; operation_reference: string }) =>
@@ -909,7 +936,7 @@ export const api = {
     call<Build>("POST", "replace_build_component", body).then((r) => r.data),
   cancelBuild: (body: BuildRequest) =>
     call("POST", "cancel_build", body),
-  confirmBuildReturn: (body: BuildRequest & { inspected: true }) =>
+  confirmBuildReturn: (body: BuildRequest & { inspected: true; return_revision?: string }) =>
     call("POST", "confirm_build_return", body),
   assembleOrder: (body: { company_id: string; order_id: string; components?: PCPart[]; save_only?: boolean }) =>
     call<{ order_id: string; status: string; work_order: string | null; skus?: Record<string, string>; shortages: { item_code: string; missing: number }[] }>("POST", "assemble_order", body).then((r) => r.data),
@@ -927,6 +954,12 @@ export const api = {
     call<{ order_id: string; external_order_id: string; display_code?: string; status: string; lines: PickLine[]; picked?: PickLine[] }>(
       "GET", "assigned_pick_list", { company_id, reference }, "no-store",
     ).then((r) => r.data),
+  assignedPickByReference: (company_id: string, reference: string) =>
+    call<AssignedPickReferenceResult>("GET", "assigned_pick_by_reference", { company_id, reference }, "no-store").then((r) => r.data),
+  issueAssignedPickReference: (company_id: string, order_id: string) =>
+    call<{ reference: string; expires_in: number }>("POST", "issue_assigned_pick_reference", { company_id, order_id }).then((r) => r.data),
+  assignedPickPreview: (company_id: string, order_id: string) =>
+    call<AssignedPickPreview>("GET", "assigned_pick_preview", { company_id, order_id }, "no-store").then((r) => r.data),
   pickList: (company_id: string, order_id: string) =>
     call<{ lines: PickLine[]; picked?: PickLine[] }>("GET", "get_pick_list", { company_id, order_id }).then((r) => r.data),
   printDocument: (company_id: string, order_id: string, document: "pick_list" | "delivery_note", shipment_id?: string) =>
@@ -936,7 +969,7 @@ export const api = {
   shipmentOptions: (company_id: string, order_id: string) =>
     call<{ lines: (ReturnLine & { sku: string })[] }>("GET", "shipment_options", { company_id, order_id }).then((r) => r.data),
   carrierLabel: (scope: ShipmentScope) =>
-    call<{ carriers: string[]; label: CarrierLabel | null; test_mode: boolean }>("GET", "carrier_label", { ...scope }).then((r) => r.data),
+    call<{ carriers: string[]; label: CarrierLabel | null; test_mode: boolean }>("GET", "carrier_label", { ...scope }, "no-store").then((r) => r.data),
   quoteCarrierLabel: (body: ShipmentScope & { carrier: string; recipient: Record<string, string>; parcel: Record<string, string> }) =>
     call<CarrierLabel>("POST", "quote_carrier_label", body).then((r) => r.data),
   purchaseCarrierLabel: (body: ShipmentScope & { rate_id: string }) =>
@@ -959,7 +992,8 @@ export const api = {
     call<ShelfRow>("POST", "update_location", body).then((r) => r.data),
   profile: (company_id: string) =>
     call<CompanyProfile>("GET", "get_company_profile", { company_id }).then((r) => r.data),
-  saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string }) =>
+  saveProfile: (body: { company_id: string; legal_name: string; contact_email: string; address: string;
+    notify_dispatch?: boolean; max_line_quantity?: number; expected_revision?: string }) =>
     call<CompanyProfile>("POST", "update_company_profile", body).then((r) => r.data),
   setNotifications: (body: { company_id: string; notify_dispatch: boolean }): Promise<{ notify_dispatch: boolean }> =>
     call<{ notify_dispatch: boolean }>("POST", "set_notifications", body).then((r) => r.data),

@@ -169,12 +169,15 @@ def inbox(company_id):
         from smartstock.repairs import REPAIR
 
         orders = frappe.get_all(ORDER, {"company": company, "status": ["in", list(WAITING)]},
-                                ["name", "portal_reference", "status", "modified", "sales_customer", "recipient_name"],
+                                ["name", "portal_reference", "external_order_id", "seller_account", "marketplace",
+                                 "status", "modified", "sales_customer", "recipient_name"],
                                 order_by="modified desc", limit=50)
         buyers = names("SmartStock Sales Customer", [o.sales_customer for o in orders], "display_name")
         for row in orders:
             events.append({"id": row.name + ":" + row.status, "view": "orders", "kind": "order",
-                           "status": row.status, "customer": buyers.get(row.sales_customer) or row.recipient_name,
+                           "record": row.name, "status": row.status,
+                           "customer": buyers.get(row.sales_customer) or row.recipient_name,
+                           "source": " · ".join(part for part in (row.seller_account, row.marketplace) if part),
                            "query": row.portal_reference, "label": row.portal_reference, "time": row.modified})
         for row in frappe.get_all(REPAIR, {"company": company, "status": "ready"},
                                   ["name", "portal_reference", "device", "modified"], order_by="modified desc", limit=25):

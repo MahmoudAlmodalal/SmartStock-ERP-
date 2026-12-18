@@ -16,7 +16,9 @@ The mock browser suite in `frontend/e2e/run.sh` checks that each print action fo
 
 ## Server PDF evidence
 
-The isolated ERP-002 smoke workflow exports 18 synthetic server PDFs (stocked and assembled order paths in Arabic, English and German), then checks the original SKU and internal shelf identifiers in their extracted text. Customer delivery and invoice PDFs must not contain shelf codes. The six synthetic invoices also check that the printed EUR net amount, tax and total match the posted synthetic invoices. These fixed test amounts are not a tax or billing configuration for the live pilot. The [verified synthetic run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49290112942) passed all 18 files and all six invoice summaries. Use its **synthetic-pilot-pdfs** artifact to compare the server output. For acceptance, use the artifact from the exact candidate you test and print it on the intended printer. This automated check does not establish Arabic shaping, physical-print quality, signature or Finance approval.
+The isolated ERP-002 smoke workflow checks 20 synthetic server PDFs. Eighteen cover stocked and assembled orders in Arabic, English and German. Customer delivery notes and invoices must omit internal shelf codes. The six stocked and assembled invoice PDFs must also match the posted synthetic net, tax and total amounts.
+
+The other two PDFs cover a serialized PC sold from an accepted quote, in Arabic and English. Each showed the original device serial, one unit and the agreed total after the catalog price changed. See the [verified synthetic run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49637436524) and its **synthetic-pilot-pdfs** artifact. For acceptance, use the artifact from the exact candidate and print it on the intended printer. These tests do not establish Arabic shaping, physical-print quality, live tax configuration, operator acceptance or Finance approval.
 
 ## Operator and Finance checks
 

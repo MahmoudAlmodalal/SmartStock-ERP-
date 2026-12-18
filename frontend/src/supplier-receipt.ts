@@ -1,3 +1,5 @@
+import { wholeUnitQuantity } from "./unit-quantity";
+
 type ReceiptInput = { productId: string; raw: string; remaining: number };
 type ReceiptLine = { product_id: string; quantity: number };
 export type ReceiptInputError = {
@@ -11,8 +13,8 @@ export function parseReceiptLines(inputs: ReceiptInput[]): { lines: ReceiptLine[
   for (const { productId, raw, remaining } of inputs) {
     const rawQuantity = raw.trim();
     if (!rawQuantity) continue;
-    const quantity = Number(rawQuantity);
-    if (!/^\d+$/.test(rawQuantity) || !Number.isSafeInteger(quantity)) {
+    const quantity = wholeUnitQuantity(rawQuantity);
+    if (quantity === null) {
       return { error: { code: "invalid", productId } };
     }
     if (quantity > remaining) return { error: { code: "tooMany", productId, remaining } };

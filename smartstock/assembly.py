@@ -433,7 +433,7 @@ def _cancel_linked_order(access, wo):
 
 def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     """Put the components back on their shelves, then close the Work Order."""
-    access, wo = _order_lock(payload, {"inspected"})
+    access, wo = _order_lock(payload, {"inspected", "return_revision"})
     _require_supervisor(access)
     state = _state(wo)
     if state == "cancelled":
@@ -443,6 +443,12 @@ def confirm_build_return(payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("inspected") is not True:
         raise _invalid("inspected", "Confirm that all returning components have passed inspection.")
     lines, _ = assembly_parts.parts(wo, assembly_parts.history(access, wo))
+    revision_policy = frappe.conf.get("smartstock_require_build_return_revision")
+    revision_required = isinstance(revision_policy, dict) and revision_policy.get(access.company_id) is True
+    if (revision_required or "return_revision" in payload) and (
+        payload.get("return_revision") != assembly_parts.return_revision(wo.name, lines)
+    ):
+        raise AccessError("build_return_changed", 409, "Refresh and inspect the current list before returning parts.")
     reservations = _reservations(wo)
     assembly_parts.verify_reserved(wo, lines, [r for r in reservations if r.warehouse == wo.wip_warehouse])
     scopes = [(line["source"], line["item_code"]) for line in lines]

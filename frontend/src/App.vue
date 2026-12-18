@@ -6,7 +6,7 @@ import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
-import { applyLocale, unitLabel, dateFormat, LOCALES, locale, numberFormat, siteTimezone, t, type Locale } from "./i18n";
+import { applyLocale, unitLabel, dateFormat, LOCALES, locale, movementQuantityFormat, numberFormat, siteTimezone, t, type Locale } from "./i18n";
 import ReceiptPricing from "./ReceiptPricing.vue";
 import SerialInput from "./SerialInput.vue";
 import SerialLookup from "./SerialLookup.vue";
@@ -14,6 +14,7 @@ import PCBuilder from "./PCBuilder.vue";
 import AssignedFulfillment from "./AssignedFulfillment.vue";
 import type { ReceiptCost } from "./api";
 import Delivery from "./Delivery.vue";
+import AssignedPickPreview from "./AssignedPickPreview.vue";
 import Inbox from "./Inbox.vue";
 import Palette from "./Palette.vue";
 import RecordTable from "./RecordTable.vue";
@@ -35,6 +36,7 @@ import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
 import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
+import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
 watch(() => ctx.value?.site_timezone, zone => { siteTimezone.value = zone || "UTC"; }, { flush: "sync" });
@@ -49,6 +51,12 @@ const authError = ref(false);
 const loadingCompany = ref(false);
 const reportPending = ref(false);
 const reportFailed = ref(false);
+let reportRequest = 0;
+function resetStockReport() {
+  reportRequest++;
+  reportPending.value = false;
+  reportFailed.value = false;
+}
 let companyEpoch = 0;
 const companyReady = computed(() => !loadingCompany.value && !!companyId.value && ctx.value?.company_id === companyId.value);
 const isCurrentCompany = (id: string, epoch: number) => companyId.value === id && companyEpoch === epoch;
@@ -56,13 +64,31 @@ const products = ref<Product[]>([]);
 const locations = ref<Location[]>([]);
 const balances = ref<Balance[]>([]);
 const movements = ref<Movement[]>([]);
+const movementPage = ref(1);
+const movementTotal = ref(0);
+const movementBusy = ref(false);
+const movementFailed = ref(false);
+const movementProduct = ref<Pick<Balance, "product_id" | "sku"> | null>(null);
+const movementHeading = ref<HTMLHeadingElement>();
+let movementRequest = 0;
+
+function resetMovementHistory() {
+  movementRequest++;
+  movements.value = [];
+  movementProduct.value = null;
+  movementPage.value = 1;
+  movementTotal.value = 0;
+  movementBusy.value = movementFailed.value = false;
+}
 
 const receiptProduct = ref<SkuSelection | null>(null);
+const receiptBarcodePending = ref(false);
 const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
 const shelfSearch = ref("");
 const quantity = ref("");
 const receiptCost = ref<ReceiptCost | null>({});
+const reviewedUnits = computed(() => directReceiptQuantity(quantity.value));
 const serialText = ref("");
 const batchNumber = ref("");
 const step = ref<"form" | "review" | "done">("form");
@@ -121,10 +147,7 @@ window.addEventListener("online",async()=>{
 const query = ref(new URLSearchParams(location.hash.split("?")[1]));
 const filter = ref("");
 const stockPage = ref(1);
-const filtered = computed(() => balances.value.filter(b => {
-  const q = filter.value.trim().toLowerCase();
-  return !q || [b.sku, b.name ?? "", ...b.locations.map(l => l.location_code)].some(v => v.toLowerCase().includes(q));
-}));
+const stockUpdating = ref(false);
 function navigate(target: View, q = "", stage = "") {
   const params = new URLSearchParams();
   if (q) params.set("q",q);
@@ -139,19 +162,40 @@ function startReceipt(p: Product) {
   }
   navigate("receiving");
 }
-let stockTimer: ReturnType<typeof setTimeout>;
-function searchStock(page = 1) {
-  stockPage.value = page;
+let stockTimer: ReturnType<typeof setTimeout> | undefined;
+function cancelStockTimer() {
   clearTimeout(stockTimer);
+  stockTimer = undefined;
+}
+function pageFromStockRoute() {
+  const page = Number(query.value.get("page"));
+  return Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+function setStockSearchPage(page: number) {
+  stockPage.value = page;
   const params = new URLSearchParams();
-  if (filter.value.trim()) params.set("q",filter.value.trim());
-  if (page > 1) params.set("page",String(page));
+  if (filter.value.trim()) params.set("q", filter.value.trim());
+  if (page > 1) params.set("page", String(page));
   query.value = params;
   syncHash();
-  stockTimer = setTimeout(() => refresh(), 200);
+}
+function searchStock(page = 1) {
+  setStockSearchPage(page);
+  cancelStockTimer();
+  // An older page or search must not settle during this search's debounce.
+  refreshId++;
+  stockFailed.value = false;
+  stockUpdating.value = true;
+  stockTimer = setTimeout(submitStockSearch, 200);
+}
+function submitStockSearch() {
+  if (stockTimer === undefined) return;
+  cancelStockTimer();
+  if (view.value === "stock") void refreshStockSearch();
 }
 let generation = 0;
 let refreshId = 0;
+let stockLookupsReady = false;
 async function selectDashboard(next: string) {
   const token = generation;
   dashboard.value = next;
@@ -220,9 +264,13 @@ async function loadCompany() {
   const id = companyId.value;
   const epoch = ++companyEpoch;
   generation++;
+  stockLookupsReady = false;
+  cancelStockTimer();
+  stockUpdating.value = false;
   loadingCompany.value = true;
-  reportPending.value = reportFailed.value = false;
+  resetStockReport();
   receiptProduct.value = null;
+  receiptBarcodePending.value = false;
   locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   switching.value = true;
   more.value = saving.value = saveFailed.value = stockFailed.value = false;
@@ -230,10 +278,10 @@ async function loadCompany() {
   products.value = [];
   locations.value = [];
   balances.value = [];
-  movements.value = [];
+  resetMovementHistory();
   pending.value = null;
   filter.value = view.value === "stock" ? query.value.get("q") ?? "" : "";
-  stockPage.value = Number(query.value.get("page")) || 1;
+  stockPage.value = pageFromStockRoute();
   step.value = "form";
   result.value = null;
   error.value = null;
@@ -317,6 +365,10 @@ function noteSession(e: unknown) {
 }
 
 const returnPositions=new Map<string,{top:number;focus:string}>();
+function stockShelfLink(warehouse: string, shelf: string) {
+  return formatRoute({ companyId: companyId.value, view: "warehouse" }) +
+    "?" + new URLSearchParams({ warehouse, shelf });
+}
 function rememberPosition(){
   if(view.value!=="stock") return;
   const active=document.activeElement as HTMLElement|null;
@@ -333,8 +385,11 @@ function onHashChange() {
   query.value = new URLSearchParams(location.hash.split("?")[1]);
   if (route.view === "stock") {
     filter.value = query.value.get("q") ?? "";
-    stockPage.value = Number(query.value.get("page")) || 1;
-    if (view.value === "stock") refresh();
+    stockPage.value = pageFromStockRoute();
+    if (view.value === "stock") {
+      cancelStockTimer();
+      void refresh();
+    }
     const position=returnPositions.get(location.hash);
     if(position) nextTick(()=>requestAnimationFrame(()=>{
       const target=Array.from(document.querySelectorAll<HTMLElement>("[data-shelf]")).find(el=>el.dataset.shelf===position.focus);
@@ -371,21 +426,138 @@ async function locationsForCompany(id:string,token:number) {
   }
   return result;
 }
+async function readStockBalances(id: string, search: string, requestedPage: number, current: () => boolean) {
+  const read = async (page: number) => {
+    const result = await api.balances(id, search, page);
+    if (result?.page !== page || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
+      !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.balances)) {
+      throw new ApiError("server", 502, "Stock balances did not match the requested page.");
+    }
+    return result;
+  };
+  const result = await read(requestedPage);
+  const last = Math.max(1, Math.ceil(result.total / result.page_size));
+  if (!current() || result.balances.length || last >= requestedPage) return result;
+  // The original page is already known to be gone. If the fallback read
+  // fails, Retry should fetch this corrected page, not the missing one.
+  setStockSearchPage(last);
+  return read(last);
+}
+
+function retryStockRead() {
+  if (view.value === "stock") refreshVisibleStock();
+  else if (view.value === "receiving") void refresh();
+}
+
+function refreshVisibleStock() {
+  if (view.value !== "stock" || stockUpdating.value || expired.value || offline.value) return;
+  void refreshStockSearch();
+}
+
+async function refreshStockSearch() {
+  // Shell/navigation loads still fetch shelf labels and recent movements. A
+  // search or page change only needs a fresh set of balances once those exist.
+  if (!stockLookupsReady) return refresh();
+  const id = companyId.value;
+  const token = generation;
+  const request = ++refreshId;
+  const current = () => token === generation && id === companyId.value && request === refreshId && view.value === "stock";
+  stockFailed.value = false;
+  stockUpdating.value = true;
+  try {
+    const result = await readStockBalances(id, filter.value.trim(), stockPage.value, current);
+    if (!current()) return;
+    if (stockPage.value !== result.page) setStockSearchPage(result.page);
+    balances.value = result.balances;
+    balanceTotal.value = result.total;
+  } catch (e) {
+    if (current()) {
+      noteSession(e);
+      stockFailed.value = true;
+    }
+  } finally {
+    if (current()) stockUpdating.value = false;
+  }
+}
+
+function filterStockMovements(product: Pick<Balance, "product_id" | "sku"> | null) {
+  if (view.value !== "stock" || expired.value || offline.value ||
+      product?.product_id === movementProduct.value?.product_id) return;
+  movementProduct.value = product;
+  movementBusy.value = false;
+  void refreshStockMovements(1);
+  void nextTick(() => movementHeading.value?.focus());
+}
+
+async function refreshStockMovements(page = movementPage.value) {
+  if (view.value !== "stock" || expired.value || offline.value || movementBusy.value) return;
+  const id = companyId.value;
+  const epoch = companyEpoch;
+  const request = ++movementRequest;
+  const product = movementProduct.value?.product_id;
+  const current = () => request === movementRequest && isCurrentCompany(id, epoch) && view.value === "stock";
+  const read = async (number: number) => {
+    const result = await api.movements(id, number, product);
+    if (result?.page !== number || result.page_size !== 10 || !Number.isSafeInteger(result.total) ||
+      result.total < 0 || !Array.isArray(result.movements) ||
+      (product && result.movements.some(row => row?.product_id !== product))) {
+      throw new ApiError("server", 502, "Movement history did not match the requested page.");
+    }
+    return result;
+  };
+  movementPage.value = page;
+  movementBusy.value = true;
+  movementFailed.value = false;
+  try {
+    let result = await read(page);
+    if (!current()) return;
+    const last = Math.max(1, Math.ceil(result.total / 10));
+    if (!result.movements.length && last < page) {
+      movementPage.value = last;
+      result = await read(last);
+    }
+    if (!current()) return;
+    movements.value = result.movements;
+    movementTotal.value = result.total;
+  } catch (error) {
+    if (current()) {
+      noteSession(error);
+      movementFailed.value = true;
+    }
+  } finally {
+    if (current()) movementBusy.value = false;
+  }
+}
+
 async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
   const token = generation;
+  const stockView = view.value === "stock";
+  const current = () => token === generation && id === companyId.value && request === refreshId &&
+    (!stockView || view.value === "stock");
   stockFailed.value = false;
+  if (stockView) stockUpdating.value = true;
+  const requestedPage = stockView ? stockPage.value : 1;
+  const stockBalances = stockView
+    ? readStockBalances(id, filter.value.trim(), requestedPage, current)
+    : api.balances(id);
+  if (stockView) void refreshStockMovements();
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     locationsForCompany(id,token),
-    api.balances(id, view.value === "stock" ? filter.value.trim() : undefined, view.value === "stock" ? stockPage.value : 1),
-    api.movements(id),
+    stockBalances,
+    stockView ? Promise.resolve(null) : api.movements(id),
   ]).catch((e) => {
-    if (token === generation && request === refreshId) { noteSession(e); stockFailed.value = true; }
-    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value }, { movements: movements.value }] as const;
+    if (current()) { noteSession(e); stockFailed.value = true; }
+    return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value, page: requestedPage }, null] as const;
   });
-  if (token !== generation || id !== companyId.value || request !== refreshId) return;
+  if (!current()) return;
+  stockLookupsReady = !stockFailed.value;
+  if (stockView) {
+    stockUpdating.value = false;
+    if (!stockFailed.value && stockPage.value !== b.page) setStockSearchPage(b.page);
+  }
   products.value = p.products;
   locations.value = l.locations;
   balanceTotal.value = b.total;
@@ -398,40 +570,45 @@ async function refresh() {
       returnPositions.delete(location.hash);
     });
   }
-  movements.value = m.movements;
+  if (m && view.value !== "stock") movements.value = m.movements;
   if (products.value.length === 1 && !receiptProduct.value) receiptProduct.value = products.value[0];
 }
 
 async function downloadReport() {
-  if (!companyReady.value || expired.value || reportPending.value) return;
+  if (view.value !== "stock" || !companyReady.value || expired.value || reportPending.value) return;
   const id = companyId.value;
   const epoch = companyEpoch;
+  const request = ++reportRequest;
+  const current = () => request === reportRequest && isCurrentCompany(id, epoch) && view.value === "stock";
   reportPending.value = true;
   reportFailed.value = false;
   try {
     const r = await api.stockReport(id);
-    if (!isCurrentCompany(id, epoch) || expired.value) return;
+    if (!current() || expired.value) return;
+    if (r?.company_id !== id || r.filename !== "stock-report.csv" || typeof r.csv !== "string" || !r.csv.trim()) {
+      throw new ApiError("server", 502, "Stock report did not match the requested company and format.");
+    }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\ufeff" + r.csv], { type: "text/csv" }));
     link.download = r.filename;
     link.click();
     URL.revokeObjectURL(link.href);
   } catch (e) {
-    if (isCurrentCompany(id, epoch)) {
+    if (current()) {
       noteSession(e);
       reportFailed.value = true;
     }
   } finally {
-    if (isCurrentCompany(id, epoch)) reportPending.value = false;
+    if (current()) reportPending.value = false;
   }
 }
 
 function validate(): boolean {
   fieldErrors.value = {
     product: !product.value?.unit_code,
-    shelf: !selectedShelf.value,
-    quantity: !/^[1-9]\d{0,8}$/.test(quantity.value.trim()),
-    serials: needsSerial.value && (serialNumbers.value.length !== Number(quantity.value) || serialNumbers.value.length > 1000
+    shelf: !selectedShelf.value?.active,
+    quantity: reviewedUnits.value === null,
+    serials: needsSerial.value && (serialNumbers.value.length !== Number(reviewedUnits.value) || serialNumbers.value.length > 1000
       || serialNumbers.value.some((value) => !stockIdentifier.test(value))
       || new Set(serialNumbers.value.map((value) => value.toLowerCase())).size !== serialNumbers.value.length),
     batch: needsBatch.value && !stockIdentifier.test(batchNumber.value.trim()),
@@ -440,7 +617,7 @@ function validate(): boolean {
 }
 
 function toReview() {
-  if (expired.value || busy.value || pending.value || !companyReady.value) return;
+  if (expired.value || busy.value || pending.value || receiptBarcodePending.value || !companyReady.value) return;
   error.value = null;
   receiptStorageError.value = false;
   if (validate() && receiptCost.value) step.value = "review";
@@ -457,6 +634,7 @@ function clearSettledReceipt(receiptKey: string, operationRef: string) {
 async function send(request: ReceiptRequest) {
   if (expired.value || offline.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
   const receiptKey = key.value;
+  const receiptEpoch = companyEpoch;
   const isCurrentReceipt = () => companyReady.value && key.value === receiptKey && pending.value?.operation_ref === request.operation_ref;
   busy.value = true;
   error.value = null;
@@ -483,14 +661,25 @@ async function send(request: ReceiptRequest) {
       step.value = "form";
     } else {
       pending.value = null;
-      step.value = failure.code === "unit_mismatch" ? "form" : "review";
-      if (failure.code === "unit_mismatch") {
+      const shelfUnavailable = failure.code === "location_not_found";
+      step.value = failure.code === "unit_mismatch" || shelfUnavailable ? "form" : "review";
+      if (shelfUnavailable) {
+        locationId.value = "";
+        fieldErrors.value = { ...fieldErrors.value, shelf: true };
         await refresh();
+      } else if (failure.code === "unit_mismatch") {
+        quantity.value = serialText.value = batchNumber.value = "";
         const selected = receiptProduct.value;
-        if (isCurrentReceipt() && selected && !products.value.some(row => row.product_id === selected.product_id)) {
-          const catalog = await api.products(request.company_id, selected.sku).catch(() => undefined);
-          if (isCurrentReceipt() && receiptProduct.value?.product_id === selected.product_id) {
-            receiptProduct.value = catalog?.products.find(row => row.product_id === selected.product_id && row.active) ?? null;
+        // The rejected write no longer has a pending reference. Fence follow-up reads separately.
+        const stillEditingRejectedProduct = () =>
+          isCurrentCompany(request.company_id, receiptEpoch) && companyReady.value && key.value === receiptKey &&
+          view.value === "receiving" && step.value === "form" && !pending.value && productId.value === request.product_id;
+        await refresh();
+        if (selected?.product_id === request.product_id && stillEditingRejectedProduct() &&
+            !products.value.some(row => row.product_id === request.product_id)) {
+          const catalog = await api.products(request.company_id, selected.sku, true).catch(() => undefined);
+          if (catalog && stillEditingRejectedProduct()) {
+            receiptProduct.value = catalog.products.find(row => row.product_id === request.product_id && row.active) ?? null;
           }
         }
       }
@@ -501,8 +690,14 @@ async function send(request: ReceiptRequest) {
 }
 
 function confirm() {
+  if (expired.value || busy.value || pending.value || !companyReady.value || offline.value) return;
+  if (!validate()) {
+    step.value = "form";
+    return;
+  }
   const unit = product.value?.unit_code;
-  if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value) return;
+  const units = reviewedUnits.value;
+  if (expired.value || busy.value || pending.value || !companyReady.value || !unit || !selectedShelf.value || !units) return;
   if (offline.value || !receiptCost.value) return;
   const request: ReceiptRequest = {
     ...receiptCost.value,
@@ -511,7 +706,7 @@ function confirm() {
     warehouse_id: selectedShelf.value.warehouse_id,
     location_id: locationId.value,
     operation_ref: newOperationRef(),
-    quantity: quantity.value.trim(),
+    quantity: units,
     expected_unit_code: unit,
     ...(needsSerial.value ? { serial_numbers: serialNumbers.value } : {}),
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
@@ -560,8 +755,16 @@ watch(companyId, (next, previous) => {
     loadCompany();
   }
 }, { flush: "sync" });
-watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => { serialText.value = batchNumber.value = ""; });
-watch(view, () => {
+watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
+  serialText.value = batchNumber.value = "";
+}, { flush: "sync" });
+watch(view, (next, previous) => {
+  if (previous === "stock" && next !== "stock") {
+    resetStockReport();
+    resetMovementHistory();
+  }
+  cancelStockTimer();
+  stockUpdating.value = false;
   if (!switching.value) {
     syncHash();
     if (!booting.value && ["home", "stock", "receiving"].includes(view.value)) refresh();
@@ -575,6 +778,10 @@ onMounted(() => {
   return boot();
 });
 onBeforeUnmount(() => {
+  resetStockReport();
+  movementRequest++;
+  cancelStockTimer();
+  refreshId++;
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("focus", checkSession);
 });
@@ -594,9 +801,13 @@ const setLocale = (e: Event) => applyLocale((e.target as HTMLSelectElement).valu
 const input = "field";
 const button = "action";
 const movementColumns=computed(()=>[
+  {id:"sku",title:t("colSku"),value:(m:Movement)=>m.sku || "–"},
   {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
-  {id:"shelf",title:t("colShelf"),value:(m:Movement)=>shelfName(m.location_id).code},
-  {id:"quantity",title:t("colQty"),value:(m:Movement)=>Number(m.quantity),display:(m:Movement)=>"+"+fmt(m.quantity)},
+  {id:"shelf",title:t("colShelf"),value:(m:Movement)=>{
+    const location = shelfName(m.location_id);
+    return [m.warehouse_name || location.warehouse, m.location_code || location.code].filter(Boolean).join(" · ");
+  }},
+  {id:"quantity",title:t("colQty"),value:(m:Movement)=>Number(m.quantity),display:(m:Movement)=>movementQuantityFormat.value.format(Number(m.quantity))},
   {id:"actor",title:t("colActor"),value:(m:Movement)=>m.actor??"–"},
 ]);
 </script>
@@ -670,7 +881,9 @@ const movementColumns=computed(()=>[
         <a v-if="pending && canReceive && view !== 'receiving'" class="block panel underline" :href="formatRoute({companyId,view:'receiving'})">{{ t("pendingTitle") }}</a>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
           :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
-        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }} <button class="underline" @click="refresh">{{ t("retry") }}</button></div>
+        <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
+          <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>
+        </div>
         <p v-if="joined" role="status" class="rounded border border-green-700 bg-green-50 p-3 text-green-900" data-test="joined">✓ {{ t("joinDone") }}</p>
         <template v-if="view === 'blindCount' && !expired">
           <BlindCountWorkspace v-if="canBlindCount" :key="companyId + ':' + ctx.user.login" :company-id="companyId"
@@ -680,15 +893,14 @@ const movementColumns=computed(()=>[
         <SerialLookup v-if="canManageOrders && view === 'repairs'" :company="companyId" :key="companyId+view" />
         <AssignedFulfillment v-if="view === 'orders' && !canManageOrders && (caps.includes('pick_orders') || caps.includes('dispatch_orders'))"
           :key="companyId + ':' + ctx.user.login" :company-id="companyId" :caps="caps" />
-        <PCBuilder v-if="((view === 'orders' && !canManageOrders) || view === 'quotes') && (caps.includes('configure_pc') || caps.includes('assemble_pc'))"
-          :key="companyId+view+'pc'" :company="companyId" :caps="caps" :expanded="view==='orders'" />
+        <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" :initial-order-id="query.get('record') ?? undefined" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required"
+          :printing-allowed="!expired" :assigned-reference-issuance="ctx.assigned_pick_reference_issuance === true && !expired" @session-changed="noteSession" />
         <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId" />
         <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
-        <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :printing-allowed="!expired" />
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
-        <Catalog :reorder="query.get('reorder') ?? ''" :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
-        <Warehouse :warehouse="query.get('warehouse') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
+        <Warehouse :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
@@ -730,8 +942,9 @@ const movementColumns=computed(()=>[
               v-model="receiptCost" :company="companyId" :warehouse="selectedShelf.warehouse_id" :product="productId"
               :quantity="Number(quantity)" :review="step === 'review'" />
             <template v-if="step === 'form'">
-              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products"
-                search-test="receiving" select-test="product" :input-class="input" :button-class="button"
+              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products" select-exact-barcode
+                @barcode-selected="quantity = ''" @barcode-rejected="quantity = ''"
+                @barcode-pending="receiptBarcodePending = $event" search-test="receiving" select-test="product" :input-class="input" :button-class="button"
                 :invalid="fieldErrors.product" :described-by="fieldErrors.product ? 'e-product' : undefined"
                 :placeholder="t('productPlaceholder')" />
               <span v-if="fieldErrors.product" id="e-product" class="text-sm text-red-700">✕ {{ t("fieldErrors.product") }}</span>
@@ -764,12 +977,12 @@ const movementColumns=computed(()=>[
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || !receiptCost" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || !receiptCost || receiptBarcodePending" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>
               <p class="rounded bg-slate-100 p-3 dark:bg-slate-700" data-test="review-line">
-                {{ t("reviewLine", { quantity: fmt(quantity), unit: unitLabel(product?.unit_code ?? ""), sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
+                {{ t("reviewLine", { quantity: fmt(reviewedUnits ?? ""), unit: unitLabel(product?.unit_code ?? ""), sku: product?.sku ?? "", warehouse: selectedShelf?.warehouse_name ?? "", shelf: selectedShelf?.location_code ?? "" }) }}
               </p>
               <p v-if="needsBatch" class="text-sm">{{ t("trackingBatchNumber") }} · <span class="code">{{ batchNumber }}</span></p>
               <p v-if="needsSerial" class="break-words text-sm">{{ t("trackingSerialNumber") }} · <span class="code">{{ serialNumbers.join(", ") }}</span></p>
@@ -785,22 +998,33 @@ const movementColumns=computed(()=>[
         <a v-if="view === 'receiving' && caps.includes('manage_catalog')" class="action" :href="formatRoute({ companyId, view: 'catalog' })">{{ t("pcSupplier") }}</a>
         <Delivery v-if="view === 'receiving' && canReceive" :key="companyId+query.toString()" :delivery="query.get('delivery') ?? ''" :initial-shelf="query.get('shelf') ?? ''" :company="companyId" :login="ctx.user.login"
           :products="products" :locations="locations" :blocked="!!pending || expired || busy" @posted="refresh" />
+        <AssignedPickPreview v-if="view === 'stock' && ctx.assigned_pick_preview === true && !expired"
+          :key="companyId + ctx.user.login" :company-id="companyId" :login="ctx.user.login" @session-changed="noteSession" />
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
           <h2 class="mb-2 text-lg font-semibold">{{ view === "stock" ? t("stockTitle") : t("balances") }}</h2>
-          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending"
+            :aria-describedby="filter.trim() ? 'stock-report-scope' : undefined" @click="downloadReport">{{ t("reportDownload") }}</button>
+          <p v-if="view === 'stock' && filter.trim()" id="stock-report-scope" class="mb-2 subtle" data-test="stock-report-scope">{{ t("reportDownloadFullScope") }}</p>
           <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
-          <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
-          <Pager v-if="view === 'stock'" :total="balanceTotal" :page="stockPage" @change="searchStock" />
-          <p v-if="balances.length < balanceTotal" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
-          <p v-if="!stockFailed && !(view === 'stock' ? filtered : balances).length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
-          <div v-for="b in (view === 'stock' ? filtered : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+          <button v-if="view === 'stock'" type="button" class="mb-2 ms-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="stock-refresh"
+            :disabled="stockUpdating || expired || offline" @click="refreshVisibleStock">{{ t("stockRefresh") }}</button>
+          <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" @keydown.enter.prevent="submitStockSearch" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
+          <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
+          <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
+          <p v-if="balances.length < balanceTotal && (view !== 'stock' || (!stockUpdating && !stockFailed))" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
+          <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
+          <div v-for="b in (view === 'stock' && (stockUpdating || stockFailed) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
-              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ unitLabel(b.unit_code) }}</span></p>
+              <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ unitLabel(b.unit_code) }}</span>
+              <button v-if="view === 'stock'" type="button" class="action" :disabled="expired || offline"
+                :aria-label="t('viewProductMovements', { sku: b.sku })" :data-product-id="b.product_id"
+                data-test="stock-product-movements" @click="filterStockMovements({ product_id: b.product_id, sku: b.sku })">{{ t("viewMovements") }}</button>
+            </p>
             <table class="mt-1 w-full text-sm">
               <thead><tr class="text-start text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th></tr></thead>
               <tbody>
                 <tr v-for="l in b.locations" :key="l.location_id" class="border-t border-slate-200 dark:border-slate-700">
-                  <td class="py-1"><a class="underline" :data-shelf="b.product_id+l.location_id" @click="rememberPosition" :href="formatRoute({companyId,view:'warehouse'})+'?q='+encodeURIComponent(l.location_code)+'&warehouse='+l.warehouse_id">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></a></td>
+                  <td class="py-1"><a class="underline" :data-shelf="b.product_id+l.location_id" @click="rememberPosition" :href="stockShelfLink(l.warehouse_id,l.location_id)">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></a></td>
                   <td class="num text-end">{{ fmt(l.quantity) }}</td>
                 </tr>
               </tbody>
@@ -808,11 +1032,30 @@ const movementColumns=computed(()=>[
           </div>
         </section>
 
-        <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
-          <h2 class="mb-2 text-lg font-semibold">{{ t("movements") }}</h2>
-          <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
-          <RecordTable v-else :key="companyId" :company="companyId" category="movements-table" :rows="movements"
-            :columns="movementColumns" :identify="m=>m.movement_id" test="movement"/>
+        <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="movement-history">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 ref="movementHeading" tabindex="-1" class="text-lg font-semibold">{{ t(view === "stock" ? "stockMovements" : "movements") }}</h2>
+            <button v-if="view === 'stock'" type="button" class="action" :disabled="movementBusy || expired || offline"
+              data-test="movement-latest" @click="refreshStockMovements(1)">{{ t("refreshLatestMovements") }}</button>
+          </div>
+          <template v-if="view === 'stock'">
+            <div v-if="movementProduct" class="mb-2 flex flex-wrap items-center gap-2" data-test="movement-product-filter">
+              <span>{{ t("colSku") }}: <bdi class="code">{{ movementProduct.sku }}</bdi></span>
+              <button type="button" class="action" :disabled="expired || offline"
+                data-test="clear-movement-product" @click="filterStockMovements(null)">{{ t("allMovementProducts") }}</button>
+            </div>
+            <p v-if="movementBusy" role="status" class="text-sm">{{ t("loading") }}</p>
+            <div v-else-if="movementFailed" role="alert">{{ t("loadFailed") }}
+              <button type="button" class="underline" :disabled="expired || offline" data-test="movement-retry" @click="refreshStockMovements()">{{ t("retry") }}</button>
+            </div>
+            <Pager v-if="!movementFailed" :total="movementTotal" :page="movementPage" :page-size="10"
+              :disabled="movementBusy || expired || offline" @change="refreshStockMovements" />
+          </template>
+          <div v-show="view !== 'stock' || (!movementBusy && !movementFailed)">
+            <p v-if="!movements.length" class="text-sm">{{ t(view === "stock" ? "noStockMovements" : "noMovements") }}</p>
+            <RecordTable v-else :key="companyId" :company="companyId" category="movements-table" :rows="movements"
+              :columns="movementColumns" :identify="m=>m.movement_id" test="movement"/>
+          </div>
         </section>
       </template>
 

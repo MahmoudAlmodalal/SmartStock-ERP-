@@ -36,8 +36,10 @@ async function load() {
     if (here !== epoch) return;
     if (result?.proposal_id !== id || !["pending", "approved", "unavailable"].includes(result.state) ||
       !Number.isSafeInteger(result.open_units) || result.open_units <= 0 || !/^[A-Z]{3}$/.test(result.currency) ||
+      !Number.isSafeInteger(result.price_revision) || result.price_revision < 0 || result.price_revision >= Number.MAX_SAFE_INTEGER ||
       !isUnitRate(result.current_unit_rate) || !isUnitRate(result.proposed_unit_rate)) throw new Error("Bad review snapshot");
     snapshot.value = result;
+    if (result.state !== "pending") reason.value = "";
   } catch { if (here === epoch) error.value = "read"; }
   finally { if (here === epoch) loading.value = false; }
 }

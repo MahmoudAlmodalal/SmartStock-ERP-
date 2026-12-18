@@ -32,9 +32,9 @@ from smartstock.test_invitations import acting_as
 from smartstock.test_receiving import signed_in_as
 
 
-def put_stock(quantity: int) -> None:
+def put_stock(quantity: int, location_id=LOCATION_A1_A01) -> None:
     """Put stock on the fixture shelf with a Material Receipt, inside the test transaction."""
-    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+    shelf = frappe.db.get_value("SmartStock Location", location_id, "erpnext_warehouse")
     item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
     company = frappe.db.get_value("Warehouse", shelf, "company")
     entry = frappe.get_doc(
@@ -51,8 +51,8 @@ def put_stock(quantity: int) -> None:
     entry.submit()
 
 
-def balance():
-    shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+def balance(location_id=LOCATION_A1_A01):
+    shelf = frappe.db.get_value("SmartStock Location", location_id, "erpnext_warehouse")
     item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
     bin_ = frappe.db.get_value("Bin", {"warehouse": shelf, "item_code": item}, ["actual_qty", "reserved_stock"], as_dict=True)
     on_hand, reserved = int(bin_.actual_qty), int(bin_.reserved_stock or 0)
@@ -416,5 +416,27 @@ class TestOrders(IntegrationTestCase):
                 self.assertEqual(list_orders(company, order_reference=ref, status="confirmed")["total"], 0)
                 self.assertEqual(code(self, lambda company=company: list_orders(company, status="unknown")), "validation_error")
                 self.assertEqual(code(self, lambda company=company: list_orders(company, order_reference="A" * 61)), "validation_error")
+            for company, expected, other in ((COMPANY_A, a[0], b[0]), (COMPANY_B, b[0], a[0])):
+                exact = list_orders(company, page_size=1, order_id=expected["order_id"])
+                self.assertEqual((exact["total"], exact["orders"]), (1, [expected]))
+                self.assertEqual(list_orders(company, order_id=other["order_id"])["orders"], [])
+                self.assertEqual(list_orders(company, order_id=other["order_id"], stage="waiting", search="A-77")["orders"], [])
+                self.assertEqual(code(self, lambda: list_orders(company, order_id="not-an-id")), "validation_error")
+            self.assertEqual(run(row, seller="Seller Second")["orders_new"], 1)
+            same_reference = list_orders(COMPANY_A, order_reference="A-77")["orders"]
+            self.assertEqual({order["seller_account"] for order in same_reference}, {"Seller A", "Seller Second"})
+            self.assertEqual(list_orders(COMPANY_A, order_id=a[0]["order_id"])["orders"], a)
+            from smartstock.notifications import inbox
+            expected_a_ids = {order["order_id"] for order in same_reference}
+            # Inbox labels carry the public portal reference (main); the exact
+            # record/source pair still identifies each same-reference order.
+            events_a = [event for event in inbox(COMPANY_A)["events"]
+                        if event["view"] == "orders" and event["record"] in expected_a_ids]
+            events_b = [event for event in inbox(COMPANY_B)["events"]
+                        if event["view"] == "orders" and event["record"] == b[0]["order_id"]]
+            self.assertEqual({event["record"] for event in events_a}, expected_a_ids)
+            self.assertEqual({event["record"] for event in events_b}, {b[0]["order_id"]})
+            self.assertEqual({event["source"] for event in events_a}, {"Seller A · DE", "Seller Second · DE"})
+            self.assertEqual(len(events_a), 2)
             # An order of company A cannot be confirmed through company B.
             self.assertEqual(code(self, lambda: confirm_order({"company_id": COMPANY_B, "order_id": a[0]["order_id"]})), "order_not_found")

@@ -2,25 +2,30 @@
 
 from unittest.mock import patch
 from uuid import uuid4
+from decimal import Decimal
 import base64
 import csv
 import hashlib
 import io
 from decimal import Decimal
+import os
+from pathlib import Path
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.assembly import assemble_order, complete_build, pick_build
 from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, enqueue_after_commit, retry_transfer, scan
-from smartstock.catalog import create_product
+from smartstock.catalog import create_product, update_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
+from smartstock.members import AUDIT
 from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
 from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items, transfer_state
 from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
 from smartstock.orders import list_orders
 from smartstock.picking import confirm_pick, dispatch_order, print_delivery_note, shipment_options
+from smartstock.quotes import CUSTOMER, convert_quote, create_customer, create_quote
 from smartstock.stock_report import stock_report
 from smartstock.test_assembly import make_bom
 from smartstock.test_orders import balance, code, put_stock, run
@@ -114,6 +119,94 @@ class TestInvoice(IntegrationTestCase):
             (order,) = reserved_orders("I-3\ti1\t2026-12-01\tRAM-001\t1")
             self.assertEqual(code(self, lambda: issue_invoice({"company_id": COMPANY_A, "order_id": order, "operation_reference": "x"})), "order_state")
             self.assertEqual(frappe.db.count("SmartStock Accounting Transfer"), before)
+
+    def test_a_direct_quote_keeps_the_agreed_price_and_exact_built_serial_through_invoice(self):
+        """One synthetic made-to-order sale; no outbound delivery, transfer, or payment."""
+        with signed_in_as(ADMINISTRATOR):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
+            frappe.db.set_value("SmartStock Company", COMPANY_A, "notify_dispatch", 0)
+            put_stock(5)
+            product = create_product({"company_id": COMPANY_A, "sku": "QUOTE-BUILD-PC", "name": "Fixture quoted PC",
+                                      "unit_code": "pcs", "tracking": "serial", "sales_rate": "425.50"})
+            product_id = product["product_id"]
+            device = frappe.db.get_value("SmartStock Company Product", product_id, "item")
+            bom = make_bom(2, device)
+            customer = create_customer({"company_id": COMPANY_A, "display_name": "Synthetic PC build buyer",
+                                        "shipping_address": "Fixture delivery lane 10\n10115 Berlin",
+                                        "destination_country": "DE", "buyer_type": "b2c"})
+            native_customer = frappe.db.get_value(CUSTOMER, customer["customer_id"], "erp_customer")
+            quote = create_quote({"company_id": COMPANY_A, "customer_id": customer["customer_id"],
+                                  "valid_until": frappe.utils.nowdate(),
+                                  "lines": [{"product_id": product_id, "quantity": 1}]})
+            self.assertEqual(quote["total"], "425.50")
+            update_product({"company_id": COMPANY_A, "product_id": product_id, "sales_rate": "499.00"})
+            frappe.db.set_value(CUSTOMER, customer["customer_id"], "shipping_address", "Different fixture address")
+            quoted = {"company_id": COMPANY_A, "quote_id": quote["quote_id"]}
+            converted = convert_quote(quoted)
+            self.assertEqual(convert_quote(quoted)["order_id"], converted["order_id"])
+            order = {"company_id": COMPANY_A, "order_id": converted["order_id"]}
+            started = assemble_order(order)
+            work_order = started["work_order"]
+            self.assertEqual(started["status"], "assembling")
+            self.assertEqual(frappe.db.get_value("Work Order", work_order, "bom_no"), bom)
+            self.assertEqual(assemble_order(order)["work_order"], work_order)
+            build = {"company_id": COMPANY_A, "work_order": work_order}
+            pick_build({**build, "operation_reference": "direct-build-pick"})
+            serial = "DIRECT-QUOTE-PC-001"
+            completion = {**build, "operation_reference": "direct-build-finish", "device_serial": serial}
+            made = complete_build(completion)
+            self.assertEqual(made["device_serial"], serial)
+            self.assertEqual(complete_build(completion)["stock_entry"], made["stock_entry"])
+
+            delivery = dispatch_order(order)
+            self.assertEqual(dispatch_order(order)["delivery_note"], delivery["delivery_note"])
+            note = frappe.get_doc("Delivery Note", delivery["delivery_note"])
+            self.assertEqual((note.customer, note.docstatus, len(note.items)), (native_customer, 1, 1))
+            self.assertIn("Fixture delivery lane 10", note.shipping_address)
+            self.assertNotIn("Different fixture address", note.shipping_address)
+            so = frappe.get_doc("Sales Order", note.items[0].against_sales_order)
+            self.assertEqual((so.customer, so.po_no), (native_customer, quote["quote_id"]))
+            self.assertEqual(Decimal(str(so.items[0].rate)), Decimal("425.50"))
+            self.assertEqual(int(frappe.db.get_value("Work Order", work_order, "produced_qty")), 1)
+            self.assertFalse(frappe.db.get_value("Serial No", serial, "warehouse"))
+            self.assertEqual(balance(), ("3", "0", "3"))
+
+            moves, payments, invoices = ledger(), frappe.db.count("Payment Entry"), frappe.db.count("Sales Invoice")
+            request = {**order, "operation_reference": "direct-build-invoice"}
+            result = issue_invoice(request)
+            self.assertEqual(issue_invoice(request), result)
+            self.assertEqual(result["delivery_note"], note.name)
+            self.assertEqual((result["currency"], Decimal(result["total"])), (quote["currency"], Decimal("425.50")))
+            self.assertEqual(len(result["lines"]), 1)
+            line = result["lines"][0]
+            self.assertEqual((line["item_code"], line["quantity"], line["serial_numbers"]), (device, 1, [serial]))
+            native_invoice = frappe.get_doc("Sales Invoice", result["invoice"])
+            self.assertEqual((native_invoice.customer, native_invoice.update_stock, native_invoice.docstatus),
+                             (native_customer, 0, 1))
+            self.assertEqual(native_invoice.items[0].delivery_note, note.name)
+            self.assertEqual(Decimal(line["rate"]), Decimal("425.50"))
+            self.assertEqual(Decimal(line["amount"]), Decimal("425.50"))
+            for locale, direction, serial_label in (("ar", "rtl", "الأرقام التسلسلية"), ("en", "ltr", "Serial numbers")):
+                html = print_invoice(COMPANY_A, order["order_id"], locale=locale)["html"]
+                self.assertIn(f'lang="{locale}" dir="{direction}"', html)
+                self.assertIn(serial_label, html)
+                self.assertIn(f"\u202a{serial}\u202c" if locale == "ar" else serial, html)
+                self.assertIn(f'<td>1</td><td>{line["rate"]}</td><td>{line["amount"]}</td>', html)
+                self.assertNotRegex(html, r"<td>499(?:\.0+)?</td>")
+                document = base64.b64decode(print_invoice(COMPANY_A, order["order_id"], "pdf", locale=locale)["pdf_base64"])
+                self.assertTrue(document.startswith(b"%PDF-"))
+                if os.environ.get("SMARTSTOCK_PILOT_PDF_EVIDENCE") == "1":
+                    from smartstock.fixtures import _require_browser_fixture
+
+                    _require_browser_fixture()
+                    directory = Path("/tmp/smartstock-synthetic-pilot-pdfs")
+                    directory.mkdir(mode=0o700, exist_ok=True)
+                    (directory / f"quoted-{locale}-invoice.pdf").write_bytes(document)
+            self.assertEqual(frappe.db.count("Sales Invoice"), invoices + 1)
+            self.assertEqual(frappe.db.count("Payment Entry"), payments)
+            self.assertEqual(ledger(), moves)
+            self.assertEqual(result["synchronization"]["status"], "pending")
 
 
 class TestReturn(IntegrationTestCase):
@@ -314,8 +407,96 @@ class TestReturn(IntegrationTestCase):
                 self.assertEqual(order["synchronization"]["external_reference"], "FIXTURE-IMPORT")
 
 
+    def test_datev_readback_keeps_one_batch_and_the_exact_final_decision(self):
+        with signed_in_as(ADMINISTRATOR):
+            order_id, invoice = self.shipped("T-DATEV-READBACK")
+            profile, period = self.datev_fixture([invoice["invoice"]])
+            batch_type = "SmartStock DATEV Batch"
+            posting_types = ("Sales Invoice", "Payment Entry", "GL Entry", "Stock Ledger Entry")
+
+            def posting_counts():
+                return {doctype: frappe.db.count(doctype) for doctype in posting_types}
+
+            def audit_count(action, batch_id):
+                return frappe.db.count(AUDIT, {"company": COMPANY_A, "target_user": batch_id, "action": action})
+
+            counts = posting_counts()
+            original_batch_count = frappe.db.count(batch_type, {"company": COMPANY_A})
+            with patch.dict(frappe.conf, {"smartstock_datev": {COMPANY_A: profile},
+                                         "smartstock_accounting_destination": None}):
+                prepared = create_batch(period)
+                batch_id = prepared["batch_id"]
+                saved_file = download_batch(COMPANY_A, batch_id)
+                self.assertEqual(prepared["status"], "prepared")
+                self.assertIsNone(prepared["decision_reference"])
+                self.assertEqual(list_batches(COMPANY_A)["batches"][0], prepared)
+                self.assertEqual(audit_count("datev_batch_prepared", batch_id), 1)
+                self.assertEqual(code(self, lambda: create_batch(period)), "datev_empty")
+
+                # The app may miss this response; finding the batch requires only a read.
+                decision = {"company_id": COMPANY_A, "batch_id": batch_id, "status": "accepted",
+                            "reference": "FIXTURE-DATEV-READBACK"}
+                accepted = decide_batch(decision)
+                actual = next(row for row in list_batches(COMPANY_A)["batches"] if row["batch_id"] == batch_id)
+                self.assertEqual(actual, accepted)
+                self.assertEqual(actual, {**prepared, "status": "accepted", "decision_reference": decision["reference"]})
+                self.assertEqual(decide_batch(decision), actual)
+                conflict = {**decision, "reference": "UNCONFIRMED-SECOND-REFERENCE"}
+                self.assertEqual(code(self, lambda: decide_batch(conflict)), "idempotency_conflict")
+                self.assertEqual(list_batches(COMPANY_A)["batches"][0], actual)
+                self.assertEqual(list_batches(COMPANY_A, batch_id), {"batches": [actual]})
+                self.assertEqual(code(self, lambda: list_batches(COMPANY_A, str(uuid4()))), "datev_batch_not_found")
+                self.assertEqual(audit_count("datev_batch_decided", batch_id), 1)
+                self.assertEqual(download_batch(COMPANY_A, batch_id), saved_file)
+                self.assertEqual(get_invoice(COMPANY_A, order_id)["synchronization"]["external_reference"],
+                                 decision["reference"])
+                self.assertEqual(frappe.db.count(batch_type, {"company": COMPANY_A}), original_batch_count + 1)
+                self.assertEqual(posting_counts(), counts)
+
+
+    def test_datev_exact_read_reaches_a_batch_older_than_the_recent_list(self):
+        with signed_in_as(ADMINISTRATOR):
+            batch_type = "SmartStock DATEV Batch"
+            fixture_file = b"synthetic fixture only"
+            fields = {"doctype": batch_type, "company": COMPANY_A,
+                      "period_start": "2025-01-01", "period_end": "2025-01-31", "row_count": 1,
+                      "documents": "[]", "file_base64": base64.b64encode(fixture_file).decode("ascii"),
+                      "file_sha256": hashlib.sha256(fixture_file).hexdigest()}
+            older = frappe.get_doc({**fields, "status": "accepted", "decision_reference": "DATEV-OLDER-FIXTURE"})
+            older.insert(ignore_permissions=True)
+            frappe.db.set_value(batch_type, older.name, "creation", "2025-02-01 09:00:00", update_modified=False)
+            for _ in range(100):
+                frappe.get_doc({**fields, "status": "prepared"}).insert(ignore_permissions=True)
+
+            recent = list_batches(COMPANY_A)["batches"]
+            self.assertEqual(len(recent), 100)
+            self.assertNotIn(older.name, {row["batch_id"] for row in recent})
+            read = list_batches(COMPANY_A, older.name)["batches"]
+            self.assertEqual(read, [{"batch_id": older.name, "period_start": "2025-01-01",
+                                    "period_end": "2025-01-31", "status": "accepted",
+                                    "decision_reference": "DATEV-OLDER-FIXTURE", "row_count": 1,
+                                    "file_sha256": fields["file_sha256"]}])
+            self.assertEqual(list_batches(COMPANY_A)["batches"], recent)
+
+
 SENT = []
 FIXTURE_MODE_KEY = "smartstock_ci_accounting_mode"
+
+
+def fixture_inspection_artifacts(company, order, voucher, source_invoice):
+    """Return an explicit nonempty envelope even before the first inspection write."""
+    site = frappe.local.site or ""
+    if not site.startswith("fixture-") or not site.endswith("-a.smartstock.localhost"):
+        raise ValueError("Use a disposable SmartStock fixture site.")
+
+    def names(doctype, filters):
+        return sorted(frappe.get_all(doctype, filters=filters, pluck="name"))
+
+    return {
+        "stock": names("Stock Entry", {"remarks": ["like", f"SmartStock inspection of return {voucher} [%"]}),
+        "credits": names("Sales Invoice", {"is_return": 1, "return_against": source_invoice}),
+        "audit": names(AUDIT, {"company": company, "membership": order, "action": "shipment_return_inspected"}),
+    }
 
 
 def set_fixture_accounting_mode(mode: str) -> None:

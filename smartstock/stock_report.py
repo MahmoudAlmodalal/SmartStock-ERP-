@@ -9,7 +9,7 @@ import frappe
 
 from smartstock.access import public_uuid
 from smartstock.receipt_rules import format_quantity
-from smartstock.stock_reads import QUARANTINE, _require
+from smartstock.stock_reads import QUARANTINE, WAREHOUSE, _require
 
 HEADER = ["warehouse", "shelf", "sku", "unit", "on_hand", "reserved", "available", "unavailable", "stock_value", "currency"]
 
@@ -73,6 +73,10 @@ def stock_totals(company_id: str) -> dict[str, Any]:
         "on_hand": on_hand, "reserved": reserved, "unavailable": unavailable,
         "value": value if _can_view_value(company) else None, "currency": _currency(company),
     }
+def _warehouse_names(scope) -> dict[str, str]:
+    """Public display labels for the already authorized SmartStock warehouses."""
+    rows = frappe.get_all(WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"])
+    return {row.name: frappe.db.get_value("Warehouse", row.warehouse, "warehouse_name") for row in rows}
 
 
 def stock_report(company_id: str) -> dict[str, Any]:
@@ -94,6 +98,7 @@ def stock_report(company_id: str) -> dict[str, Any]:
         ])
     totals = {"on_hand": sum((r[4] for r in lines), Decimal(0)), "reserved": sum((r[5] for r in lines), Decimal(0))}
     return {
+        "company_id": company.company_id,
         "filename": "stock-report.csv",
         "content_type": "text/csv",
         "rows": len(lines),
