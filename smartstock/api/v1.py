@@ -75,10 +75,11 @@ def list_shelf_contents(
     search=None,
     page=None,
     page_size=None,
+    location_id=None,
 ):
     return _guard(
         lambda: reads.list_shelf_contents(
-            company_id, warehouse_id, search, page, page_size
+            company_id, warehouse_id, search, page, page_size, location_id
         )
     )
 

@@ -288,6 +288,7 @@ def list_shelf_contents(
     search=None,
     page=None,
     page_size=None,
+    location_id=None,
 ):
     """Shelf-first warehouse contents: what sits where, with live totals.
 
@@ -303,12 +304,17 @@ def list_shelf_contents(
             WAREHOUSE, {"name": ["in", scope or [""]]}, ["name", "warehouse"]
         )
     }
+    location_filters: dict[str, Any] = {"warehouse": ["in", scope or [""]]}
+    if location_id:
+        location_filters["name"] = public_uuid(location_id, "location_id")
     locations = frappe.get_all(
         LOCATION,
-        {"warehouse": ["in", scope or [""]]},
+        location_filters,
         ["name", "warehouse", "location_code", "label", "erpnext_warehouse", "active"],
         order_by="location_code asc, name asc",
     )
+    if location_id and not locations:
+        raise AccessError("location_not_found", 404, "The shelf was not found in this warehouse.")
     products = {
         p.item: p
         for p in frappe.get_all(
@@ -361,7 +367,7 @@ def list_shelf_contents(
     ]
     rows, totals = shelf_view(shelves, grouped, search)
     term = (search or "").strip()
-    if not warehouse_id:
+    if not warehouse_id and not location_id:
         needle = term.casefold()
         matching_products = {
             product.item for product in products.values()
@@ -373,7 +379,7 @@ def list_shelf_contents(
             Decimal(0),
         ))
     staging = None
-    if warehouse_id is None and products:
+    if not warehouse_id and not location_id and products:
         abbr = frappe.db.get_value("Company", company.erpnext_company, "abbr")
         staging_rows = frappe.get_all(
             "Bin",

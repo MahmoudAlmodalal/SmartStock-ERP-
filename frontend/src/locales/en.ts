@@ -238,6 +238,8 @@ export default {
   warehouseTitle: "Warehouse",
   warehouseIntro: "Everything the company holds, shelf by shelf. Quantities come live from the stock ledger.",
   warehouseRefreshStock: "Refresh stock",
+  warehouseOpenedShelf: "Showing the selected shelf only",
+  warehouseAllShelves: "Show all shelves",
   warehouseSearch: "Search shelf, SKU or product, or scan a barcode",
   warehouseEmpty: "No shelf matches.",
   warehouseFilteredTotals: "Totals reflect this search. Clear it to see all stock in this view.",

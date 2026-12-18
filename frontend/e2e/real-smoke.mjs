@@ -191,6 +191,42 @@ const movements = await page.locator('[data-test="movement"]').count();
 check("reload shows the real posting history", movements >= 1);
 await shot("real-balances-after-reload");
 
+// Follow the clickable shelf from the real stock view without matching a printed
+// shelf code that can appear in another warehouse.
+{
+  await page.click('[data-test="nav-stock"]');
+  const exactLink = page.locator(`a[data-shelf="${receiptScope.product_id}${receiptScope.location_id}"]`);
+  await exactLink.waitFor();
+  const link = new URL(await exactLink.getAttribute("href"), BASE);
+  const params = new URLSearchParams(link.hash.split("?")[1]);
+  const warehouse = params.get("warehouse");
+  assert.equal(params.get("shelf"), receiptScope.location_id);
+  assert.ok(warehouse);
+  const shelfRead = (response, direct) => {
+    const url = new URL(response.url());
+    return url.origin === BASE && url.pathname.endsWith(".list_shelf_contents") && response.ok()
+      && url.searchParams.get("company_id") === receiptScope.company_id
+      && url.searchParams.get("warehouse_id") === warehouse
+      && url.searchParams.get("location_id") === (direct ? receiptScope.location_id : null);
+  };
+  const [focused] = await Promise.all([page.waitForResponse(response => shelfRead(response, true)), exactLink.click()]);
+  const exactShelf = (await focused.json()).message;
+  assert.deepEqual(exactShelf.shelves.map(shelf => shelf.location_id), [receiptScope.location_id]);
+  assert.equal(exactShelf.staging, null);
+  await page.locator('[data-test="warehouse-shelf"]').waitFor();
+  assert.equal(await page.locator('[data-test="warehouse-shelf"]').count(), 1);
+  assert.equal(Number(await page.locator('[data-test="warehouse-total-on-hand"]').innerText()), Number(exactShelf.totals.on_hand));
+  const [expanded] = await Promise.all([
+    page.waitForResponse(response => shelfRead(response, false)),
+    page.locator('[data-test="warehouse-all-shelves"]').click(),
+  ]);
+  const sameWarehouse = (await expanded.json()).message;
+  assert.ok(sameWarehouse.total > 1);
+  assert.ok(sameWarehouse.shelves.every(shelf => shelf.warehouse_id === warehouse));
+  check("real: stock opens the exact shelf and expands back to all shelves of the same warehouse", true);
+  await page.click('[data-test="nav-receiving"]');
+}
+
 // Warehouse screen against the real backend: shelf-first rows with live totals.
 await page.click('[data-test="nav-warehouse"]');
 await page.waitForSelector('[data-test="warehouse-shelf"]', { timeout: 30000 });

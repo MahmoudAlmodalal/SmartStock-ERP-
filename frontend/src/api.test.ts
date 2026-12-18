@@ -70,6 +70,11 @@ describe("live verification reads", () => {
       query: { company_id: "company", search: "RAM", warehouse_id: "warehouse", page: "2", page_size: "100" },
     },
     {
+      endpoint: "list_shelf_contents",
+      read: () => api.shelfContents("company", undefined, 1, "warehouse", "location"),
+      query: { company_id: "company", warehouse_id: "warehouse", location_id: "location", page: "1", page_size: "100" },
+    },
+    {
       endpoint: "get_invoice",
       read: () => api.getInvoice("company", "order", "shipment"),
       query: { company_id: "company", order_id: "order", shipment_id: "shipment" },

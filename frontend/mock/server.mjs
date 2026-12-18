@@ -1302,20 +1302,22 @@ createServer(async (req, res) => {
     case "list_shelf_contents": {
       if (company(companyId) !== true) return;
       const whFilter = q.get("warehouse_id");
+      const shelfFilter = q.get("location_id");
       const term = (q.get("search") ?? "").trim();
       const needle = term.toUpperCase();
       const matchesProduct = p => p.sku.toUpperCase().includes(needle) || p.name.toUpperCase().includes(needle) || p.barcode === term;
       const canManageCatalog = ["Administrator", "Owner"].includes(u.role);
       const shelves = [...LOCATIONS, ...state.newLocs]
         .filter((l) => WAREHOUSES[l.wh]?.company === companyId && (!whFilter || l.wh === whFilter))
-        .filter((l) => canManageCatalog || u.warehouses.includes(l.wh));
+        .filter((l) => (canManageCatalog || u.warehouses.includes(l.wh)) && (!shelfFilter || l.id === shelfFilter));
+      if (shelfFilter && !shelves.length) return fail(res, 404, "location_not_found", "The shelf was not found in this warehouse.");
       const productRows = [
         ...Object.entries(PRODUCTS)
           .filter(([, p]) => p.company === companyId)
           .map(([pid, p]) => ({ product_id: pid, sku: p.sku, name: p.name, unit: p.unit, barcode: p.barcode })),
         ...state.catalog.map((p) => ({ product_id: p.product_id, sku: p.sku, name: p.name, unit: p.unit_code, barcode: p.barcode })),
       ];
-      const stagingItems = whFilter ? [] : productRows
+      const stagingItems = whFilter || shelfFilter ? [] : productRows
         .filter((p) => state.staging.get(p.product_id) && matchesProduct(p))
         .map((p) => {
           const quantity = state.staging.get(p.product_id);

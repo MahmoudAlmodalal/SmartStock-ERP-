@@ -3,8 +3,11 @@ import Pager from "./Pager.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type ShelfContents } from "./api";
 import { numberFormat, t } from "./i18n";
+import { formatRoute } from "./route";
 
-const props = defineProps<{ companyId: string; warehouse?:string; initial?: string }>();
+const props = defineProps<{ companyId: string; warehouse?: string; initial?: string; shelf?: string }>();
+const warehouseLink = computed(() => formatRoute({ companyId: props.companyId, view: "warehouse" }) +
+  (props.warehouse ? "?" + new URLSearchParams({ warehouse: props.warehouse }) : ""));
 const emit = defineEmits<{ "session-changed": [error: ApiError] }>();
 const data = ref<ShelfContents | null>(null);
 const search = ref(props.initial ?? "");
@@ -33,10 +36,12 @@ function submitSearch() {
 }
 
 
-function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string) {
+function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string, shelf?: string) {
   if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
     !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
-    (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse)))) {
+    (warehouse && (result.staging || result.shelves.some(row => row.warehouse_id !== warehouse))) ||
+    (shelf && (result.staging || result.total > 1 || result.shelves.length > 1 ||
+      result.shelves.some(row => row.location_id !== shelf)))) {
     throw new ApiError("server", 502, "Warehouse shelves did not match the requested page or warehouse.");
   }
 }
@@ -49,16 +54,20 @@ async function load(page=1) {
   try {
     const company = props.companyId;
     const warehouse = props.warehouse;
+    const shelf = props.shelf;
     const query = search.value.trim() || undefined;
-    const result = await api.shelfContents(company, query, page, warehouse);
+    const read = (pageNumber: number) => shelf
+      ? api.shelfContents(company, query, pageNumber, warehouse, shelf)
+      : api.shelfContents(company, query, pageNumber, warehouse);
+    const result = await read(page);
     if (request !== revision) return;
-    verifyPage(result, page, warehouse);
+    verifyPage(result, page, warehouse, shelf);
     const lastPage = Math.max(1, Math.ceil(result.total / result.page_size));
     if (!result.shelves.length && Number.isFinite(lastPage) && lastPage < page) {
       requestedPage = lastPage;
-      const last = await api.shelfContents(company, query, lastPage, warehouse);
+      const last = await read(lastPage);
       if (request === revision) {
-        verifyPage(last, lastPage, warehouse);
+        verifyPage(last, lastPage, warehouse, shelf);
         data.value = last;
       }
     } else {
@@ -105,6 +114,10 @@ const input = "field";
     <div :class="card">
       <h2 class="text-lg font-semibold">{{ t("warehouseTitle") }}</h2>
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseIntro") }}</p>
+      <div v-if="shelf" class="mt-3 flex flex-wrap items-center gap-2">
+        <span class="text-sm">{{ t("warehouseOpenedShelf") }}</span>
+        <a :href="warehouseLink" class="action" data-test="warehouse-all-shelves">{{ t("warehouseAllShelves") }}</a>
+      </div>
       <form data-test="warehouse-search-form" @submit.prevent="submitSearch">
         <label class="mt-3 block text-sm font-medium">
           {{ t("warehouseSearch") }}

@@ -79,7 +79,24 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");
   check("the stock report downloads as a CSV with the header and both shelves", download.suggestedFilename() === "stock-report.csv" && csvText.includes("warehouse,shelf,sku,unit,on_hand,reserved,available") && csvText.includes("A-01") && csvText.includes("B-03"));
   await shot(page, "erp-stock-report");
-  await page.click('[data-test="nav-warehouse"]');
+  const link = page.locator('a[data-shelf]').filter({ hasText: "A-01" }).first();
+  const href = await link.getAttribute("href");
+  const linkedShelf = new URLSearchParams(href.split("?")[1]).get("shelf");
+  assert.ok(linkedShelf);
+  const [exactShelf] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_shelf_contents") &&
+        url.searchParams.get("location_id") === linkedShelf && response.ok();
+    }),
+    link.click(),
+  ]);
+  const exactResult = (await exactShelf.json()).message;
+  await page.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: "A-01" }).waitFor();
+  check("opening a stock shelf uses its ID and shows only that shelf's quantity",
+    exactResult.shelves.length === 1 && exactResult.shelves[0].location_id === linkedShelf &&
+    (await page.locator('[data-test="warehouse-total-on-hand"]').innerText()) === "10");
+  await page.locator('[data-test="warehouse-all-shelves"]').click();
   await page.waitForSelector('[data-test="warehouse-shelf"]');
   check("the warehouse lists both shelves with the live total",
     (await page.locator('[data-test="warehouse-shelf"]').count()) === 2 &&

@@ -240,6 +240,8 @@ const ar: typeof en = {
   warehouseTitle: "المخزن",
   warehouseIntro: "كل ما يوجد في الشركة، رفًّا رفًّا. الكميات تُقرأ مباشرة من سجل المخزون.",
   warehouseRefreshStock: "حدّث المخزون",
+  warehouseOpenedShelf: "عرض الرف المحدد فقط",
+  warehouseAllShelves: "عرض كل الرفوف",
   warehouseSearch: "ابحث عن رف أو رمز صنف أو اسم المنتج، أو امسح الباركود",
   warehouseEmpty: "لا يوجد رف مطابق.",
   warehouseFilteredTotals: "هالمجاميع لنتائج البحث فقط. امسح البحث عشان تشوف كل المخزون في هالعرض.",

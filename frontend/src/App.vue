@@ -309,6 +309,10 @@ function noteSession(e: unknown) {
 }
 
 const returnPositions=new Map<string,{top:number;focus:string}>();
+function stockShelfLink(warehouse: string, shelf: string) {
+  return formatRoute({ companyId: companyId.value, view: "warehouse" }) +
+    "?" + new URLSearchParams({ warehouse, shelf });
+}
 function rememberPosition(){
   if(view.value!=="stock") return;
   const active=document.activeElement as HTMLElement|null;
@@ -676,7 +680,7 @@ const movementColumns=computed(()=>[
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
         <Repairs :user-login="ctx.user.login" v-if="view === 'repairs' && canManageOrders" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" :printing-allowed="!expired" />
         <Catalog :user-login="ctx.user.login" :record="query.get('record')??''" v-if="view === 'catalog'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" />
-        <Warehouse :warehouse="query.get('warehouse') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
+        <Warehouse :warehouse="query.get('warehouse') ?? ''" :shelf="query.get('shelf') ?? ''" v-if="view === 'warehouse'" :key="companyId + query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" @session-changed="noteSession" />
         <Members v-if="view === 'members'" :key="companyId" :company-id="companyId" :self-login="ctx.user.login" :can-manage-owners="caps.includes('manage_memberships')" :can-edit-profile="caps.includes('manage_company_profile')" :can-review-supplier-prices="ctx.supplier_price_review === true" @ownership-changed="refreshCapabilities(true)" />
         <section v-if="pending && view === 'receiving'" role="alert" class="rounded border border-amber-600 bg-amber-50 p-4 text-amber-900" data-test="pending">
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
@@ -787,7 +791,7 @@ const movementColumns=computed(()=>[
               <thead><tr class="text-start text-slate-600 dark:text-slate-300"><th class="text-start">{{ t("colShelf") }}</th><th class="text-end">{{ t("colQty") }}</th></tr></thead>
               <tbody>
                 <tr v-for="l in b.locations" :key="l.location_id" class="border-t border-slate-200 dark:border-slate-700">
-                  <td class="py-1"><a class="underline" :data-shelf="b.product_id+l.location_id" @click="rememberPosition" :href="formatRoute({companyId,view:'warehouse'})+'?q='+encodeURIComponent(l.location_code)+'&warehouse='+l.warehouse_id">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></a></td>
+                  <td class="py-1"><a class="underline" :data-shelf="b.product_id+l.location_id" @click="rememberPosition" :href="stockShelfLink(l.warehouse_id,l.location_id)">{{ shelfName(l.location_id).warehouse }} <span class="code">{{ l.location_code }}</span></a></td>
                   <td class="num text-end">{{ fmt(l.quantity) }}</td>
                 </tr>
               </tbody>

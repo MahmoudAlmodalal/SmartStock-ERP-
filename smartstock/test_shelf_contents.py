@@ -135,6 +135,23 @@ class TestShelfContents(IntegrationTestCase):
                 self.assertEqual(list_shelf_contents(COMPANY_A, search=code[:-1])["shelves"], [])
                 self.assertEqual(list_shelf_contents(COMPANY_A, search=code.lstrip("0"))["shelves"], [])
 
+    def test_opening_a_shelf_does_not_include_the_other_shelf_with_its_printed_code(self):
+        with signed_in_as(ADMINISTRATOR):
+            put_stock(3)
+            put_stock(7, LOCATION_A2_A01)
+            exact = list_shelf_contents(COMPANY_A, location_id=LOCATION_A1_A01)
+            self.assertEqual(exact["totals"]["on_hand"], "3")
+            self.assertEqual([s["location_id"] for s in exact["shelves"]], [LOCATION_A1_A01])
+            self.assertIsNone(exact["staging"])
+            self.assertNotIn("unavailable", exact["totals"])
+            with self.assertRaises(AccessError) as wrong:
+                list_shelf_contents(COMPANY_A, warehouse_id=WAREHOUSE_A1, location_id=LOCATION_A2_A01)
+            self.assertEqual(wrong.exception.code, "location_not_found")
+        with signed_in_as(SINGLE_RECEIVER):
+            with self.assertRaises(AccessError) as wrong:
+                list_shelf_contents(COMPANY_A, location_id=LOCATION_A2_A01)
+            self.assertEqual(wrong.exception.code, "location_not_found")
+
     def test_scope_follows_role_and_company(self):
         from smartstock.fixture_data import WAREHOUSE_A1
 

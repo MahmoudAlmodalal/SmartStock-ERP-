@@ -28,9 +28,9 @@ function shelf(code: string): ShelfContents {
 
 let root: HTMLDivElement;
 let app: App | undefined;
-function mount(warehouse?: string, onSessionChanged?: (error: ApiError) => void) {
+function mount(warehouse?: string, onSessionChanged?: (error: ApiError) => void, location?: string) {
   root = document.createElement("div");
-  app = createApp(Warehouse, { companyId: "company", warehouse, onSessionChanged });
+  app = createApp(Warehouse, { companyId: "company", warehouse, onSessionChanged, shelf: location });
   app.mount(root);
 }
 function search(text: string) {
@@ -238,6 +238,24 @@ describe("warehouse shelf search", () => {
     await finish();
     expect(shownShelf()).toBe("REFRESHED");
     expect(refresh.disabled).toBe(false);
+  });
+
+  it("accepts only the linked shelf and keeps its exact ID on refresh", async () => {
+    const sameLabel = shelf("A-01");
+    sameLabel.shelves[0]!.location_id = "other-shelf";
+    const expected = shelf("A-01");
+    expected.shelves[0]!.location_id = "linked-shelf";
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(sameLabel).mockResolvedValue(expected);
+    mount("WH-A", undefined, "linked-shelf");
+    await finish();
+    expect(shownShelf()).toBeUndefined();
+    expect(root.querySelector('[data-test="warehouse-all-shelves"]')?.getAttribute("href")).toBe("#/company/warehouse?warehouse=WH-A");
+    root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!.click();
+    await finish();
+    expect(shownShelf()).toBe("A-01");
+    root.querySelector<HTMLButtonElement>('[data-test="warehouse-refresh-stock"]')!.click();
+    await finish();
+    expect(fetch.mock.calls).toEqual(Array.from({ length: 3 }, () => ["company", undefined, 1, "WH-A", "linked-shelf"]));
   });
 
   it("does not offer a retry or expose earlier warehouse data after permission is denied", async () => {
