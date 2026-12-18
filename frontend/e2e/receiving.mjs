@@ -96,8 +96,19 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("opening a stock shelf uses its ID and shows only that shelf's quantity",
     exactResult.shelves.length === 1 && exactResult.shelves[0].location_id === linkedShelf &&
     (await page.locator('[data-test="warehouse-total-on-hand"]').innerText()) === "10");
-  await page.locator('[data-test="warehouse-all-shelves"]').click();
-  await page.waitForSelector('[data-test="warehouse-shelf"]');
+  const warehouseId = new URLSearchParams(href.split("?")[1]).get("warehouse");
+  const [expanded] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(".list_shelf_contents") && response.ok() &&
+        url.searchParams.get("warehouse_id") === warehouseId && !url.searchParams.has("location_id");
+    }),
+    page.locator('[data-test="warehouse-all-shelves"]').click(),
+  ]);
+  const expandedShelves = (await expanded.json()).message.shelves;
+  assert.equal(expandedShelves.length, 2);
+  assert.ok(expandedShelves.every(shelf => shelf.warehouse_id === warehouseId));
+  await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 2);
   check("the warehouse lists both shelves with the live total",
     (await page.locator('[data-test="warehouse-shelf"]').count()) === 2 &&
     (await page.locator('[data-test="warehouse-total-on-hand"]').innerText()) === "15");
