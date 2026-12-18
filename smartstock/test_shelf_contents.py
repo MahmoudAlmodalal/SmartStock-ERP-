@@ -7,7 +7,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
-from smartstock.catalog import create_product
+from smartstock.catalog import create_product, update_product
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     COMPANY_A,
@@ -24,7 +24,7 @@ from smartstock.fixture_data import (
     WAREHOUSE_B,
 )
 from smartstock.picking import confirm_pick
-from smartstock.stock_reads import list_balances, list_movements, list_shelf_contents
+from smartstock.stock_reads import list_balances, list_movements, list_products, list_shelf_contents
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_picking import reserved_orders
@@ -110,6 +110,30 @@ class TestShelfContents(IntegrationTestCase):
                 self.assertEqual({row["warehouse_name"] for row in rows}, {expected_name})
                 self.assertEqual({row["location_code"] for row in rows}, {"A-01"})
                 self.assertEqual(sorted(int(row["quantity"]) for row in rows), list(range(1, 13)))
+
+    def test_archived_product_remains_identifiable_in_authorized_stock_history(self):
+        with signed_in_as(ADMINISTRATOR):
+            def location_movements():
+                return list_movements(COMPANY_A, product_id=PRODUCT_A, location_id=LOCATION_A1_A01, page_size=100)["movements"]
+
+            prior = {row["movement_id"] for row in location_movements()}
+            put_stock(3, LOCATION_A1_A01)
+            put_stock(5, LOCATION_A2_A01)
+            movement, = [row for row in location_movements() if row["movement_id"] not in prior]
+            self.assertEqual(movement["quantity"], "3")
+            with acting_as(SINGLE_RECEIVER):
+                before_archive = list_products(COMPANY_A, search="RAM-001", active="1")["products"]
+            self.assertIn(PRODUCT_A, [row["product_id"] for row in before_archive])
+            archived_product = update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "active": 0})
+            self.assertFalse(archived_product["active"])
+            with acting_as(SINGLE_RECEIVER):
+                catalog = list_products(COMPANY_A, search="RAM-001", active="1")["products"]
+                ledger = list_movements(COMPANY_A, product_id=PRODUCT_A)["movements"]
+            self.assertNotIn(PRODUCT_A, [row["product_id"] for row in catalog])
+            archived = next(row for row in ledger if row["movement_id"] == movement["movement_id"])
+            self.assertEqual(archived, movement)
+            self.assertEqual(archived["sku"], "RAM-001")
+            self.assertEqual({row["location_id"] for row in ledger}, {LOCATION_A1_A01})
 
     def test_movement_time_is_utc_using_the_site_timezone(self):
         with signed_in_as(ADMINISTRATOR):
