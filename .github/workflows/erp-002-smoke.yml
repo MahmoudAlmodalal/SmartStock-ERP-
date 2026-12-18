@@ -341,6 +341,19 @@ jobs:
         run: |
           runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
             execute smartstock.putaway_concurrency_fixture.verify_split | tee /tmp/verify-putaway-split.log
+      - name: Check read-only partial supplier bills in native Catalog
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-catalog-ci]') }}
+        timeout-minutes: 8
+        run: |
+          site=fixture-partial-bill-ui-ci-a.smartstock.localhost
+          runtime/setup-tenant-fixtures partial-bill-ui-ci
+          order=$(runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.prepare_partial_bill_catalog_browser | tail -1 | tr -d '"\r')
+          export PARTIAL_CATALOG_ORDER="$order"
+          export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-ui-ci/password
+          node frontend/e2e/partial-bill-catalog-smoke.mjs
+          args=$(python3 -c 'import json,sys; print(json.dumps({"order_id":sys.argv[1]}))' "$order")
+          runtime/compose exec -T backend bench --site "$site" execute smartstock.fixtures.verify_partial_bill_catalog_browser --kwargs "$args"
       - name: Collect logs on failure
         if: failure()
         run: |

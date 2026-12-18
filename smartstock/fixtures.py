@@ -657,3 +657,118 @@ def seed_browser_repair_serials() -> str:
     receipt.submit()
     frappe.db.commit()
     return receipt.name
+
+
+def prepare_partial_bill_catalog_browser():
+    """Seed only a dedicated disposable site for the real read-only Catalog test."""
+    import json
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from smartstock.catalog import create_product
+    from smartstock.orders import _as_erpnext
+    from smartstock.supplier_amendment_requests import propose_outstanding_price
+    from smartstock.supplier_amendment_reviews import approve_supplier_proposal
+    from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, PROFILE, record_partial_bill_fixture,
+                                                     record_partial_bill_payment_fixture)
+    from smartstock.suppliers import add_supplier, create_supplier_order, receive_supplier_order
+    from smartstock.test_invitations import acting_as
+
+    if frappe.local.site != "fixture-partial-bill-ui-ci-a.smartstock.localhost":
+        raise ValueError("Use the dedicated disposable partial-bill browser site.")
+    company = frappe.db.get_value("SmartStock Company", data.COMPANY_A, "company")
+    if company != "Fixture Company A":
+        raise ValueError("Expected the disposable purchasing company.")
+    company_doc = frappe.get_doc("Company", company)
+    if company_doc.default_currency != "EUR":
+        raise ValueError("Expected the synthetic EUR accounting sample.")
+    name = "Synthetic partial bill browser vendor"
+    if frappe.db.exists("Supplier", name):
+        raise ValueError("Expected a fresh partial-bill fixture.")
+    with _as_erpnext():
+        native_supplier = frappe.get_doc({
+            "doctype": "Supplier", "supplier_name": name, "supplier_type": "Company",
+            "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+        }).insert(ignore_permissions=True)
+    with acting_as(data.ADMINISTRATOR):
+        supplier = add_supplier({"company_id": data.COMPANY_A, "name": name})["supplier_id"]
+        product = create_product({"company_id": data.COMPANY_A, "sku": "SYNTH-PARTIAL-BILL-BROWSER",
+                                  "name": "Synthetic partial-bill browser product", "unit_code": "pcs"})["product_id"]
+    profile = {
+        PROFILE: {data.COMPANY_A: True}, BROWSER_REVIEW_PROFILE: {data.COMPANY_A: True},
+        "smartstock_supplier_payables": {data.COMPANY_A: {
+            "suppliers": {supplier: native_supplier.name}, "receipt_clearing_account": company_doc.stock_adjustment_account,
+            "payable_account": company_doc.default_payable_account, "payment_account": company_doc.default_cash_account,
+        }},
+    }
+    with patch.dict(frappe.conf, profile), patch.object(frappe, "in_test", True), acting_as(data.ADMINISTRATOR):
+        scope = {"company_id": data.COMPANY_A}
+        order = create_supplier_order({**scope, "supplier_id": supplier, "agreed_currency": "EUR",
+                                      "operation_reference": str(uuid4()),
+                                      "lines": [{"product_id": product, "quantity": 10, "agreed_unit_rate": "100"}]})["order_id"]
+        intake = {**scope, "order_id": order, "location_id": data.LOCATION_A1_A01}
+        first = receive_supplier_order({**intake, "reference": "BROWSER-SYNTH-A", "lines": [{"product_id": product, "quantity": 6}]})
+        def bill(delivery, reference, quantity, amount):
+            line = frappe.get_doc("Stock Entry", delivery["receipt_stock_entry"]).items[0].name
+            return record_partial_bill_fixture({**scope, "order_id": order, "reference": reference, "amount": amount,
+                                                "lines": [{"receipt_line_id": line, "quantity": quantity}]})
+        bill_a = bill(first, "BROWSER-FIXTURE-BILL-A", 6, "600.00")
+        proposal = propose_outstanding_price({**scope, "order_id": order, "product_id": product,
+            "operation_reference": str(uuid4()), "expected_open_units": 4, "expected_price_revision": 1, "expected_currency": "EUR",
+            "expected_unit_rate": "100", "proposed_unit_rate": "110", "reason": "Synthetic browser price change"})
+        with acting_as(data.OWNER):
+            approve_supplier_proposal({**scope, "proposal_id": proposal["proposal_id"], "review_reason": "Fixture approval"})
+        second = receive_supplier_order({**intake, "reference": "BROWSER-SYNTH-B"})
+        bill(second, "BROWSER-FIXTURE-BILL-B", 4, "440.00")
+        record_partial_bill_payment_fixture({**scope, "order_id": order, "purchase_invoice": bill_a["purchase_invoice"],
+                                              "amount": "200.00", "reference": "BROWSER-SYNTH-PAYMENT-A"})
+    frappe.db.commit()
+
+    # Opt in only on the exact isolated marker site; never log site credentials.
+    path = Path(frappe.get_site_path("site_config.json"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    for key, value in profile.items():
+        config[key] = value
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return order
+
+
+def verify_partial_bill_catalog_browser(order_id: str):
+    """Verify the authorized browser read did not change the dedicated native records."""
+    from decimal import Decimal
+    from smartstock.supplier_partial_bills import review_partial_bill_fixture
+    from smartstock.test_invitations import acting_as
+
+    if frappe.local.site != "fixture-partial-bill-ui-ci-a.smartstock.localhost":
+        raise ValueError("Use the dedicated disposable partial-bill browser site.")
+    with acting_as(data.ADMINISTRATOR):
+        review = review_partial_bill_fixture(data.COMPANY_A, order_id, browser_read=True)
+    if (review["currency"] != "EUR"
+        or [(row["reference"], row["amount"], row["outstanding_amount"]) for row in review["invoices"]]
+        != [("BROWSER-FIXTURE-BILL-A", "600.00", "400.00"), ("BROWSER-FIXTURE-BILL-B", "440.00", "440.00")]
+        or sorted((row["received_quantity"], row["billed_quantity"], row["unbilled_quantity"]) for row in review["receipt_lines"])
+        != [(4, 4, 0), (6, 6, 0)]):
+        raise ValueError("The isolated invoice or lot evidence changed.")
+    payment_count = frappe.db.count("Payment Entry", {"reference_no": "BROWSER-SYNTH-PAYMENT-A",
+                                                      "company": "Fixture Company A", "docstatus": 1})
+    item = frappe.db.get_value("SmartStock Company Product", {"company": data.COMPANY_A,
+                               "sku": "SYNTH-PARTIAL-BILL-BROWSER"}, "item")
+    warehouse = frappe.db.get_value("SmartStock Location", data.LOCATION_A1_A01, "erpnext_warehouse")
+    if not item or not warehouse:
+        raise ValueError("The exact synthetic product and shelf must remain mapped.")
+    balance = Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty") or 0))
+    moves = frappe.db.count("Stock Ledger Entry", {"company": "Fixture Company A", "item_code": item,
+                                                    "warehouse": warehouse, "is_cancelled": 0})
+    if payment_count != 1 or balance != 10 or moves != 2:
+        raise ValueError("The browser rehearsal changed stock or payments.")
+    print("PASS native Catalog review leaves two actual lot bills, one fixture payment, and ten units unchanged", flush=True)

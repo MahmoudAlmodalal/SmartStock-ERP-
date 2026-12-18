@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright-core";
+
+const site = "fixture-partial-bill-ui-ci-a.smartstock.localhost";
+const company = "a0000000-0000-4000-8000-000000000001";
+const method = "/api/method/smartstock.api.v1.review_partial_supplier_bills";
+const { PARTIAL_CATALOG_PORT: port, PARTIAL_CATALOG_ORDER: order, PARTIAL_CATALOG_PASSWORD_FILE: passwordFile } = process.env;
+assert.match(port ?? "", /^[0-9]{1,5}$/);
+assert.ok(Number(port) >= 1 && Number(port) <= 65535);
+assert.match(order ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+assert.ok(passwordFile);
+const password = readFileSync(passwordFile, "utf8").trim();
+assert.ok(/^[0-9a-f]{64}$/.test(password), "Expected the disposable site fixture password format.");
+const home = new URL(`https://${site}:${port}/smartstock?company=${company}#/${company}/catalog`);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
+  args: ["--no-sandbox", `--host-resolver-rules=MAP ${site} 127.0.0.1`],
+});
+
+async function session(login, expectedRole) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "en-US",
+    ignoreHTTPSErrors: true, serviceWorkers: "block" });
+  context.setDefaultTimeout(15000);
+  await context.addInitScript(() => localStorage.setItem("smartstock:locale", "en"));
+  let loginRequests = 0;
+  const blocked = [];
+  await context.route("**/*", route => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin === home.origin && (request.method() === "GET" || request.method() === "HEAD")) return route.continue();
+    if (url.origin === home.origin && request.method() === "POST" && url.pathname === "/api/method/login" && loginRequests === 0) {
+      loginRequests++;
+      return route.continue();
+    }
+    blocked.push(request.method());
+    return route.abort("blockedbyclient");
+  });
+  const page = await context.newPage();
+  const start = new URL(home);
+  if (expectedRole !== "Administrator") start.hash = `#/${company}/stock`;
+  await page.goto(start.href);
+  await page.locator('[data-test="usr"]').fill(login);
+  await page.locator('[data-test="pwd"]').fill(password);
+  await page.locator('[data-test="signin-submit"]').click();
+  await page.locator(expectedRole === "Administrator" ? '[data-test="supplier-order-search"]' : '[data-test="stock-filter"]').waitFor();
+  const ctx = await page.evaluate(async companyId => {
+    const response = await fetch("/api/method/smartstock.api.v1.context?" + new URLSearchParams({ company_id: companyId }), { cache: "no-store" });
+    return (await response.json()).message;
+  }, company);
+  assert.equal(loginRequests, 1);
+  assert.equal(ctx.user.login, login);
+  assert.equal(ctx.company_id, company);
+  assert.equal(ctx.companies.find(r => r.company_id === company)?.role, expectedRole);
+  return { context, page, blocked };
+}
+try {
+  const finance = await session("administrator@smartstock.example.com", "Administrator");
+  const viewer = await session("viewer@smartstock.example.com", "Viewer");
+  try {
+    const exactRead = r => {
+      const url = new URL(r.url());
+      return url.origin === home.origin && url.pathname === method && r.request().method() === "GET"
+        && url.searchParams.get("company_id") === company && url.searchParams.get("order_id") === order;
+    };
+    await finance.page.locator('[data-test="supplier-order-search"]').fill(order);
+    const [read] = await Promise.all([
+      finance.page.waitForResponse(exactRead),
+      finance.page.locator('[data-test="partial-bill-review-open"]').click(),
+    ]);
+    assert.equal(read.status(), 200);
+    const panel = finance.page.locator('[data-test="partial-bill-review"]');
+    const bills = panel.locator('[data-test="partial-bill-reviewed-invoice"]');
+    await bills.nth(1).waitFor();
+    assert.equal(await bills.count(), 2);
+    assert.match(await bills.nth(0).innerText(), /BROWSER-FIXTURE-BILL-A.*Outstanding 400\.00 EUR/s);
+    assert.match(await bills.nth(1).innerText(), /BROWSER-FIXTURE-BILL-B.*Outstanding 440\.00 EUR/s);
+    const lots = panel.locator('[data-test="partial-bill-reviewed-lot"]');
+    assert.equal(await lots.count(), 2);
+    const labels = await lots.allInnerTexts();
+    assert.ok(labels.some(label => label.includes("Received 6 · Billed 6 · Still unbilled 0")));
+    assert.ok(labels.some(label => label.includes("Received 4 · Billed 4 · Still unbilled 0")));
+    assert.equal(await panel.locator('form, [data-test="supplier-payment-submit"]').count(), 0);
+    assert.equal(await finance.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+    assert.equal(await viewer.page.locator('[data-test="partial-bill-review-open"]').count(), 0);
+    const denied = await viewer.page.evaluate(async ({ method, company, order }) => {
+      const reply = await fetch(method + "?" + new URLSearchParams({ company_id: company, order_id: order }), { cache: "no-store" });
+      const data = await reply.json();
+      return { status: reply.status, code: data.error?.code, hasBills: !!data.message?.invoices };
+    }, { method, company, order });
+    assert.deepEqual(denied, { status: 403, code: "permission_denied", hasBills: false });
+    assert.deepEqual([...finance.blocked, ...viewer.blocked], []);
+    console.log("PASS actual Catalog displays two native partial bill balances by authorized GET and denies a viewer");
+  } finally {
+    await Promise.all([finance.context.close(), viewer.context.close()]);
+  }
+} finally {
+  await browser.close();
+}
