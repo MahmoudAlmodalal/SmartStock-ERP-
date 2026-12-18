@@ -5,35 +5,13 @@ from uuid import UUID
 
 import frappe
 
+from smartstock.approval_policy import READ_CAPABILITIES, READ_ONLY_ROLES, ROLE_CAPABILITIES
 from smartstock.blind_count_profiles import REVIEWER_ROLES, workspace_enabled
 
 COMPANY = "SmartStock Company"
 MEMBERSHIP = "SmartStock Company Membership"
 RECEIVE_STOCK = "receive_stock"
 FULFILLMENT_GRANTS = ("pick_orders", "dispatch_orders")
-
-READ_CAPABILITIES = ("view_catalog", "view_stock")
-ROLE_CAPABILITIES = {
-    "Owner": (
-        *READ_CAPABILITIES,
-        "manage_company_profile",
-        "manage_memberships",
-        "manage_owner_assignments",
-        "review_supplier_price_proposals",
-    ),
-    "Administrator": (
-        *READ_CAPABILITIES,
-        "manage_company_profile",
-        "manage_non_owner_memberships",
-        "manage_catalog",
-        "manage_locations",
-        "manage_orders",
-        "manage_invoices",
-        "manage_stock_counts", "configure_pc", "assemble_pc",
-    ),
-    "Warehouse Employee": READ_CAPABILITIES,
-    "Viewer": READ_CAPABILITIES,
-}
 
 
 class AccessError(Exception):
@@ -141,11 +119,15 @@ def _require_company_access(actor: str, company_id: str, *, for_update: bool = F
         raise AccessError("company_inactive", 403, "The selected company is inactive.")
 
     capabilities = ROLE_CAPABILITIES[membership.role]
-    if membership.role not in ("Administrator", "Viewer"):
+    # Grant flags add operational capabilities, except for read-only roles
+    # (Viewer/Auditor), which must never pick them up. Re-reading the active
+    # membership on every request makes revocation effective immediately.
+    if membership.role not in ("Administrator", *READ_ONLY_ROLES):
         capabilities += tuple(k for k in ("configure_pc", "assemble_pc") if membership.get(k))
         capabilities += tuple(k for k in FULFILLMENT_GRANTS if membership.get(k) == 1)
-    if membership.can_receive == 1 and membership.role != "Viewer":
+    if membership.can_receive == 1 and membership.role not in READ_ONLY_ROLES:
         capabilities += (RECEIVE_STOCK,)
+    capabilities = tuple(dict.fromkeys(capabilities))
     return CompanyAccess(
         actor=actor,
         company_id=company_id,

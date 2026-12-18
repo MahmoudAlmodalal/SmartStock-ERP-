@@ -2,7 +2,8 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { api, ApiError, type CustomerPayment, type Order } from "./api";
 import PaymentSummary from "./PaymentSummary.vue";
-import { t } from "./i18n";
+import { localizeAmount, t } from "./i18n";
+import { normalizeDecimalInput } from "./decimal-input";
 
 const props = defineProps<{ order: Order; companyId: string; label: string }>();
 const emit = defineEmits<{ cancel: []; saved: [] }>();
@@ -14,7 +15,7 @@ const day = ref("");
 const confirmed = ref(false);
 const terminal = computed(() => method.value === "card_terminal");
 const limit = computed(() => terminal.value ? props.order.terminal_due : props.order.outstanding_amount);
-const value = computed(() => amount.value.replace(",", "."));
+const value = computed(() => normalizeDecimalInput(amount.value) ?? amount.value);
 const terminalRefValid = computed(() =>
   /^[A-Za-z0-9][A-Za-z0-9._/-]{2,63}$/.test(number.value.trim())
   && !/\d{12}/.test(number.value.replace(/[._/-]/g, "")));
@@ -79,9 +80,9 @@ async function submit() {
       <PaymentSummary :balance="order" />
       <fieldset class="min-w-0 space-y-3" :disabled="busy || !!retry">
         <label class="block">{{ t("payAmount") }} · {{ order.currency }}
-          <input v-model.trim="amount" dir="ltr" inputmode="decimal" autofocus required :class="field" data-test="payment-amount" />
+          <input v-model.trim="amount" dir="ltr" inputmode="decimal" autofocus required :class="field" data-test="payment-amount" :aria-invalid="!!amount && left === null" />
         </label>
-        <button type="button" class="font-medium underline" data-test="payment-full" @click="amount = limit ?? ''">{{ t("payFull") }} <bdi v-if="terminal" dir="ltr">{{ limit }} {{ order.currency }}</bdi></button>
+        <button type="button" class="font-medium underline" data-test="payment-full" @click="amount = limit ?? ''">{{ t("payFull") }} <bdi v-if="terminal" dir="ltr">{{ localizeAmount(limit ?? "") }} {{ order.currency }}</bdi></button>
         <label class="block">{{ t("payMethod") }}
           <select v-model="method" :class="field" @change="number = ''; day = ''">
             <option value="cash">{{ t("payCash") }}</option>
@@ -100,7 +101,7 @@ async function submit() {
           <label class="flex items-start gap-2">
             <input v-model="confirmed" type="checkbox" data-test="terminal-confirmed"
               :disabled="!terminalRefValid || left === null" required class="mt-1" />
-            <span>{{ t("payTerminalConfirm") }} <bdi v-if="left !== null" dir="ltr">{{ value }} {{ order.currency }}</bdi></span>
+            <span>{{ t("payTerminalConfirm") }} <bdi v-if="left !== null" dir="ltr">{{ localizeAmount(value) }} {{ order.currency }}</bdi></span>
           </label>
         </template>
         <label v-else-if="method !== 'cash'" class="block">{{ t(method === "check" ? "payNumber" : "payReference") }}
@@ -110,7 +111,7 @@ async function submit() {
           <input v-model="day" type="date" required :class="field" />
         </label>
       </fieldset>
-      <p v-if="left !== null" aria-live="polite">{{ t("payAfter") }} <bdi dir="ltr">{{ left }} {{ order.currency }}</bdi></p>
+      <p v-if="left !== null" aria-live="polite">{{ t("payAfter") }} <bdi dir="ltr">{{ localizeAmount(left) }} {{ order.currency }}</bdi></p>
       <p v-else-if="amount" role="alert">{{ t("payInvalid") }}</p>
       <p v-if="error" role="alert">{{ t(error) }}</p>
       <div class="flex flex-wrap justify-end gap-3">

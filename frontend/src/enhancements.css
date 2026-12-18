@@ -1,5 +1,5 @@
 .find,.palette header,.choices div,.choices button,.summary-heading,.chart-key { display:flex; gap:10px; align-items:center; }
-.find { background:var(--canvas); color:var(--muted); border:1px solid var(--line); border-radius:10px; min-height:42px; padding:8px 12px; font-size:.85rem; }
+.find { background:var(--canvas); color:var(--muted); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:8px 12px; font-size:.85rem; }
 .find kbd { font-size:.74rem; border:1px solid var(--line); padding:2px 5px; background:var(--surface); border-radius:5px; }
 .palette { margin:auto; width:min(600px,94vw); max-height:80dvh; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:18px; box-shadow:0 16px 65px #061c3440; }
 .palette::backdrop { background:#07172e88; }
@@ -30,3 +30,9 @@ main thead th { position:sticky; top:0; }
 .delivery > summary { color:var(--accent); }
 
 .highlighted { outline:2px solid var(--accent);outline-offset:3px; }
+
+@media (forced-colors:active) {
+  :is(a,button,input,textarea,select,summary):focus-visible { outline:3px solid Highlight!important; }
+  .stage,[data-test=order-status],[data-test=payment-badge] { border:1px solid ButtonText; forced-color-adjust:none; }
+  .rail a[aria-current] { outline:2px solid Highlight; outline-offset:-2px; }
+}

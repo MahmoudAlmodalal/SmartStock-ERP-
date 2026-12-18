@@ -41,7 +41,7 @@ const reviewingOwner = ref(false);
 const shownLink = ref<{ path: string; expires: string } | null>(null);
 
 const ROLES = computed(() =>
-  ["Owner", "Administrator", "Warehouse Employee", "Viewer"].filter((r) => r !== "Owner" || props.canManageOwners),
+  ["Owner", "Administrator", "Branch Manager", "Warehouse Supervisor", "Receiver", "Picker", "Dispatcher", "Purchaser", "Sales", "Cashier", "Technician", "Finance", "Auditor", "Warehouse Employee", "Viewer"].filter((r) => r !== "Owner" || props.canManageOwners),
 );
 const roleLabel = (r: string) => t("role" + r.replace(/ /g, ""));
 const locked = (m: Member) => m.role === "Owner" && !props.canManageOwners;

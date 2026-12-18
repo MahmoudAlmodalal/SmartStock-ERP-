@@ -48,6 +48,14 @@ export const t = (path: string, params: Record<string, string | number> = {}) =>
   translate(locale.value, path, params);
 
 export const numberFormat = computed(() => new Intl.NumberFormat(locale.value));
+/** Two-decimal amounts in the active locale (German "1.234,50", not "1234.50"). */
+export const moneyFormat = computed(() =>
+  new Intl.NumberFormat(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+export const formatMoney = (value: number | string) => moneyFormat.value.format(Number(value));
+/** Localize the decimal separator of an exact canonical amount without
+ *  regrouping or rounding it through a float (safe for large balances). */
+export const localizeAmount = (canonical: string | null | undefined) => (canonical ?? "").replace(".",
+  numberFormat.value.formatToParts(1.1).find(part => part.type === "decimal")?.value ?? ".");
 export const siteTimezone = ref("UTC");
 function formatter(timeZone: string) {
   return new Intl.DateTimeFormat(locale.value === "ar" ? "en-GB" : locale.value,

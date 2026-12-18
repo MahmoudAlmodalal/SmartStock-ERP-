@@ -14,6 +14,12 @@ Capabilities apply to the active company and are evaluated at the server. The ta
 | Sales manager or employee | Company | Import and manage orders. Discounts, approvals and cancellation are separately granted. |
 | Finance manager | Company | Approve invoice issuance and accounting settings, inspect financial records, reconcile exports and authorize financial corrections. |
 | Read-only auditor | Assigned company and report set | Read authorized documents and audit history. Export requires a separate grant. |
+| Branch manager / warehouse supervisor | Assigned branches and their warehouses | Manage locations, orders (branch manager) and stock counts; approve operations within configured limits. |
+| Receiver / picker / dispatcher | Assigned warehouses | Receive stock, pick orders or dispatch orders respectively; no other operational capability. |
+| Purchaser / sales / cashier / technician | Company | Manage purchasing, manage orders, record payments, or configure/assemble PCs respectively. |
+| Finance | Company | Manage invoices, approve operations and sensitive adjustments independently, view audit history. |
+
+Approval policy (SS-01, `smartstock/approval_policy.py`): limits are configured by company, branch, role and operation, most specific wins and an unconfigured operation is denied. Sensitive operations (stock adjustments, financial corrections, price overrides, membership/ownership changes) always need an independent approver with the sensitive capability; self-approval is only possible for routine work within one's own limit, and approving with the requester's own delegated authority never counts as independent. Temporary delegation is time-boxed, revocable and capped at the delegator's limit; it never widens authority. Membership, branch and warehouse scope are revalidated from freshly read rows on writes, retries, downloads and company switches, so revocation takes effect immediately, and audit history keeps the original actor even when posting uses a controlled service identity.
 
 Ordinary users receive the app's capabilities through memberships. A posting operation may use a site-local service identity with the minimal ERPNext document permissions needed for that action, after SmartStock verifies the caller, company and every target record. The service identity has neither browser sign-in nor API credentials. The original user remains in the SmartStock audit and the operation reference links the ERPNext document. [Frappe permission model](https://docs.frappe.io/framework/user/en/basics/users-and-permissions)
 

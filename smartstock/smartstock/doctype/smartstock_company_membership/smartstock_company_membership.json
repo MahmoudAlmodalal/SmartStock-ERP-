@@ -37,7 +37,7 @@
       "fieldname": "role",
       "fieldtype": "Select",
       "label": "Role",
-      "options": "Owner\nAdministrator\nWarehouse Employee\nViewer",
+      "options": "Owner\nAdministrator\nBranch Manager\nWarehouse Supervisor\nReceiver\nPicker\nDispatcher\nPurchaser\nSales\nCashier\nTechnician\nFinance\nAuditor\nWarehouse Employee\nViewer",
       "reqd": 1,
       "in_list_view": 1
     },

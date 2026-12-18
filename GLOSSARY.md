@@ -10,6 +10,9 @@ These terms describe how customer organizations operate SmartStock and how wareh
 | Company | A legal business entity inside a tenant. Each company has its own catalog, inventory and business records. |
 | Membership | An active or inactive relationship between a user and a company, with a company-specific role. |
 | Company owner | A member authorized to manage ownership for a company. Each active company retains at least one active owner. |
+| Branch | An operational area of a company, assigned warehouses and employees; approval limits can be scoped to it. |
+| Approval limit | The maximum amount a role may approve for an operation in a company or branch; unconfigured means not allowed. |
+| Delegation | A time-boxed, revocable grant letting one member approve on another's behalf, capped at the delegator's limit. |
 | Customer | The buyer or receiving party of a sales transaction. |
 | Economic buyer | The person approving the SmartStock subscription. This responsibility carries no application permissions. |
 | Design partner | A business evaluating SmartStock under agreed pilot terms in exchange for structured feedback. |

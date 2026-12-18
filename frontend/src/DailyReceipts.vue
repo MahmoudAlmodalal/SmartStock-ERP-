@@ -3,6 +3,7 @@ import { ref, watch } from "vue";
 import { api, ApiError, type DailyReceipt } from "./api";
 import { t, locale } from "./i18n";
 import LocalDate from "./LocalDate.vue";
+import { normalizeDecimalInput } from "./decimal-input";
 
 const props = defineProps<{ companyId: string }>();
 const day = ref("");
@@ -50,8 +51,9 @@ function display(amount: bigint) {
     + (absolute % 100n).toString().padStart(2, "0");
 }
 function difference(row: DailyReceipt) {
-  const value = observed.value[key(row)];
-  if (!value || !/^\d{1,18}([.,]\d{1,2})?$/.test(value)) return null;
+  const raw = observed.value[key(row)];
+  const value = raw ? normalizeDecimalInput(raw) : null;
+  if (!value || !/^\d{1,18}(\.\d{1,2})?$/.test(value)) return null;
   return display(cents(value) - cents(row.amount));
 }
 </script>

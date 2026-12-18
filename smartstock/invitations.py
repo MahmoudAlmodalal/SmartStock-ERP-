@@ -18,6 +18,7 @@ from smartstock.access import (
     _active_actor,
     public_uuid,
 )
+from smartstock.approval_policy import READ_ONLY_ROLES
 from smartstock.members import AUDIT, _manager, _members
 
 INVITATION = "SmartStock Invitation"
@@ -85,7 +86,7 @@ def create_invitation(payload: dict[str, Any]) -> dict[str, Any]:
             "company": company_id,
             "email": email,
             "role": role,
-            "can_receive": int(can_receive) if role != "Viewer" else 0,
+            "can_receive": int(can_receive) if role not in READ_ONLY_ROLES else 0,
             "status": "pending",
             "expires_at": expires,
             "token_hash": _hash(token),

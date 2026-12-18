@@ -6,7 +6,7 @@ import { api, ApiError, type PCPart, type PCWorkspace } from "./api";
 import { publicReference } from "./displayCode";
 import BuildExceptions from "./BuildExceptions.vue";
 import LabelButton from "./LabelButton.vue";
-import { t } from "./i18n";
+import { formatMoney, t } from "./i18n";
 const finished = ref<{sku:string; serial:string}>();
 const props = defineProps<{ company:string; caps:string[]; expanded?:boolean }>();
 const emit = defineEmits<{ changed:[] }>();
@@ -130,7 +130,7 @@ function finish() {
         <strong v-if="part.quantity > (product?.available ?? 0)" class="text-red-700 dark:text-red-300">{{ t("orderMissing") }} {{ part.quantity - (product?.available ?? 0) }}</strong>
         <button class="action" :aria-label="t('pcRemove')" @click="parts=parts.filter(p=>p!==part)">×</button>
       </div>
-      <p v-if="allowed && parts.length && total !== null">{{ t("pcCost") }} · <bdi>{{ total.toFixed(2) }} {{ data?.base }}</bdi></p>
+      <p v-if="allowed && parts.length && total !== null">{{ t("pcCost") }} · <bdi>{{ formatMoney(total) }} {{ data?.base }}</bdi></p>
       <ProfitMargin v-if="allowed && data" :input="{
         currency: order.currency || data.base, net: order.price, rate: lockedRate(order, data.base),
         lines: rows.map(r => ({quantity: r.part.quantity, cost: r.product?.cost})),
@@ -144,7 +144,7 @@ function finish() {
       <button class="action" data-test="pc-print" :disabled="busy" @click="printParts(order.build.work_order)">{{ t("buildPrint") }}</button>
       <BuildExceptions :key="order.build.work_order+order.build.status" :company-id="company" :build="order.build" :run="run" :busy="busy" />
       <form v-if="order.build.status==='picked'" class="flex flex-wrap gap-2" @submit.prevent="finish">
-        <input v-model.trim="serial" dir="ltr" class="field" :placeholder="t('trackingSerialNumber')" required>
+        <input v-model.trim="serial" dir="ltr" class="field" :placeholder="t('trackingSerialNumber')" :aria-label="t('trackingSerialNumber')" required>
         <button :disabled="busy" class="action">{{ t("buildComplete") }}</button>
       </form>
     </template>

@@ -37,9 +37,9 @@ it.each([true,false])("converts unit cost and requires authorized zero confirmat
   app.mount(root);
   await fill("select","cost");
   await fill("input[maxlength]","USD");
-  await fill("[data-test=unit-cost]","100");
-  expect(root.textContent).toContain("320.00 EUR");
-  expect(selected).toEqual({purchase_currency:"USD",unit_cost:"100"});
+  await fill("[data-test=unit-cost]","100,00");
+  expect(root.textContent).toContain("320,00 EUR");
+  expect(selected).toEqual({purchase_currency:"USD",unit_cost:"100.00"});
   await fill("[data-test=unit-cost]","0");
   expect(selected).toBeNull();
   const box = root.querySelector<HTMLInputElement>("input[type=checkbox]");

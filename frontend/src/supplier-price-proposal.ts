@@ -1,5 +1,5 @@
 import type { SupplierPriceProposalRequest } from "./api";
-import { normalizeUnitDigits } from "./unit-quantity";
+import { normalizeDecimalInput } from "./decimal-input";
 
 export function priceProposalKey(company: string, user: string, order: string, product: string) {
   return "smartstock:supplier-price-proposal:" + JSON.stringify([company, user, order, product]);
@@ -10,8 +10,8 @@ export function isUnitRate(value: unknown): value is string {
 }
 
 export function agreedRateFromKeypad(raw: string): string | null {
-  const rate = normalizeUnitDigits(raw).replace(/٫/g, ".");
-  return isUnitRate(rate) ? rate : null;
+  const rate = normalizeDecimalInput(raw);
+  return rate !== null && isUnitRate(rate) ? rate : null;
 }
 
 export function loadPriceProposal(key: string, company: string, order: string, product: string): SupplierPriceProposalRequest | null {

@@ -80,7 +80,7 @@ async function issue() {
     <p class="text-sm">{{ t("assignedPickHandoffScope") }}</p>
     <button type="button" class="action" :disabled="blocked || busy || !!code" :aria-busy="busy"
             data-test="assigned-pick-issue" @click="issue">{{ t("assignedPickIssue") }}</button>
-    <p v-if="code" role="status" class="space-x-2">
+    <p v-if="code" role="status" class="flex flex-wrap items-center gap-2">
       <bdi dir="ltr" class="select-all font-mono font-semibold" data-test="assigned-pick-issued-code">{{ code }}</bdi>
       <span class="text-sm">{{ t("assignedPickHandoffExpires", { minutes: numberFormat.format(minutes) }) }}</span>
     </p>

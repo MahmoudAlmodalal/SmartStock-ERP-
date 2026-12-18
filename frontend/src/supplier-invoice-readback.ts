@@ -1,5 +1,5 @@
 import type { SupplierOrder } from "./api";
-import { normalizeUnitDigits } from "./unit-quantity";
+import { normalizeDecimalInput } from "./decimal-input";
 
 export type SupplierBillRequest = { company_id: string; order_id: string; amount: string; reference: string };
 export type SupplierBillAttempt = { request: SupplierBillRequest; supplierId: string };
@@ -14,8 +14,8 @@ export function supplierInvoiceCents(raw: string): number | null {
 }
 
 export function supplierInvoiceAmountInput(raw: string): string | null {
-  const amount = normalizeUnitDigits(raw).replace(/٫/g, ".");
-  return supplierInvoiceCents(amount) !== null ? amount : null;
+  const amount = normalizeDecimalInput(raw);
+  return amount !== null && supplierInvoiceCents(amount) !== null ? amount : null;
 }
 export function matchSupplierBill(attempt: SupplierBillAttempt, orders: SupplierOrder[]): SupplierBillStatus {
   if (orders.length !== 1) return { state: "unavailable" };

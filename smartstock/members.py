@@ -14,6 +14,7 @@ from smartstock.access import (
     public_uuid,
     require_company_access,
 )
+from smartstock.approval_policy import READ_ONLY_ROLES
 
 AUDIT = "SmartStock Membership Audit"
 FLAGS = ("active", "can_receive", "configure_pc", "assemble_pc", *FULFILLMENT_GRANTS)
@@ -126,7 +127,7 @@ def update_member(payload: dict[str, Any]) -> dict[str, Any]:
     if not full and "Owner" in (before["role"], after["role"]):
         raise AccessError("permission_denied", 403, "Only an owner can change owner assignments.")
     for key in FULFILLMENT_GRANTS:
-        if not after["active"] or after["role"] in ("Administrator", "Viewer"):
+        if not after["active"] or after["role"] in ("Administrator", *READ_ONLY_ROLES):
             if changes.get(key):
                 raise AccessError("validation_error", 400, "Invalid request.", {key: "Choose an active operator."})
             after[key] = 0
