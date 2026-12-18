@@ -28,6 +28,17 @@ const scope = computed(() => selected.value && locationId.value ? {
 
 let shelfRevision = 0, previewRevision = 0, companyRevision = 0;
 let shelfTimer: ReturnType<typeof setTimeout> | undefined;
+let sessionChangeSent = false;
+function noteSessionFailure(error: unknown) {
+  if (error instanceof ApiError && error.code === "authentication_required" && !sessionChangeSent) {
+    sessionChangeSent = true;
+    ++previewRevision;
+    previewBusy.value = false;
+    preview.value = null;
+    emit("session-changed");
+  }
+}
+
 
 function loadShelves(delay = false) {
   const revision = ++shelfRevision;
@@ -53,8 +64,11 @@ function loadShelves(delay = false) {
       }
       locations.value = result.locations.filter(shelf => shelf.active);
       hasNext.value = currentPage * 100 < result.total;
-    } catch {
-      if (revision === shelfRevision) shelvesError.value = true;
+    } catch (error) {
+      if (revision === shelfRevision) {
+        shelvesError.value = true;
+        noteSessionFailure(error);
+      }
     } finally {
       if (revision === shelfRevision) shelvesBusy.value = false;
     }
@@ -82,12 +96,16 @@ async function loadProducts() {
   try {
     const result = await api.catalog(props.companyId, undefined, 1);
     if (revision === companyRevision) products.value = result.products;
-  } catch {
-    if (revision === companyRevision) productsError.value = true;
+  } catch (error) {
+    if (revision === companyRevision) {
+      productsError.value = true;
+      noteSessionFailure(error);
+    }
   }
 }
 
 watch(() => props.companyId, () => {
+  sessionChangeSent = false;
   locationId.value = search.value = "";
   page.value = 1;
   selected.value = null;
@@ -104,7 +122,7 @@ watch(scope, () => {
 }, { flush: "sync" });
 
 async function inspectScope() {
-  if (!scope.value || previewBusy.value) return;
+  if (!scope.value || previewBusy.value || sessionChangeSent) return;
   const chosen = scope.value;
   const revision = ++previewRevision;
   preview.value = null;
@@ -118,7 +136,10 @@ async function inspectScope() {
     }
     preview.value = result;
   } catch (e) {
-    if (revision === previewRevision) previewError.value = e instanceof ApiError ? e.code : "unknown";
+    if (revision === previewRevision) {
+      previewError.value = e instanceof ApiError ? e.code : "unknown";
+      noteSessionFailure(e);
+    }
   } finally {
     if (revision === previewRevision) previewBusy.value = false;
   }

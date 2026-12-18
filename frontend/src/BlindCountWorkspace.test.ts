@@ -1,6 +1,6 @@
 import { createApp, nextTick, type App as VueApp } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type BlindCountScope } from "./api";
+import { api, ApiError, type BlindCountScope } from "./api";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 
 const company = "a0000000-0000-4000-8000-000000000001";
@@ -104,9 +104,9 @@ describe("blind count deep link", () => {
 
 describe("blind count shelf pagination", () => {
   const shelf = { location_id: "l1", location_code: "A-01", warehouse_id: "w", warehouse_name: "Warehouse", label: "", active: true };
-  function mountShelfPicker() {
+  function mountShelfPicker(onSessionChanged?: () => void) {
     root = document.createElement("div");
-    app = createApp(BlindCountWorkspace, { companyId: company, login: "counter" });
+    app = createApp(BlindCountWorkspace, { companyId: company, login: "counter", onSessionChanged });
     app.mount(root);
   }
 
@@ -137,4 +137,43 @@ describe("blind count shelf pagination", () => {
     expect(root.querySelector('[data-test="blind-count-no-active-shelves"]')).not.toBeNull();
     expect(root.querySelector<HTMLButtonElement>('[data-test="blind-count-preview"]')?.disabled).toBe(true);
   });
+  it("notifies the session once if both shelf and SKU reads need sign-in", async () => {
+    setup(true);
+    const expired = new ApiError("authentication_required", 401, "Sign-in required");
+    vi.mocked(api.locations).mockRejectedValue(expired);
+    vi.mocked(api.catalog).mockRejectedValue(expired);
+    const onSessionChanged = vi.fn();
+    mountShelfPicker(onSessionChanged);
+    await settle();
+    expect(onSessionChanged).toHaveBeenCalledOnce();
+    expect(root.querySelector('[data-test="blind-count-scope"]')).toBeNull();
+  });
+
+  it("ignores a late sign-in error from a previous shelf preview", async () => {
+    setup(true);
+    const expired = new ApiError("authentication_required", 401, "Sign-in required");
+    let rejectOld!: (error: ApiError) => void;
+    let rejectNew!: (error: ApiError) => void;
+    vi.spyOn(api, "previewBlindCount")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject; }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectNew = reject; }));
+    const onSessionChanged = vi.fn();
+    mountShelfPicker(onSessionChanged);
+    await settle();
+    choose("blind-count-shelf", "l1");
+    choose("blind-count-product", "p");
+    await settle();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    choose("blind-count-shelf", "l2");
+    await settle();
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    rejectOld(expired);
+    await settle();
+    expect(onSessionChanged).not.toHaveBeenCalled();
+    rejectNew(expired);
+    await settle();
+    expect(onSessionChanged).toHaveBeenCalledOnce();
+    expect(root.querySelector('[data-test="blind-count-scope"]')).toBeNull();
+  });
+
 });
