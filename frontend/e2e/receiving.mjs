@@ -1760,9 +1760,27 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await shot(admin, "erp-orders-invoice");
   await checkPrintLocales(admin, sold.locator('[data-test="invoice-print"]'), { de: "Rechnung", en: "Invoice", ar: "فاتورة" });
   await checkPrintLocales(admin, sold.locator('[data-test="order-print-delivery"]'), { de: "Lieferschein", en: "Delivery note", ar: "إشعار التسليم" });
-  await sold.locator('[data-test="transfer-retry"]').click();
+  let retryPosts = 0;
+  const observeRetry = request => { if (isFixturePost(request, "retry_transfer")) retryPosts++; };
+  admin.on("request", observeRetry);
+  try {
+    const lostTransfer = await fixturePostReply(admin, "retry_transfer",
+      () => sold.locator('[data-test="transfer-retry"]').click(), { loseReply: true });
+    await sold.locator('[data-test="transfer-unverified"]').waitFor();
+    assert(await sold.locator('[data-test="transfer-retry"]').isDisabled());
+    assert.equal(await sold.locator('[data-test="invoice-external"]').count(), 0);
+    const savedTransfer = admin.waitForRequest(request => request.method() === "GET"
+      && new URL(request.url()).pathname.endsWith(".get_invoice"));
+    await sold.locator('[data-test="transfer-refresh"]').click();
+    const read = await savedTransfer;
+    await sold.locator('[data-test="invoice-external"]').filter({ hasText: lostTransfer.data.external_reference }).waitFor();
+    check("a lost accounting retry reply requires reading the saved invoice before any resend",
+      retryPosts === 1 && new URL(read.url()).searchParams.has("order_id")
+      && (await sold.locator('[data-test="invoice-number"]').innerText()) === lostTransfer.body.invoice
+      && await sold.locator('[data-test="transfer-unverified"]').count() === 0);
+  } finally { admin.off("request", observeRetry); }
   await admin.waitForFunction(() => document.querySelector('[data-test="invoice-sync"]')?.textContent.includes("Sent to accounting"));
-  check("retrying a pending transfer shows it as sent with the accounting reference", (await sold.locator('[data-test="invoice-external"]').innerText()).includes("MOCK-EXT-1") && (await sold.locator('[data-test="transfer-retry"]').count()) === 0);
+  check("reading the recorded transfer shows it as sent with the accounting reference", (await sold.locator('[data-test="invoice-external"]').innerText()).includes("MOCK-EXT-1") && (await sold.locator('[data-test="transfer-retry"]').count()) === 0);
   const unclear = admin.locator('[data-test="order"]').filter({ hasText: "400-3" });
   await unclear.locator('[data-test="invoice-issue"]').click();
   await admin.waitForFunction(() => [...document.querySelectorAll('[data-test="invoice-sync"]')].some((e) => e.textContent.includes("Finance")));

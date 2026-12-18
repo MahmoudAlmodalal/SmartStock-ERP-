@@ -543,6 +543,11 @@ const showInvoice = (o: Order, shipmentId?: string) =>
 const earlier = ref<"" | "posted" | "not_posted">("");
 const earlierRef = ref("");
 const invoiceStatusUnverified = ref(false);
+function requireInvoiceStatusRead() {
+  invoiceStatusUnverified.value = true;
+  earlier.value = "";
+  earlierRef.value = "";
+}
 const refreshInvoiceStatus = () => run(async () => {
   const panel = invoicePanel.value;
   if (!panel) return READ_ONLY_ORDER_ACTION;
@@ -555,11 +560,7 @@ const refreshInvoiceStatus = () => run(async () => {
     panel.data.synchronization = data.synchronization;
     invoiceStatusUnverified.value = false;
   } catch (failure) {
-    if (invoicePanel.value === panel) {
-      invoiceStatusUnverified.value = true;
-      earlier.value = "";
-      earlierRef.value = "";
-    }
+    if (invoicePanel.value === panel) requireInvoiceStatusRead();
     if (failure instanceof ApiError && ["authentication_required", "permission_denied"].includes(failure.code)) throw failure;
   }
   return READ_ONLY_ORDER_ACTION;
@@ -578,16 +579,30 @@ const canRetryTransfer = computed(() => {
   );
 });
 function retryTransfer() {
-  const data = invoicePanel.value?.data;
-  if (!data || busy.value || !canRetryTransfer.value) return;
+  const panel = invoicePanel.value;
+  const data = panel?.data;
+  if (!panel || !data || actionsBlocked.value || !canRetryTransfer.value) return;
   const earlierPosting = earlier.value;
   const body = { company_id: props.companyId, invoice: data.invoice, operation_reference: crypto.randomUUID() };
   const payload = transferStatus.value === "needs_reconciliation" && earlierPosting
     ? { ...body, earlier_posting: earlierPosting, external_reference: earlierPosting === "posted" ? earlierRef.value.trim() : undefined }
     : body;
+  const destination = data.synchronization.destination;
   return run(async () => {
-    const r = await api.retryTransfer(payload);
-    data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
+    try {
+      const r = await api.retryTransfer(payload);
+      if (invoicePanel.value !== panel) return READ_ONLY_ORDER_ACTION;
+      if (r?.invoice !== data.invoice || r.destination !== destination ||
+        !["pending", "in_flight", "needs_reconciliation", "confirmed"].includes(r.status) ||
+        (r.status === "confirmed" && (typeof r.external_reference !== "string" || !r.external_reference.trim()))) {
+        throw new ApiError("server", 502, "Missing exact accounting transfer acknowledgement.");
+      }
+      data.synchronization = { status: r.status, destination: r.destination, external_reference: r.external_reference };
+    } catch (failure) {
+      if (failure instanceof ApiError && !failure.uncertain && failure.code !== "transfer_not_retryable") throw failure;
+      if (invoicePanel.value === panel) requireInvoiceStatusRead();
+      return READ_ONLY_ORDER_ACTION;
+    }
   });
 }
 type QuantityChoice = ShipmentQuantityChoice & Pick<ReturnOption, "sku">;
