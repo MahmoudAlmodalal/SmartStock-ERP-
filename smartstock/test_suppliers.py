@@ -928,8 +928,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
         from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, record_partial_bill_fixture,
-                                                        preview_partial_bill_selection_fixture, record_partial_bill_payment_fixture,
-                                                        review_partial_bill_fixture)
+                                                        preview_partial_bill_native_total_fixture, preview_partial_bill_selection_fixture,
+                                                        record_partial_bill_payment_fixture, review_partial_bill_fixture)
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
             self.skipTest("Partial supplier billing is a disposable rehearsal only.")
@@ -996,6 +996,9 @@ class TestSupplierInvoice(IntegrationTestCase):
                 with self.subTest(preview=error):
                     self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture({**selection_a, "lines": lines})),
                                      error)
+            native_a = preview_partial_bill_native_total_fixture({**selection_a, "reference": a["reference"]})
+            self.assertEqual((native_a["receipt_subtotal"], native_a["native_grand_total"], native_a["posted"]),
+                             ("600.00", "600.00", False))
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: preview_partial_bill_selection_fixture(selection_a)), "permission_denied")
                 self.assertEqual(code(self, lambda: record_partial_bill_fixture(a)), "permission_denied")
@@ -1137,6 +1140,41 @@ class TestSupplierInvoice(IntegrationTestCase):
                                          ["grand_total", "outstanding_amount", "update_stock"], as_dict=True)
             self.assertEqual((Decimal(str(header.grand_total)), Decimal(str(header.outstanding_amount)), header.update_stock),
                              (Decimal(amount), Decimal(outstanding), 0))
+        with patch.dict(frappe.conf, flags):
+            taxed_order = create_supplier_order({**scope, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                                                 "operation_reference": str(uuid4()),
+                                                 "lines": [{"product_id": PRODUCT_A, "quantity": 4, "agreed_unit_rate": "10"}]})["order_id"]
+            taxed_receipt = receive_supplier_order({**scope, "order_id": taxed_order, "location_id": LOCATION_A1_A01,
+                                                    "reference": "TAXABLE-FIXTURE-PARTIAL-DELIVERY",
+                                                    "lines": [{"product_id": PRODUCT_A, "quantity": 2}]})
+            with _as_erpnext():
+                parent = frappe.db.get_value("Account", {"company": company, "root_type": "Liability",
+                                                         "parent_account": ["is", "not set"], "is_group": 1}, "name")
+                account = frappe.get_doc({"doctype": "Account", "account_name": "Fixture partial bill tax", "company": company,
+                                          "parent_account": parent, "account_type": "Tax", "is_group": 0}).insert().name
+                template = frappe.get_doc({"doctype": "Purchase Taxes and Charges Template", "title": "Fixture partial bill 10%",
+                                           "company": company, "is_default": 0,
+                                           "taxes": [{"charge_type": "On Net Total", "account_head": account, "rate": 10,
+                                                      "category": "Total", "add_deduct_tax": "Add",
+                                                      "description": "Synthetic fixture tax"}]}).insert().name
+            tax_profile = {"smartstock_supplier_payables": {COMPANY_A: {
+                **flags["smartstock_supplier_payables"][COMPANY_A], "purchase_tax_template": template,
+            }}}
+            with patch.dict(frappe.conf, tax_profile):
+                tax_bill = request(taxed_order, child(taxed_receipt), 2, "22.00", "SYNTHETIC-TAX-PARTIAL-BILL")
+                preview_request = {key: tax_bill[key] for key in ("company_id", "order_id", "reference", "lines")}
+                before_preview = preview_side_effects()
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(code(self, lambda: preview_partial_bill_native_total_fixture(preview_request)), "permission_denied")
+                native_tax = preview_partial_bill_native_total_fixture(preview_request)
+                self.assertEqual((native_tax["currency"], native_tax["receipt_subtotal"],
+                                  native_tax["native_grand_total"], native_tax["posted"]), ("EUR", "20.00", "22.00", False))
+                self.assertEqual(preview_side_effects(), before_preview)
+                recorded_tax = record_partial_bill_fixture(tax_bill)
+                amount = frappe.db.get_value("Purchase Invoice", recorded_tax["purchase_invoice"], "grand_total")
+                self.assertEqual(Decimal(str(amount)), Decimal(native_tax["native_grand_total"]))
+                self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", taxed_order, "status"), "partial")
+            print("PASS fixture native partial bill preview matches submitted no-tax and added-tax totals without saving", flush=True)
         print("PASS first supplier bill posted while four units remained open, then approved second lot billed separately", flush=True)
         print("PASS isolated partial-bill payment applies only to the selected first bill, balances 400 and 440", flush=True)
         print("PASS partial bill review shows exact lots and reconciled invoice balances without writing stock or payment",

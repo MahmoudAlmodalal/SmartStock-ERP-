@@ -117,7 +117,7 @@ def post_bill(access, order, receipts, amount, reference):
     return _post_bill_from_verified_rows(access, order, receipt_rows, amount, reference, record_lots=record_lots)
 
 
-def _post_bill_from_verified_rows(access, order, receipt_rows, amount, reference, *, record_lots):
+def _bill_draft_from_verified_rows(access, order, receipt_rows, reference):
     settings = profile(access.company_id) or {}
     company = access.erpnext_company
     supplier = (settings.get("suppliers") or {}).get(order.supplier)
@@ -130,22 +130,28 @@ def _post_bill_from_verified_rows(access, order, receipt_rows, amount, reference
         raise AccessError("payables_configuration", 409, "Configure an active purchase tax template of this company.")
     items = [{"item_code": row["item_code"], "qty": float(row["qty"]), "rate": float(row["rate"]),
               "expense_account": clearing} for row in receipt_rows]
+    bill = frappe.get_doc({
+        "doctype": "Purchase Invoice", "company": company, "supplier": supplier, "bill_no": reference,
+        "bill_date": frappe.utils.nowdate(), "update_stock": 0, "credit_to": payable,
+        "remarks": f"SmartStock supplier order {order.name}", "items": items,
+    })
+    if template_name:
+        from erpnext.controllers.accounts_controller import get_taxes_and_charges
+
+        bill.taxes_and_charges = template_name
+        bill.set("taxes", get_taxes_and_charges("Purchase Taxes and Charges Template", template_name) or [])
+    bill.flags.ignore_permissions = True
+    return bill, supplier
+
+
+def _post_bill_from_verified_rows(access, order, receipt_rows, amount, reference, *, record_lots):
+    company = access.erpnext_company
     with _as_erpnext():
-        bill = frappe.get_doc({
-            "doctype": "Purchase Invoice", "company": company, "supplier": supplier, "bill_no": reference,
-            "bill_date": frappe.utils.nowdate(), "update_stock": 0, "credit_to": payable,
-            "remarks": f"SmartStock supplier order {order.name}", "items": items,
-        })
+        bill, supplier = _bill_draft_from_verified_rows(access, order, receipt_rows, reference)
         # Preserve the exact children created from each receipt before ERPNext processing.
         if record_lots and len(bill.items) != len(receipt_rows):
             raise AccessError("invoice_reconciliation_pending", 409, "The native draft does not contain exactly the posted receipt lines.")
         paired = tuple(zip(bill.items, receipt_rows)) if record_lots else ()
-        if template_name:
-            from erpnext.controllers.accounts_controller import get_taxes_and_charges
-
-            bill.taxes_and_charges = template_name
-            bill.set("taxes", get_taxes_and_charges("Purchase Taxes and Charges Template", template_name) or [])
-        bill.flags.ignore_permissions = True
         bill.insert()
         if Decimal(str(bill.grand_total)).quantize(CENT) != amount:
             raise _invalid("amount", f"Review the receipt values and purchase taxes. ERPNext calculated {bill.grand_total}.")

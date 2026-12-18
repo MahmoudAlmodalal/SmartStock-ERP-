@@ -138,27 +138,86 @@ def _selected_lines(raw):
     return [BillSelection(row["receipt_line_id"], row["quantity"]) for row in raw]
 
 
-def preview_partial_bill_selection_fixture(payload):
-    """Review available units at posted rates; never create a native draft or bill."""
-    if not isinstance(payload, dict) or set(payload) != {"company_id", "order_id", "lines"}:
+def _preview_selection(payload, *, native_total=False):
+    expected = {"company_id", "order_id", "lines"} | ({"reference"} if native_total else set())
+    if not isinstance(payload, dict) or set(payload) != expected:
         raise _invalid("lines", "Select exact posted receipt lines for the order.")
+    access = _fixture_access(payload["company_id"])
     selected = _selected_lines(payload["lines"])
-    review = review_partial_bill_fixture(payload["company_id"], payload["order_id"])
-    available = {row["receipt_line_id"]: row for row in review["receipt_lines"]}
-    posted = [ReceiptLotLine(key, row["received_quantity"], Decimal(row["unit_rate"]))
-              for key, row in available.items()]
-    billed = {key: row["billed_quantity"] for key, row in available.items()}
+    order, review, lots = _review_partial_bill(access, payload["order_id"])
+    posted = [ReceiptLotLine(key, int(row["qty"]), row["rate"]) for key, row in lots.items()]
+    billed = {row["receipt_line_id"]: row["billed_quantity"] for row in review["receipt_lines"]}
     try:
         matched = match_bill_lines(posted, billed, selected)
     except BillMatchError as error:
         raise AccessError(error.code, 409, str(error)) from error
-    return {
+    result = {
         "order_id": review["order_id"], "currency": review["currency"], "posted": False,
         "receipt_subtotal": format(sum((line.amount for line in matched), Decimal(0)).quantize(payables.CENT), ".2f"),
-        "lines": [{"receipt_line_id": line.receipt_line_id, "stock_entry": available[line.receipt_line_id]["stock_entry"],
+        "lines": [{"receipt_line_id": line.receipt_line_id, "stock_entry": lots[line.receipt_line_id]["stock_entry"],
                    "quantity": line.quantity, "unit_rate": format(line.unit_rate, "f"),
                    "subtotal": format(line.amount.quantize(payables.CENT), ".2f")} for line in matched],
     }
+    if not native_total:
+        return result
+    supplier, currency = _supplier_and_currency(access, order)
+    try:
+        supplier_bill_reference_key(access.company_id, supplier, payload["reference"])
+    except BillMatchError as error:
+        raise AccessError(error.code, 409, str(error)) from error
+    rows = [{**lots[line.receipt_line_id], "qty": Decimal(line.quantity)} for line in matched]
+    result["native_grand_total"] = _preview_native_total(access, order, rows, payload["reference"].strip(), currency)
+    return result
+
+
+def _preview_native_total(access, order, rows, reference, currency):
+    from smartstock.orders import _as_erpnext
+
+    # Deliberately not Document.validate(), insert() or submit(). This only models
+    # fixture same-currency invoices with no withholding and simple added taxes.
+    with _as_erpnext():
+        draft, supplier = payables._bill_draft_from_verified_rows(access, order, rows, reference)
+        supplier_settings = frappe.db.get_value("Supplier", supplier,
+                                                ["default_currency", "tax_withholding_category", "tax_withholding_group"],
+                                                as_dict=True)
+        if (not supplier_settings or supplier_settings.default_currency not in {None, "", currency}
+            or supplier_settings.tax_withholding_category or supplier_settings.tax_withholding_group
+            or frappe.db.get_value("Account", draft.credit_to, "account_currency") != currency):
+            raise _unverified()
+        draft.posting_date = draft.posting_date or draft.bill_date
+        draft.currency = currency
+        draft.conversion_rate = 1
+        draft.flags.ignore_permissions = True
+        draft.set_missing_values(for_validate=True)
+        draft.set_taxes_and_charges()
+        if (draft.currency != currency or draft.conversion_rate != 1 or draft.apply_tds or draft.update_stock
+            or any(item.get("item_tax_template") for item in draft.items)
+            or any(tax.charge_type != "On Net Total" or tax.add_deduct_tax != "Add"
+                   or tax.category != "Total" or tax.included_in_print_rate for tax in draft.get("taxes") or [])
+            or len(draft.items) != len(rows)):
+            raise _unverified()
+        draft.calculate_taxes_and_totals()
+        try:
+            for item, row in zip(draft.items, rows, strict=True):
+                if (item.item_code != row["item_code"] or Decimal(str(item.qty)) != row["qty"]
+                    or Decimal(str(item.rate)) != row["rate"]):
+                    raise _unverified()
+            total = Decimal(str(draft.grand_total))
+            if not total.is_finite() or total <= 0:
+                raise _unverified()
+            return format(total.quantize(payables.CENT), ".2f")
+        except (InvalidOperation, ValueError):
+            raise _unverified() from None
+
+
+def preview_partial_bill_selection_fixture(payload):
+    """Review available units before tax; never create a native draft or bill."""
+    return _preview_selection(payload)
+
+
+def preview_partial_bill_native_total_fixture(payload):
+    """Calculate a fixture-only estimate without persisting a Purchase Invoice."""
+    return _preview_selection(payload, native_total=True)
 
 
 def record_partial_bill_fixture(payload):
@@ -272,9 +331,13 @@ def record_partial_bill_payment_fixture(payload):
 
 def review_partial_bill_fixture(company_id, order_id, *, browser_read=False):
     """Read exact invoice balances and quantities for a single disposable order."""
+    access = _fixture_access(company_id, browser_read=browser_read)
+    return _review_partial_bill(access, order_id)[1]
+
+
+def _review_partial_bill(access, order_id):
     from smartstock.suppliers import SUPPLIER_ORDER, _receipts
 
-    access = _fixture_access(company_id, browser_read=browser_read)
     order_id = public_uuid(order_id, "order_id")
     order = frappe.db.get_value(SUPPLIER_ORDER, {"name": order_id, "company": access.company_id},
                                 ["name", "supplier", "status", "purchase_invoice", "invoice_amount", "invoice_reference"],
@@ -324,10 +387,10 @@ def review_partial_bill_fixture(company_id, order_id, *, browser_read=False):
                 raise _unverified() from None
             summaries.append({"purchase_invoice": invoice, "reference": claim.reference,
                               "amount": format(amount, ".2f"), "outstanding_amount": format(due, ".2f")})
-    return {
+    return order, {
         "order_id": order.name, "currency": currency, "invoices": summaries,
         "receipt_lines": [{"receipt_line_id": key, "stock_entry": row["stock_entry"], "product_id": row["product_id"],
                            "received_quantity": int(row["qty"]), "billed_quantity": billed.get(key, 0),
                            "unbilled_quantity": int(row["qty"]) - billed.get(key, 0),
                            "unit_rate": format(row["rate"], "f")} for key, row in sorted(lots.items())],
-    }
+    }, lots
