@@ -166,6 +166,7 @@ export default {
   navBlindCount: "Blind count",
   blindCountUnavailable: "Blind count is not available for this company or account.",
   blindCountPreviewHelp: "Choose a shelf and an ordinary product counted in pieces. This preview does not show or change stock.",
+  blindCountNoActiveShelves: "No active shelves on this page.",
   blindCountShelfSearch: "Find a shelf",
   blindCountPreview: "Preview scope",
   blindCountPrev: "Previous shelves",

@@ -43,6 +43,14 @@ function loadShelves(delay = false) {
     try {
       const result = await api.locations(company, query || undefined, currentPage);
       if (revision !== shelfRevision) return;
+      const lastPage = Math.max(1, Math.ceil(result.total / 100));
+      if (!result.locations.length && Number.isSafeInteger(lastPage) && currentPage > lastPage) {
+        // Keep the same read-only search when its last page disappears.
+        page.value = lastPage;
+        locationId.value = "";
+        loadShelves();
+        return;
+      }
       locations.value = result.locations.filter(shelf => shelf.active);
       hasNext.value = currentPage * 100 < result.total;
     } catch {
@@ -141,6 +149,9 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
         <span>{{ t("errors.unknown") }}</span>
         <button type="button" :class="button" @click="loadShelves()">{{ t("retry") }}</button>
       </div>
+      <p v-if="!shelvesBusy && !shelvesError && !locations.length" role="status" data-test="blind-count-no-active-shelves">
+        {{ t("blindCountNoActiveShelves") }}
+      </p>
       <label class="block">{{ t("colShelf") }}
         <select v-model="locationId" :class="input" data-test="blind-count-shelf" required :disabled="shelvesBusy">
           <option value="">–</option>
@@ -151,7 +162,7 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
       </label>
       <div v-if="page > 1 || hasNext" class="flex gap-2">
         <button type="button" :class="button" :disabled="shelvesBusy || page <= 1" @click="shelfPage(-1)">{{ t("blindCountPrev") }}</button>
-        <button type="button" :class="button" :disabled="shelvesBusy || !hasNext" @click="shelfPage(1)">{{ t("blindCountNext") }}</button>
+        <button type="button" :class="button" :disabled="shelvesBusy || !hasNext" data-test="blind-count-next-shelves" @click="shelfPage(1)">{{ t("blindCountNext") }}</button>
       </div>
       <div v-if="productsError" role="alert">
         <span>{{ t("errors.unknown") }}</span>

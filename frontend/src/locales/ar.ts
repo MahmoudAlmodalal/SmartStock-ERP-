@@ -168,6 +168,7 @@ const ar: typeof en = {
   navBlindCount: "الجرد الأعمى",
   blindCountUnavailable: "الجرد الأعمى غير متاح لهالشركة أو الحساب.",
   blindCountPreviewHelp: "اختار رف وصنف عادي بينعدّ بالقطعة. المعاينة ما بتعرض الرصيد ولا بتغيّره.",
+  blindCountNoActiveShelves: "لا توجد رفوف نشطة في هذه الصفحة.",
   blindCountShelfSearch: "ابحث عن رف",
   blindCountPreview: "معاينة النطاق",
   blindCountPrev: "الرفوف السابقة",

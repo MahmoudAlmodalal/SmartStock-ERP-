@@ -168,6 +168,7 @@ const de: typeof en = {
   navBlindCount: "Blindzählung",
   blindCountUnavailable: "Für dieses Unternehmen oder Konto ist keine Blindzählung verfügbar.",
   blindCountPreviewHelp: "Wähle einen Lagerplatz und einen ungetrackten Stückartikel. Die Vorschau zeigt und ändert keinen Bestand.",
+  blindCountNoActiveShelves: "Auf dieser Seite gibt es keine aktiven Lagerplätze.",
   blindCountShelfSearch: "Lagerplatz suchen",
   blindCountPreview: "Auswahl prüfen",
   blindCountPrev: "Vorherige Lagerplätze",

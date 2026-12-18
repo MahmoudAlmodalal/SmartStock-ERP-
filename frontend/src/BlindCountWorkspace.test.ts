@@ -1,7 +1,7 @@
 import { createApp, nextTick, type App as VueApp } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type BlindCountScope } from "./api";
-import App from "./App.vue";
+import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 
 const company = "a0000000-0000-4000-8000-000000000001";
 let root: HTMLDivElement;
@@ -9,12 +9,13 @@ let app: VueApp;
 async function settle() {
   for (let i = 0; i < 5; ++i) await nextTick();
 }
-function mount() {
+async function mount() {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.stubGlobal("scrollTo", vi.fn());
   history.replaceState(null, "", "#/" + company + "/blindCount");
   root = document.createElement("div");
   document.body.append(root);
+  const { default: App } = await import("./App.vue");
   app = createApp(App);
   app.mount(root);
 }
@@ -56,7 +57,7 @@ describe("blind count deep link", () => {
     let complete!: (result: BlindCountScope) => void;
     const preview = vi.spyOn(api, "previewBlindCount").mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
       .mockResolvedValueOnce({ location_id: "l2", product_id: "p", warehouse_id: "w", warehouse_name: "Warehouse", location_code: "B-01", location_label: "", sku: "RAM", unit_code: "pcs" });
-    mount();
+    await mount();
     await settle();
     expect(root.querySelector('[data-test="nav-blindCount"]')).not.toBeNull();
     expect(root.querySelector('option[value="serial"]')).toBeNull();
@@ -78,7 +79,7 @@ describe("blind count deep link", () => {
 
   it("restores the standard stock preload only after leaving the blind route for Stock", async () => {
     const { balances, movements } = setup(true);
-    mount();
+    await mount();
     await settle();
     expect(balances).not.toHaveBeenCalled();
     history.replaceState(null, "", "#/" + company + "/stock");
@@ -90,12 +91,50 @@ describe("blind count deep link", () => {
 
   it("hides the workspace when disabled without fetching shelf, product or stock data", async () => {
     const { balances, movements, catalog } = setup(false);
-    mount();
+    await mount();
     await settle();
     expect(root.querySelector('[data-test="nav-blindCount"]')).toBeNull();
     expect(root.querySelector('[data-test="blind-count-denied"]')).not.toBeNull();
     expect(catalog).not.toHaveBeenCalled();
     expect(balances).not.toHaveBeenCalled();
     expect(movements).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("blind count shelf pagination", () => {
+  const shelf = { location_id: "l1", location_code: "A-01", warehouse_id: "w", warehouse_name: "Warehouse", label: "", active: true };
+  function mountShelfPicker() {
+    root = document.createElement("div");
+    app = createApp(BlindCountWorkspace, { companyId: company, login: "counter" });
+    app.mount(root);
+  }
+
+  it("recovers the last available shelf page without requesting balances or selecting a shelf implicitly", async () => {
+    const { balances, movements } = setup(true);
+    const locations = vi.mocked(api.locations)
+      .mockResolvedValueOnce({ locations: [shelf], total: 101 })
+      .mockResolvedValueOnce({ locations: [], total: 1 })
+      .mockResolvedValueOnce({ locations: [shelf], total: 1 });
+    mountShelfPicker();
+    await settle();
+    root.querySelector<HTMLButtonElement>('[data-test="blind-count-next-shelves"]')!.click();
+    await settle();
+    expect(locations.mock.calls).toEqual([[company, undefined, 1], [company, undefined, 2], [company, undefined, 1]]);
+    const chooser = root.querySelector<HTMLSelectElement>('[data-test="blind-count-shelf"]')!;
+    expect(chooser.options.length).toBe(2);
+    expect(chooser.value).toBe("");
+    expect(root.querySelector('[data-test="blind-count-next-shelves"]')).toBeNull();
+    expect(balances).not.toHaveBeenCalled();
+    expect(movements).not.toHaveBeenCalled();
+  });
+
+  it("reports when a page has no active shelves and leaves count preview unavailable", async () => {
+    setup(true);
+    vi.mocked(api.locations).mockResolvedValue({ locations: [{ ...shelf, active: false }], total: 1 });
+    mountShelfPicker();
+    await settle();
+    expect(root.querySelector('[data-test="blind-count-no-active-shelves"]')).not.toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="blind-count-preview"]')?.disabled).toBe(true);
   });
 });
