@@ -622,7 +622,7 @@ class TestSupplierInvoice(IntegrationTestCase):
                 "companyId": COMPANY_A, "warehouseId": WAREHOUSE_A1, "locationId": LOCATION_A1_A01,
                 "productId": product, "viewerKey": SINGLE_RECEIVER, "receiptLineKey": source_key, "reviewKey": review_key,
                 "heldQuantity": 2, "receiptRemaining": 2, "shelfAvailable": 2,
-                "sku": "NATIVE-INCOMING-HOLD", "shelfCode": "A-01",
+                "sku": "NATIVE-INCOMING-HOLD", "shelfCode": "A-01", "warehouseName": parent_name,
             })
             self.assertEqual(code(self, lambda: read_preview(str(uuid4()))), "putaway_preview_unavailable")
             with patch.object(frappe, "get_doc", side_effect=fail_register):
@@ -874,7 +874,12 @@ class TestSupplierInvoice(IntegrationTestCase):
         config = {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}},
                   SOURCE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: sources}}}
         with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
-            self.assertEqual(tuple(map(observed, (forecast(0), forecast(1)))), ((2, 2, 0), (3, 3, 0)))
+            previews = (forecast(0), forecast(1))
+            self.assertEqual(tuple(map(observed, previews)), ((2, 2, 0), (3, 3, 0)))
+            self.assertEqual([(preview["warehouseName"], preview["shelfCode"]) for preview in previews],
+                             [(parent_name, "A-01"), (parent_name, "A-01")])
+            if parent != parent_name:
+                self.assertTrue(all(parent not in repr(preview) for preview in previews))
             self.assertEqual(allocate_both(), (([], 2), ([], 3)))
             self.assertEqual(code(self, lambda: forecast(0, crossed)), "putaway_preview_unavailable")
             self.assertEqual(counts(), before)
@@ -911,6 +916,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         print("PASS two products on one receipt: exact child, separate quantities, exact replay, no receipt or bill", flush=True)
         print("PASS private two-product put-away preview: exact child, independent remaining amounts, no write", flush=True)
         print("PASS two-product incoming hold: only transferred units become allocatable for their own SKU", flush=True)
+        print("PASS private put-away preview resolves the assigned warehouse label without exposing native identifiers", flush=True)
 
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re

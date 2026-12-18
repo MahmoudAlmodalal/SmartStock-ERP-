@@ -114,9 +114,15 @@ def putaway_fixture_preview(company_id, warehouse_id, product_id, location_id, *
     shelf, shelf_reservations = _bin(item, route.shelf)
     code = frappe.db.get_value("SmartStock Location", {"name": route.location_id, "warehouse": access.warehouse_id,
                                                       "active": 1}, "location_code")
-    if not code or hold_reservations or shelf < shelf_reservations:
+    warehouse_name = frappe.db.get_value(
+        "Warehouse", {"name": access.erpnext_warehouse, "company": access.erpnext_company, "disabled": 0, "is_group": 1},
+        "warehouse_name",
+    )
+    if (not isinstance(code, str) or not code.strip() or not isinstance(warehouse_name, str)
+        or not warehouse_name.strip() or hold_reservations or shelf < shelf_reservations):
         raise _unavailable()
     return {"companyId": access.company_id, "warehouseId": access.warehouse_id, "locationId": route.location_id,
             "productId": access.product.product_id, "viewerKey": access.actor, "receiptLineKey": source_key,
             "reviewKey": review_key, "heldQuantity": held, "receiptRemaining": received - moved,
-            "shelfAvailable": shelf - shelf_reservations, "sku": access.product.sku, "shelfCode": code}
+            "shelfAvailable": shelf - shelf_reservations, "sku": access.product.sku, "shelfCode": code,
+            "warehouseName": warehouse_name}

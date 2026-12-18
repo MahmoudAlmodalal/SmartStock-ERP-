@@ -17,11 +17,12 @@ REVIEW = "d9734581-4834-4191-bf49-4333fb7c72b7"
 class TestPutAwayPreview(unittest.TestCase):
     def setUp(self):
         self.access = Row(erpnext_company="Fixture Company A", company_id=COMPANY, warehouse_id="warehouse", actor="employee",
-                          product=Row(product_id="product", erpnext_item="item", sku="SKU-1"))
+                          erpnext_warehouse="private-erpnext-parent", product=Row(product_id="product", erpnext_item="item", sku="SKU-1"))
         self.route = Row(access=self.access, incoming_hold="hold", shelf="shelf", location_id="location")
         self.local = Row(site="fixture-ci-a.smartstock.localhost")
         self.source = {"product": "product", "receipt": "native-receipt", "detail": "receipt-line", "supplier": "private-supplier",
                        "accepted_quantity": 4, "unit_rate": "10.00"}
+        self.warehouse_name = "Assigned North Warehouse"
         self.bins = {"hold": Row(actual_qty=7, reserved_stock=0), "shelf": Row(actual_qty=3, reserved_stock=1)}
         self.db = Mock()
         self.db.get_value.side_effect = self.read
@@ -44,6 +45,11 @@ class TestPutAwayPreview(unittest.TestCase):
     def read(self, kind, filters, _fields, **_kwargs):
         if kind == "Bin":
             return self.bins[filters["warehouse"]]
+        if kind == "Warehouse":
+            self.assertEqual(filters, {"name": "private-erpnext-parent", "company": "Fixture Company A",
+                                       "disabled": 0, "is_group": 1})
+            self.assertEqual(_fields, "warehouse_name")
+            return self.warehouse_name
         self.assertEqual(filters, {"name": "location", "warehouse": "warehouse", "active": 1})
         return "A-01"
 
@@ -54,7 +60,9 @@ class TestPutAwayPreview(unittest.TestCase):
         result = self.resolve()
         self.assertEqual(result, {"companyId": COMPANY, "warehouseId": "warehouse", "locationId": "location",
                                   "productId": "product", "viewerKey": "employee", "receiptLineKey": KEY, "reviewKey": REVIEW,
-                                  "heldQuantity": 7, "receiptRemaining": 2, "shelfAvailable": 2, "sku": "SKU-1", "shelfCode": "A-01"})
+                                  "heldQuantity": 7, "receiptRemaining": 2, "shelfAvailable": 2, "sku": "SKU-1",
+                                  "shelfCode": "A-01", "warehouseName": "Assigned North Warehouse"})
+        self.assertNotIn("private-erpnext-parent", repr(result))
         preview.verified_native_receipt_lines.assert_called_once_with(
             self.access, "native-receipt", "private-supplier", "hold",
             [preview.ExpectedReceiptLine("product", 4, Decimal("10.00"))],
@@ -113,6 +121,14 @@ class TestPutAwayPreview(unittest.TestCase):
             self.bins["hold"] = Row(actual_qty=values[0], reserved_stock=values[1])
             with self.subTest(values=values), self.assertRaises(AccessError):
                 self.resolve()
+
+    def test_refuses_an_unlabelled_destination_without_exposing_native_identifiers(self):
+        for missing in (None, "", "   "):
+            self.warehouse_name = missing
+            with self.subTest(missing=missing), self.assertRaises(AccessError) as blocked:
+                self.resolve()
+            self.assertEqual(blocked.exception.code, "putaway_preview_unavailable")
+        self.db.set_value.assert_not_called()
 
     def test_refuses_nonfixture_before_even_resolving_employee_scope(self):
         self.local.site = "production.invalid"

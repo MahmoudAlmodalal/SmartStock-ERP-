@@ -14,6 +14,10 @@ The [concurrent stock fixture](https://github.com/MahmoudAlmodalal/SmartStock-ER
 
 The [two-shelf fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50352166450) refused a destination in another warehouse, even for an account assigned to both warehouses. Two authorized workers moved one unit each from receipt B to different approved shelves in the original warehouse. Both transfers matched their recorded destinations, repeating each request recovered its original movement, and receipt A gained no transfer record. No new receipt or bill was posted. This was a server fixture, not an enabled operator screen.
 
+The [two-product receipt fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50362890917) verified one native receipt with two ordinary products and separate receipt lines. Moving one of the two units on the first line left all three units on the second line untouched. A crossed line, incorrect sibling rate, duplicate reference for the other line, and a request above the remaining quantity were refused without another movement. Moving one unit from the second line then produced its own transfer. Replaying each request returned its original transfer. The two moves added neither a receipt nor a bill.
+
+The [private two-product preview and allocation check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50364876551) showed each receipt line's remaining units separately without posting. Before either transfer, none of the held units could be allocated to a sale. After transferring one unit of the first product, only that product had one allocatable unit. The second product became allocatable only after its own transfer. The preview remains a private fixture, not an operator endpoint.
+
 ## Before enabling the operator workflow
 
 | Scenario to validate in SmartStock | Evidence required |
