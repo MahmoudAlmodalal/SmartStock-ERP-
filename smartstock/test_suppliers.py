@@ -780,6 +780,100 @@ class TestSupplierInvoice(IntegrationTestCase):
                          (Decimal(1), Decimal(7), Decimal(1)))
         self.assertEqual(counts(), (before[0] + 3, before[1] + 6, before[2]))
 
+    def test_native_putaway_spends_only_the_selected_child_of_a_two_product_receipt(self):
+        import re
+        from uuid import uuid4
+
+        from smartstock.access import require_company_access
+        from smartstock.catalog import create_product
+        from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.putaway_rehearsal import post_putaway_rehearsal
+        from smartstock.putaway_register import DOCTYPE
+        from smartstock.putaway_route import ROUTE_PROFILE
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_purchase_receipt_evidence import ExpectedReceiptLine
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Put-away rehearsal requires a disposable site.")
+        company = require_company_access(COMPANY_A).erpnext_company
+        currency = frappe.db.get_value("Company", company, "default_currency")
+        products = tuple(
+            create_product({"company_id": COMPANY_A, "sku": "PUTAWAY-MANIFEST-" + suffix,
+                            "name": "Synthetic put-away manifest " + suffix, "unit_code": "pcs"})["product_id"]
+            for suffix in ("A", "B")
+        )
+        manifest = tuple(ExpectedReceiptLine(product, qty, Decimal(rate))
+                         for product, qty, rate in zip(products, (2, 3), (10, 18), strict=True))
+        items = tuple(frappe.db.get_value("SmartStock Company Product", product, "item") for product in products)
+        shelf = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+        parent = frappe.db.get_value("Warehouse", shelf, "parent_warehouse")
+        parent_name = frappe.db.get_value("Warehouse", parent, "warehouse_name")
+        with _as_erpnext():
+            hold = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"{parent_name} Incoming Hold",
+                                   "parent_warehouse": parent, "is_group": 0, "company": company}).insert(ignore_permissions=True)
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic multi-product put-away supplier",
+                                       "supplier_type": "Company",
+                                       "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+                                       }).insert(ignore_permissions=True)
+            rows = []
+            for item, line in zip(items, manifest, strict=True):
+                uom = frappe.db.get_value("Item", item, "stock_uom")
+                rows.append({"item_code": item, "qty": line.quantity, "received_qty": line.quantity,
+                             "rate": int(line.unit_rate), "warehouse": hold.name, "uom": uom,
+                             "stock_uom": uom, "conversion_factor": 1})
+            receipt = frappe.get_doc({"doctype": "Purchase Receipt", "company": company, "supplier": supplier.name,
+                                      "currency": currency, "conversion_rate": 1, "items": rows})
+            receipt.flags.ignore_permissions = True
+            receipt.insert()
+            receipt.submit()
+
+        def counts():
+            return tuple(frappe.db.count(table, {"company": company})
+                         for table in ("Purchase Receipt", "Stock Entry", "Purchase Invoice"))
+
+        def quantities(item):
+            return tuple(Decimal(str(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse},
+                                                          "actual_qty") or 0))
+                         for warehouse in (hold.name, shelf))
+
+        def put(index, ref, *, child=None, approved=manifest, quantity=1):
+            line = manifest[index]
+            return post_putaway_rehearsal(
+                COMPANY_A, WAREHOUSE_A1, line.product_id, LOCATION_A1_A01, ref, receipt=receipt.name,
+                receipt_detail=child or receipt.items[index].name, supplier=supplier.name,
+                accepted_quantity=line.quantity, unit_rate=line.unit_rate, quantity=quantity, fixture_manifest=approved,
+            )
+
+        before = counts()
+        config = {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}
+        with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            a, b = str(uuid4()), str(uuid4())
+            incorrect = (manifest[0], ExpectedReceiptLine(products[1], 3, Decimal(17)))
+            for attempt in (lambda: put(0, a, child=receipt.items[1].name),
+                            lambda: put(0, a, approved=None), lambda: put(0, a, approved=incorrect)):
+                self.assertEqual(code(self, attempt), "native_receipt_evidence_unverified")
+            self.assertEqual(counts(), before)
+            self.assertFalse(frappe.db.exists(DOCTYPE, {"company": COMPANY_A, "source_receipt": receipt.name}))
+            self.assertEqual(tuple(map(quantities, items)), ((2, 0), (3, 0)))
+            first = put(0, a)
+            self.assertEqual(put(0, a), first)
+            self.assertEqual(tuple(map(quantities, items)), ((1, 1), (3, 0)))
+            self.assertEqual(code(self, lambda: put(1, a)), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: put(0, str(uuid4()), quantity=2)), "putaway_quantity_unavailable")
+            self.assertEqual(counts(), (before[0], before[1] + 1, before[2]))
+            self.assertEqual(tuple(map(quantities, items)), ((1, 1), (3, 0)))
+            second = put(1, b)
+            self.assertNotEqual(first.voucher, second.voucher)
+            self.assertEqual(put(1, b), second)
+            self.assertEqual(tuple(map(quantities, items)), ((1, 1), (2, 1)))
+        self.assertEqual(counts(), (before[0], before[1] + 2, before[2]))
+        register = frappe.get_all(DOCTYPE, filters={"company": COMPANY_A, "source_receipt": receipt.name},
+                                  fields=["product", "source_detail", "stock_entry"])
+        self.assertCountEqual([(row.product, row.source_detail, row.stock_entry) for row in register],
+                              [(products[0], receipt.items[0].name, first.voucher),
+                               (products[1], receipt.items[1].name, second.voucher)])
+        print("PASS two products on one receipt: exact child, separate quantities, exact replay, no receipt or bill", flush=True)
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 

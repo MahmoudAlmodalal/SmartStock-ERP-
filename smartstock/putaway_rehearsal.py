@@ -31,8 +31,12 @@ def _insufficient():
 
 
 def post_putaway_rehearsal(company_id, warehouse_id, product_id, location_id, reference, *, receipt, receipt_detail,
-                           supplier, accepted_quantity, unit_rate, quantity):
-    """Re-read authorized hold, exact receipt, operation history and locked stock before test posting."""
+                           supplier, accepted_quantity, unit_rate, quantity, fixture_manifest=None):
+    """Verify the complete fixture manifest, then post only the selected receipt child.
+
+    The optional manifest is supplied by trusted test setup, not by an operator
+    or HTTP request. Existing single-line fixtures still verify the entire receipt.
+    """
     _fixture_only()
     company_id = public_uuid(company_id, "company_id")
     key = operation_key(company_id, reference)
@@ -46,9 +50,15 @@ def post_putaway_rehearsal(company_id, warehouse_id, product_id, location_id, re
     route = resolve_putaway_route(company_id, warehouse_id, product_id, location_id)
     if route.access.erpnext_company != "Fixture Company A":
         raise AccessError("permission_denied", 403, "This is not the synthetic company.")
-    source = verified_native_receipt_lines(route.access, receipt, supplier, route.incoming_hold,
-                                          [ExpectedReceiptLine(route.access.product.product_id, accepted_quantity, unit_rate)])
-    if len(source) != 1 or source[0].receipt_line_id != receipt_detail:
+    expected_line = ExpectedReceiptLine(route.access.product.product_id, accepted_quantity, unit_rate)
+    expected_receipt = (expected_line,) if fixture_manifest is None else fixture_manifest
+    if (type(accepted_quantity) is not int or not isinstance(unit_rate, Decimal) or not unit_rate.is_finite()
+        or not isinstance(expected_receipt, tuple) or not all(isinstance(line, ExpectedReceiptLine) for line in expected_receipt)
+        or expected_line not in expected_receipt):
+        raise AccessError("native_receipt_evidence_unverified", 409, "The source receipt line could not be verified.")
+    source = verified_native_receipt_lines(route.access, receipt, supplier, route.incoming_hold, expected_receipt)
+    selected = [line for line in source if line.receipt_line_id == receipt_detail and line.product_id == expected_line.product_id]
+    if len(selected) != 1:
         raise AccessError("native_receipt_evidence_unverified", 409, "The source receipt line could not be verified.")
 
     existing = recover_registered_putaway(route, reference, receipt, receipt_detail, quantity, for_update=True)
@@ -60,7 +70,7 @@ def post_putaway_rehearsal(company_id, warehouse_id, product_id, location_id, re
 
         require_stock_scope_clear(company_id, route.location_id, route.access.product.product_id)
 
-    source_qty = source[0].quantity
+    source_qty = selected[0].quantity
     # Locking reads see the last committed register even if the request began before the company lock.
     record = frappe.qb.DocType(DOCTYPE)
     history = (frappe.qb.from_(record).select(record.location, record.operation_ref, record.quantity)
