@@ -750,9 +750,13 @@ function retryPending() {
   if (pending.value) return send(pending.value);
 }
 function discardPending() {
-  if (busy.value || !pending.value) return;
+  const saved = pending.value;
+  const initialKey = key.value;
+  if (busy.value || receiptResultBusy.value || !saved || !initialKey ||
+      !window.confirm(t("pendingDiscardConfirm"))) return;
+  if (key.value !== initialKey || pending.value?.operation_ref !== saved.operation_ref) return;
   try {
-    clearPending(localStorage, key.value, pending.value.operation_ref);
+    clearPending(localStorage, initialKey, saved.operation_ref);
   } catch {
     receiptDiscardError.value = true;
     return;
@@ -940,7 +944,8 @@ const movementColumns=computed(()=>[
             <button :class="[button, 'border border-slate-500']" :disabled="receiptResultBusy || busy || expired || offline"
               data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
             <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
-            <button :class="[button, 'border border-slate-500']" :disabled="busy" @click="discardPending">{{ t("pendingDiscard") }}</button>
+            <button :class="[button, 'border border-slate-500']" :disabled="busy || receiptResultBusy"
+              data-test="discard-pending-receipt" @click="discardPending">{{ t("pendingDiscard") }}</button>
           </div>
         </section>
 

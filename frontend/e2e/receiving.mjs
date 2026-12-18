@@ -422,6 +422,19 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await panel.locator('[data-test="receipt-result-status"]').getByText(/No recorded result yet/).waitFor();
   check("an unconfirmed receipt check leaves the reference pending and blocks a new receipt",
     posts === 1 && await panel.isVisible() && await page.locator('[data-test="review"]').isDisabled());
+  const discard = panel.locator('[data-test="discard-pending-receipt"]');
+  let warning = "";
+  const dismiss = async dialog => { warning = dialog.message(); await dialog.dismiss(); };
+  page.once("dialog", dismiss);
+  await discard.click();
+  assert.match(warning, /does not reverse any stock/i);
+  assert.ok(await panel.isVisible());
+  assert.ok(await page.locator('[data-test="review"]').isDisabled());
+  page.once("dialog", dialog => dialog.accept());
+  await discard.click();
+  await panel.waitFor({ state: "hidden" });
+  check("discarding a pending receipt needs explicit confirmation and causes no stock submission",
+    posts === 1 && await page.locator('[data-test="review"]').isEnabled());
   await page.context().close();
 }
 

@@ -225,6 +225,15 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
     check("real: check a lost receipt acknowledgment without replaying or clearing the pending operation",
       writes === 0 && await page.locator('[data-test="pending"]').isVisible() &&
       await page.locator('[data-test="retry-pending"]').isEnabled());
+    let warned = false;
+    page.once("dialog", async dialog => {
+      warned = /does not reverse any stock/i.test(dialog.message());
+      await dialog.dismiss();
+    });
+    await page.locator('[data-test="discard-pending-receipt"]').click();
+    assert.ok(warned);
+    check("real: cancelling discard keeps the original receipt reference available without a stock write",
+      writes === 0 && await page.locator('[data-test="pending"]').isVisible());
   } finally {
     page.off("request", tally);
   }

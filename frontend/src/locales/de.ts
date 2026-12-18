@@ -158,6 +158,7 @@ const de: typeof en = {
   pendingResultFailed: "Buchung konnte nicht geprüft werden. Bitte die Referenz behalten.",
   pendingDiscard: "Referenz verwerfen",
   pendingDiscardNote: "Klären Sie diesen Wareneingang, bevor Sie einen neuen starten. Das Verwerfen der Referenz macht bereits gebuchten Bestand nicht rückgängig.",
+  pendingDiscardConfirm: "Gespeicherte Referenz verwerfen? Das macht keine Bestandsbuchung rückgängig. Fahre erst fort, wenn du geprüft hast, ob der Wareneingang gebucht wurde.",
   pendingDiscardError: "Der Browser konnte die Referenz nicht verwerfen. Sie bleibt offen.",
   balances: "Bestand je Regalplatz",
   total: "Gesamt",

@@ -156,6 +156,7 @@ export default {
   pendingResultFailed: "Could not check the receipt. Keep this reference.",
   pendingDiscard: "Discard reference",
   pendingDiscardNote: "Resolve this receipt before starting another. Discarding its reference does not undo any stock already posted.",
+  pendingDiscardConfirm: "Discard this saved receipt reference? This does not reverse any stock already posted. Continue only after checking whether the receipt was recorded.",
   pendingDiscardError: "The browser could not discard this reference. It is still pending.",
   balances: "Stock by shelf",
   total: "Total",
