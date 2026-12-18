@@ -4636,7 +4636,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         quantity: String(quantity), expected_unit_code: "pcs",
       }),
     });
-    assert.ok(response.ok());
+    assert.equal(response.ok, true, `could not seed fixture movement ${quantity}: HTTP ${response.status}`);
   }
   await page.click('[data-test="nav-stock"]');
   const history = page.locator('[data-test="movement-history"]');
