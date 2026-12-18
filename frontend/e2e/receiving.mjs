@@ -3522,7 +3522,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         assert.equal(url.searchParams.get("repair_id"), savedInstall.body.repair_id);
         assert.equal(url.searchParams.get("company_id"), savedInstall.body.company_id);
         assert.equal(url.searchParams.get("installation_id"), savedInstall.data.installation_id);
-        return route.fulfill({ json: { message: { candidates: ++previewCalls === 1 ? [] : [{
+        return route.fulfill({ json: { message: { repair_id: savedInstall.body.repair_id, installation_id: savedInstall.data.installation_id,
+          candidates: ++previewCalls === 1 ? [] : [{
           slot: "MEMORY-1", observed_before_serial: "FIXTURE-OBSERVED-ONLY", installed_serial: "FIXTURE-REPAIR-SCAN",
           before_check_id: "PREVIEW-BEFORE", after_check_id: "PREVIEW-AFTER",
         }] } } });

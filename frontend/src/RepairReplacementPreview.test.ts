@@ -38,7 +38,7 @@ describe("repair replacement physical attestation", () => {
   afterEach(() => { app.unmount(); vi.restoreAllMocks(); });
 
   it("requires fresh attestation after a rescan or evidence reference change", async () => {
-    vi.spyOn(api, "repairReplacementCandidates").mockResolvedValue({ candidates: [candidate] });
+    vi.spyOn(api, "repairReplacementCandidates").mockResolvedValue({ repair_id: "repair-a", installation_id: "install-a", candidates: [candidate] });
     field("preview-open").click();
     await flush();
     field("select").click();
@@ -72,15 +72,15 @@ describe("repair replacement physical attestation", () => {
   });
 
   it("ignores observations received after the installation scope changes", async () => {
-    let release!: (response: { candidates: RepairReplacementCandidate[] }) => void;
+    let release!: (response: Awaited<ReturnType<typeof api.repairReplacementCandidates>>) => void;
     const read = vi.spyOn(api, "repairReplacementCandidates")
       .mockReturnValueOnce(new Promise(resolve => { release = resolve; }))
-      .mockResolvedValueOnce({ candidates: [] });
+      .mockResolvedValueOnce({ repair_id: "repair-a", installation_id: "install-b", candidates: [] });
     field("preview-open").click();
     expect(read).toHaveBeenCalledExactlyOnceWith("company-a", "repair-a", "install-a");
     scope.installationId = "install-b";
     await flush();
-    release({ candidates: [candidate] });
+    release({ repair_id: "repair-a", installation_id: "install-a", candidates: [candidate] });
     await flush();
     expect(field("preview-result")).toBeNull();
     expect(host.textContent).not.toContain("RAM-OLD");
@@ -90,4 +90,19 @@ describe("repair replacement physical attestation", () => {
     expect(field("preview-result")).not.toBeNull();
     expect(field("select")).toBeNull();
   });
+  it("does not offer evidence echoed for a different installation", async () => {
+    const read = vi.spyOn(api, "repairReplacementCandidates")
+      .mockResolvedValueOnce({ repair_id: "repair-a", installation_id: "install-b", candidates: [candidate] })
+      .mockResolvedValueOnce({ repair_id: "repair-a", installation_id: "install-a", candidates: [candidate] });
+    field("preview-open").click();
+    await flush();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(field("select")).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    field("preview-open").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["company-a", "repair-a", "install-a"], ["company-a", "repair-a", "install-a"]]);
+    expect(field("select")).not.toBeNull();
+  });
+
 });

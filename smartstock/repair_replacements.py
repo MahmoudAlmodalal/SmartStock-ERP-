@@ -137,19 +137,20 @@ def candidates(company_id, repair_id, installation_id):
                                  as_dict=True)
     if not install or install.device_serial != repair.serial_number:
         raise _invalid("installation_id", "Choose a documented installation on this device.")
+    confirmed_scope = {"repair_id": repair.name, "installation_id": installation_id}
     if repair.status != "in_repair" or _repair_profile(access.company_id).get("diagnosis_only") is True or frappe.db.exists(
         REPLACEMENT, {"company": access.company_id, "installation": installation_id},
     ):
-        return {"candidates": []}
+        return {**confirmed_scope, "candidates": []}
     try:
         product = _verified_issue_product(access, repair, install)
         previous, following, pairs = _observations(access, repair, install, product)
     except AccessError as error:
         if error.code != "validation_error":
             raise
-        return {"candidates": []}
+        return {**confirmed_scope, "candidates": []}
     used = set(frappe.get_all(REPLACEMENT, {"company": access.company_id, "before_check": previous.name}, pluck="slot"))
-    return {"candidates": [{
+    return {**confirmed_scope, "candidates": [{
         "slot": slot, "observed_before_serial": removed, "installed_serial": install.part_serial,
         "before_check_id": previous.name, "after_check_id": following.name,
     } for slot, removed in sorted(pairs.items()) if slot not in used]}

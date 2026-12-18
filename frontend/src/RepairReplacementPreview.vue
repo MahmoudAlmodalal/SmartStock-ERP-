@@ -48,7 +48,9 @@ async function open() {
   try {
     const data = await api.repairReplacementCandidates(props.companyId, props.repairId, props.installationId);
     if (current !== request) return;
-    if (!Array.isArray(data?.candidates)) throw new Error("Missing replacement candidates.");
+    if (data?.repair_id !== props.repairId || data.installation_id !== props.installationId || !Array.isArray(data.candidates)) {
+      throw new Error("Missing or mismatched replacement candidates.");
+    }
     results.value = data.candidates;
   } catch {
     if (current === request) failed.value = true;

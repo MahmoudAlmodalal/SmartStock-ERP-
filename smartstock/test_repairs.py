@@ -304,7 +304,8 @@ class TestRepairs(IntegrationTestCase):
             frappe.db.set_value(repair_component_checks.CHECK, before_replacement["component_check_id"], "creation", "2023-01-01 10:00:00")
             frappe.db.set_value(repairs.INSTALLATION, posted_install["installation_id"], "creation", "2024-01-01 10:00:00")
             candidate_scope = {**base, "installation_id": posted_install["installation_id"]}
-            self.assertEqual(repair_replacements.candidates(**candidate_scope), {"candidates": []})
+            candidate_echo = {"repair_id": base["repair_id"], "installation_id": posted_install["installation_id"]}
+            self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": []})
             self.assertEqual(repairs.record_installation(install), posted_install)
             self.assertEqual(code(self, lambda: repairs.record_installation({**install, "evidence_reference": "DIFFERENT-CHECK"})),
                              "idempotency_conflict")
@@ -379,13 +380,13 @@ class TestRepairs(IntegrationTestCase):
                 self.assertEqual(code(self, lambda: repair_replacements.record(replacement)), "permission_denied")
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: repair_replacements.candidates(**candidate_scope)), "permission_denied")
-            self.assertEqual(repair_replacements.candidates(**candidate_scope), {"candidates": [{
+            self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": [{
                 "slot": "MEMORY-2", "observed_before_serial": removed_serial, "installed_serial": request["part_serial"],
                 "before_check_id": before_replacement["component_check_id"], "after_check_id": first_check["component_check_id"],
             }]})
             self.assertEqual(frappe.db.count(repair_replacements.REPLACEMENT, {"repair": ticket["repair_id"]}), 0)
             saved_replacement = repair_replacements.record(replacement)
-            self.assertEqual(repair_replacements.candidates(**candidate_scope), {"candidates": []})
+            self.assertEqual(repair_replacements.candidates(**candidate_scope), {**candidate_echo, "candidates": []})
             self.assertEqual(repair_replacements.record(replacement), saved_replacement)
             self.assertEqual(code(self, lambda: repair_replacements.record({**replacement, "operation_reference": str(uuid4())})),
                              "repair_state")

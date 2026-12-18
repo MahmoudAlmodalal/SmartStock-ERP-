@@ -581,8 +581,8 @@ export const api = {
   recordRepairInstallation: (body: RepairInstallationRequest) =>
     call<{ installation_id: string }>("POST", "record_repair_installation", { ...body }).then((r) => r.data),
   repairReplacementCandidates: (company_id: string, repair_id: string, installation_id: string) =>
-    call<{ candidates: RepairReplacementCandidate[] }>("GET", "repair_replacement_candidates",
-      { company_id, repair_id, installation_id }).then((r) => r.data),
+    call<{ repair_id: string; installation_id: string; candidates: RepairReplacementCandidate[] }>("GET", "repair_replacement_candidates",
+      { company_id, repair_id, installation_id }, "no-store").then((r) => r.data),
   recordRepairReplacement: (body: RepairReplacementRequest) =>
     call<{ replacement_id: string }>("POST", "record_repair_replacement", { ...body }).then((r) => r.data),
   issueRepairPart: (body: { company_id: string; repair_id: string; product_id: string; location_id: string; quantity: number; operation_reference: string; part_serial?: string }) =>
