@@ -147,6 +147,8 @@ export default {
   receiptRef: "Receipt reference",
   receiptReplayed: "This receipt was already posted. Nothing was posted twice.",
   newReceipt: "New receipt",
+  pendingReceiptReminder: "A receipt still needs confirmation. Opening Receiving won’t post it again.",
+  openPendingReceipt: "Open pending receipt",
   pendingTitle: "A submission is waiting for confirmation",
   pendingBody: "The last request was not acknowledged. Retrying uses the same reference, so the stock is posted once.",
   pendingRetry: "Retry with the same reference",

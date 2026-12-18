@@ -420,6 +420,13 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await panel.waitFor();
   const reference = await panel.locator('[data-test="pending-operation-reference"]').innerText();
   assert.match(reference, /^[0-9a-f-]{36}$/);
+  await page.locator('[data-test="nav-home"]').click();
+  const reminder = page.locator('[data-test="pending-receipt-reminder"]');
+  await reminder.getByRole("link", { name: "Open pending receipt" }).click();
+  const reopened = panel.locator('[data-test="pending-operation-reference"]');
+  await reopened.waitFor();
+  check("the workspace reminder opens the same pending receipt without sending a stock write",
+    await reopened.innerText() === reference && posts === 1);
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true, value: { writeText: async value => { window.smartstockCopiedFixtureRef = value; } }

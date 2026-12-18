@@ -966,7 +966,11 @@ const movementColumns=computed(()=>[
 
       <div v-else-if="ctx && !companyReady && !loadingCompany" role="alert">{{ t("loadFailed") }} <button class="underline" @click="loadCompany">{{ t("retry") }}</button></div>
       <template v-else-if="ctx && companyReady">
-        <a v-if="pending && canReceive && view !== 'receiving'" class="block panel underline" :href="formatRoute({companyId,view:'receiving'})">{{ t("pendingTitle") }}</a>
+        <aside v-if="pending && canReceive && !expired && view !== 'receiving'" class="panel" data-test="pending-receipt-reminder">
+          <p>{{ t("pendingReceiptReminder") }}</p>
+          <a class="inline-flex min-h-11 items-center underline" :href="formatRoute({companyId,view:'receiving'})"
+            data-test="open-pending-receipt">{{ t("openPendingReceipt") }}</a>
+        </aside>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
           :movements="movements" :stock-failed="stockFailed" :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refresh" />
         <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
