@@ -72,6 +72,9 @@ async function load(page=1) {
 function retry() {
   if (canRetry.value) void load(requestedPage);
 }
+function refresh() {
+  if (loaded.value && !error.value && data.value) void load(data.value.page);
+}
 onMounted(() => load());
 onBeforeUnmount(() => {
   revision++;
@@ -103,6 +106,8 @@ const input = "field";
           <input ref="searchInput" v-model="search" :class="input" type="search" data-test="warehouse-search" @keydown.enter.prevent="submitSearch" />
         </label>
       </form>
+      <button type="button" class="action mt-2" :disabled="!loaded || !!error || !data"
+        data-test="warehouse-refresh-stock" @click="refresh">{{ t("warehouseRefreshStock") }}</button>
 
       <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
         <p role="alert" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>

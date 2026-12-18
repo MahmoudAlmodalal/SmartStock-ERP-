@@ -65,6 +65,11 @@ describe("live verification reads", () => {
       query: { company_id: "company", product_id: "sku", kind: "batch", identifier: "LOT-07", page: "2", after_movement: "cursor" },
     },
     {
+      endpoint: "list_shelf_contents",
+      read: () => api.shelfContents("company", "RAM", 2, "warehouse"),
+      query: { company_id: "company", search: "RAM", warehouse_id: "warehouse", page: "2", page_size: "100" },
+    },
+    {
       endpoint: "get_invoice",
       read: () => api.getInvoice("company", "order", "shipment"),
       query: { company_id: "company", order_id: "order", shipment_id: "shipment" },

@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type ShelfContents } from "./api";
 import Warehouse from "./Warehouse.vue";
+import { t } from "./i18n";
 
 function pending() {
   let resolve!: (data: ShelfContents) => void;
@@ -127,7 +128,7 @@ describe("warehouse shelf search", () => {
     search(" RAM ");
     await vi.advanceTimersByTimeAsync(250);
     expect(shownShelf()).toBe("FIRST");
-    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === t("reportNext"))!.click();
     await finish();
     expect(shownShelf()).toBeUndefined();
     const retry = root.querySelector<HTMLButtonElement>('[data-test="warehouse-retry"]')!;
@@ -151,9 +152,9 @@ describe("warehouse shelf search", () => {
       .mockReturnValueOnce(restored.promise);
     mount("WH-A");
     await finish();
-    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === t("reportNext"))!.click();
     await finish();
-    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === t("reportNext"))!.click();
     await finish();
     expect(root.querySelector('[data-test="warehouse-empty"]')).toBeNull();
     expect(spy.mock.calls.slice(-2)).toEqual([["company", undefined, 3, "WH-A"], ["company", undefined, 2, "WH-A"]]);
@@ -171,7 +172,7 @@ describe("warehouse shelf search", () => {
       .mockResolvedValueOnce(shelf("NEW"));
     mount("WH-A");
     await finish();
-    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === t("reportNext"))!.click();
     await finish();
     expect(fetch.mock.calls.slice(-2)).toEqual([["company", undefined, 2, "WH-A"], ["company", undefined, 1, "WH-A"]]);
     search(" NEW ");
@@ -189,7 +190,7 @@ describe("warehouse shelf search", () => {
       .mockResolvedValueOnce(shelf("RECOVERED"));
     mount("WH-A");
     await finish();
-    root.querySelectorAll<HTMLButtonElement>("button")[1]!.click();
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === t("reportNext"))!.click();
     await finish();
     await finish();
     expect(shownShelf()).toBeUndefined();
@@ -212,6 +213,31 @@ describe("warehouse shelf search", () => {
     await finish();
     expect(fetch.mock.calls).toEqual([["company", undefined, 1, "WH-A"], ["company", undefined, 1, "WH-A"]]);
     expect(shownShelf()).toBe("A-01");
+  });
+
+  it("refreshes the current search and mounted warehouse page once", async () => {
+    const result = pending();
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce({ ...shelf("INITIAL"), total: 101 })
+      .mockResolvedValueOnce({ ...shelf("FIRST"), total: 101 })
+      .mockResolvedValueOnce({ ...shelf("SECOND"), page: 2, total: 101 })
+      .mockReturnValueOnce(result.promise);
+    mount("WH-A");
+    await finish();
+    search(" RAM ");
+    await vi.advanceTimersByTimeAsync(250);
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === t("reportNext"))!.click();
+    await finish();
+    const refresh = root.querySelector<HTMLButtonElement>('[data-test="warehouse-refresh-stock"]')!;
+    refresh.click();
+    refresh.click();
+    await finish();
+    expect(refresh.disabled).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenLastCalledWith("company", "RAM", 2, "WH-A");
+    result.resolve({ ...shelf("REFRESHED"), page: 2, total: 101 });
+    await finish();
+    expect(shownShelf()).toBe("REFRESHED");
+    expect(refresh.disabled).toBe(false);
   });
 
   it("does not offer a retry or expose earlier warehouse data after permission is denied", async () => {

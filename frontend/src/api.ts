@@ -635,7 +635,7 @@ export const api = {
   balances: (company_id: string, search?: string, page = 1) =>
     call<{ balances: Balance[]; total: number }>("GET", "list_balances", { company_id, search, page, page_size: 100 }).then((r) => r.data),
   shelfContents: (company_id: string, search?: string, page=1,warehouse_id?:string) =>
-    call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, search, page, page_size: 100 }).then((r) => r.data),
+    call<ShelfContents>("GET", "list_shelf_contents", { company_id, warehouse_id, search, page, page_size: 100 }, "no-store").then((r) => r.data),
   movements: (company_id: string) =>
     call<{ movements: Movement[]; total: number }>("GET", "list_movements", { company_id, page_size: 10 }).then((r) => r.data),
   members: (company_id: string) =>

@@ -239,6 +239,7 @@ const de: typeof en = {
   navWarehouse: "Lager",
   warehouseTitle: "Lager",
   warehouseIntro: "Alles, was das Unternehmen hält – Regal für Regal. Mengen kommen live aus dem Lagerbuch.",
+  warehouseRefreshStock: "Bestand aktualisieren",
   warehouseSearch: "Regal, SKU oder Produkt suchen",
   warehouseEmpty: "Kein Regal passt.",
   warehouseFilteredTotals: "Die Summen beziehen sich auf diese Suche. Lösche sie, um den gesamten Bestand dieser Ansicht zu sehen.",

@@ -237,6 +237,7 @@ export default {
   navWarehouse: "Warehouse",
   warehouseTitle: "Warehouse",
   warehouseIntro: "Everything the company holds, shelf by shelf. Quantities come live from the stock ledger.",
+  warehouseRefreshStock: "Refresh stock",
   warehouseSearch: "Search shelf, SKU or product",
   warehouseEmpty: "No shelf matches.",
   warehouseFilteredTotals: "Totals reflect this search. Clear it to see all stock in this view.",

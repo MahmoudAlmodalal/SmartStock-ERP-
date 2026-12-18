@@ -239,6 +239,7 @@ const ar: typeof en = {
   navWarehouse: "المخزن",
   warehouseTitle: "المخزن",
   warehouseIntro: "كل ما يوجد في الشركة، رفًّا رفًّا. الكميات تُقرأ مباشرة من سجل المخزون.",
+  warehouseRefreshStock: "حدّث المخزون",
   warehouseSearch: "ابحث عن رف أو رمز صنف أو منتج",
   warehouseEmpty: "لا يوجد رف مطابق.",
   warehouseFilteredTotals: "هالمجاميع لنتائج البحث فقط. امسح البحث عشان تشوف كل المخزون في هالعرض.",
