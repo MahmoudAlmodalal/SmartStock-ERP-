@@ -103,6 +103,45 @@ check("real products are listed", optionCount >= 2);
   }
 }
 
+// Search in a shared receiving draft even when its initial ERPNext catalog page omits the SKU.
+{
+  const colleagueTab = await context.newPage();
+  const sku = "a0000000-0000-4000-8002-000000000001";
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const initial = url => url.origin === BASE && url.pathname.endsWith(".list_products") && !url.searchParams.has("search");
+  await colleagueTab.route(initial, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: {
+      ...payload.message, products: payload.message.products.filter(product => product.product_id !== sku),
+    } } });
+  });
+  let writes = 0;
+  colleagueTab.on("request", request => {
+    const url = new URL(request.url());
+    if (request.method() === "POST" && url.origin === BASE && url.pathname.endsWith(".change_delivery_line")) writes++;
+  });
+  try {
+    await colleagueTab.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    const shared = colleagueTab.locator(".delivery");
+    await shared.locator("summary").click();
+    await shared.locator('[data-test="delivery-shelf"]').selectOption("a0000000-0000-4000-8003-000000000001");
+    await shared.locator("button").first().click();
+    const product = shared.locator('[data-test="delivery-product"]');
+    await product.waitFor();
+    const option = product.locator(`option[value="${sku}"]`);
+    assert.equal(await option.count(), 0);
+    await shared.locator('[data-test="shared-delivery-sku-search"]').fill("RAM-001");
+    await option.waitFor({ state: "attached" });
+    await product.selectOption(sku);
+    await shared.locator('[data-test="shared-delivery-sku-search"]').fill("");
+    check("real: shared receiving finds an off-page SKU and retains it without writing a draft",
+      await product.inputValue() === sku && await shared.locator('[data-test="delivery-save"]').isEnabled() && writes === 0);
+  } finally {
+    await colleagueTab.close();
+  }
+}
+
 // Hide just this fixture SKU from the initial list; the searched result still comes from ERPNext.
 const initialReceivingList = url => url.pathname.endsWith(".list_products") && !url.searchParams.has("search");
 await page.route(initialReceivingList, async route => {

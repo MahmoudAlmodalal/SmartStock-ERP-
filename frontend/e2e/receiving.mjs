@@ -4300,6 +4300,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.close();
 }
 {
+  await scenario({ reset: true, largeCatalog: true });
+  const page = await open("single", "en", false);
+  const panel = page.locator(".delivery");
+  let writes = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".change_delivery_line")) writes++;
+  });
+  await panel.locator("summary").click();
+  await panel.locator('[data-test="delivery-shelf"]').selectOption({ label: "North Receiving · A-01" });
+  await panel.locator("button").first().click();
+  const product = panel.locator('[data-test="delivery-product"]');
+  await product.waitFor();
+  assert.equal(await product.locator("option").filter({ hasText: /^DEMO-101 ·/ }).count(), 0);
+  const search = panel.locator('[data-test="shared-delivery-sku-search"]');
+  await search.fill("DEMO-101");
+  const match = product.locator("option").filter({ hasText: /^DEMO-101 ·/ });
+  await match.waitFor({ state: "attached" });
+  const selected = await match.getAttribute("value");
+  assert.ok(selected);
+  await product.selectOption(selected);
+  await search.fill("");
+  check("shared receiving finds a product beyond the initial page and retains it without saving",
+    await product.inputValue() === selected && await panel.locator('[data-test="delivery-quantity"]').inputValue() === "1" &&
+    await panel.locator('[data-test="delivery-save"]').isEnabled() && writes === 0);
+  await page.context().close();
+}
+{
   await scenario({ reset: true, user: "admin" });
   const items = [];
   for (const sku of ["TRACK-SHARED-A", "TRACK-SHARED-B"]) {

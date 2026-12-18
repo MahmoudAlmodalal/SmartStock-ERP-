@@ -15,6 +15,7 @@ const props = defineProps<{
   searchTest: string;
   selectTest: string;
   required?: boolean;
+  disabled?: boolean;
   invalid?: boolean;
   describedBy?: string;
   placeholder?: string;
@@ -69,6 +70,7 @@ function rejectBarcode() {
   emit("barcodeRejected");
 }
 function searchSku(debounce: boolean, fromEnter = false) {
+  if (props.disabled) return;
   const currentQuery = query.value;
   const request = ++revision;
   const checking = !!currentQuery && fromEnter && props.selectExactBarcode === true;
@@ -117,6 +119,16 @@ function searchSku(debounce: boolean, fromEnter = false) {
   else void run();
 }
 watch(query, () => searchSku(true), { flush: "sync" });
+watch(() => props.disabled, disabled => {
+  if (disabled) {
+    ++revision;
+    clearTimeout(timer);
+    loading.value = false;
+    setBarcodePending(false);
+  } else if (query.value) {
+    searchSku(false);
+  }
+}, { flush: "sync" });
 watch(() => !!selected.value && isExcluded(selected.value.product_id), (excluded) => {
   if (excluded) selected.value = null;
 }, { immediate: true });
@@ -125,7 +137,7 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); setBarcodePending(false
 
 <template>
   <label class="block"><span class="font-medium">{{ t(tracked ? "trackingSkuSearch" : "activeSkuSearch") }}</span>
-    <input v-model="search" :class="inputClass" type="search" maxlength="64" autocomplete="off"
+    <input v-model="search" :class="inputClass" type="search" maxlength="64" autocomplete="off" :disabled="disabled"
       :data-test="searchTest + '-sku-search'" @keydown.enter.prevent="searchSku(false, true)" />
   </label>
   <p v-if="selectExactBarcode" class="text-sm">{{ t("receivingBarcodeHint") }}</p>
@@ -139,7 +151,7 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); setBarcodePending(false
   <div v-else-if="failed" class="text-sm">
     <p role="alert">{{ t(tracked ? "trackingSkuSearchFailed" : "activeSkuSearchFailed") }}</p>
     <button type="button" :class="[buttonClass, 'border border-slate-500']"
-      :data-test="searchTest + '-search-retry'" @click="searchSku(false, retryBarcode)">{{ t("retry") }}</button>
+      :data-test="searchTest + '-search-retry'" :disabled="disabled" @click="searchSku(false, retryBarcode)">{{ t("retry") }}</button>
   </div>
   <p v-else-if="truncated" class="text-sm">{{ t("catalogSearchRefine") }}</p>
   <p v-else-if="query && !matches.length" class="text-sm" role="status"
@@ -147,7 +159,7 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); setBarcodePending(false
   <p v-else-if="query && !candidates.length" class="text-sm" role="status"
     :data-test="searchTest + '-search-not-selectable'">{{ t("skuSearchNotSelectable") }}</p>
   <label class="block"><span class="font-medium">{{ t("product") }}</span>
-    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required" :disabled="checkingBarcode"
+    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required" :disabled="disabled || checkingBarcode"
       :aria-invalid="invalid || undefined" :aria-describedby="describedBy">
       <option value="">{{ placeholder ?? "–" }}</option>
       <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }}<template v-if="p.name && !tracked"> · {{ p.name }}</template></option>

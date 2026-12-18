@@ -4,6 +4,7 @@ import { api, ApiError, type DeliveryLine, type DeliveryScope, type Product, typ
 import { io, type Socket } from "socket.io-client";
 import {draftQueue,type Mutation} from "./draftQueue";
 import Scanner from "./Scanner.vue";
+import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import { observedUnits } from "./blind-count-draft";
 import { t } from "./i18n";
 
@@ -54,10 +55,19 @@ function clearTracking() {
   batch.value = "";
   serials.value = "";
 }
-function changeProduct() {
-  clearTracking();
-  quantityEntry.value = "1";
-}
+const editableProduct = computed<SkuSelection | null>({
+  get: () => chosen.value ?? null,
+  set: next => {
+    if (next?.product_id === product.value || busy.value || readbackRequired.value) return;
+    if (next && !items.value.some(p => p.product_id === next.product_id)) {
+      if (!next.unit_code || !next.name) return;
+      extra.value.push({ ...next, name: next.name, unit_code: next.unit_code, active: true });
+    }
+    product.value = next?.product_id ?? "";
+    clearTracking();
+    quantityEntry.value = "1";
+  },
+});
 const failures = ref<Record<string,string>>({});
 const edit = ref<DeliveryLine>();
 const transfer = ref<DeliveryLine>();
@@ -339,9 +349,9 @@ function undoQuantity() {
         <button v-if="product" class="action" @click="product=batch=serials='';quantityEntry='1';edit=undefined;reference=createId()" :disabled="busy">{{ t("cancel") }}</button>
       </div>
       <form @submit.prevent="save" class="space-y-3">
-        <label>{{ t("product") }}<select v-model="product" class="field" required :disabled="busy || readbackRequired" data-test="delivery-product" @change="changeProduct">
-          <option value="">–</option><option v-for="p in items" :key="p.product_id" :value="p.product_id">{{ p.sku }} · {{ p.name }}</option>
-        </select></label>
+        <ActiveSkuPicker v-model="editableProduct" :company-id="company" :products="items"
+          search-test="shared-delivery" select-test="delivery-product" input-class="field" button-class="action"
+          required :disabled="busy || readbackRequired" />
         <label>{{ t("quantity") }}<input v-model="quantityEntry" type="text" inputmode="numeric" maxlength="16" autocomplete="off"
           required class="field" :disabled="busy || readbackRequired" :aria-invalid="!!quantityEntry && quantity === null"
           :aria-describedby="quantityEntry && quantity === null ? 'delivery-quantity-guide' : undefined" data-test="delivery-quantity"/></label>
