@@ -32,7 +32,9 @@ class TestPutAwayPreview(unittest.TestCase):
             patch.object(preview.frappe, "db", self.db, create=True),
             patch.object(preview.frappe, "get_all", return_value=[Row(location="location", operation_ref="move", quantity=2)], create=True),
             patch.object(preview, "resolve_putaway_route", return_value=self.route),
-            patch.object(preview, "verified_native_receipt_lines", return_value=[Row(receipt="native-receipt", receipt_line_id="receipt-line", quantity=4)]),
+            patch.object(preview, "verified_native_receipt_lines", return_value=[
+                Row(receipt="native-receipt", receipt_line_id="receipt-line", product_id="product", quantity=4),
+            ]),
             patch.object(preview, "recover_registered_putaway", return_value=Row(quantity=2)),
         ]
         for shim in shims:
@@ -59,6 +61,39 @@ class TestPutAwayPreview(unittest.TestCase):
         )
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
+
+    def test_multi_product_preview_uses_only_the_selected_native_child_and_public_fields(self):
+        self.source["manifest"] = [
+            {"product": "other", "accepted_quantity": 3, "unit_rate": "18"},
+            {"product": "product", "accepted_quantity": 4, "unit_rate": "10"},
+        ]
+        preview.verified_native_receipt_lines.return_value = [
+            Row(receipt="native-receipt", receipt_line_id="other-child", product_id="other", quantity=3),
+            Row(receipt="native-receipt", receipt_line_id="receipt-line", product_id="product", quantity=4),
+        ]
+        result = self.resolve()
+        self.assertEqual((result["heldQuantity"], result["receiptRemaining"], result["shelfAvailable"]), (7, 2, 2))
+        self.assertEqual(result["receiptLineKey"], KEY)
+        self.assertNotIn("other", repr(result))
+        self.assertNotIn("private-supplier", repr(result))
+        preview.frappe.get_all.assert_called_once_with(
+            preview.DOCTYPE, filters={"company": COMPANY, "source_receipt": "native-receipt", "source_detail": "receipt-line"},
+            fields=["location", "operation_ref", "quantity"],
+        )
+        self.source["detail"] = "other-child"
+        with self.assertRaisesRegex(AccessError, "incoming receipt"):
+            self.resolve()
+        self.assertEqual(preview.frappe.get_all.call_count, 1)
+        self.db.set_value.assert_not_called()
+
+    def test_manifest_must_include_the_selected_expected_line(self):
+        for bad in (None, [], [{"product": "product", "accepted_quantity": 4, "unit_rate": "NaN"}],
+                    [{"product": "product", "accepted_quantity": 2, "unit_rate": "10"}]):
+            self.source["manifest"] = bad
+            with self.subTest(manifest=bad), self.assertRaises(AccessError):
+                self.resolve()
+        preview.verified_native_receipt_lines.assert_not_called()
+        self.db.get_value.assert_not_called()
 
     def test_rejects_unknown_or_retargeted_source_before_any_ledger_reads(self):
         for key in (REVIEW, KEY):

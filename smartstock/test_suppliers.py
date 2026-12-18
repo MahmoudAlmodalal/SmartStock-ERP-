@@ -787,7 +787,9 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.access import require_company_access
         from smartstock.catalog import create_product
         from smartstock.fixture_data import WAREHOUSE_A1
+        from smartstock.orders import _allocate, _shelves
         from smartstock.putaway_rehearsal import post_putaway_rehearsal
+        from smartstock.putaway_preview import SOURCE_PROFILE, putaway_fixture_preview
         from smartstock.putaway_register import DOCTYPE
         from smartstock.putaway_route import ROUTE_PROFILE
         from smartstock.restore_fixture import FIXTURE_SITE
@@ -844,9 +846,38 @@ class TestSupplierInvoice(IntegrationTestCase):
                 accepted_quantity=line.quantity, unit_rate=line.unit_rate, quantity=quantity, fixture_manifest=approved,
             )
 
+        keys = (str(uuid4()), str(uuid4()))
+        crossed = str(uuid4())
+        review = str(uuid4())
+        descriptors = [{"product": line.product_id, "accepted_quantity": line.quantity,
+                        "unit_rate": str(line.unit_rate)} for line in manifest]
+        sources = {key: {**desc, "receipt": receipt.name, "detail": receipt.items[index].name,
+                         "supplier": supplier.name, "manifest": descriptors}
+                   for index, (key, desc) in enumerate(zip(keys, descriptors, strict=True))}
+        sources[crossed] = {**sources[keys[0]], "detail": receipt.items[1].name}
+
+        def forecast(index, key=None):
+            return putaway_fixture_preview(COMPANY_A, WAREHOUSE_A1, products[index], LOCATION_A1_A01,
+                                           source_key=key or keys[index], review_key=review)
+
+        def observed(view):
+            return (view["heldQuantity"], view["receiptRemaining"], view["shelfAvailable"])
+
+        shelves = _shelves(COMPANY_A)
+        self.assertNotIn(hold.name, shelves)
+
+        def allocate_both():
+            return tuple(_allocate(item, line.quantity, shelves, {})
+                         for item, line in zip(items, manifest, strict=True))
+
         before = counts()
-        config = {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}}}
+        config = {ROUTE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: hold.name}},
+                  SOURCE_PROFILE: {COMPANY_A: {WAREHOUSE_A1: sources}}}
         with acting_as(SINGLE_RECEIVER), patch.dict(frappe.conf, config):
+            self.assertEqual(tuple(map(observed, (forecast(0), forecast(1)))), ((2, 2, 0), (3, 3, 0)))
+            self.assertEqual(allocate_both(), (([], 2), ([], 3)))
+            self.assertEqual(code(self, lambda: forecast(0, crossed)), "putaway_preview_unavailable")
+            self.assertEqual(counts(), before)
             a, b = str(uuid4()), str(uuid4())
             incorrect = (manifest[0], ExpectedReceiptLine(products[1], 3, Decimal(17)))
             for attempt in (lambda: put(0, a, child=receipt.items[1].name),
@@ -858,6 +889,9 @@ class TestSupplierInvoice(IntegrationTestCase):
             first = put(0, a)
             self.assertEqual(put(0, a), first)
             self.assertEqual(tuple(map(quantities, items)), ((1, 1), (3, 0)))
+            self.assertEqual(tuple(map(observed, (forecast(0), forecast(1)))), ((1, 1, 1), (3, 3, 0)))
+            self.assertEqual(allocate_both(), (([(shelf, 1)], 1), ([], 3)))
+            self.assertEqual(counts(), (before[0], before[1] + 1, before[2]))
             self.assertEqual(code(self, lambda: put(1, a)), "idempotency_conflict")
             self.assertEqual(code(self, lambda: put(0, str(uuid4()), quantity=2)), "putaway_quantity_unavailable")
             self.assertEqual(counts(), (before[0], before[1] + 1, before[2]))
@@ -866,6 +900,8 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertNotEqual(first.voucher, second.voucher)
             self.assertEqual(put(1, b), second)
             self.assertEqual(tuple(map(quantities, items)), ((1, 1), (2, 1)))
+            self.assertEqual(tuple(map(observed, (forecast(0), forecast(1)))), ((1, 1, 1), (2, 2, 1)))
+            self.assertEqual(allocate_both(), (([(shelf, 1)], 1), ([(shelf, 1)], 2)))
         self.assertEqual(counts(), (before[0], before[1] + 2, before[2]))
         register = frappe.get_all(DOCTYPE, filters={"company": COMPANY_A, "source_receipt": receipt.name},
                                   fields=["product", "source_detail", "stock_entry"])
@@ -873,6 +909,8 @@ class TestSupplierInvoice(IntegrationTestCase):
                               [(products[0], receipt.items[0].name, first.voucher),
                                (products[1], receipt.items[1].name, second.voucher)])
         print("PASS two products on one receipt: exact child, separate quantities, exact replay, no receipt or bill", flush=True)
+        print("PASS private two-product put-away preview: exact child, independent remaining amounts, no write", flush=True)
+        print("PASS two-product incoming hold: only transferred units become allocatable for their own SKU", flush=True)
 
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
