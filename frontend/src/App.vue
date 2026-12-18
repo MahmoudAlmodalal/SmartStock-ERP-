@@ -4,7 +4,7 @@ import {
   api, ApiError, type Balance, type Context, type Location, type Movement,
   type Product, type ReceiptRequest, type ReceiptResult,
 } from "./api";
-import { applyLocale, dateFormat, LOCALES, locale, numberFormat, t, type Locale } from "./i18n";
+import { applyLocale, dateFormat, LOCALES, locale, movementQuantityFormat, numberFormat, t, type Locale } from "./i18n";
 import Delivery from "./Delivery.vue";
 import AssignedPickPreview from "./AssignedPickPreview.vue";
 import Inbox from "./Inbox.vue";
@@ -755,8 +755,11 @@ const input = "field";
 const button = "action";
 const movementColumns=computed(()=>[
   {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
-  {id:"shelf",title:t("colShelf"),value:(m:Movement)=>shelfName(m.location_id).code},
-  {id:"quantity",title:t("colQty"),value:(m:Movement)=>Number(m.quantity),display:(m:Movement)=>"+"+fmt(m.quantity)},
+  {id:"shelf",title:t("colShelf"),value:(m:Movement)=>{
+    const location = shelfName(m.location_id);
+    return [location.warehouse, location.code].filter(Boolean).join(" · ");
+  }},
+  {id:"quantity",title:t("colQty"),value:(m:Movement)=>Number(m.quantity),display:(m:Movement)=>movementQuantityFormat.value.format(Number(m.quantity))},
   {id:"actor",title:t("colActor"),value:(m:Movement)=>m.actor??"–"},
 ]);
 </script>

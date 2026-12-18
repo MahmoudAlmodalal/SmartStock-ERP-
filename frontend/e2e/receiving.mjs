@@ -4666,6 +4666,29 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await page.waitForFunction(() => document.querySelectorAll('[data-test="movement-history"] [data-test="movement"]').length === 10);
     check("Stock movement history pages beyond the first ten and returns to the latest movements",
       JSON.stringify(attempts) === JSON.stringify(["2", "1"]));
+
+    const secondPage = url => isHistoryPage(url, "2");
+    const mixedDirectionFixture = async route => {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      const payload = await response.json();
+      assert.equal(payload.message.movements.length, 2);
+      payload.message.movements[0].quantity = "-2.5";
+      payload.message.movements[1].quantity = "0";
+      await route.fulfill({ response, json: payload });
+    };
+    await page.route(secondPage, mixedDirectionFixture);
+    try {
+      await next.click();
+      const rows = history.locator('[data-test="movement"]');
+      await rows.first().getByText("-2.5", { exact: true }).waitFor();
+      check("Stock movement rows distinguish outgoing from zero and identify their warehouse and shelf",
+        await rows.nth(1).getByText("0", { exact: true }).isVisible() &&
+        (await rows.first().getByText("North Receiving · A-01", { exact: true }).count()) === 1 &&
+        !(await rows.first().innerText()).includes("+-"));
+    } finally {
+      await page.unroute(secondPage, mixedDirectionFixture);
+    }
   } finally {
     page.off("request", watch);
     await page.context().close();

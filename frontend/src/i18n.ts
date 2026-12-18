@@ -47,6 +47,7 @@ export const t = (path: string, params: Record<string, string | number> = {}) =>
   translate(locale.value, path, params);
 
 export const numberFormat = computed(() => new Intl.NumberFormat(locale.value));
+export const movementQuantityFormat = computed(() => new Intl.NumberFormat(locale.value, { signDisplay: "exceptZero", maximumFractionDigits: 8 }));
 export const dateFormat = computed(
   () => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }),
 );
