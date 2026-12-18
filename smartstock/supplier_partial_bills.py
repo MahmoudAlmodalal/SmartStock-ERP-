@@ -11,7 +11,8 @@ from smartstock import payables
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.orders import _invalid
 from smartstock.supplier_bill_matching import (BillMatchError, BillSelection, ReceiptLotLine,
-                                               match_bill_lines, supplier_bill_reference_key, supplier_bill_request_fingerprint)
+                                               match_bill_lines, require_same_partial_bill_review,
+                                               supplier_bill_reference_key, supplier_bill_request_fingerprint)
 from smartstock.supplier_bill_reconciliation import (InvoiceLotLink, PostedLotEvidence, SubmittedInvoiceLine,
                                                        match_after_reconciliation, verified_billed_quantities)
 
@@ -165,9 +166,22 @@ def _preview_selection(payload, *, native_total=False):
         supplier_bill_reference_key(access.company_id, supplier, payload["reference"])
     except BillMatchError as error:
         raise AccessError(error.code, 409, str(error)) from error
+    reference = payload["reference"].strip()
     rows = [{**lots[line.receipt_line_id], "qty": Decimal(line.quantity)} for line in matched]
-    result["native_grand_total"] = _preview_native_total(access, order, rows, payload["reference"].strip(), currency)
+    result["native_grand_total"] = _preview_native_total(access, order, rows, reference, currency)
+    result["confirmation"] = _bill_confirmation(access, order, supplier, currency, reference, rows,
+                                                  result["native_grand_total"])
     return result
+
+
+def _bill_confirmation(access, order, supplier, currency, reference, rows, total):
+    return {
+        "company_id": access.company_id, "order_id": order.name, "supplier_id": supplier,
+        "reference": reference, "currency": currency, "native_grand_total": total,
+        "receipt_subtotal": format(sum((row["qty"] * row["rate"] for row in rows), Decimal(0)).quantize(payables.CENT), ".2f"),
+        "lines": [{"receipt_line_id": row["receipt_line_id"], "stock_entry": row["stock_entry"],
+                   "quantity": int(row["qty"]), "unit_rate": format(row["rate"], "f")} for row in rows],
+    }
 
 
 def _preview_native_total(access, order, rows, reference, currency):
@@ -221,10 +235,29 @@ def preview_partial_bill_native_total_fixture(payload):
 
 
 def record_partial_bill_fixture(payload):
-    """Fixture entry point using the SmartStock supplier order and native bill ledger; not whitelisted."""
+    """Fixture seeding entry point; not whitelisted."""
+    return _record_partial_bill_fixture(payload, require_review=False)
+
+
+def confirm_reviewed_partial_bill_fixture(payload):
+    """Require operator review before posting on the disposable fixture; not whitelisted."""
+    return _record_partial_bill_fixture(payload, require_review=True)
+
+
+def _selected_quantities_of_verified_bill(invoice, invoice_lines, links):
+    native = {row.invoice_line_id: row.qty for row in invoice_lines if row.invoice_id == invoice}
+    selected = {link.receipt_line_id: native[link.invoice_line_id] for link in links if link.invoice_id == invoice}
+    if len(selected) != len(native):
+        raise _unverified()
+    return selected
+
+
+def _record_partial_bill_fixture(payload, *, require_review):
     from smartstock.suppliers import _locked_order, _payment_amount, _receipts, _record_audit
 
     expected = {"company_id", "order_id", "reference", "amount", "lines"}
+    if require_review:
+        expected.add("confirmation")
     if not isinstance(payload, dict) or set(payload) != expected:
         raise _invalid("lines", "Select the exact supplier receipt lines to bill.")
     access = _fixture_access(payload["company_id"])
@@ -240,6 +273,8 @@ def record_partial_bill_fixture(payload):
         digest = supplier_bill_request_fingerprint(order.name, currency, int(amount * 100), selected)
     except BillMatchError as error:
         raise AccessError(error.code, 409, str(error)) from error
+    reference = payload["reference"].strip()
+    confirmation = payload.get("confirmation")
     claim = frappe.db.get_value(DOCTYPE, {"reference_key": key},
                                ["supplier_order", "purchase_invoice", "request_fingerprint"], as_dict=True, for_update=True)
     if claim and (claim.supplier_order != order.name or claim.request_fingerprint != digest):
@@ -253,24 +288,48 @@ def record_partial_bill_fixture(payload):
             if claim.purchase_invoice not in registered:
                 raise _unverified()
             verified_billed_quantities(posted, invoice_lines, links, verified_invoice_coverage=True)
-            claimed_lines = {link.receipt_line_id: row.qty for link in links
-                             for row in invoice_lines if link.invoice_id == claim.purchase_invoice
-                             and row.invoice_id == link.invoice_id and row.invoice_line_id == link.invoice_line_id}
+            claimed_lines = _selected_quantities_of_verified_bill(claim.purchase_invoice, invoice_lines, links)
             if claimed_lines != {row.receipt_line_id: row.quantity for row in selected}:
                 raise _unverified()
+            if require_review:
+                recorded = registered[claim.purchase_invoice]
+                replay_rows = [{**lot_rows[key], "qty": Decimal(qty)} for key, qty in claimed_lines.items()]
+                require_same_partial_bill_review(confirmation, _bill_confirmation(
+                    access, order, supplier, currency, recorded.reference, replay_rows, recorded.amount,
+                ))
             return {"order_id": order.name, "purchase_invoice": claim.purchase_invoice, "replayed": True}
         matched = match_after_reconciliation(posted, invoice_lines, links, selected, verified_invoice_coverage=True)
     except BillMatchError as error:
         raise AccessError(error.code, 409, str(error)) from error
     billed_rows = [{**lot_rows[line.receipt_line_id], "qty": Decimal(line.quantity)} for line in matched]
+    if require_review:
+        native = _preview_native_total(access, order, billed_rows, reference, currency)
+        if amount != Decimal(native):
+            raise AccessError("bill_review_changed", 409, "The native invoice total changed. Review the bill again.")
+        try:
+            require_same_partial_bill_review(confirmation, _bill_confirmation(
+                access, order, supplier, currency, reference, billed_rows, native,
+            ))
+        except BillMatchError as error:
+            raise AccessError(error.code, 409, str(error)) from error
     savepoint = "partial_bill_" + uuid4().hex
     frappe.db.savepoint(savepoint)
     try:
-        reference = payload["reference"].strip()
         bill = payables._post_bill_from_verified_rows(access, order, billed_rows, amount, reference, record_lots=True)
         frappe.get_doc({"doctype": DOCTYPE, "company": access.company_id, "supplier_order": order.name,
                         "native_supplier": supplier, "reference": reference, "reference_key": key, "request_fingerprint": digest,
                         "purchase_invoice": bill, "currency": currency, "amount": str(amount)}).insert(ignore_permissions=True)
+        if require_review:
+            _, after, actual_lines, actual_links = _read_history(access, order, supplier, currency, receipts)
+            if set(after) != set(registered) | {bill} or bill in registered:
+                raise _unverified()
+            try:
+                verified_billed_quantities(posted, actual_lines, actual_links, verified_invoice_coverage=True)
+            except BillMatchError as error:
+                raise _unverified() from error
+            actual_quantities = _selected_quantities_of_verified_bill(bill, actual_lines, actual_links)
+            if actual_quantities != {row.receipt_line_id: row.quantity for row in selected}:
+                raise _unverified()
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor,
                       "supplier_partial_bill_recorded", {},
                       {"purchase_invoice": bill, "amount": str(amount), "receipt_lines": len(billed_rows)})

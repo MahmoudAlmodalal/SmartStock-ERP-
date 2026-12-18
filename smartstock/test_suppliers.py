@@ -927,7 +927,8 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
-        from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, record_partial_bill_fixture,
+        from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, confirm_reviewed_partial_bill_fixture,
+                                                        record_partial_bill_fixture,
                                                         preview_partial_bill_native_total_fixture, preview_partial_bill_selection_fixture,
                                                         record_partial_bill_payment_fixture, review_partial_bill_fixture)
 
@@ -1170,11 +1171,46 @@ class TestSupplierInvoice(IntegrationTestCase):
                 self.assertEqual((native_tax["currency"], native_tax["receipt_subtotal"],
                                   native_tax["native_grand_total"], native_tax["posted"]), ("EUR", "20.00", "22.00", False))
                 self.assertEqual(preview_side_effects(), before_preview)
-                recorded_tax = record_partial_bill_fixture(tax_bill)
+                reviewed_tax = {**tax_bill, "confirmation": native_tax["confirmation"]}
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(reviewed_tax)), "permission_denied")
+                stale_lines = [{**native_tax["confirmation"]["lines"][0], "stock_entry": "WRONG-STOCK-ENTRY"}]
+                stale = {**reviewed_tax, "confirmation": {**native_tax["confirmation"], "lines": stale_lines}}
+                self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(stale)), "bill_review_changed")
+                with patch.dict(frappe.conf, {"smartstock_supplier_payables": flags["smartstock_supplier_payables"]}):
+                    self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(reviewed_tax)), "bill_review_changed")
+                self.assertEqual(preview_side_effects(), before_preview)
+                with patch("smartstock.suppliers._record_audit", side_effect=RuntimeError("Synthetic reviewed bill audit failure")):
+                    with self.assertRaisesRegex(RuntimeError, "reviewed bill audit failure"):
+                        confirm_reviewed_partial_bill_fixture(reviewed_tax)
+                self.assertEqual(preview_side_effects(), before_preview)
+                from smartstock import payables
+
+                real_post = payables._post_bill_from_verified_rows
+
+                def mismatched_native_total(*args, **kwargs):
+                    bill = real_post(*args, **kwargs)
+                    frappe.db.set_value("Purchase Invoice", bill, "grand_total", 23)
+                    return bill
+
+                with patch.object(payables, "_post_bill_from_verified_rows", side_effect=mismatched_native_total):
+                    self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(reviewed_tax)),
+                                     "invoice_reconciliation_pending")
+                self.assertEqual(preview_side_effects(), before_preview)
+                recorded_tax = confirm_reviewed_partial_bill_fixture(reviewed_tax)
+                after_post = preview_side_effects()
+                other = {**reviewed_tax, "reference": "SYNTHETIC-ALTERNATE-TAX-PARTIAL-BILL",
+                         "confirmation": {**native_tax["confirmation"], "reference": "SYNTHETIC-ALTERNATE-TAX-PARTIAL-BILL"}}
+                self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(other)), "bill_exceeds_unbilled")
+                with patch.dict(frappe.conf, {"smartstock_supplier_payables": flags["smartstock_supplier_payables"]}):
+                    self.assertEqual(confirm_reviewed_partial_bill_fixture(reviewed_tax), {**recorded_tax, "replayed": True})
+                    self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(stale)), "bill_review_changed")
+                self.assertEqual(preview_side_effects(), after_post)
                 amount = frappe.db.get_value("Purchase Invoice", recorded_tax["purchase_invoice"], "grand_total")
                 self.assertEqual(Decimal(str(amount)), Decimal(native_tax["native_grand_total"]))
                 self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", taxed_order, "status"), "partial")
             print("PASS fixture native partial bill preview matches submitted no-tax and added-tax totals without saving", flush=True)
+            print("PASS reviewed fixture partial bill rejects stale evidence, rolls back failure and exactly replays", flush=True)
         print("PASS first supplier bill posted while four units remained open, then approved second lot billed separately", flush=True)
         print("PASS isolated partial-bill payment applies only to the selected first bill, balances 400 and 440", flush=True)
         print("PASS partial bill review shows exact lots and reconciled invoice balances without writing stock or payment",
