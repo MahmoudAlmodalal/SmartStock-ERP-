@@ -191,6 +191,52 @@ const movements = await page.locator('[data-test="movement"]').count();
 check("reload shows the real posting history", movements >= 1);
 await shot("real-balances-after-reload");
 
+// Let an older successful read arrive while a newer real stock search is pending.
+{
+  await page.click('[data-test="nav-stock"]');
+  await page.locator('[data-test="balance"]').first().waitFor();
+  const isBalanceSearch = term => url => url.origin === BASE && url.pathname.endsWith(".list_balances")
+    && url.searchParams.get("company_id") === receiptScope.company_id && url.searchParams.get("search") === term;
+  const previous = isBalanceSearch("RAM-001");
+  const current = isBalanceSearch("A-01");
+  let releasePrevious, releaseCurrent;
+  const previousGate = new Promise(resolve => { releasePrevious = resolve; });
+  const currentGate = new Promise(resolve => { releaseCurrent = resolve; });
+  const holdPrevious = async route => { await previousGate; await route.continue(); };
+  const holdCurrent = async route => { await currentGate; await route.continue(); };
+  await page.route(previous, holdPrevious);
+  await page.route(current, holdCurrent);
+  try {
+    const filter = page.locator('[data-test="stock-filter"]');
+    const oldRequest = page.waitForRequest(request => previous(new URL(request.url())));
+    await filter.fill("RAM-001");
+    await oldRequest;
+    const newRequest = page.waitForRequest(request => current(new URL(request.url())));
+    await filter.fill("A-01");
+    await newRequest;
+    const oldResult = page.waitForResponse(response => previous(new URL(response.url())) && response.ok());
+    releasePrevious();
+    const prior = (await (await oldResult).json()).message;
+    assert.ok(prior.balances.length > 0);
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    assert.equal(await page.locator('[data-test="stock-updating"]').count(), 1);
+    const newResult = page.waitForResponse(response => current(new URL(response.url())) && response.ok());
+    releaseCurrent();
+    const latest = (await (await newResult).json()).message;
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.equal(await filter.inputValue(), "A-01");
+    assert.equal(await page.locator('[data-test="balance"]').count(), latest.balances.length);
+    assert.equal(await page.locator('[data-test="stock-updating"]').count(), 0);
+    check("real: a superseded stock search never shows its balances while the latest search is loading", true);
+  } finally {
+    releasePrevious();
+    releaseCurrent();
+    await page.unroute(previous, holdPrevious);
+    await page.unroute(current, holdCurrent);
+  }
+  await page.click('[data-test="nav-receiving"]');
+}
+
 // Follow the clickable shelf from the real stock view without matching a printed
 // shelf code that can appear in another warehouse.
 {

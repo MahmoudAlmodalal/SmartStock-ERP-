@@ -71,9 +71,48 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.click('[data-test="nav-stock"]');
   await page.waitForSelector('[data-test="report-download"]');
   await page.fill('[data-test="stock-filter"]', "no-such-shelf");
+  await page.getByText("No matching stock").waitFor();
   check("stock filter distinguishes no matches", await page.getByText("No matching stock").isVisible());
-  await page.fill('[data-test="stock-filter"]', "A-01");
-  await page.waitForSelector('[data-test="balance"]');
+  const isStockRead = term => url => url.pathname.endsWith(".list_balances") && url.searchParams.get("search") === term;
+  const delayedSearch = isStockRead("RAM");
+  const currentSearch = isStockRead("A-01");
+  let releaseOld, releaseCurrent;
+  const oldReply = new Promise(resolve => { releaseOld = resolve; });
+  const currentReply = new Promise(resolve => { releaseCurrent = resolve; });
+  const delay = async route => {
+    await oldReply;
+    await route.fulfill({ status: 503, json: { error: { code: "server", message: "Old mock search failed" } } });
+  };
+  const holdCurrent = async route => {
+    await currentReply;
+    await route.continue();
+  };
+  await page.route(delayedSearch, delay);
+  await page.route(currentSearch, holdCurrent);
+  try {
+    const started = page.waitForRequest(request => delayedSearch(new URL(request.url())));
+    await page.fill('[data-test="stock-filter"]', "RAM");
+    await started;
+    const obsolete = page.waitForResponse(response => delayedSearch(new URL(response.url())) && response.status() === 503);
+    await page.fill('[data-test="stock-filter"]', "A-01");
+    releaseOld();
+    await obsolete;
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    assert.equal(await page.getByText("Could not load this section.", { exact: true }).count(), 0);
+    assert.equal(await page.locator('[data-test="stock-updating"]').count(), 1);
+    releaseCurrent();
+    await page.waitForSelector('[data-test="balance"]');
+    check("stock ignores a failed previous search and shows balances only after the current search settles",
+      await page.locator('[data-test="stock-updating"]').count() === 0 &&
+      await page.locator('[data-test="stock-filter"]').inputValue() === "A-01" &&
+      await page.locator('[data-test="balance"]').count() === 1 &&
+      await page.getByText("Could not load this section.", { exact: true }).count() === 0);
+  } finally {
+    releaseOld();
+    releaseCurrent();
+    await page.unroute(delayedSearch, delay);
+    await page.unroute(currentSearch, holdCurrent);
+  }
   const [download] = await Promise.all([page.waitForEvent("download"), page.click('[data-test="report-download"]')]);
   const csvPath = await download.path();
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");

@@ -113,6 +113,7 @@ window.addEventListener("online",async()=>{
 const query = ref(new URLSearchParams(location.hash.split("?")[1]));
 const filter = ref("");
 const stockPage = ref(1);
+const stockUpdating = ref(false);
 const filtered = computed(() => balances.value.filter(b => {
   const q = filter.value.trim().toLowerCase();
   return !q || [b.sku, b.name ?? "", ...b.locations.map(l => l.location_code)].some(v => v.toLowerCase().includes(q));
@@ -131,16 +132,27 @@ function startReceipt(p: Product) {
   }
   navigate("receiving");
 }
-let stockTimer: ReturnType<typeof setTimeout>;
+let stockTimer: ReturnType<typeof setTimeout> | undefined;
+function cancelStockTimer() {
+  clearTimeout(stockTimer);
+  stockTimer = undefined;
+}
 function searchStock(page = 1) {
   stockPage.value = page;
-  clearTimeout(stockTimer);
+  cancelStockTimer();
+  // An older page or search must not settle during this search's debounce.
+  refreshId++;
+  stockFailed.value = false;
+  stockUpdating.value = true;
   const params = new URLSearchParams();
   if (filter.value.trim()) params.set("q",filter.value.trim());
   if (page > 1) params.set("page",String(page));
   query.value = params;
   syncHash();
-  stockTimer = setTimeout(() => refresh(), 200);
+  stockTimer = setTimeout(() => {
+    stockTimer = undefined;
+    if (view.value === "stock") void refresh();
+  }, 200);
 }
 let generation = 0;
 let refreshId = 0;
@@ -212,6 +224,8 @@ async function loadCompany() {
   const id = companyId.value;
   const epoch = ++companyEpoch;
   generation++;
+  cancelStockTimer();
+  stockUpdating.value = false;
   loadingCompany.value = true;
   reportPending.value = reportFailed.value = false;
   receiptProduct.value = null;
@@ -330,7 +344,10 @@ function onHashChange() {
   if (route.view === "stock") {
     filter.value = query.value.get("q") ?? "";
     stockPage.value = Number(query.value.get("page")) || 1;
-    if (view.value === "stock") refresh();
+    if (view.value === "stock") {
+      cancelStockTimer();
+      void refresh();
+    }
     const position=returnPositions.get(location.hash);
     if(position) nextTick(()=>requestAnimationFrame(()=>{
       const target=Array.from(document.querySelectorAll<HTMLElement>("[data-shelf]")).find(el=>el.dataset.shelf===position.focus);
@@ -371,17 +388,22 @@ async function refresh() {
   const id = companyId.value;
   const request = ++refreshId;
   const token = generation;
+  const stockView = view.value === "stock";
+  const current = () => token === generation && id === companyId.value && request === refreshId &&
+    (!stockView || view.value === "stock");
   stockFailed.value = false;
+  if (stockView) stockUpdating.value = true;
   const [p, l, b, m] = await Promise.all([
     canReceive.value ? api.products(id) : Promise.resolve({ products: [] as Product[] }),
     locationsForCompany(id,token),
-    api.balances(id, view.value === "stock" ? filter.value.trim() : undefined, view.value === "stock" ? stockPage.value : 1),
+    api.balances(id, stockView ? filter.value.trim() : undefined, stockView ? stockPage.value : 1),
     api.movements(id),
   ]).catch((e) => {
-    if (token === generation && request === refreshId) { noteSession(e); stockFailed.value = true; }
+    if (current()) { noteSession(e); stockFailed.value = true; }
     return [{ products: products.value }, { locations: locations.value }, { balances: balances.value, total: balanceTotal.value }, { movements: movements.value }] as const;
   });
-  if (token !== generation || id !== companyId.value || request !== refreshId) return;
+  if (!current()) return;
+  if (stockView) stockUpdating.value = false;
   products.value = p.products;
   locations.value = l.locations;
   balanceTotal.value = b.total;
@@ -558,6 +580,8 @@ watch(companyId, (next, previous) => {
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code], () => { serialText.value = batchNumber.value = ""; });
 watch(view, () => {
+  cancelStockTimer();
+  stockUpdating.value = false;
   if (!switching.value) {
     syncHash();
     if (!booting.value && ["home", "stock", "receiving"].includes(view.value)) refresh();
@@ -571,6 +595,8 @@ onMounted(() => {
   return boot();
 });
 onBeforeUnmount(() => {
+  cancelStockTimer();
+  refreshId++;
   window.removeEventListener("hashchange", onHashChange);
   window.removeEventListener("focus", checkSession);
 });
@@ -781,10 +807,11 @@ const movementColumns=computed(()=>[
           <button v-if="view === 'stock'" type="button" class="mb-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="report-download" :disabled="expired || reportPending" :aria-busy="reportPending" @click="downloadReport">{{ t("reportDownload") }}</button>
           <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
           <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
-          <Pager v-if="view === 'stock'" :total="balanceTotal" :page="stockPage" @change="searchStock" />
-          <p v-if="balances.length < balanceTotal" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
-          <p v-if="!stockFailed && !(view === 'stock' ? filtered : balances).length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
-          <div v-for="b in (view === 'stock' ? filtered : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+          <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
+          <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
+          <p v-if="balances.length < balanceTotal && (view !== 'stock' || (!stockUpdating && !stockFailed))" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
+          <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !(view === 'stock' ? filtered : balances).length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
+          <div v-for="b in (view === 'stock' ? (stockUpdating || stockFailed ? [] : filtered) : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
               <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span></p>
             <table class="mt-1 w-full text-sm">
