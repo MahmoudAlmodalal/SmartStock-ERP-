@@ -62,8 +62,12 @@ async function verifyHost() {
   try {
     const response = await api.traceInventory(props.companyId, product, "serial", repair.serial_number, 1);
     if (revision !== verifyRevision) return;
-    if (response?.identifier === repair.serial_number && response.original_assembly) verifiedHost.value = product;
-    else hostRejected.value = true;
+    if (response?.identifier === repair.serial_number && response.product_id === product &&
+      response.kind === "serial" && response.page === 1 && response.original_assembly) {
+      verifiedHost.value = product;
+    } else {
+      hostRejected.value = true;
+    }
   } catch (failure) {
     if (revision === verifyRevision) apiError.value = failure instanceof ApiError ? failure.code : "unknown";
   } finally {

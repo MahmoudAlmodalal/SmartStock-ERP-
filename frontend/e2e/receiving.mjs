@@ -3357,12 +3357,15 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const serialRepairProducts = url => url.pathname.endsWith(".list_products");
   const componentHostId = "a0000000-0000-4000-8f00-000000000019";
   const componentHostTrace = url => url.pathname.endsWith(".trace_inventory");
+  let matchingHostReads = 0;
   await admin.route(componentHostTrace, route => {
     const url = new URL(route.request().url());
     const identifier = url.searchParams.get("identifier");
     const matches = url.searchParams.get("product_id") === componentHostId && identifier === "INTAKE-ACK-LOST";
+    if (matches) matchingHostReads++;
     return route.fulfill({ json: { message: {
-      sku: "FIXTURE-CHECK-HOST", identifier, movements: [], warranty_expiry: null, page: 1, has_more: false,
+      product_id: matches && matchingHostReads === 1 ? "FIXTURE-WRONG-HOST-PRODUCT" : url.searchParams.get("product_id"),
+      kind: "serial", sku: "FIXTURE-CHECK-HOST", identifier, movements: [], warranty_expiry: null, page: 1, has_more: false,
       original_assembly: matches ? { work_order: "FIXTURE-HOST-WORK", stock_entry: "FIXTURE-HOST-VOUCHER", components: [] } : null,
     } } });
   });
@@ -3547,6 +3550,10 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
       await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
       assert.equal(await physical.locator('[data-test="repair-component-slot"]').count(), 0);
       await host.selectOption(componentHostId);
+      await physical.locator('[data-test="repair-component-verify"]').click();
+      await physical.locator('[data-test="repair-component-host-rejected"]').waitFor();
+      check("a serial trace for a different product cannot open physical component entry",
+        matchingHostReads === 1 && await physical.locator('[data-test="repair-component-slot"]').count() === 0);
       await physical.locator('[data-test="repair-component-verify"]').click();
       const slot = physical.locator('[data-test="repair-component-slot"]');
       const p = physical.locator('[data-test="repair-component-part-product"]');
