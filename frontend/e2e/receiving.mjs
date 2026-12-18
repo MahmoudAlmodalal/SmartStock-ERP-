@@ -439,8 +439,27 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await copyFeedback.getByText(/copy it manually/).waitFor();
   check("pending operation reference can be copied or read after clipboard denial without posting",
     await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference && posts === 1);
-  await panel.locator('[data-test="receipt-check-result"]').click();
+  const isResult = url => url.pathname.endsWith(".receipt_result");
+  let sendResult;
+  const resultGate = new Promise(resolve => { sendResult = resolve; });
+  const delayResult = async route => { await resultGate; await route.continue(); };
+  await page.route(isResult, delayResult);
+  const retry = panel.locator('[data-test="retry-pending"]');
+  try {
+    const checkSent = page.waitForRequest(request => isResult(new URL(request.url())));
+    await panel.locator('[data-test="receipt-check-result"]').click();
+    await checkSent;
+    assert.ok(await retry.isDisabled());
+    // dispatchEvent bypasses actionability checks but must not reach a stock write.
+    await retry.dispatchEvent("click");
+    assert.equal(posts, 1);
+  } finally {
+    sendResult();
+  }
   await panel.locator('[data-test="receipt-result-status"]').getByText(/No recorded result yet/).waitFor();
+  await page.unroute(isResult, delayResult);
+  check("a pending receipt cannot retry while the read-only status request is running",
+    posts === 1 && await retry.isEnabled());
   check("an unconfirmed receipt check leaves the reference pending and blocks a new receipt",
     posts === 1 && await panel.isVisible() && await page.locator('[data-test="review"]').isDisabled());
   const discard = panel.locator('[data-test="discard-pending-receipt"]');
