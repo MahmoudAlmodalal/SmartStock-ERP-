@@ -23,6 +23,15 @@ let requestedPage = 1;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let revision = 0;
 
+function submitSearch() {
+  // A scanner or keyboard Enter can commit a queued search immediately.
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  timer = undefined;
+  void load();
+}
+
+
 function verifyPage(result: ShelfContents, expectedPage: number, warehouse?: string) {
   if (result?.page !== expectedPage || !Number.isSafeInteger(result.page_size) || result.page_size < 1 ||
     !Number.isSafeInteger(result.total) || result.total < 0 || !Array.isArray(result.shelves) ||
@@ -75,7 +84,7 @@ watch(search, () => {
   clearTimeout(timer);
   loaded.value = false;
   error.value = null;
-  timer = setTimeout(() => load(), 250);
+  timer = setTimeout(() => { timer = undefined; void load(); }, 250);
 }, { flush: "sync" });
 
 const num = (q: string) => numberFormat.value.format(Number(q));
@@ -88,10 +97,12 @@ const input = "field";
     <div :class="card">
       <h2 class="text-lg font-semibold">{{ t("warehouseTitle") }}</h2>
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseIntro") }}</p>
-      <label class="mt-3 block text-sm font-medium">
-        {{ t("warehouseSearch") }}
-        <input ref="searchInput" v-model="search" :class="input" type="search" data-test="warehouse-search" />
-      </label>
+      <form data-test="warehouse-search-form" @submit.prevent="submitSearch">
+        <label class="mt-3 block text-sm font-medium">
+          {{ t("warehouseSearch") }}
+          <input ref="searchInput" v-model="search" :class="input" type="search" data-test="warehouse-search" @keydown.enter.prevent="submitSearch" />
+        </label>
+      </form>
 
       <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
         <p role="alert" data-test="warehouse-denied">✕ {{ t("errors." + error.code) }}</p>

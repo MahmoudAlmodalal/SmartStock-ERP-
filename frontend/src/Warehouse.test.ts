@@ -89,6 +89,20 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBe("ALL");
   });
 
+  it("commits a scanned shelf search on Enter without a duplicate delayed read", async () => {
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("ALL")).mockResolvedValueOnce(shelf("A-01"));
+    mount("WH-A");
+    await finish();
+    search("  A-01  ");
+    expect(fetch).toHaveBeenCalledOnce();
+    const input = root.querySelector<HTMLInputElement>('[data-test="warehouse-search"]')!;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await finish();
+    expect(shownShelf()).toBe("A-01");
+    await vi.advanceTimersByTimeAsync(350);
+    expect(fetch.mock.calls).toEqual([["company", undefined, 1, "WH-A"], ["company", "A-01", 1, "WH-A"]]);
+  });
+
   it("ignores an earlier failure even during the debounce for the latest search", async () => {
     const earlier = pending();
     vi.spyOn(api, "shelfContents").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(shelf("A-01"));
