@@ -10,17 +10,19 @@ async function flush() {
   for (let i = 0; i < 6; i++) await Promise.resolve();
   await nextTick();
 }
-function setup(initial: SkuSelection | null = null, excludedIds: string[] = []) {
+function setup(initial: SkuSelection | null = null, excludedIds: string[] = [], selectExactBarcode = false) {
   const root = document.createElement("div");
+  const barcodeSelected = vi.fn();
   const selection = ref(initial);
   const excluded = ref(excludedIds);
   const app = createApp({ setup: () => () => h(ActiveSkuPicker, {
     companyId: "company", products: [excludedProduct, otherProduct], excludedIds: excluded.value,
     searchTest: "fixture", selectTest: "fixture-select", inputClass: "", buttonClass: "", modelValue: selection.value,
+    selectExactBarcode, onBarcodeSelected: barcodeSelected,
     "onUpdate:modelValue": value => { selection.value = value; },
   }) });
   app.mount(root);
-  return { root, app, selection, excluded };
+  return { root, app, selection, excluded, barcodeSelected };
 }
 async function search(root: HTMLElement, value: string) {
   const field = root.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -61,6 +63,37 @@ describe("product search exclusions", () => {
       await flush();
       expect(options(root)).toEqual(["", "b"]);
       expect(selection.value).toBeNull();
+    } finally { app.unmount(); }
+  });
+
+  it("selects only an exact active barcode after Enter in opt-in receiving mode", async () => {
+    const active = { ...otherProduct, barcode: "000918273645" };
+    const inactive = { ...excludedProduct, barcode: "000918273645", active: false };
+    const catalog = vi.spyOn(api, "catalog").mockResolvedValue({ products: [active, inactive], total: 2 });
+    const { root, app, selection, barcodeSelected } = setup(excludedProduct, [], true);
+    try {
+      await search(root, "918273645");
+      expect(selection.value?.product_id).toBe("a");
+      expect(barcodeSelected).not.toHaveBeenCalled();
+      expect(root.querySelector('[data-test="fixture-barcode-unmatched"]')).toBeTruthy();
+      await search(root, "000918273645");
+      expect(catalog).toHaveBeenLastCalledWith("company", "000918273645", 1);
+      expect(selection.value?.product_id).toBe("b");
+      expect(barcodeSelected).toHaveBeenCalledTimes(1);
+      expect(root.querySelector('[data-test="fixture-barcode-unmatched"]')).toBeNull();
+      expect(root.querySelector('[data-test="fixture-barcode-selected"]')?.textContent).toContain("SKU-B");
+      await search(root, "000918273645");
+      expect(barcodeSelected).toHaveBeenCalledTimes(1);
+    } finally { app.unmount(); }
+  });
+
+  it("does not auto-select exact barcodes in other SKU pickers", async () => {
+    vi.spyOn(api, "catalog").mockResolvedValue({ products: [{ ...otherProduct, barcode: "000918273645" }], total: 1 });
+    const { root, app, selection, barcodeSelected } = setup();
+    try {
+      await search(root, "000918273645");
+      expect(selection.value).toBeNull();
+      expect(barcodeSelected).not.toHaveBeenCalled();
     } finally { app.unmount(); }
   });
 

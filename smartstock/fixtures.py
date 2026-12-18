@@ -171,6 +171,7 @@ def seed() -> dict[str, int]:
             company=company,
             sku="RAM-001",
             item=item,
+            barcode="000918273645" if product_id == data.PRODUCT_A else None,
             unit_code="pcs",
             approved_rate=data.APPROVED_RATE,
             active=1,

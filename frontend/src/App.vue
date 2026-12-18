@@ -900,7 +900,8 @@ const movementColumns=computed(()=>[
             </div>
 
             <template v-if="step === 'form'">
-              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products"
+              <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products" select-exact-barcode
+                @barcode-selected="quantity = ''"
                 search-test="receiving" select-test="product" :input-class="input" :button-class="button"
                 :invalid="fieldErrors.product" :described-by="fieldErrors.product ? 'e-product' : undefined"
                 :placeholder="t('productPlaceholder')" />

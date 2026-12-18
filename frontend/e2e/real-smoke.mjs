@@ -63,6 +63,40 @@ await page.waitForFunction(() => document.querySelectorAll('[data-test="product"
 const optionCount = await page.locator('[data-test="product"] option').count();
 check("real products are listed", optionCount >= 2);
 
+{
+  const product = page.locator('[data-test="product"]');
+  const fixtureRam = "a0000000-0000-4000-8002-000000000001";
+  const barcode = "000918273645";
+  const search = page.locator('[data-test="receiving-sku-search"]');
+  await product.locator(`option[value="${fixtureRam}"]`).waitFor({ state: "attached" });
+  await product.selectOption("");
+  assert.equal(await product.inputValue(), "");
+  await page.fill('[data-test="quantity"]', "7");
+  let posts = 0;
+  const record = request => {
+    const url = new URL(request.url());
+    if (url.origin === BASE && url.pathname.endsWith(".post_receipt") && request.method() === "POST") posts++;
+  };
+  page.on("request", record);
+  try {
+    const searched = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.origin === BASE && url.pathname.endsWith(".list_products") &&
+        url.searchParams.get("search") === barcode && url.searchParams.get("active") === "1" && response.ok();
+    });
+    await search.fill(barcode);
+    await search.press("Enter");
+    const { message } = await (await searched).json();
+    assert.ok(message.products.some(row => row.product_id === fixtureRam && row.barcode === barcode));
+    await page.waitForFunction(expected => document.querySelector('[data-test="product"]')?.value === expected, fixtureRam);
+    check("real: scanning with leading zeroes selects the received SKU without carrying quantity or posting",
+      await page.locator('[data-test="quantity"]').inputValue() === "" && posts === 0);
+  } finally {
+    page.off("request", record);
+    await search.fill("");
+  }
+}
+
 // Hide just this fixture SKU from the initial list; the searched result still comes from ERPNext.
 const initialReceivingList = url => url.pathname.endsWith(".list_products") && !url.searchParams.has("search");
 await page.route(initialReceivingList, async route => {

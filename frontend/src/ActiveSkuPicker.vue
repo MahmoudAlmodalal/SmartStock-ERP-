@@ -20,17 +20,21 @@ const props = defineProps<{
   placeholder?: string;
   tracked?: boolean;
   ordinaryPieces?: boolean;
+  selectExactBarcode?: boolean;
   excludedIds?: string[];
   inputClass: string;
   buttonClass: string;
 }>();
 const selected = defineModel<SkuSelection | null>({ required: true });
+const emit = defineEmits<{ barcodeSelected: [] }>();
 const search = ref("");
 const query = computed(() => search.value.trim());
 const matches = ref<Product[]>([]);
 const truncated = ref(false);
 const loading = ref(false);
 const failed = ref(false);
+const barcodeUnmatched = ref(false);
+const scannedSku = ref("");
 
 const eligible = (product: Product) => props.tracked
   ? !!product.tracking && product.tracking !== "none" : product.active && (!props.ordinaryPieces || ((product.tracking ?? "none") === "none" && product.unit_code === "pcs"));
@@ -44,18 +48,24 @@ const choices = computed(() => {
 });
 const selectedId = computed({
   get: () => selected.value?.product_id ?? "",
-  set: id => { selected.value = choices.value.find(product => product.product_id === id) ?? null; },
+  set: id => {
+    scannedSku.value = "";
+    barcodeUnmatched.value = false;
+    selected.value = choices.value.find(product => product.product_id === id) ?? null;
+  },
 });
 
 let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-function searchSku(debounce: boolean) {
+function searchSku(debounce: boolean, fromEnter = false) {
   const currentQuery = query.value;
   const request = ++revision;
   clearTimeout(timer);
   matches.value = [];
   truncated.value = false;
   failed.value = false;
+  barcodeUnmatched.value = false;
+  scannedSku.value = "";
   loading.value = !!currentQuery;
   if (!currentQuery) return;
   const run = async () => {
@@ -64,6 +74,18 @@ function searchSku(debounce: boolean) {
       if (request !== revision) return;
       matches.value = result.products.filter(eligible);
       truncated.value = result.total > result.products.length;
+      if (fromEnter && props.selectExactBarcode) {
+        const exact = matches.value.filter(product => product.barcode === currentQuery && !isExcluded(product.product_id));
+        if (exact.length === 1) {
+          scannedSku.value = exact[0].sku;
+          if (selected.value?.product_id !== exact[0].product_id) {
+            selected.value = exact[0];
+            emit("barcodeSelected");
+          }
+        } else {
+          barcodeUnmatched.value = true;
+        }
+      }
     } catch {
       if (request === revision) failed.value = true;
     } finally {
@@ -83,8 +105,15 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
 <template>
   <label class="block"><span class="font-medium">{{ t(tracked ? "trackingSkuSearch" : "activeSkuSearch") }}</span>
     <input v-model="search" :class="inputClass" type="search" maxlength="64" autocomplete="off"
-      :data-test="searchTest + '-sku-search'" @keydown.enter.prevent="searchSku(false)" />
+      :data-test="searchTest + '-sku-search'" @keydown.enter.prevent="searchSku(false, true)" />
   </label>
+  <p v-if="selectExactBarcode" class="text-sm">{{ t("receivingBarcodeHint") }}</p>
+  <p v-if="scannedSku" class="text-sm" role="status" :data-test="searchTest + '-barcode-selected'">
+    {{ t("receivingBarcodeSelected", { sku: scannedSku }) }}
+  </p>
+  <p v-else-if="barcodeUnmatched" class="text-sm" role="status" :data-test="searchTest + '-barcode-unmatched'">
+    {{ t("receivingBarcodeUnmatched") }}
+  </p>
   <p v-if="loading" class="text-sm" role="status">{{ t("loading") }}</p>
   <div v-else-if="failed" class="text-sm">
     <p role="alert">{{ t(tracked ? "trackingSkuSearchFailed" : "activeSkuSearchFailed") }}</p>

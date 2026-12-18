@@ -49,6 +49,27 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.waitForSelector('[data-test="done"]');
 }
 
+// The receiving scanner selects the barcode's exact active product, never posts it.
+{
+  const page = await open("single");
+  const search = page.locator('[data-test="receiving-sku-search"]');
+  const product = page.locator('[data-test="product"]');
+  const expected = "a0000000-0000-4000-8002-000000000001";
+  let writes = 0;
+  page.on("request", request => { if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) writes++; });
+  await product.locator(`option[value="${expected}"]`).waitFor({ state: "attached" });
+  await product.selectOption("");
+  assert.equal(await product.inputValue(), "");
+  await page.fill('[data-test="quantity"]', "7");
+  await search.fill("000918273645");
+  await search.press("Enter");
+  await page.waitForFunction(id => document.querySelector('[data-test="product"]').value === id, expected);
+  check("receiving selects an exact scanned barcode without posting or carrying an old quantity",
+    await page.locator('[data-test="quantity"]').inputValue() === "" &&
+    writes === 0 && await page.locator('[data-test="done"]').count() === 0);
+  await page.context().close();
+}
+
 // 1. Two receipts, then reload shows both postings and total 15.
 {
   const page = await open("single");
