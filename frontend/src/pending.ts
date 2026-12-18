@@ -2,6 +2,10 @@ import type { ReceiptRequest } from "./api";
 
 /** One uncertain receipt per site, company and user, kept in this browser. */
 const PREFIX = "smartstock:pending-receipt";
+type SavedPending = ReceiptRequest & { reviewed_sku?: string };
+function asRequest({ reviewed_sku: _displayOnly, ...request }: SavedPending): ReceiptRequest {
+  return request;
+}
 
 export function pendingKey(origin: string, companyId: string, user: string): string {
   return `${PREFIX}:${origin}:${companyId}:${user}`;
@@ -10,14 +14,23 @@ export function pendingKey(origin: string, companyId: string, user: string): str
 export function loadPending(storage: Storage, key: string): ReceiptRequest | null {
   try {
     const value = JSON.parse(storage.getItem(key) ?? "null");
-    return value && typeof value.operation_ref === "string" ? (value as ReceiptRequest) : null;
+    return value && typeof value.operation_ref === "string" ? asRequest(value as SavedPending) : null;
   } catch {
     return null;
   }
 }
 
-export function savePending(storage: Storage, key: string, request: ReceiptRequest): void {
-  storage.setItem(key, JSON.stringify(request));
+export function savePending(storage: Storage, key: string, request: ReceiptRequest, reviewedSku?: string): void {
+  storage.setItem(key, JSON.stringify(reviewedSku ? { ...request, reviewed_sku: reviewedSku } : request));
+}
+
+export function loadPendingSku(storage: Storage, key: string, request: ReceiptRequest): string {
+  try {
+    const saved: SavedPending | null = JSON.parse(storage.getItem(key) ?? "null");
+    if (saved?.operation_ref === request.operation_ref && saved.product_id === request.product_id &&
+        saved.company_id === request.company_id && typeof saved.reviewed_sku === "string") return saved.reviewed_sku;
+  } catch { /* A missing display hint must never block recovery. */ }
+  return "";
 }
 
 export function clearPending(storage: Storage, key: string, operationRef: string): void {
@@ -32,10 +45,10 @@ export function releaseRecordedPending(
   const read = (): ReceiptRequest | null => {
     const raw = storage.getItem(key);
     if (raw === null) return null;
-    const saved: ReceiptRequest | null = JSON.parse(raw);
+    const saved: SavedPending | null = JSON.parse(raw);
     if (!saved || typeof saved.operation_ref !== "string" || !saved.operation_ref ||
         saved.company_id !== request.company_id) throw new Error("Unreadable pending receipt");
-    return saved;
+    return asRequest(saved);
   };
   const saved = read();
   if (saved?.operation_ref !== request.operation_ref) return saved;

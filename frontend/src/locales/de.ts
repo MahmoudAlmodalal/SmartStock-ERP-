@@ -266,6 +266,8 @@ const de: typeof en = {
   receiptRef: "Belegnummer",
   receiptReplayed: "Dieser Wareneingang war bereits gebucht. Es wurde nichts doppelt gebucht.",
   newReceipt: "Neuer Wareneingang",
+  pendingReceiptReminder: "Ein Wareneingang wartet noch auf Bestätigung. Beim Öffnen wird nichts erneut gebucht.",
+  openPendingReceipt: "Offenen Wareneingang öffnen",
   pendingTitle: "Eine Buchung wartet auf Bestätigung",
   pendingBody: "Die letzte Anfrage wurde nicht bestätigt. Beim erneuten Senden gilt dieselbe Referenz, die Ware wird nur einmal gebucht.",
   pendingRetry: "Mit derselben Referenz erneut senden",
