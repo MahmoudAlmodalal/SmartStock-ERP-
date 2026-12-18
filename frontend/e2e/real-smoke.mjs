@@ -3953,6 +3953,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         .getByText(savedReplacement.data.replacement_id, { exact: true }).waitFor();
       await panel.locator('[data-test="repair-history-stale"]').waitFor();
       assert.equal(await replacementPending.count(), 0);
+      const postsBeforeHistoryRefresh = replacementPosts;
+      assert.equal(postsBeforeHistoryRefresh, 3);
       await panel.locator('[data-test="repair-history-retry"]').click();
       const replacementRow = detail.locator('[data-test="repair-replacement-row"]');
       await replacementRow.getByText(oldSerial, { exact: true }).waitFor();
@@ -3961,7 +3963,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       assert.equal(replacementPosts, 3);
       assertOriginalIssue(await tracePart(stockSerial));
       check("real: physical replacement requires the matching rescan and retries as one record without moving stock", true);
-      check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === 2);
+      check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === postsBeforeHistoryRefresh);
     } finally { admin.off("request", observeReplacement); }
 
     const beforeLabor = await readShelf();
