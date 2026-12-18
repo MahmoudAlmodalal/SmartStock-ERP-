@@ -32,7 +32,8 @@ describe("read back a supplier bill", () => {
     expect(supplierInvoiceAmountInput("٨٠٫٢٥")).toBe("80.25");
     expect(supplierInvoiceAmountInput("۸۰٫۲۵")).toBe("80.25");
     expect(supplierInvoiceAmountInput("٨٠٬٢٥٠")).toBeNull();
-    expect(supplierInvoiceAmountInput("80,25")).toBeNull();
+    expect(supplierInvoiceAmountInput("80,25")).toBe("80.25");
+    expect(supplierInvoiceAmountInput("1,000")).toBeNull();
   });
   it.each(["0", "1e3", "1000000000", "1.0001", "1,000", "-1"])("rejects ambiguous or invalid amount %s", amount => {
     expect(supplierInvoiceCents(amount)).toBeNull();

@@ -1,10 +1,10 @@
-import { normalizeUnitDigits } from "./unit-quantity";
+import { normalizeDecimalInput } from "./decimal-input";
 
 export const parcelLimits = { weight: 100, length: 300, width: 300, height: 300 };
 export type ParcelField = keyof typeof parcelLimits;
 
 export function carrierMeasurement(raw: string, field: ParcelField): string | null {
-  const normalized = normalizeUnitDigits(raw).replace(/[٫,]/g, ".");
+  const normalized = normalizeDecimalInput(raw) ?? "";
   // Decimal markers are accepted, but grouping, signs and exponents are not.
   if (normalized.length > 16 || !/^\d+(\.\d{1,3})?$/.test(normalized)) return null;
   const value = Number(normalized);

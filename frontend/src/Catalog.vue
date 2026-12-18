@@ -5,6 +5,7 @@ import { matchSupplierBill, supplierInvoiceAmountInput, type SupplierBillAttempt
 import { matchSupplierPayment, type SupplierPaymentAttempt } from "./supplier-payment-readback";
 import { readSupplierReturn, readSupplierReturnHolds, persistSupplierReturnHold, supplierReturnHoldKey, type SupplierReturnTarget } from "./supplier-return-readback";
 import { salesPriceInput } from "./sales-price-keypad";
+import { normalizeDecimalInput } from "./decimal-input";
 import { previewTotalsMatch } from "./bill-preview-totals";
 import { useDraft } from "./useDraft";
 import CatalogBatch from "./CatalogBatch.vue";
@@ -413,10 +414,11 @@ function currentLine(): DraftLine | null {
   const quantity = Number(q);
   if (!product || !/^\d{1,7}$/.test(q) || quantity < 1 || quantity > 1000000) return null;
   if (pendingLines.value.some((line) => line.product_id === product.product_id)) return null;
-  if(purchaseCurrency.value && !(Number(unitCost.value)>0))return null;
+  const normalizedUnitCost = normalizeDecimalInput(unitCost.value);
+  if(purchaseCurrency.value && !(normalizedUnitCost !== null && /^\d{1,12}(?:\.\d{1,9})?$/.test(normalizedUnitCost) && Number(normalizedUnitCost)>0))return null;
   const rate = normalizedAgreedRate.value;
   if (agreedDraftCurrency.value && (pricedDraftUnavailable.value || rate === null)) return null;
-  return { product_id: product.product_id, quantity, sku: product.sku, ...(purchaseCurrency.value ? {unit_cost:unitCost.value} : {}),
+  return { product_id: product.product_id, quantity, sku: product.sku, ...(purchaseCurrency.value ? {unit_cost:normalizedUnitCost!} : {}),
     ...(agreedDraftCurrency.value && rate !== null ? { agreed_unit_rate: rate } : {}) };
 }
 function addLine() {
@@ -1543,7 +1545,7 @@ const catalogColumns=computed(()=>[
                   <label v-if="purchaseCurrencies.length && !agreedDraftCurrency">{{ t("exportBuy") }}
                     <select class="field" v-model="purchaseCurrency" :disabled="!!pendingLines.length"><option value="">–</option><option v-for="c in purchaseCurrencies" :key="c">{{ c }}</option></select>
                   </label>
-                  <label v-if="purchaseCurrency">{{ t("exportCost") }} ({{ purchaseCurrency }})<input class="field" data-test="order-unit-cost" v-model="unitCost" inputmode="decimal"></label>
+                  <label v-if="purchaseCurrency">{{ t("exportCost") }} ({{ purchaseCurrency }})<input class="field" data-test="order-unit-cost" v-model="unitCost" inputmode="decimal" dir="ltr" autocomplete="off"></label>
                   <label v-if="!purchaseCurrency && (priceIntakeCurrency || agreedDraftCurrency)" class="block">
                     <input type="checkbox" :checked="!!agreedDraftCurrency" :disabled="pendingLines.length > 0 || !!orderUnitRate || !priceIntakeCurrency"
                       data-test="supplier-agreement-mode" @change="agreedDraftCurrency = ($event.target as HTMLInputElement).checked ? priceIntakeCurrency : ''" />

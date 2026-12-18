@@ -63,7 +63,7 @@ main .num { font-variant-numeric:tabular-nums; }
 .rail a[aria-current] { background:#18504f; color:#bcfff1; }
 .rail a[data-test=nav-home],.rail a[data-test=nav-catalog] { margin-bottom:16px; }
 .rail .more, .collapsed .rail a span { display:none; }
-.rail-toggle,.preferences button { padding:10px; border-radius:9px; color:var(--muted); border:none; }
+.rail-toggle,.preferences button { padding:10px; border-radius:9px; color:var(--muted); border:none; min-inline-size:44px; min-block-size:44px; display:inline-flex; align-items:center; justify-content:center; }
 .rail-toggle:hover,.preferences button:hover { background:var(--canvas); }
 .company-picker { font-weight:650; color:var(--ink); max-width:100%; min-width:0; }
 .company-picker select,.preferences select.rounded { background:var(--surface); padding:5px; min-height:42px; border:0; color:var(--ink); }

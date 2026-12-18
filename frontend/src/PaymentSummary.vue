@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PaymentBalance } from "./api";
-import { t } from "./i18n";
+import { localizeAmount, t } from "./i18n";
 
 defineProps<{ balance: PaymentBalance }>();
 const badges = {
@@ -15,9 +15,9 @@ const badges = {
     <span :class="['rounded-full px-3 py-1 font-semibold', badges[balance.payment_status][1]]" data-test="payment-badge">
       {{ t(badges[balance.payment_status][0]) }}
     </span>
-    <span>{{ t("payTotal") }} <bdi dir="ltr">{{ balance.total_amount }} {{ balance.currency }}</bdi></span>
-    <span>{{ t("payReceived") }} <bdi dir="ltr">{{ balance.paid_amount }} {{ balance.currency }}</bdi></span>
-    <strong>{{ t("payDue") }} <bdi dir="ltr">{{ balance.outstanding_amount }} {{ balance.currency }}</bdi></strong>
+    <span>{{ t("payTotal") }} <bdi dir="ltr">{{ localizeAmount(balance.total_amount) }} {{ balance.currency }}</bdi></span>
+    <span>{{ t("payReceived") }} <bdi dir="ltr">{{ localizeAmount(balance.paid_amount) }} {{ balance.currency }}</bdi></span>
+    <strong>{{ t("payDue") }} <bdi dir="ltr">{{ localizeAmount(balance.outstanding_amount) }} {{ balance.currency }}</bdi></strong>
   </div>
   <span v-else class="text-sm">{{ t("payUnavailable") }}</span>
 </template>

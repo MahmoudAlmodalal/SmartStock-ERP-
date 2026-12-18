@@ -853,7 +853,7 @@ const movementColumns=computed(()=>[
 </script>
 
 <template>
-  <a href="#main" @click.prevent="focusMain" class="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:bg-white focus:p-3" data-test="skip">{{ t("skipToContent") }}</a>
+  <a href="#main" @click.prevent="focusMain" class="sr-only focus:not-sr-only focus:absolute focus:start-0 focus:top-0 focus:z-10 focus:bg-white focus:p-3" data-test="skip">{{ t("skipToContent") }}</a>
   <div class="shell" :class="{ staffed: companyId && !inviteToken && !authError, collapsed }" @keydown.esc="dismissMore">
     <header class="topbar">
       <h1><img :src="logo" alt="" width="32" height="32" />{{ t("appName") }}</h1>
@@ -935,7 +935,6 @@ const movementColumns=computed(()=>[
           :key="companyId + ':' + ctx.user.login" :company-id="companyId" :caps="caps" />
         <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" :initial-order-id="query.get('record') ?? undefined" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required"
           :printing-allowed="!expired" :assigned-reference-issuance="ctx.assigned_pick_reference_issuance === true && !expired" @session-changed="noteSession" />
-        <Orders :initial-invoice="query.get('invoice') ?? ''" :caps="caps" :user-login="ctx.user.login" :initial-order-reference="linkedOrderReference" v-if="view === 'orders' && canManageOrders" :key="companyId + query.toString() + (linkedOrderReference ?? '')" :initial="query.get('q') ?? ''" :status="query.get('stage') ?? ''" :company-id="companyId" :billing-required="ctx.sales_billing_required" />
         <Finance v-if="view === 'finance'" :key="companyId+query.toString()" :record="query.get('record')??''" :company-id="companyId" />
         <Reports :user-login="ctx.user.login" v-if="view === 'reports'" :key="companyId" :company-id="companyId" :can-schedule="canManageOrders" />
         <Quotes :user-login="ctx.user.login" v-if="view === 'quotes'" :key="companyId+query.toString()" :initial="query.get('q') ?? ''" :company-id="companyId" :printing-allowed="!expired" />
@@ -948,7 +947,6 @@ const movementColumns=computed(()=>[
           <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ unitLabel(pending.expected_unit_code) }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
-          <div class="mt-3 flex gap-3">
           <p v-if="receiptResultCheck" class="mt-1 text-sm" role="status" data-test="receipt-result-status">
             {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.reference }) :
               t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}

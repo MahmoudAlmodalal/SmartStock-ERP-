@@ -7,6 +7,7 @@ import frappe
 
 from smartstock import receipts
 from smartstock.access import AccessError, MEMBERSHIP, public_uuid, require_company_access
+from smartstock.approval_policy import RECEIVING_ROLES
 from smartstock.members import _record_audit
 from smartstock.receipt_rules import canonical_request
 from smartstock.receiving import authorize_receiving
@@ -26,7 +27,10 @@ def _assignment(access, warehouse, user):
         MEMBERSHIP, {"company": access.company_id, "user": user, "active": 1},
         ["name", "role", "can_receive"], as_dict=True,
     )
-    _require(member and member.can_receive and member.role in ("Warehouse Employee", "Owner", "Administrator"))
+    # Receiver/supervisor/manager roles carry receive_stock inherently;
+    # legacy roles still need the explicit can_receive grant.
+    _require(member and member.role in RECEIVING_ROLES and (
+        member.can_receive or member.role in ("Receiver", "Warehouse Supervisor", "Branch Manager")))
     _require(frappe.db.get_value("User", user, "enabled"))
     assignment = frappe.db.get_value(
         ASSIGN, {"membership": member.name, "warehouse": warehouse},
@@ -116,7 +120,7 @@ def _notify(row):
         return
     recipients = frappe.get_all(MEMBERSHIP, {
         "company": row.company, "name": ["in", members], "active": 1, "can_receive": 1,
-        "role": ["in", ["Owner", "Administrator", "Warehouse Employee"]],
+        "role": ["in", sorted(RECEIVING_ROLES)],
     }, pluck="user")
     for user in set(recipients):
         if user:

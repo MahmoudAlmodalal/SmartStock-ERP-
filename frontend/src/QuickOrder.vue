@@ -1,20 +1,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { api, type ApiError, type CurrencyInfo, type QuickCustomer, type QuickProduct } from "./api";
-import { t } from "./i18n";
+import { formatMoney, t } from "./i18n";
+import { salesPriceInput } from "./sales-price-keypad";
+import { normalizeDecimalInput } from "./decimal-input";
 
 const props = defineProps<{companyId:string; blocked:boolean}>();
 const emit = defineEmits<{saved:[code: string | undefined, message: string]}>();
 const source=ref("whatsapp"), name=ref(""), phone=ref(""), notes=ref(""), query=ref("");
 const customer=ref<QuickCustomer>(), customers=ref<QuickCustomer[]>([]), products=ref<QuickProduct[]>([]);
 const config=ref<CurrencyInfo>(), currency=ref(""), rate=ref(""), sku=ref<HTMLInputElement>();
-const lines=ref<{product_id:string;sku:string;unit_price:number;quantity:number;discount_percent:number}[]>([]);
+const lines=ref<{product_id:string;sku:string;unit_price:string;quantity:number;discount_percent:string}[]>([]);
 const busy=ref(false), error=ref(""), notice=ref("");
 const nameInput=ref<HTMLInputElement>();
 const changedRate=ref("");
 let previous="", reference="";
+// Price and discount are text so a German cashier can type "12,50" and an
+// Arabic-speaking cashier can use Arabic digits; both parse to exact cents.
+const priceOf=(l:{unit_price:string})=>salesPriceInput(l.unit_price);
+const discountOf=(l:{discount_percent:string})=>{
+  const value=normalizeDecimalInput(l.discount_percent);
+  return value!==null && /^\d{1,2}(?:\.\d{1,2})?$/.test(value) && Number(value)<=99.99 ? value : null;
+};
+const invalidLines=computed(()=>lines.value.some(l=>priceOf(l)===null || discountOf(l)===null));
 const total=computed(()=>lines.value.reduce((sum,l)=>{
-  const cents=Math.round(l.unit_price*100), discount=Math.round(l.discount_percent*100);
+  const cents=Math.round(Number(priceOf(l)??0)*100), discount=Math.round(Number(discountOf(l)??0)*100);
   return sum+Math.round(cents*(10000-discount)/10000)*l.quantity;
 },0)/100);
 
@@ -78,15 +88,15 @@ function add(p?:QuickProduct){
   if(!p)return;
   const row=lines.value.find(l=>l.product_id===p.product_id);
   if(row)row.quantity++;
-  else lines.value.push({product_id:p.product_id,sku:p.sku,unit_price:Number(p.unit_price),quantity:1,discount_percent:0});
+  else lines.value.push({product_id:p.product_id,sku:p.sku,unit_price:p.unit_price ?? "",quantity:1,discount_percent:"0"});
   query.value="";sku.value?.focus();
 }
 async function save(){
-  if(busy.value||props.blocked||!lines.value.length||!rate.value||changedRate.value)return;
+  if(busy.value||props.blocked||!lines.value.length||invalidLines.value||!rate.value||changedRate.value)return;
   busy.value=true;error.value="";notice.value="";
   const body={company_id:props.companyId,currency:currency.value,expected_rate:rate.value,source:source.value,notes:notes.value,
     ...(customer.value?{customer_id:customer.value.customer_id}:{customer:{display_name:name.value,phone:phone.value}}),
-    lines:lines.value.map(({sku,...line})=>line)};
+    lines:lines.value.map(l=>({product_id:l.product_id,quantity:l.quantity,unit_price:Number(priceOf(l)),discount_percent:Number(discountOf(l))}))};
   const snapshot=JSON.stringify(body);
   if(snapshot!==previous){reference=crypto.randomUUID();previous=snapshot}
   try{
@@ -129,16 +139,16 @@ async function save(){
       <div v-for="(l,i) in lines" :key="l.product_id" class="col-span-full grid grid-cols-2 items-end gap-2 sm:grid-cols-5">
         <strong class="self-center"><bdi>{{ l.sku }}</bdi></strong>
         <label>{{ t("quantity") }}<input v-model.number="l.quantity" type="number" min="1" max="999999" class="field" required></label>
-        <label>{{ t("quickPrice") }}<input v-model.number="l.unit_price" type="number" min="0.01" step="0.01" class="field" data-test="quick-price" required></label>
-        <label>{{ t("quickDiscount") }}<input v-model.number="l.discount_percent" type="number" min="0" max="99.99" step="0.01" class="field" required></label>
+        <label>{{ t("quickPrice") }}<input v-model.trim="l.unit_price" inputmode="decimal" dir="ltr" autocomplete="off" class="field" data-test="quick-price" :aria-invalid="priceOf(l)===null" required></label>
+        <label>{{ t("quickDiscount") }}<input v-model.trim="l.discount_percent" inputmode="decimal" dir="ltr" autocomplete="off" class="field" data-test="quick-discount" :aria-invalid="discountOf(l)===null" required></label>
         <button type="button" class="action" @click="lines.splice(i,1)">{{ t("quickDelete") }}</button>
       </div>
       <label class="sm:col-span-2">{{ t("quickNotes") }}<input v-model="notes" class="field" maxlength="2000"></label>
-      <div class="self-end">{{ t("quickTotal") }} <strong><bdi>{{ total.toFixed(2) }} {{ currency }}</bdi></strong>
-        <p v-if="rate && config?.base_currency!==currency"><bdi>{{ (total*Number(rate)).toFixed(2) }} {{ config?.base_currency }} · × {{ rate }}</bdi></p>
+      <div class="self-end">{{ t("quickTotal") }} <strong><bdi>{{ formatMoney(total) }} {{ currency }}</bdi></strong>
+        <p v-if="rate && config?.base_currency!==currency"><bdi>{{ formatMoney(total*Number(rate)) }} {{ config?.base_currency }} · × {{ rate }}</bdi></p>
       </div>
       <button v-if="changedRate" type="button" class="action self-end" @click="rate=changedRate;changedRate='';error='';query=''">{{ t("quickCurrency") }} · {{ currency }} × {{ changedRate }} → {{ config?.base_currency }}</button>
-      <button v-else class="action primary self-end" data-test="quick-save" :disabled="!lines.length||!rate">{{ t("quickSave") }}</button>
+      <button v-else class="action primary self-end" data-test="quick-save" :disabled="!lines.length||invalidLines||!rate">{{ t("quickSave") }}</button>
     </fieldset>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status" data-test="quick-result">{{ notice }}</p>

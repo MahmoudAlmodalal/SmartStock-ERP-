@@ -19,10 +19,12 @@ LOGIN = "/api/method/login"
 READY = "/api/method/smartstock.runtime.ready"
 READ = {"view_catalog", "view_stock"}
 OWNER_CAPABILITIES = READ | {"manage_company_profile", "manage_memberships", "manage_owner_assignments",
-                             "review_supplier_price_proposals"}
+                             "review_supplier_price_proposals", "approve_operations",
+                             "approve_sensitive", "view_audit_history"}
 ADMIN_CAPABILITIES = READ | {
     "manage_company_profile", "manage_non_owner_memberships", "manage_catalog", "manage_locations",
     "manage_orders", "manage_invoices", "manage_stock_counts", "configure_pc", "assemble_pc",
+    "approve_operations", "approve_sensitive", "view_audit_history",
 }
 
 

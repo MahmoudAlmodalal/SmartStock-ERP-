@@ -49,7 +49,7 @@ describe("standalone terminal receipt", () => {
   it("keeps a one-cent residual precise across the supported input range", async () => {
     mount({ ...sample, outstanding_amount: "99999999999999.99" });
     await set(amount, "99999999999999,98");
-    expect(find('[aria-live="polite"] bdi').textContent).toBe("0.01 EUR");
+    expect(find('[aria-live="polite"] bdi').textContent).toBe("0,01 EUR");
   });
 
   it("caps card payment at the invoiced balance and invalidates old confirmations", async () => {
