@@ -65,13 +65,22 @@ describe("read-only put-away preview", () => {
     expect(el("held")?.textContent).toBe("4");
     expect(el("movable")?.textContent).toBe("1");
     expect(el("projection")).toBeNull();
+    expect(el("quantity-unavailable")?.textContent).toContain("Units still movable from this receipt: 1");
     quantity.value = 1;
     await nextTick();
     expect(el("after-held")?.textContent).toBe("3");
     expect(el("after-shelf")?.textContent).toBe("3");
+    evidence.value = { ...snapshot, heldQuantity: 1 };
+    quantity.value = 2;
+    await nextTick();
+    expect(el("quantity-unavailable")?.textContent).toContain("Units available on the bench: 1");
+    expect(el("projection")).toBeNull();
     evidence.value = { ...snapshot, heldQuantity: 0 };
+    quantity.value = null;
     await nextTick();
     expect(el("movable")?.textContent).toBe("0");
+    expect(el("bench-empty")?.textContent).toContain("No units from the bench");
+    expect(el("receipt-complete")).toBeNull();
     expect(el("projection")).toBeNull();
   });
 

@@ -37,6 +37,9 @@ try {
   await refresh();
   assert.equal(await el("preview-quantity").inputValue(), "");
   assert.equal(await el("movable").textContent(), "1");
+  await el("preview-quantity").fill("2");
+  assert.match(await el("quantity-unavailable").textContent(), /Units still movable from this receipt: 1/);
+  assert.equal(await el("projection").count(), 0);
   await page.locator("select").nth(1).selectOption("demo-c");
   await refresh();
   assert.equal(await el("held").textContent(), "4");
