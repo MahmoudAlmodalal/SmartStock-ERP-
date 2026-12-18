@@ -162,6 +162,47 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.context().close();
 }
 
+// Recover the reviewed SKU even when it is outside the receiving picker's first page.
+{
+  await scenario({ reset: true, largeCatalog: true });
+  const page = await open("single", "en", false);
+  try {
+    const picker = page.locator('[data-test="product"]');
+    const sku = "DEMO-101";
+    const exactOption = picker.locator("option").filter({ hasText: /^DEMO-101 ·/ });
+    await picker.waitFor();
+    assert.equal(await exactOption.count(), 0);
+    await page.fill('[data-test="receiving-sku-search"]', sku);
+    await exactOption.waitFor({ state: "attached" });
+    const product = await exactOption.getAttribute("value");
+    assert.ok(product);
+    await picker.selectOption(product);
+    await page.fill('[data-test="shelf-search"]', "A-01");
+    await page.getByRole("radio").first().check();
+    await page.fill('[data-test="quantity"]', "2");
+    await page.click('[data-test="review"]');
+    const posts = [];
+    page.on("request", request => { if (isFixturePost(request, "post_receipt")) posts.push(request.postDataJSON()); });
+    await scenario({ dropNext: true });
+    await page.click('[data-test="confirm"]');
+    await page.locator('[data-test="error"]').waitFor();
+    await page.reload();
+    await page.locator('[data-test="pending-receipt-sku"]').waitFor();
+    assert.equal(await exactOption.count(), 0);
+    assert.equal(await page.locator('[data-test="pending-receipt-sku"]').innerText(), sku);
+    await page.locator('[data-test="retry-pending"]').click();
+    await page.locator('[data-test="done"]').waitFor();
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[0], posts[1]);
+    check("pending receipt remembers the off-page reviewed SKU without sending it in the replay payload",
+      posts[0].product_id === product && !("reviewed_sku" in posts[1]) &&
+      await page.locator('[data-test="receipt-result-sku"]').innerText() === sku &&
+      (await scenario({})).receipts === 1);
+  } finally {
+    await page.context().close();
+  }
+}
+
 // 1. Two receipts, then reload shows both postings and total 15.
 {
   const page = await open("single");
@@ -507,6 +548,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const originalTime = (await readResult.json()).message.receipt.posted_at;
   const view = pending.locator('[data-test="view-recorded-receipt"]');
   await view.waitFor();
+  const reviewedSku = await pending.locator('[data-test="pending-receipt-sku"]').innerText();
   const referenceText = await pending.locator('[data-test="receipt-result-status"]').innerText();
   const reference = referenceText.match(/MOCK-SLE-\d+/)?.[0];
   assert.ok(reference);
@@ -531,6 +573,8 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const done = page.locator('[data-test="done"]');
   await done.locator('[data-test="receipt-read-only"]').waitFor();
   assert.ok((await done.innerText()).includes(reference));
+  check("read-only receipt details show the reviewed SKU without sending a new submission",
+    !!reviewedSku && await done.locator('[data-test="receipt-result-sku"]').innerText() === reviewedSku && posts === 1);
   const postedAt = done.locator('[data-test="receipt-posting-time"]');
   const expectedTime = await page.evaluate(iso =>
     new Intl.DateTimeFormat("en", { dateStyle: "short", timeStyle: "short", timeZone: "UTC" }).format(new Date(iso)),

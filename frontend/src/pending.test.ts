@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ReceiptRequest } from "./api";
-import { clearPending, loadPending, pendingKey, releaseRecordedPending, savePending } from "./pending";
+import { clearPending, loadPending, loadPendingSku, pendingKey, releaseRecordedPending, savePending } from "./pending";
 
 const request: ReceiptRequest = {
   company_id: "c1", product_id: "p", warehouse_id: "w", location_id: "l",
@@ -17,6 +17,16 @@ describe("pending receipt store", () => {
     expect(loadPending(localStorage, pendingKey("https://a.test", "c2", "u@x"))).toBeNull();
     expect(loadPending(localStorage, pendingKey("https://a.test", "c1", "other@x"))).toBeNull();
     expect(loadPending(localStorage, pendingKey("https://b.test", "c1", "u@x"))).toBeNull();
+  });
+
+  it("keeps the reviewed SKU local and fences it to the exact request", () => {
+    const key = pendingKey("o", "c", "u");
+    savePending(localStorage, key, request, "SKU-101");
+    expect(loadPending(localStorage, key)).toEqual(request);
+    expect(loadPendingSku(localStorage, key, request)).toBe("SKU-101");
+    expect(loadPendingSku(localStorage, key, { ...request, product_id: "other" })).toBe("");
+    expect(loadPendingSku(localStorage, key, { ...request, operation_ref: "other" })).toBe("");
+    expect(releaseRecordedPending(localStorage, key, { ...request, operation_ref: "earlier" })).toEqual(request);
   });
 
   it("leaves a newer receipt in the slot when the older receipt settles", () => {

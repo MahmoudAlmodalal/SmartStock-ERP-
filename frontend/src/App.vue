@@ -27,7 +27,7 @@ import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
-import { clearPending, loadPending, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
+import { clearPending, loadPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
 import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
@@ -86,6 +86,7 @@ const busy = ref(false);
 const error = ref<ApiError | null>(null);
 const fieldErrors = ref<{ product?: boolean; shelf?: boolean; quantity?: boolean; serials?: boolean; batch?: boolean }>({});
 const result = ref<ReceiptResult | null>(null);
+const receiptResultSku = ref("");
 const receiptPostingTime = computed(() => {
   const value = result.value?.posted_at;
   return typeof value === "string" && /Z$/.test(value) && Number.isFinite(Date.parse(value)) ? value : "";
@@ -225,6 +226,13 @@ const shelves = computed(() => {
 const key = computed(() =>
   ctx.value ? pendingKey(location.origin, companyId.value, ctx.value.user.login) : "",
 );
+function reviewedReceiptSku(request: ReceiptRequest | null) {
+  if (!request || !key.value || request.company_id !== companyId.value) return "";
+  const listed = products.value.find(row => row.product_id === request.product_id)?.sku || "";
+  try { return loadPendingSku(localStorage, key.value, request) || listed; }
+  catch { return listed; }
+}
+const pendingSku = computed(() => reviewedReceiptSku(pending.value));
 const totalFor = (b: Balance) => numberFormat.value.format(Number(b.total_quantity));
 const fmt = (q: string) => numberFormat.value.format(Number(q));
 const when = (iso: string) => dateFormat.value.format(new Date(iso));
@@ -282,6 +290,7 @@ async function loadCompany() {
   stockPage.value = pageFromStockRoute();
   step.value = "form";
   result.value = null;
+  receiptResultSku.value = "";
   error.value = null;
   fieldErrors.value = {};
   receiptStorageError.value = receiptDiscardError.value = false;
@@ -632,6 +641,7 @@ function clearSettledReceipt(receiptKey: string, operationRef: string) {
 async function send(request: ReceiptRequest) {
   if (expired.value || offline.value || busy.value || !companyReady.value || request.company_id !== companyId.value) return;
   const receiptKey = key.value;
+  const reviewedSku = reviewedReceiptSku(request);
   const receiptEpoch = companyEpoch;
   const isCurrentReceipt = () => companyReady.value && key.value === receiptKey && pending.value?.operation_ref === request.operation_ref;
   busy.value = true;
@@ -642,6 +652,7 @@ async function send(request: ReceiptRequest) {
     if (!isCurrentReceipt()) return;
     pending.value = null;
     result.value = data;
+    receiptResultSku.value = data.product_id === request.product_id && data.operation_ref === request.operation_ref ? reviewedSku : "";
     replayed.value = status === 200;
     receiptReadOnly.value = false;
     step.value = "done";
@@ -711,7 +722,7 @@ function confirm() {
   // Keep the reference before sending so a reload can retry the same one.
   receiptStorageError.value = false;
   try {
-    savePending(localStorage, key.value, request);
+    savePending(localStorage, key.value, request, product.value?.sku);
   } catch {
     receiptStorageError.value = true;
     return;
@@ -780,6 +791,7 @@ function viewRecordedReceipt() {
       busy.value || receiptResultBusy.value || view.value !== "receiving" ||
       !matchesPendingReceipt(checked.receipt, request)) return;
   receiptDiscardError.value = false;
+  const reviewedSku = reviewedReceiptSku(request);
   let current: ReceiptRequest | null;
   try {
     current = releaseRecordedPending(localStorage, savedKey, request);
@@ -793,6 +805,7 @@ function viewRecordedReceipt() {
   }
   pending.value = null;
   result.value = checked.receipt;
+  receiptResultSku.value = reviewedSku;
   replayed.value = false;
   receiptReadOnly.value = true;
   error.value = null;
@@ -824,6 +837,7 @@ function discardPending() {
 function again() {
   step.value = "form";
   result.value = null;
+  receiptResultSku.value = "";
   quantity.value = "";
   serialText.value = batchNumber.value = "";
   locationId.value = "";
@@ -996,6 +1010,7 @@ const movementColumns=computed(()=>[
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
           <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
+          <p v-if="pendingSku" class="mt-1 text-sm">{{ t("colSku") }}: <bdi class="code" data-test="pending-receipt-sku">{{ pendingSku }}</bdi></p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <p>{{ t("pendingOperationReference") }} <bdi class="code break-all select-all" data-test="pending-operation-reference">{{ pending.operation_ref }}</bdi></p>
@@ -1030,6 +1045,9 @@ const movementColumns=computed(()=>[
             <p v-else-if="replayed" class="text-sm">{{ t("receiptReplayed") }}</p>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt>{{ t("receiptRef") }}</dt><dd class="code">{{ result.movement_id }}</dd>
+              <template v-if="receiptResultSku">
+                <dt>{{ t("colSku") }}</dt><dd><bdi class="code" data-test="receipt-result-sku">{{ receiptResultSku }}</bdi></dd>
+              </template>
               <template v-if="receiptPostingTime">
                 <dt>{{ t("colWhen") }} (UTC)</dt>
                 <dd><time :datetime="receiptPostingTime" data-test="receipt-posting-time">{{ when(receiptPostingTime) }}</time></dd>

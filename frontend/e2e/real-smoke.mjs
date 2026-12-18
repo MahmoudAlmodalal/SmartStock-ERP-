@@ -247,11 +247,15 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
   try {
     await viewer.goto(page.url());
     const pending = viewer.locator('[data-test="pending"]');
+    const savedSku = await pending.locator('[data-test="pending-receipt-sku"]').innerText();
     await pending.locator('[data-test="receipt-check-result"]').click();
     await pending.locator('[data-test="view-recorded-receipt"]').click();
     const receipt = viewer.locator('[data-test="done"]');
     await receipt.locator('[data-test="receipt-read-only"]').waitFor();
     assert.ok((await receipt.innerText()).includes(sent.data.movement_id));
+    check("real: pending receipt and read-only result show the original reviewed SKU without reposting",
+      savedSku === "RAM-001" && await receipt.locator('[data-test="receipt-result-sku"]').innerText() === savedSku &&
+      writes === 0);
     const postedAt = receipt.locator('[data-test="receipt-posting-time"]');
     check("real: recorded receipt shows the same ERPNext submission timestamp, without replaying",
       await postedAt.getAttribute("datetime") === sent.data.posted_at &&
