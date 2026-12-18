@@ -52,6 +52,28 @@ class TestPutAwayMovement(unittest.TestCase):
         self.db.set_value.assert_not_called()
         self.db.commit.assert_not_called()
 
+    def test_locked_recovery_uses_current_reads_for_header_detail_and_ledger(self):
+        query = Mock()
+        query.run.side_effect = [self.lines, self.movements]
+        qb = Row(get_query=Mock(return_value=query))
+        with patch.object(movement.frappe, "qb", qb, create=True):
+            self.assertEqual(
+                movement.verified_putaway_movement(self.route, "v1", 2, for_update=True),
+                movement.PutAwayMovement("v1", "line-1", 2),
+            )
+        self.db.get_value.assert_called_once_with(
+            "Stock Entry", {"name": "v1", "company": "Native A"},
+            ["name", "docstatus", "stock_entry_type", "purpose"], as_dict=True, for_update=True,
+        )
+        reads = qb.get_query.call_args_list
+        self.assertEqual([call.args[0] for call in reads], ["Stock Entry Detail", "Stock Ledger Entry"])
+        self.assertEqual(reads[0].kwargs["filters"], {"parent": "v1", "parenttype": "Stock Entry", "parentfield": "items"})
+        self.assertEqual(reads[1].kwargs["filters"], {"voucher_no": "v1", "voucher_type": "Stock Entry", "is_cancelled": 0})
+        self.assertTrue(all(call.kwargs["for_update"] for call in reads))
+        self.assertTrue(all(call.kwargs == {"as_dict": True} for call in query.run.call_args_list))
+        movement.frappe.get_all.assert_not_called()
+        self.db.commit.assert_not_called()
+
     def test_draft_cancelled_or_nontransfer_headers_are_rejected(self):
         for key, value in (("docstatus", 0), ("docstatus", 2), ("purpose", "Material Issue"), ("name", "another")):
             self.db.get_value.return_value = Row(**{**vars(self.header), key: value})
