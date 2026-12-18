@@ -239,6 +239,36 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
   }
 }
 
+// A stale tab must not post an older pending request over a newer saved receipt.
+{
+  const stale = await context.newPage();
+  let writes = 0;
+  stale.on("request", request => { if (isFixturePost(request, "post_receipt")) writes++; });
+  let snapshot;
+  try {
+    await stale.goto(page.url());
+    const pending = stale.locator('[data-test="pending"]');
+    await pending.locator('[data-test="pending-receipt-sku"]').waitFor();
+    snapshot = await page.evaluate(expected => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
+      const original = key && localStorage.getItem(key);
+      const previous = original && JSON.parse(original);
+      if (previous?.operation_ref !== expected) throw new Error("Expected the original fixture receipt");
+      const next = { ...previous, operation_ref: crypto.randomUUID(), quantity: "4" };
+      localStorage.setItem(key, JSON.stringify(next));
+      return { key, original, next: next.operation_ref };
+    }, sent.body.operation_ref);
+    await pending.locator('[data-test="retry-pending"]').click();
+    await pending.locator('[data-test="pending-retry-notice"]').waitFor();
+    check("real: stale receipt retry adopts the newer local reference without a stock write",
+      await pending.locator('[data-test="pending-operation-reference"]').innerText() === snapshot.next &&
+      await stale.locator('[data-test="review"]').isDisabled() && writes === 0);
+  } finally {
+    if (snapshot) await page.evaluate(({ key, original }) => localStorage.setItem(key, original), snapshot);
+    await stale.close();
+  }
+}
+
 // Verify that the read-only recovery works independently of the original tab's retry.
 {
   const viewer = await context.newPage();

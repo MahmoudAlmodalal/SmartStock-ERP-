@@ -153,6 +153,8 @@ const ar: typeof en = {
   openPendingReceipt: "فتح الاستلام المعلّق",
   pendingTitle: "هناك طلب بانتظار التأكيد",
   pendingBody: "لم يصل تأكيد للطلب الأخير. إعادة الإرسال تستخدم المرجع نفسه، فتُرحَّل البضاعة مرة واحدة فقط.",
+  pendingRetryNewer: "في تبويب ثاني انحفظ مرجع أحدث. ما انبعت أي طلب. راجع المرجع قبل إعادة الإرسال.",
+  pendingRetryStorageBlocked: "المتصفح ما قدر يتحقّق من المرجع المحفوظ. ما انبعت أي طلب.",
   pendingRetry: "إعادة الإرسال بالمرجع نفسه",
   pendingCheckResult: "تحقّق من الاستلام",
   pendingOperationReference: "مرجع العملية المعلّقة:",

@@ -151,6 +151,8 @@ export default {
   openPendingReceipt: "Open pending receipt",
   pendingTitle: "A submission is waiting for confirmation",
   pendingBody: "The last request was not acknowledged. Retrying uses the same reference, so the stock is posted once.",
+  pendingRetryNewer: "A newer receipt reference was saved in another tab. Nothing was sent. Review it before retrying.",
+  pendingRetryStorageBlocked: "The browser couldn't verify the saved receipt reference. Nothing was sent.",
   pendingRetry: "Retry with the same reference",
   pendingCheckResult: "Check recorded receipt",
   pendingOperationReference: "Pending operation reference:",

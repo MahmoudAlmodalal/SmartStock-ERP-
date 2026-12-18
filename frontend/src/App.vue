@@ -27,7 +27,7 @@ import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
-import { clearPending, loadPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
+import { clearPending, inspectPending, loadPending, loadPendingSku, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
 import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
@@ -96,6 +96,7 @@ const receiptReadOnly = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
+const pendingRetryNotice = ref<"newer" | "blocked">();
 const receiptResultBusy = ref(false);
 const pendingReferenceCopy = ref<"copied" | "manual">();
 const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; receipt: ReceiptResult }>();
@@ -814,9 +815,23 @@ function viewRecordedReceipt() {
 }
 
 function retryPending() {
-  if (receiptResultBusy.value || busy.value || expired.value || offline.value) return;
+  const request = pending.value;
+  if (!request || !key.value || receiptResultBusy.value || busy.value || expired.value || offline.value ||
+      !companyReady.value || request.company_id !== companyId.value) return;
   receiptDiscardError.value = false;
-  if (pending.value) return send(pending.value);
+  pendingRetryNotice.value = undefined;
+  try {
+    const saved = inspectPending(localStorage, key.value, request.company_id);
+    if (saved && saved.operation_ref !== request.operation_ref) {
+      pending.value = saved;
+      pendingRetryNotice.value = "newer";
+      return;
+    }
+  } catch {
+    pendingRetryNotice.value = "blocked";
+    return;
+  }
+  return send(request);
 }
 function discardPending() {
   const saved = pending.value;
@@ -856,6 +871,7 @@ watch([key, () => pending.value?.operation_ref, view], () => {
   receiptResultBusy.value = false;
   receiptResultCheck.value = undefined;
   pendingReferenceCopy.value = undefined;
+  pendingRetryNotice.value = undefined;
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
   serialText.value = batchNumber.value = "";
@@ -1010,6 +1026,9 @@ const movementColumns=computed(()=>[
           <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
           <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
+          <p v-if="pendingRetryNotice" class="mt-1 text-sm" role="status" data-test="pending-retry-notice">
+            {{ t(pendingRetryNotice === "newer" ? "pendingRetryNewer" : "pendingRetryStorageBlocked") }}
+          </p>
           <p v-if="pendingSku" class="mt-1 text-sm">{{ t("colSku") }}: <bdi class="code" data-test="pending-receipt-sku">{{ pendingSku }}</bdi></p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
           <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">

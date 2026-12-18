@@ -153,6 +153,8 @@ const de: typeof en = {
   openPendingReceipt: "Offenen Wareneingang öffnen",
   pendingTitle: "Eine Buchung wartet auf Bestätigung",
   pendingBody: "Die letzte Anfrage wurde nicht bestätigt. Beim erneuten Senden gilt dieselbe Referenz, die Ware wird nur einmal gebucht.",
+  pendingRetryNewer: "Ein anderer Tab hat eine neuere Referenz gespeichert. Es wurde nichts gesendet. Prüfen Sie sie vor dem erneuten Senden.",
+  pendingRetryStorageBlocked: "Der Browser konnte die gespeicherte Referenz nicht prüfen. Es wurde nichts gesendet.",
   pendingRetry: "Mit derselben Referenz erneut senden",
   pendingCheckResult: "Buchung prüfen",
   pendingOperationReference: "Referenz des offenen Vorgangs:",
