@@ -108,6 +108,19 @@ const readShelf = () => page.evaluate(async scope => {
   return { quantity: Number(balances.balances[0]?.total_quantity ?? 0), movements: ledger.movements, total: ledger.total };
 }, receiptScope);
 const beforeReceipt = await readShelf();
+// Leave a second tab open on warehouse balances while the existing fixture receipt posts.
+const warehouseObserver = await context.newPage();
+const warehouseSearch = '[data-test="warehouse-search"]';
+const observedTotal = warehouseObserver.locator('[data-test="warehouse-total-on-hand"]');
+const watchedQuery = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents")
+  && url.searchParams.get("company_id") === receiptScope.company_id
+  && url.searchParams.get("search") === "A-01";
+await warehouseObserver.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/warehouse?q=A-01`);
+await observedTotal.waitFor();
+assert.equal(await warehouseObserver.locator(warehouseSearch).inputValue(), "A-01");
+await warehouseObserver.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: "A-01" }).first().waitFor();
+const warehouseBeforeReceipt = Number(await observedTotal.innerText());
+assert.ok(Number.isFinite(warehouseBeforeReceipt));
 await page.fill('[data-test="quantity"]', "٣٫٥");
 await page.click('[data-test="review"]');
 assert.equal(await page.locator('[data-test="confirm"]').count(), 0);
@@ -135,6 +148,41 @@ check("real: retry leaves exactly one ERPNext movement and three added units",
   afterReceipt.quantity === beforeReceipt.quantity + 3 && afterReceipt.total === beforeReceipt.total + 1 &&
   posted.length === 1 && posted[0].movement_id === sent.data.movement_id && posted[0].quantity === "3");
 await shot("real-receipt-done");
+
+try {
+  assert.equal(Number(await observedTotal.innerText()), warehouseBeforeReceipt);
+  const requests = [];
+  const track = request => {
+    const url = new URL(request.url());
+    if (url.origin === BASE && url.pathname.startsWith("/api/method/smartstock.api.")) {
+      requests.push([request.method(), url]);
+    }
+  };
+  warehouseObserver.on("request", track);
+  try {
+    const [fresh] = await Promise.all([
+      warehouseObserver.waitForResponse(response => watchedQuery(new URL(response.url())) && response.ok()),
+      warehouseObserver.locator('[data-test="warehouse-refresh-stock"]').click(),
+    ]);
+    const reply = (await fresh.json()).message;
+    assert.equal(reply.page, 1);
+    assert.equal(Number(reply.totals.on_hand), warehouseBeforeReceipt + 3);
+    await warehouseObserver.waitForFunction(expected =>
+      Number(document.querySelector('[data-test="warehouse-total-on-hand"]')?.textContent) === expected,
+    warehouseBeforeReceipt + 3);
+    assert.equal(await warehouseObserver.locator(warehouseSearch).inputValue(), "A-01");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0][0], "GET");
+    assert.ok(watchedQuery(requests[0][1]));
+    assert.equal(requests[0][1].searchParams.get("page"), "1");
+    check("real: warehouse refresh reads the three received units from another tab without resetting the filter or writing stock", true);
+  } finally {
+    warehouseObserver.off("request", track);
+  }
+} finally {
+  await warehouseObserver.close();
+}
+
 
 await page.reload();
 await page.waitForSelector('[data-test="balance"]', { timeout: 30000 });
