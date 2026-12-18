@@ -116,13 +116,15 @@ class TestShelfContents(IntegrationTestCase):
             def location_movements():
                 return list_movements(COMPANY_A, product_id=PRODUCT_A, location_id=LOCATION_A1_A01, page_size=100)["movements"]
 
-            prior = {row["movement_id"] for row in location_movements()}
+            # The catalog administrator can prepare stock but has no warehouse assignment.
+            with acting_as(SINGLE_RECEIVER):
+                prior = {row["movement_id"] for row in location_movements()}
             put_stock(3, LOCATION_A1_A01)
             put_stock(5, LOCATION_A2_A01)
-            movement, = [row for row in location_movements() if row["movement_id"] not in prior]
-            self.assertEqual(movement["quantity"], "3")
             with acting_as(SINGLE_RECEIVER):
+                movement, = [row for row in location_movements() if row["movement_id"] not in prior]
                 before_archive = list_products(COMPANY_A, search="RAM-001", active="1")["products"]
+            self.assertEqual(movement["quantity"], "3")
             self.assertIn(PRODUCT_A, [row["product_id"] for row in before_archive])
             archived_product = update_product({"company_id": COMPANY_A, "product_id": PRODUCT_A, "active": 0})
             self.assertFalse(archived_product["active"])
