@@ -187,6 +187,48 @@ const readShelf = () => page.evaluate(async scope => {
   return { quantity: Number(balances.balances[0]?.total_quantity ?? 0), movements: ledger.movements, total: ledger.total };
 }, receiptScope);
 const beforeReceipt = await readShelf();
+// An already-open review cannot replace an operation saved by the other fixture tab.
+{
+  const stale = await context.newPage();
+  let writes = 0;
+  stale.on("request", request => { if (isFixturePost(request, "post_receipt")) writes++; });
+  let storageKey;
+  try {
+    await stale.goto(page.url());
+    const picker = stale.locator('[data-test="product"]');
+    await picker.waitFor();
+    await stale.fill('[data-test="receiving-sku-search"]', "RAM-001");
+    const wanted = picker.locator(`option[value="${receiptScope.product_id}"]`);
+    await wanted.waitFor({ state: "attached" });
+    await picker.selectOption(receiptScope.product_id);
+    await stale.fill('[data-test="shelf-search"]', "A-01");
+    await stale.locator(`input[type="radio"][value="${receiptScope.location_id}"]`).check();
+    await stale.fill('[data-test="quantity"]', "5");
+    await stale.click('[data-test="review"]');
+    const simulated = {
+      ...receiptScope, warehouse_id: "a0000000-0000-4000-8001-000000000001", quantity: "3",
+      operation_ref: randomUUID(), expected_unit_code: "pcs",
+    };
+    storageKey = await page.evaluate(({ request, user }) => {
+      const key = `smartstock:pending-receipt:${location.origin}:${request.company_id}:${user}`;
+      if (localStorage.getItem(key) !== null) throw new Error("Expected an unused receiving fixture slot");
+      localStorage.setItem(key, JSON.stringify(request));
+      return key;
+    }, { request: simulated, user: USER });
+    await stale.click('[data-test="confirm"]');
+    const pending = stale.locator('[data-test="pending"]');
+    await pending.locator('[data-test="pending-check-notice"]').waitFor();
+    const unchanged = await readShelf();
+    check("real: an already-open receipt review adopts another tab's reference without a stock write",
+      await pending.locator('[data-test="pending-operation-reference"]').innerText() === simulated.operation_ref &&
+      await stale.locator('[data-test="confirm"]').count() === 0 && writes === 0 &&
+      unchanged.total === beforeReceipt.total && unchanged.quantity === beforeReceipt.quantity);
+  } finally {
+    if (storageKey) await page.evaluate(key => localStorage.removeItem(key), storageKey);
+    await stale.close();
+  }
+}
+
 // Leave a second tab open on warehouse balances while the existing fixture receipt posts.
 const warehouseObserver = await context.newPage();
 const warehouseSearch = '[data-test="warehouse-search"]';

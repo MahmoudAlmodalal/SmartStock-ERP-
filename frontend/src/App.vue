@@ -723,6 +723,22 @@ function confirm() {
   const unit = product.value?.unit_code;
   const units = reviewedUnits.value;
   if (!unit || !selectedShelf.value || !units) return;
+  const receiptKey = key.value;
+  if (!receiptKey) return;
+  // A different tab may have saved a pending request while this form was in review.
+  try {
+    const existing = inspectPending(localStorage, receiptKey, companyId.value);
+    if (existing) {
+      pending.value = existing;
+      pendingCheckNotice.value = "newer";
+      step.value = "form";
+      return;
+    }
+  } catch {
+    pendingSlotBlocked.value = true;
+    step.value = "form";
+    return;
+  }
   const request: ReceiptRequest = {
     company_id: companyId.value,
     product_id: productId.value,
@@ -734,10 +750,10 @@ function confirm() {
     ...(needsSerial.value ? { serial_numbers: serialNumbers.value } : {}),
     ...(needsBatch.value ? { batch_number: batchNumber.value.trim() } : {}),
   };
-  // Keep the reference before sending so a reload can retry the same one.
+  // Keep the reference before sending so a reload can check the same operation.
   receiptStorageError.value = false;
   try {
-    savePending(localStorage, key.value, request, product.value?.sku);
+    savePending(localStorage, receiptKey, request, product.value?.sku);
   } catch {
     receiptStorageError.value = true;
     return;

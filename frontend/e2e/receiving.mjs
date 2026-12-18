@@ -725,53 +725,49 @@ async function receive(page, shelfSearch, shelfText, qty) {
     (await page.locator('[data-test="movement"]').count()) === 1 && (await page.locator('[data-test="total"]').innerText()) === "4");
 }
 
-// An older receipt response must not clear a newer uncertain receipt in another tab.
+// A review opened in another tab cannot overwrite the pending receipt or post a second one.
 {
   const first = await open("both");
   const second = await first.context().newPage();
-  await second.goto(BASE);
-  await second.click('[data-test="nav-receiving"]');
-  for (const [page, quantity] of [[first, "3"], [second, "5"]]) {
-    await page.selectOption('[data-test="product"]', { index: 1 });
-    await page.fill('[data-test="shelf-search"]', "B-03");
-    await page.getByRole("radio").first().check();
-    await page.fill('[data-test="quantity"]', quantity);
-    await page.click('[data-test="review"]');
-  }
   const isReceipt = url => url.pathname.endsWith(".post_receipt");
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  await first.route(isReceipt, async route => {
-    await held;
-    await route.continue();
-  });
-  const started = first.waitForRequest(request => isReceipt(new URL(request.url())));
-  await first.click('[data-test="confirm"]');
-  await started;
-  await scenario({ dropNext: true });
+  let extraWrites = 0;
+  second.on("request", request => { if (isFixturePost(request, "post_receipt")) extraWrites++; });
   try {
+    await second.goto(BASE);
+    await second.click('[data-test="nav-receiving"]');
+    for (const [page, quantity] of [[first, "3"], [second, "5"]]) {
+      await page.selectOption('[data-test="product"]', { index: 1 });
+      await page.fill('[data-test="shelf-search"]', "B-03");
+      await page.getByRole("radio").first().check();
+      await page.fill('[data-test="quantity"]', quantity);
+      await page.click('[data-test="review"]');
+    }
+    await first.route(isReceipt, async route => { await held; await route.continue(); });
+    const started = first.waitForRequest(request => isReceipt(new URL(request.url())));
+    await first.click('[data-test="confirm"]');
+    const original = (await started).postDataJSON().operation_ref;
     await second.click('[data-test="confirm"]');
-    await second.waitForSelector('[data-test="error"]');
-    await second.waitForSelector('[data-test="pending"]');
-  } finally {
+    const pending = second.locator('[data-test="pending"]');
+    await pending.locator('[data-test="pending-check-notice"]').waitFor();
+    check("a stale receiving review cannot replace another tab's saved receipt or submit a second one",
+      await pending.locator('[data-test="pending-operation-reference"]').innerText() === original &&
+      await second.locator('[data-test="confirm"]').count() === 0 &&
+      await second.locator('[data-test="review"]').isDisabled() && extraWrites === 0);
     release();
-  }
-  await first.waitForSelector('[data-test="done"]');
-  await second.reload();
-  await second.waitForSelector('[data-test="product"]');
-  const retained = await second.locator('[data-test="pending"]').isVisible();
-  check("an older receipt acknowledgement does not erase a newer pending receipt in a second tab", retained);
-  if (retained) {
+    await first.locator('[data-test="done"]').waitFor();
     await second.click('[data-test="receipt-check-result"]');
     await second.click('[data-test="view-recorded-receipt"]');
     await second.waitForSelector('[data-test="receipt-read-only"]');
-    await second.waitForFunction(() => document.querySelector('[data-test="total"]')?.textContent === "8" &&
-      document.querySelectorAll('[data-test="movement"]').length === 2);
-    check("both tab receipts are posted only once after read-only recovery",
-      (await second.locator('[data-test="movement"]').count()) === 2 &&
-      (await second.locator('[data-test="total"]').innerText()) === "8");
+    await second.waitForFunction(() => document.querySelector('[data-test="total"]')?.textContent === "3" &&
+      document.querySelectorAll('[data-test="movement"]').length === 1);
+    check("the stale tab can read back the first receipt with one movement and no new stock write",
+      extraWrites === 0 && (await scenario({})).receipts === 1);
+  } finally {
+    release();
+    await first.context().close();
   }
-  await first.context().close();
 }
 
 // The stock receipt remains safe when the browser cannot write or clean up the retry reference.
