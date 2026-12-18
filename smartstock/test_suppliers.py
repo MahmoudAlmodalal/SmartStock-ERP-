@@ -954,6 +954,24 @@ class TestSupplierInvoice(IntegrationTestCase):
         def outstanding(invoices):
             return [decimal(frappe.db.get_value("Purchase Invoice", bill.name, "outstanding_amount")) for bill in invoices]
 
+        def payment_ledger(*, payment=None):
+            filters = {"company": company, "account_type": "Payable", "party_type": "Supplier",
+                       "party": supplier.name, "delinked": 0}
+            if payment is None:
+                filters.update({"against_voucher_type": "Purchase Invoice",
+                                "against_voucher_no": ["in", [bill.name for bill in bills]]})
+            else:
+                filters.update({"voucher_type": "Payment Entry", "voucher_no": payment.name})
+            rows = frappe.get_all("Payment Ledger Entry", filters=filters,
+                                  fields=["voucher_type", "voucher_no", "against_voucher_type", "against_voucher_no",
+                                          "account_currency", "amount_in_account_currency"])
+            posted = {}
+            for row in rows:
+                self.assertEqual(row.account_currency, currency)
+                key = (row.voucher_type, row.voucher_no, row.against_voucher_type, row.against_voucher_no)
+                posted[key] = posted.get(key, Decimal(0)) + decimal(row.amount_in_account_currency)
+            return posted
+
         with _as_erpnext():
             group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name")
             supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic pre-dispatch freight supplier",
@@ -990,6 +1008,9 @@ class TestSupplierInvoice(IntegrationTestCase):
                 self.assertEqual(invoice.update_stock, 0)
                 bills.append(invoice)
             self.assertEqual(outstanding(bills), [Decimal(600), Decimal(440)])
+            ledger_before = {("Purchase Invoice", bill.name, "Purchase Invoice", bill.name): Decimal(expected)
+                             for bill, expected in zip(bills, (600, 440), strict=True)}
+            self.assertEqual(payment_ledger(), ledger_before)
             self.assertEqual(active_stock(), stock_before)
             with self.assertRaises(frappe.ValidationError):
                 make_purchase_invoice(receipts[0].name)
@@ -1029,6 +1050,7 @@ class TestSupplierInvoice(IntegrationTestCase):
         self.assertEqual([decimal(frappe.db.get_value("Purchase Receipt", doc.name, "base_grand_total"))
                           for doc in receipts], [Decimal("600.00"), Decimal("440.00")])
         self.assertEqual(outstanding(bills), [Decimal(600), Decimal(440)])
+        self.assertEqual(payment_ledger(), ledger_before)
 
         with _as_erpnext():
             cash = frappe.db.get_value("Company", company, "default_cash_account")
@@ -1045,10 +1067,15 @@ class TestSupplierInvoice(IntegrationTestCase):
             payment.insert()
             payment.submit()
         self.assertEqual(outstanding(bills), [Decimal(400), Decimal(440)])
+        paid_first = {("Payment Entry", payment.name, "Purchase Invoice", bills[0].name): Decimal(-200)}
+        self.assertEqual(payment_ledger(payment=payment), paid_first)
+        self.assertEqual(payment_ledger(), {**ledger_before, **paid_first})
         self.assertEqual(active_stock(), stock_after)
         self.assertEqual([frappe.db.count(dt, {"company": company}) for dt in untouched],
                          [count + (dt == "Payment Entry") for dt, count in zip(untouched, unchanged_counts, strict=True)])
         print("PASS native pre-dispatch freight and separate bills: 636 plus 464 stock value, outstanding 400 and 440", flush=True)
+        print("PASS supplier Payment Ledger: one signed payment on the first bill, second bill unchanged by freight and payment",
+              flush=True)
 
     def test_native_late_freight_reposts_fifo_shipment_and_remaining_value_in_disposable_site(self):
         import re
