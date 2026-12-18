@@ -60,3 +60,12 @@ class PutawayConcurrencyFixtureScopeTests(unittest.TestCase):
             local.site = "fixture-ci-a.smartstock.localhost"
             with self.assertRaisesRegex(RuntimeError, "assigned disposable test actors"):
                 fixture._signed_in_fixture_actor(fixture.SINGLE_RECEIVER)
+
+    def test_split_check_rejects_another_site_before_invoking_fixture(self):
+        call = Mock()
+        with patch.object(fixture.frappe, "local", Row(site="fixture-ci-a.smartstock.localhost"), create=True), patch.object(
+            fixture, "_verify_split", call
+        ):
+            with self.assertRaisesRegex(RuntimeError, "dedicated disposable site"):
+                fixture.verify_split()
+        call.assert_not_called()
