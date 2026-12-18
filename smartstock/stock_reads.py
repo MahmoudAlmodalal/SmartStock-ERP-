@@ -507,6 +507,7 @@ def list_movements(
                 "operation_ref": receipt.operation_ref if receipt else None,
                 "actor": receipt.actor if receipt else None,
                 "product_id": by_item[r.item_code].name,
+                "sku": by_item[r.item_code].sku,
                 "warehouse_id": location.warehouse,
                 "location_id": location.name,
                 "unit": by_item[r.item_code].unit_code,

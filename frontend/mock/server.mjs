@@ -1378,7 +1378,8 @@ createServer(async (req, res) => {
     case "list_movements": {
       if (company(companyId) !== true) return;
       const ids = scope(state.user).map((l) => l.id);
-      const items = state.movements.filter((x) => ids.includes(x.location_id) && WAREHOUSES[x.warehouse_id]?.company === companyId).slice().reverse();
+      const items = state.movements.filter((x) => ids.includes(x.location_id) && WAREHOUSES[x.warehouse_id]?.company === companyId)
+        .map(x => ({ ...x, sku: (PRODUCTS[x.product_id] ?? state.catalog.find(p => p.product_id === x.product_id))?.sku })).reverse();
       const r = page(items, q);
       return send(res, 200, { message: { movements: r.slice, page: r.page, page_size: r.page_size, total: r.total } });
     }

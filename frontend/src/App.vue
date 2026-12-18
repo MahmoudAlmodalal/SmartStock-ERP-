@@ -754,6 +754,7 @@ const setLocale = (e: Event) => applyLocale((e.target as HTMLSelectElement).valu
 const input = "field";
 const button = "action";
 const movementColumns=computed(()=>[
+  {id:"sku",title:t("colSku"),value:(m:Movement)=>m.sku || "–"},
   {id:"time",title:t("colWhen"),value:(m:Movement)=>m.posted_at,display:(m:Movement)=>when(m.posted_at)},
   {id:"shelf",title:t("colShelf"),value:(m:Movement)=>{
     const location = shelfName(m.location_id);

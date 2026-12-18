@@ -494,7 +494,7 @@ export interface ShelfContents {
 }
 export interface Movement {
   movement_id: string; posted_at: string; type: string; operation_ref: string | null;
-  actor: string | null; product_id: string; warehouse_id: string; location_id: string; unit: string; quantity: string;
+  actor: string | null; product_id: string; sku?: string; warehouse_id: string; location_id: string; unit: string; quantity: string;
 }
 export interface Page<K extends string, T> { page: number; page_size: number; total: number; items?: T; [key: string]: unknown }
 export interface DeliveryLine {

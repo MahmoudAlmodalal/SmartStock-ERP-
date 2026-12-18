@@ -102,6 +102,7 @@ class TestShelfContents(IntegrationTestCase):
                 rows = latest["movements"] + older["movements"]
                 self.assertEqual(len({row["movement_id"] for row in rows}), 12)
                 self.assertEqual({row["location_id"] for row in rows}, {LOCATION_A1_A01})
+                self.assertEqual({row["sku"] for row in rows}, {"RAM-001"})
                 self.assertEqual(sorted(int(row["quantity"]) for row in rows), list(range(1, 13)))
 
     def test_warehouse_reads_item_names_in_one_company_batch(self):

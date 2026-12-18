@@ -4638,11 +4638,23 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     });
     assert.equal(response.ok, true, `could not seed fixture movement ${quantity}: HTTP ${response.status}`);
   }
+  const oldLayout = url => url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "movements-table";
+  await page.route(oldLayout, route => route.fulfill({ json: { message: {
+    revision: 1, value: {
+      settings: ["time", "shelf", "quantity", "actor"].map(id => ({ id, hidden: id === "actor", width: 0 })),
+      keys: [], pinned: "shelf",
+    },
+  } } }));
   await page.click('[data-test="nav-stock"]');
   const history = page.locator('[data-test="movement-history"]');
   const next = history.getByRole("button", { name: "Next", exact: true });
   await next.waitFor();
   assert.equal(await history.locator('[data-test="movement"]:visible').count(), 10);
+  await history.locator("thead th.pinned").waitFor();
+  check("movement SKU is visible without losing the existing pinned shelf or hidden column",
+    await history.locator('[data-test="movement"]').first().getByText("RAM-001", { exact: true }).isVisible() &&
+    await history.locator("thead th.pinned").getByRole("button", { name: "Shelf", exact: true }).isVisible() &&
+    await history.locator("thead th").count() === 4);
   const isHistoryPage = (url, number) => url.pathname.endsWith(".list_movements") &&
     url.searchParams.get("page") === number && url.searchParams.get("company_id") === company;
   const attempts = [];
