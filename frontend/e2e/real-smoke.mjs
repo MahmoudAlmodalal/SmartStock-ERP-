@@ -219,12 +219,6 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
   const tally = request => { if (isFixturePost(request, "post_receipt")) writes++; };
   page.on("request", tally);
   try {
-    await page.locator('[data-test="receipt-check-result"]').click();
-    const result = page.locator('[data-test="receipt-result-status"]');
-    await result.getByText(new RegExp(sent.data.movement_id)).waitFor();
-    check("real: check a lost receipt acknowledgment without replaying or clearing the pending operation",
-      writes === 0 && await page.locator('[data-test="pending"]').isVisible() &&
-      await page.locator('[data-test="retry-pending"]').isEnabled());
     let warned = false;
     page.once("dialog", async dialog => {
       warned = /does not reverse any stock/i.test(dialog.message());
@@ -234,6 +228,13 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
     assert.ok(warned);
     check("real: cancelling discard keeps the original receipt reference available without a stock write",
       writes === 0 && await page.locator('[data-test="pending"]').isVisible());
+    await page.locator('[data-test="receipt-check-result"]').click();
+    const result = page.locator('[data-test="receipt-result-status"]');
+    await result.getByText(new RegExp(sent.data.movement_id)).waitFor();
+    check("real: confirmed receipt offers read-back without a retry or discard action",
+      writes === 0 && await page.locator('[data-test="pending"]').isVisible() &&
+      await page.locator('[data-test="view-recorded-receipt"]').isEnabled() &&
+      await page.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"],[data-test="receipt-check-result"]').count() === 0);
   } finally {
     page.off("request", tally);
   }
@@ -301,16 +302,24 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
     await viewer.close();
   }
 }
-const replay = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="retry-pending"]'));
-await page.waitForSelector('[data-test="done"]', { timeout: 30000 });
-assert.deepEqual(replay.body, sent.body);
-assert.deepEqual(replay.data, sent.data);
-const done = await page.locator('[data-test="done"]').innerText();
-check("the real receipt confirms with the original non-mock reference on retry",
-  !/MOCK/.test(done) && done.includes(sent.data.movement_id) && /already posted/.test(done));
+// Native/API fixtures still verify identical replay. The operator reads back instead.
+{
+  let writes = 0;
+  const tally = request => { if (isFixturePost(request, "post_receipt")) writes++; };
+  page.on("request", tally);
+  try {
+    await page.locator('[data-test="view-recorded-receipt"]').click();
+    await page.locator('[data-test="receipt-read-only"]').waitFor();
+    const done = await page.locator('[data-test="done"]').innerText();
+    check("real: operator recovers the original ERPNext reference without replaying",
+      !/MOCK/.test(done) && done.includes(sent.data.movement_id) && writes === 0);
+  } finally {
+    page.off("request", tally);
+  }
+}
 const afterReceipt = await readShelf();
 const posted = afterReceipt.movements.filter(row => row.operation_ref === sent.body.operation_ref);
-check("real: retry leaves exactly one ERPNext movement and three added units",
+check("real: read-back leaves exactly one ERPNext movement and three added units",
   afterReceipt.quantity === beforeReceipt.quantity + 3 && afterReceipt.total === beforeReceipt.total + 1 &&
   posted.length === 1 && posted[0].movement_id === sent.data.movement_id && posted[0].quantity === "3");
 await shot("real-receipt-done");

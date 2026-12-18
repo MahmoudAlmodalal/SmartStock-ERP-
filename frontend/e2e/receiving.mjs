@@ -682,7 +682,9 @@ async function receive(page, shelfSearch, shelfText, qty) {
     const outcome = panel.locator('[data-test="receipt-result-status"]');
     await outcome.getByText(/Recorded movement: MOCK-SLE/).waitFor();
     check("pending receiving can read its recorded movement without a second submission or discarding its reference",
-      pendingWrites === 0 && await panel.isVisible() && await panel.locator('[data-test="retry-pending"]').isEnabled());
+      pendingWrites === 0 && await panel.isVisible() &&
+      await panel.locator('[data-test="view-recorded-receipt"]').isEnabled() &&
+      await panel.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"],[data-test="receipt-check-result"]').count() === 0);
   } finally {
     page.off("request", observe);
   }
@@ -694,12 +696,19 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.selectOption('[data-test="company"]', { label: "Fixture Company A" });
   await page.click('[data-test="nav-receiving"]');
   await page.waitForSelector('[data-test="pending"]');
-  await page.click('[data-test="retry-pending"]');
-  await page.waitForSelector('[data-test="done"]');
-  check("retry reports it was not posted twice", /already posted/.test(await page.locator('[data-test="done"]').innerText()));
+  page.on("request", observe);
+  try {
+    await page.click('[data-test="receipt-check-result"]');
+    await page.click('[data-test="view-recorded-receipt"]');
+    await page.locator('[data-test="receipt-read-only"]').waitFor();
+    check("known receipt recovery after company switching reads back the movement without a stock write",
+      pendingWrites === 0 && await page.locator('[data-test="pending"]').count() === 0);
+  } finally {
+    page.off("request", observe);
+  }
   await page.reload();
   await page.waitForSelector('[data-test="balance"]');
-  check("one ledger row and quantity 4 after retry",
+  check("one ledger row and quantity 4 after read-only recovery",
     (await page.locator('[data-test="movement"]').count()) === 1 && (await page.locator('[data-test="total"]').innerText()) === "4");
 }
 
