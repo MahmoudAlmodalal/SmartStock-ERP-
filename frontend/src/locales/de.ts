@@ -4,6 +4,7 @@ const de: typeof en = {
   putawayPreview: {
     refresh: "Vorschau aktualisieren",
     loading: "Vorschau wird geladen…",
+    destination: "Ziel",
     tryQuantity: "Menge für die Vorschau",
     title: "Einlagerungsvorschau",
     readOnly: "Nur Vorschau. Es wird kein Bestand bewegt.",

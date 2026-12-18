@@ -9,7 +9,7 @@ async function flush() { await Promise.resolve(); await nextTick(); }
 it("only reads after an explicit refresh, clears the preview and input when the receipt changes, and never submits", async () => {
   const selection = ref<PutawaySelection | null>({ ...initial });
   const read = vi.fn(async (scope: PutawayScope, _signal: AbortSignal) =>
-    ({ ...scope, heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "SSD-1", shelfCode: "A-01" }));
+    ({ ...scope, heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "SSD-1", shelfCode: "A-01", warehouseName: "North sample warehouse" }));
   const host = document.createElement("div");
   const app = createApp(() => h(Panel, { selection: selection.value, read }));
   app.mount(host);
@@ -44,7 +44,7 @@ it("only reads after an explicit refresh, clears the preview and input when the 
 
 it("shows a safe error without native details and can retry the same scope after a failed read", async () => {
   const read = vi.fn(async (scope: PutawayScope, _signal: AbortSignal) =>
-    ({ ...scope, heldQuantity: 2, receiptRemaining: 2, shelfAvailable: 0, sku: "SSD-1", shelfCode: "A-01" }));
+    ({ ...scope, heldQuantity: 2, receiptRemaining: 2, shelfAvailable: 0, sku: "SSD-1", shelfCode: "A-01", warehouseName: "North sample warehouse" }));
   read.mockRejectedValueOnce(new Error("raw native receipt id"));
   const host = document.createElement("div");
   const app = createApp(Panel, { selection: initial, read });

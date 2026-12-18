@@ -4,7 +4,7 @@ import PutawayPreview from "./PutawayPreview.vue";
 import { applyLocale, type Locale } from "./i18n";
 
 const scope = { companyId: "company", warehouseId: "warehouse", locationId: "shelf", productId: "product", viewerKey: "viewer", receiptLineKey: "line", reviewKey: "v1" };
-const snapshot = { ...scope, heldQuantity: 4, receiptRemaining: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01" };
+const snapshot = { ...scope, heldQuantity: 4, receiptRemaining: 4, shelfAvailable: 2, sku: "SSD-01", shelfCode: "A-01", warehouseName: "North sample warehouse" };
 let app: App | undefined;
 let host: HTMLDivElement;
 function mount(code: Locale = "en") {
@@ -28,6 +28,8 @@ describe("read-only put-away preview", () => {
     expect(el("shelf")?.textContent).toBe("2");
     expect(el("after-held")?.textContent).toBe("2");
     expect(el("after-shelf")?.textContent).toBe("4");
+    expect(el("warehouse")?.textContent).toBe("North sample warehouse");
+    expect(el("shelf-code")?.textContent).toBe("A-01");
     expect(host.textContent).toContain("No stock is moved");
     expect(host.querySelector("button,form,a")).toBeNull();
   });
@@ -56,6 +58,10 @@ describe("read-only put-away preview", () => {
     await nextTick();
     expect(el("scope-unavailable")).not.toBeNull();
     expect(el("held")).toBeNull();
+    evidence.value = { ...snapshot, warehouseName: "" };
+    await nextTick();
+    expect(el("destination")).toBeNull();
+    expect(el("scope-unavailable")).not.toBeNull();
   });
 
   it("limits the proposal by the selected receipt as well as the total stock on the bench", async () => {

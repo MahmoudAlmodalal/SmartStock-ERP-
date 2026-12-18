@@ -15,6 +15,7 @@ export type PutawaySnapshot = PutawayScope & {
   shelfAvailable: number;
   sku: string;
   shelfCode: string;
+  warehouseName: string;
 };
 export const PREVIEW_TIMEOUT_MS = 8_000;
 

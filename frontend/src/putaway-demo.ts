@@ -10,9 +10,9 @@ const copy = {
   de: ["Vorschau für die Einlagerung", "Nur Beispieldaten. Keine Serververbindung oder Bestandsänderung.", "Sprache", "Wareneingangsbeleg"],
 } as const;
 const fixture = {
-  "demo-a": { heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
-  "demo-b": { heldQuantity: 3, receiptRemaining: 1, shelfAvailable: 0, sku: "DEMO-CABLE-2", shelfCode: "A-02" },
-  "demo-c": { heldQuantity: 4, receiptRemaining: 0, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
+  "demo-a": { warehouseId: "sample-north", warehouseName: "North sample warehouse", heldQuantity: 4, receiptRemaining: 2, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
+  "demo-b": { warehouseId: "sample-north", warehouseName: "North sample warehouse", heldQuantity: 3, receiptRemaining: 1, shelfAvailable: 0, sku: "DEMO-CABLE-2", shelfCode: "A-02" },
+  "demo-c": { warehouseId: "sample-south", warehouseName: "South sample warehouse", heldQuantity: 4, receiptRemaining: 0, shelfAvailable: 1, sku: "DEMO-SSD-1", shelfCode: "A-01" },
 } as const;
 type Sample = keyof typeof fixture;
 
@@ -43,7 +43,8 @@ if (import.meta.env.DEV) {
           },
         }, [h("option", { value: "demo-a" }, "A"), h("option", { value: "demo-b" }, "B"), h("option", { value: "demo-c" }, "C")])]),
         h(PutawayPreviewPanel, {
-          selection: { companyId: "sample", warehouseId: "sample-warehouse", locationId: fixture[receipt.value].shelfCode,
+          selection: { companyId: "sample", warehouseId: fixture[receipt.value].warehouseId,
+            locationId: fixture[receipt.value].warehouseId + ":" + fixture[receipt.value].shelfCode,
             productId: fixture[receipt.value].sku, viewerKey: "sample-operator", receiptLineKey: receipt.value },
           read,
         }),

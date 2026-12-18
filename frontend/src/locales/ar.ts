@@ -4,6 +4,7 @@ const ar: typeof en = {
   putawayPreview: {
     refresh: "تحديث المعاينة",
     loading: "جارٍ تحميل المعاينة…",
+    destination: "وجهة النقل",
     tryQuantity: "الكمية في المعاينة",
     title: "معاينة النقل إلى الرف",
     readOnly: "معاينة فقط. لم يتم نقل أي بضاعة.",

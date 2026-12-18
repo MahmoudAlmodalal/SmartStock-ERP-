@@ -24,6 +24,8 @@ try {
   await refresh();
   await el("preview-quantity").fill("٢");
   assert.match(await el("after-held").textContent(), /^[2٢]$/);
+  assert.equal(await el("warehouse").textContent(), "North sample warehouse");
+  assert.equal(await el("shelf-code").textContent(), "A-01");
   assert.match(await el("after-shelf").textContent(), /^[3٣]$/);
   assert.equal(await page.locator("html").getAttribute("dir"), "rtl");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -41,7 +43,10 @@ try {
   assert.match(await el("quantity-unavailable").textContent(), /Units still movable from this receipt: 1/);
   assert.equal(await el("projection").count(), 0);
   await page.locator("select").nth(1).selectOption("demo-c");
+  await el("destination").waitFor({ state: "detached" });
   await refresh();
+  assert.equal(await el("warehouse").textContent(), "South sample warehouse");
+  assert.equal(await el("shelf-code").textContent(), "A-01");
   assert.equal(await el("held").textContent(), "4");
   assert.equal(await el("receipt-remaining").textContent(), "0");
   assert.match(await el("receipt-complete").textContent(), /another receipt/);

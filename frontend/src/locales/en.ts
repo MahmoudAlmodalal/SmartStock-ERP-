@@ -2,6 +2,7 @@ export default {
   putawayPreview: {
     refresh: "Refresh preview",
     loading: "Loading preview…",
+    destination: "Destination",
     tryQuantity: "Quantity to preview",
     title: "Put-away preview",
     readOnly: "Preview only. No stock is moved.",
