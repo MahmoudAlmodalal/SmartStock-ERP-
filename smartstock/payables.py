@@ -111,7 +111,14 @@ def _bill_lot_records(access, order, bill, paired, currency, supplier):
 
 
 def post_bill(access, order, receipts, amount, reference):
-    settings = profile(access.company_id)
+    receipt_rows = posted_receipt_bill_lines(access, receipts)
+    profile_value = frappe.conf.get(LOT_EVIDENCE_PROFILE)
+    record_lots = isinstance(profile_value, dict) and profile_value.get(access.company_id) is True
+    return _post_bill_from_verified_rows(access, order, receipt_rows, amount, reference, record_lots=record_lots)
+
+
+def _post_bill_from_verified_rows(access, order, receipt_rows, amount, reference, *, record_lots):
+    settings = profile(access.company_id) or {}
     company = access.erpnext_company
     supplier = (settings.get("suppliers") or {}).get(order.supplier)
     if not supplier or not frappe.db.exists("Supplier", {"name": supplier, "disabled": 0}):
@@ -121,11 +128,8 @@ def post_bill(access, order, receipts, amount, reference):
     template_name = settings.get("purchase_tax_template")
     if template_name and not frappe.db.exists("Purchase Taxes and Charges Template", {"name": template_name, "company": company, "disabled": 0}):
         raise AccessError("payables_configuration", 409, "Configure an active purchase tax template of this company.")
-    receipt_rows = posted_receipt_bill_lines(access, receipts)
     items = [{"item_code": row["item_code"], "qty": float(row["qty"]), "rate": float(row["rate"]),
               "expense_account": clearing} for row in receipt_rows]
-    profile_value = frappe.conf.get(LOT_EVIDENCE_PROFILE)
-    record_lots = isinstance(profile_value, dict) and profile_value.get(access.company_id) is True
     with _as_erpnext():
         bill = frappe.get_doc({
             "doctype": "Purchase Invoice", "company": company, "supplier": supplier, "bill_no": reference,

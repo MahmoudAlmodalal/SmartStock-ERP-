@@ -595,6 +595,7 @@ def preview_supplier_bill(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("order_not_found", 404, "The supplier order was not found in this company.")
     if order.status not in {"partial", "received"} or order.invoice_reference or order.invoice_amount or order.purchase_invoice:
         raise AccessError("order_state", 409, "Only an order with unbilled posted receipts can be previewed.")
+    _require_no_partial_bill(access.company_id, order_id)
     raw = payload["lines"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
         not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
@@ -623,6 +624,14 @@ def preview_supplier_bill(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _require_no_partial_bill(company_id: str, order_id: str) -> None:
+    from smartstock.supplier_partial_bills import DOCTYPE
+
+    if frappe.db.exists(DOCTYPE, {"company": company_id, "supplier_order": order_id}):
+        raise AccessError("invoice_reconciliation_pending", 409,
+                          "Use verified lot-level history rather than the whole-order billing or return path.")
+
+
 def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     """Record the supplier bill against the posted receipts for a fully received order."""
     unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
@@ -633,6 +642,7 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
         raise AccessError("permission_denied", 403, "Invoice changes are not allowed.")
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    _require_no_partial_bill(access.company_id, order.name)
     reference = payload.get("reference")
     if not isinstance(reference, str) or not reference.strip() or len(reference.strip()) > 64:
         raise _invalid("reference", "Use 1 to 64 characters.")
@@ -725,6 +735,7 @@ def reverse_supplier_order(payload: dict[str, Any]) -> dict[str, Any]:
         frappe.db.set_value(SUPPLIER_ORDER, order.name, {"status": "cancelled"})
         _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor, "supplier_order_cancelled", {"status": "draft"}, {"status": "cancelled"})
         return _order_row(order.name)
+    _require_no_partial_bill(access.company_id, order.name)
     if order.purchase_invoice:
         payables.require_clear_supplier_return_credit(access, order.purchase_invoice)
     receipts = _receipts(order.name, for_update=True)

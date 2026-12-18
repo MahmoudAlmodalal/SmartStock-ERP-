@@ -918,6 +918,118 @@ class TestSupplierInvoice(IntegrationTestCase):
         print("PASS two-product incoming hold: only transferred units become allocatable for their own SKU", flush=True)
         print("PASS private put-away preview resolves the assigned warehouse label without exposing native identifiers", flush=True)
 
+    def test_native_first_supplier_bill_can_post_while_later_units_are_still_open_on_fixture(self):
+        import re
+        from uuid import uuid4
+
+        from smartstock.fixture_data import OWNER
+        from smartstock.payables import SUPPLIER_BILL_LOT
+        from smartstock.restore_fixture import FIXTURE_SITE
+        from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
+        from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
+        from smartstock.supplier_partial_bills import DOCTYPE, PROFILE, record_partial_bill_fixture
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Partial supplier billing is a disposable rehearsal only.")
+        company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+        self.assertEqual(company, "Fixture Company A")
+        accounts = frappe.get_doc("Company", company)
+        self.assertEqual(accounts.default_currency, "EUR")
+        with _as_erpnext():
+            supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": "Synthetic partial-bill supplier",
+                                       "supplier_group": frappe.db.get_value("Supplier Group", {"is_group": 0}, "name"),
+                                       "supplier_type": "Company"}).insert(ignore_permissions=True)
+        flags = {
+            PROFILE: {COMPANY_A: True}, SUPPLIER_PRICE_AGREEMENT_PROFILE: {COMPANY_A: True},
+            PROPOSAL_PROFILE: {COMPANY_A: True}, APPROVED_PRICE_PROFILE: {COMPANY_A: True},
+            "smartstock_supplier_payables": {COMPANY_A: {
+                "suppliers": {self.supplier: supplier.name},
+                "receipt_clearing_account": accounts.stock_adjustment_account,
+                "payable_account": accounts.default_payable_account,
+            }},
+        }
+        scope = {"company_id": COMPANY_A}
+        def counts():
+            return tuple(frappe.db.count(dt, {"company": company}) for dt in ("Stock Entry", "Stock Ledger Entry", "Purchase Invoice"))
+        def child(result):
+            return frappe.get_doc("Stock Entry", result["receipt_stock_entry"]).items[0].name
+        def request(order_id, receipt_line, quantity, amount, reference):
+            return {**scope, "order_id": order_id, "amount": amount, "reference": reference,
+                    "lines": [{"receipt_line_id": receipt_line, "quantity": quantity}]}
+        with patch.dict(frappe.conf, flags):
+            order = create_supplier_order({**scope, "supplier_id": self.supplier, "agreed_currency": "EUR",
+                                           "operation_reference": str(uuid4()), "lines": [{"product_id": PRODUCT_A, "quantity": 10,
+                                                                                           "agreed_unit_rate": "100"}]})["order_id"]
+            receive = {**scope, "order_id": order, "location_id": LOCATION_A1_A01}
+            initial = receive_supplier_order({**receive, "reference": "FIRST-PARTIAL-SUPPLIER-DELIVERY",
+                                              "lines": [{"product_id": PRODUCT_A, "quantity": 6}]})
+            base = counts()
+            a = request(order, child(initial), 6, "600.00", "PARTIAL-SUPPLIER-BILL-A")
+            with acting_as(SINGLE_RECEIVER):
+                self.assertEqual(code(self, lambda: record_partial_bill_fixture(a)), "permission_denied")
+            real_get_doc = frappe.get_doc
+
+            def fail_partial_claim(*args, **kwargs):
+                if args and isinstance(args[0], dict) and args[0].get("doctype") == DOCTYPE:
+                    raise RuntimeError("Synthetic partial bill register failure")
+                return real_get_doc(*args, **kwargs)
+
+            with patch.object(frappe, "get_doc", side_effect=fail_partial_claim):
+                with self.assertRaisesRegex(RuntimeError, "register failure"):
+                    record_partial_bill_fixture(a)
+            self.assertEqual(counts(), base)
+            self.assertFalse(frappe.db.exists(SUPPLIER_BILL_LOT, {"company": COMPANY_A, "supplier_order": order}))
+            first = record_partial_bill_fixture(a)
+            self.assertFalse(first["replayed"])
+            self.assertEqual(counts(), (base[0], base[1], base[2] + 1))
+            self.assertEqual(frappe.db.get_value("SmartStock Supplier Order", order, "status"), "partial")
+            self.assertEqual(record_partial_bill_fixture({**a, "reference": a["reference"].lower()}),
+                             {**first, "replayed": True})
+            self.assertEqual(code(self, lambda: record_partial_bill_fixture({**a, "amount": "601"})), "idempotency_conflict")
+            self.assertEqual(code(self, lambda: record_partial_bill_fixture(request(order, child(initial), 1, "100", "A-EXCESS"))),
+                             "bill_exceeds_unbilled")
+            self.assertEqual(code(self, lambda: record_supplier_invoice({**scope, "order_id": order, "amount": "600",
+                                                                         "reference": "LEGACY-A"})),
+                             "invoice_reconciliation_pending")
+            self.assertEqual(counts(), (base[0], base[1], base[2] + 1))
+
+            proposal = propose_outstanding_price({**scope, "order_id": order, "product_id": PRODUCT_A,
+                "operation_reference": str(uuid4()), "expected_open_units": 4, "expected_price_revision": 1, "expected_currency": "EUR",
+                "expected_unit_rate": "100", "proposed_unit_rate": "110", "reason": "Synthetic later rate"})
+            review = {**scope, "proposal_id": proposal["proposal_id"], "review_reason": "Independent review for later four units"}
+            self.assertEqual(code(self, lambda: approve_supplier_proposal(review)), "permission_denied")
+            with acting_as(OWNER):
+                self.assertEqual(approve_supplier_proposal(review)["status"], "approved")
+            later = receive_supplier_order({**receive, "reference": "SECOND-PARTIAL-SUPPLIER-DELIVERY"})
+            base = counts()
+            rhs = request(order, child(later), 4, "440.00", "PARTIAL-SUPPLIER-BILL-B")
+            link = frappe.db.get_value(SUPPLIER_BILL_LOT, {"supplier_order": order, "purchase_invoice": first["purchase_invoice"]}, "name")
+            frappe.db.set_value(SUPPLIER_BILL_LOT, link, "receipt_line_id", child(later))
+            try:
+                self.assertEqual(code(self, lambda: record_partial_bill_fixture(rhs)), "invoice_reconciliation_pending")
+                self.assertEqual(counts(), base)
+            finally:
+                frappe.db.set_value(SUPPLIER_BILL_LOT, link, "receipt_line_id", child(initial))
+            second = record_partial_bill_fixture(rhs)
+            self.assertNotEqual(second["purchase_invoice"], first["purchase_invoice"])
+            self.assertEqual(record_partial_bill_fixture(rhs), {**second, "replayed": True})
+            self.assertEqual(code(self, lambda: reverse_supplier_order(reversal(order, "return", "received"))),
+                             "invoice_reconciliation_pending")
+            self.assertEqual(counts(), (base[0], base[1], base[2] + 1))
+        self.assertEqual(frappe.db.count(DOCTYPE, {"company": COMPANY_A, "supplier_order": order}), 2)
+        self.assertEqual(frappe.db.count(AUDIT, {"company": COMPANY_A, "action": "supplier_partial_bill_recorded"}), 2)
+        lines = frappe.get_all(SUPPLIER_BILL_LOT, filters={"company": COMPANY_A, "supplier_order": order},
+                               fields=["purchase_invoice", "receipt_line_id", "billed_quantity", "unit_rate"])
+        self.assertCountEqual([(row.purchase_invoice, row.receipt_line_id, row.billed_quantity, Decimal(row.unit_rate)) for row in lines],
+                              [(first["purchase_invoice"], child(initial), 6, Decimal(100)),
+                               (second["purchase_invoice"], child(later), 4, Decimal(110))])
+        for result, amount in ((first, 600), (second, 440)):
+            header = frappe.db.get_value("Purchase Invoice", result["purchase_invoice"],
+                                         ["grand_total", "outstanding_amount", "update_stock"], as_dict=True)
+            self.assertEqual((Decimal(str(header.grand_total)), Decimal(str(header.outstanding_amount)), header.update_stock),
+                             (Decimal(amount), Decimal(amount), 0))
+        print("PASS first supplier bill posted while four units remained open, then approved second lot billed separately", flush=True)
+
     def test_native_freight_before_dispatch_changes_only_value_of_two_fixture_receipts(self):
         import re
 

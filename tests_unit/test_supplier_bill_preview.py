@@ -32,6 +32,7 @@ class TestSupplierBillPreview(unittest.TestCase):
                 "lines": [{"receipt_line_id": "LOT-A-LINE", "quantity": 2}]}
         access = SimpleNamespace(company_id=COMPANY_A, erpnext_company="Native A", capabilities=("manage_invoices",))
         db = Mock()
+        db.exists.return_value = None
         db.get_value.side_effect = [SimpleNamespace(status="partial", invoice_reference=None,
                                                   invoice_amount=0, purchase_invoice=None), "EUR"]
         native = [{"receipt_line_id": "LOT-A-LINE", "stock_entry": "LOT-A", "qty": Decimal(6), "rate": Decimal("110.00")}]
@@ -49,3 +50,21 @@ class TestSupplierBillPreview(unittest.TestCase):
         read.assert_called_once_with(access, [{"stock_entry": "LOT-A"}], for_update=False)
         db.set_value.assert_not_called()
         db.commit.assert_not_called()
+
+    def test_legacy_preview_holds_if_order_has_a_partial_bill_register(self):
+        body = {"company_id": COMPANY_A, "order_id": self.order_id,
+                "lines": [{"receipt_line_id": "LOT-A-LINE", "quantity": 2}]}
+        access = SimpleNamespace(company_id=COMPANY_A, capabilities=("manage_invoices",))
+        db = Mock()
+        db.get_value.return_value = SimpleNamespace(status="partial", invoice_reference=None, invoice_amount=0,
+                                                    purchase_invoice=None)
+        db.exists.return_value = "fixture-partial-claim"
+        with (
+            patch.object(suppliers, "require_company_access", return_value=access),
+            patch.object(suppliers.frappe, "conf", {suppliers.SUPPLIER_BILL_PREVIEW_PROFILE: {COMPANY_A: True}}, create=True),
+            patch.object(suppliers.frappe, "db", db, create=True),
+            patch.object(suppliers, "_receipts", side_effect=AssertionError("Read legacy balances after a partial bill")),
+            self.assertRaises(suppliers.AccessError) as blocked,
+        ):
+            suppliers.preview_supplier_bill(body)
+        self.assertEqual(blocked.exception.code, "invoice_reconciliation_pending")

@@ -2,7 +2,9 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 
-from smartstock.supplier_bill_matching import BillMatchError, BillSelection, ReceiptLotLine
+from smartstock.supplier_bill_matching import (
+    BillMatchError, BillSelection, ReceiptLotLine, supplier_bill_reference_key, supplier_bill_request_fingerprint,
+)
 from smartstock.supplier_bill_reconciliation import (
     InvoiceLotLink, PostedLotEvidence, SubmittedInvoiceLine, match_after_reconciliation, verified_billed_quantities,
 )
@@ -48,3 +50,32 @@ class TestSupplierBillReconciliation(unittest.TestCase):
         self.assertEqual(verified_billed_quantities(self.lots, lines, links, verified_invoice_coverage=True), {"lot-1": 5})
         matched = match_after_reconciliation(self.lots, lines, links, [BillSelection("lot-1", 1)], verified_invoice_coverage=True)
         self.assertEqual(matched[0].amount, Decimal(100))
+
+
+class TestSupplierBillOperationIdentity(unittest.TestCase):
+    def test_duplicate_supplier_reference_is_case_insensitive_but_company_and_supplier_scoped(self):
+        identified = supplier_bill_reference_key("company-a", "supplier-a", "INV-1")
+        self.assertEqual(identified, supplier_bill_reference_key("company-a", "supplier-a", "  inv-1 "))
+        self.assertNotEqual(identified, supplier_bill_reference_key("company-b", "supplier-a", "INV-1"))
+        self.assertNotEqual(identified, supplier_bill_reference_key("company-a", "supplier-b", "INV-1"))
+        self.assertNotEqual(identified, supplier_bill_reference_key("company-a", "supplier-a", "INV-2"))
+        for invalid in (None, " ", "X" * 65):
+            with self.subTest(invalid=invalid), self.assertRaises(BillMatchError) as error:
+                supplier_bill_reference_key("company-a", "supplier-a", invalid)
+            self.assertEqual(error.exception.code, "invalid_bill_reference")
+
+    def test_same_exact_selection_replays_only_with_matching_amount_currency_order_and_units(self):
+        lines = [BillSelection("receipt-child-a", 6), BillSelection("receipt-child-b", 4)]
+        def fingerprint(order="order-a", currency="EUR", cents=104000, selection=lines):
+            return supplier_bill_request_fingerprint(order, currency, cents, selection)
+
+        key = fingerprint()
+        self.assertEqual(key, fingerprint(selection=list(reversed(lines))))
+        self.assertNotEqual(key, fingerprint(order="order-b"))
+        self.assertNotEqual(key, fingerprint(currency="USD"))
+        self.assertNotEqual(key, fingerprint(cents=104001))
+        self.assertNotEqual(key, fingerprint(selection=[BillSelection("receipt-child-a", 5), lines[1]]))
+        self.assertNotEqual(key, fingerprint(selection=[BillSelection("receipt-child-c", 6), lines[1]]))
+        for invalid in ([lines[0], lines[0]], [BillSelection("receipt-child-a", True)], [], [object()]):
+            with self.subTest(invalid=invalid), self.assertRaises(BillMatchError):
+                fingerprint(selection=invalid)

@@ -7,6 +7,8 @@ immutable receipt rows and verified active billed quantities.
 
 from dataclasses import dataclass
 from decimal import Decimal
+from hashlib import sha256
+import json
 
 
 class BillMatchError(ValueError):
@@ -49,6 +51,43 @@ class MatchedBillLine:
     @property
     def amount(self) -> Decimal:
         return self.quantity * self.unit_rate
+
+
+def _canonical_digest(parts) -> str:
+    return sha256(json.dumps(parts, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def supplier_bill_reference_key(company_id: str, supplier_id: str, reference: str) -> str:
+    """Deduplicate the same reviewed supplier bill reference across its orders only."""
+    company = _reference(company_id)
+    supplier = _reference(supplier_id)
+    if not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 64:
+        raise BillMatchError("invalid_bill_reference", "Use a supplier bill reference of 1 to 64 characters.")
+    return _canonical_digest(["supplier-bill-reference-v1", company, supplier, reference.strip().casefold()])
+
+
+def supplier_bill_request_fingerprint(order_id: str, currency: str, amount_cents: int, selected: list[BillSelection]) -> str:
+    """Bind a bill replay to an order, currency, total and exact receipt line quantities.
+
+    Review-time rates are not taken from a browser; they are still reconciled with
+    immutable posted receipt rows by the caller. This pure helper does not post.
+    """
+    order = _reference(order_id)
+    if not isinstance(currency, str) or len(currency) != 3 or not currency.isascii() or not currency.isupper() or not currency.isalpha():
+        raise BillMatchError("invalid_bill_currency", "Use the verified company bill currency.")
+    if type(amount_cents) is not int or amount_cents < 1:
+        raise BillMatchError("invalid_bill_amount", "Use a positive invoice total in minor currency units.")
+    if not isinstance(selected, list) or not 1 <= len(selected) <= 100:
+        raise BillMatchError("empty_bill_selection", "Select 1 to 100 posted receipt lines.")
+    lines = {}
+    for line in selected:
+        if not isinstance(line, BillSelection):
+            raise BillMatchError("invalid_receipt_reference", "Choose an exact posted receipt line reference.")
+        key = _reference(line.receipt_line_id)
+        if key in lines:
+            raise BillMatchError("duplicate_bill_line", "Select each posted receipt line once.")
+        lines[key] = _units(line.quantity, 1)
+    return _canonical_digest(["supplier-bill-payload-v1", order, currency, amount_cents, sorted(lines.items())])
 
 
 def match_bill_lines(

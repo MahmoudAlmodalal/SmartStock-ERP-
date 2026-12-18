@@ -1,0 +1,172 @@
+"""Default-off, disposable-site rehearsal for the first bill on an open order."""
+
+from decimal import Decimal, InvalidOperation
+import re
+from uuid import uuid4
+
+import frappe
+
+from smartstock import payables
+from smartstock.access import AccessError, public_uuid, require_company_access
+from smartstock.orders import _invalid
+from smartstock.supplier_bill_matching import (BillMatchError, BillSelection, ReceiptLotLine,
+                                               supplier_bill_reference_key, supplier_bill_request_fingerprint)
+from smartstock.supplier_bill_reconciliation import (InvoiceLotLink, PostedLotEvidence, SubmittedInvoiceLine,
+                                                       match_after_reconciliation, verified_billed_quantities)
+
+DOCTYPE = "SmartStock Supplier Partial Bill"
+PROFILE = "smartstock_partial_supplier_bill_rehearsal"
+
+
+def _unverified():
+    return AccessError("invoice_reconciliation_pending", 409, "The complete native invoice and receipt history could not be verified.")
+
+
+def _supplier_and_currency(access, order):
+    profile = payables.profile(access.company_id) or {}
+    supplier = (profile.get("suppliers") or {}).get(order.supplier)
+    currency = frappe.db.get_value("Company", access.erpnext_company, "default_currency")
+    if (not supplier or not currency
+        or not frappe.db.exists("Supplier", {"name": supplier, "disabled": 0})):
+        raise _unverified()
+    return supplier, currency
+
+
+def _read_history(access, order, supplier, currency, source_rows):
+    claims = frappe.db.get_values(DOCTYPE, {"company": access.company_id, "supplier_order": order.name},
+                                  ["name", "native_supplier", "reference", "reference_key", "request_fingerprint",
+                                   "purchase_invoice", "currency", "amount"], as_dict=True, for_update=True)
+    native_ids = frappe.db.get_values("Purchase Invoice", {
+        "company": access.erpnext_company, "remarks": f"SmartStock supplier order {order.name}",
+    }, "name", as_dict=True, for_update=True)
+    invoice_ids = [row.purchase_invoice for row in claims]
+    if len(invoice_ids) != len(set(invoice_ids)) or {row.name for row in native_ids} != set(invoice_ids):
+        raise _unverified()
+
+    lots = {row["receipt_line_id"]: row for row in source_rows}
+    if len(lots) != len(source_rows):
+        raise _unverified()
+    claimed_invoices = {}
+    invoice_lines = []
+    for claim in claims:
+        if not claim.purchase_invoice or claim.native_supplier != supplier or claim.currency != currency:
+            raise _unverified()
+        head = frappe.db.get_value("Purchase Invoice", claim.purchase_invoice,
+                                   ["company", "supplier", "currency", "docstatus", "is_return", "update_stock",
+                                    "bill_no", "grand_total"], as_dict=True, for_update=True)
+        if (not head or head.company != access.erpnext_company or head.supplier != supplier or head.currency != currency
+            or head.docstatus != 1 or head.is_return or head.update_stock or head.bill_no != claim.reference
+            or frappe.db.exists("Purchase Invoice", {"company": access.erpnext_company, "return_against": claim.purchase_invoice,
+                                                     "is_return": 1, "docstatus": 1})):
+            raise _unverified()
+        try:
+            if (Decimal(str(head.grand_total)).quantize(payables.CENT) != Decimal(claim.amount)
+                or claim.reference_key != supplier_bill_reference_key(access.company_id, supplier, claim.reference)):
+                raise _unverified()
+        except (InvalidOperation, ValueError):
+            raise _unverified() from None
+        claimed_invoices[claim.purchase_invoice] = claim
+        items = frappe.db.get_values("Purchase Invoice Item",
+                                    {"parent": claim.purchase_invoice, "parenttype": "Purchase Invoice", "parentfield": "items"},
+                                    ["name", "item_code", "qty", "rate"], as_dict=True, for_update=True)
+        if not items:
+            raise _unverified()
+        for item in items:
+            try:
+                qty, rate = Decimal(str(item.qty)), Decimal(str(item.rate))
+                if not qty.is_finite() or qty != qty.to_integral_value():
+                    raise _unverified()
+            except (InvalidOperation, ValueError):
+                raise _unverified() from None
+            invoice_lines.append(SubmittedInvoiceLine(claim.purchase_invoice, item.name, item.item_code, int(qty), rate))
+
+    native_by_key = {(row.invoice_id, row.invoice_line_id): row for row in invoice_lines}
+    linked = frappe.db.get_values(payables.SUPPLIER_BILL_LOT, {"company": access.company_id, "supplier_order": order.name},
+                                  ["purchase_invoice", "invoice_line_id", "stock_entry", "receipt_line_id",
+                                   "billed_quantity", "unit_rate", "currency"], as_dict=True, for_update=True)
+    links = []
+    for link in linked:
+        source = lots.get(link.receipt_line_id)
+        line = native_by_key.get((link.purchase_invoice, link.invoice_line_id))
+        if (link.purchase_invoice not in claimed_invoices or not source or not line
+            or link.stock_entry != source["stock_entry"] or link.currency != currency or link.billed_quantity != line.qty):
+            raise _unverified()
+        try:
+            if Decimal(link.unit_rate) != line.rate:
+                raise _unverified()
+        except (InvalidOperation, ValueError):
+            raise _unverified() from None
+        links.append(InvoiceLotLink(link.purchase_invoice, link.invoice_line_id, link.receipt_line_id))
+
+    return lots, claimed_invoices, invoice_lines, links
+
+
+def record_partial_bill_fixture(payload):
+    """Fixture entry point using the SmartStock supplier order and native bill ledger; not whitelisted."""
+    from smartstock.suppliers import _locked_order, _payment_amount, _receipts, _record_audit
+
+    if not frappe.in_test or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", frappe.local.site):
+        raise AccessError("permission_denied", 403, "Partial billing requires a disposable fixture.")
+    expected = {"company_id", "order_id", "reference", "amount", "lines"}
+    if not isinstance(payload, dict) or set(payload) != expected:
+        raise _invalid("lines", "Select the exact supplier receipt lines to bill.")
+    access = require_company_access(public_uuid(payload["company_id"], "company_id"))
+    enabled = frappe.conf.get(PROFILE)
+    if (access.erpnext_company != "Fixture Company A" or "manage_invoices" not in access.capabilities
+        or not isinstance(enabled, dict) or enabled.get(access.company_id) is not True):
+        raise AccessError("permission_denied", 403, "Partial billing is not enabled for this fixture member.")
+    raw = payload["lines"]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 100 or any(
+        not isinstance(row, dict) or set(row) != {"receipt_line_id", "quantity"} for row in raw
+    ):
+        raise _invalid("lines", "Select exact posted receipt lines and whole quantities.")
+    selected = [BillSelection(row["receipt_line_id"], row["quantity"]) for row in raw]
+    amount = _payment_amount(payload["amount"])
+    frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
+    order = _locked_order(access.company_id, public_uuid(payload["order_id"], "order_id"))
+    if order.status not in {"partial", "received"} or order.invoice_reference or order.invoice_amount or order.purchase_invoice:
+        raise _unverified()
+    supplier, currency = _supplier_and_currency(access, order)
+    try:
+        key = supplier_bill_reference_key(access.company_id, supplier, payload["reference"])
+        digest = supplier_bill_request_fingerprint(order.name, currency, int(amount * 100), selected)
+    except BillMatchError as error:
+        raise AccessError(error.code, 409, str(error)) from error
+    claim = frappe.db.get_value(DOCTYPE, {"reference_key": key},
+                               ["supplier_order", "purchase_invoice", "request_fingerprint"], as_dict=True, for_update=True)
+    if claim and (claim.supplier_order != order.name or claim.request_fingerprint != digest):
+        raise AccessError("idempotency_conflict", 409, "This supplier reference already belongs to another bill.")
+    receipts = payables.posted_receipt_bill_lines(access, _receipts(order.name, for_update=True))
+    lot_rows, registered, invoice_lines, links = _read_history(access, order, supplier, currency, receipts)
+    posted = [PostedLotEvidence(ReceiptLotLine(row["receipt_line_id"], int(row["qty"]), row["rate"]), row["item_code"])
+              for row in receipts]
+    try:
+        if claim:
+            if claim.purchase_invoice not in registered:
+                raise _unverified()
+            verified_billed_quantities(posted, invoice_lines, links, verified_invoice_coverage=True)
+            claimed_lines = {link.receipt_line_id: row.qty for link in links
+                             for row in invoice_lines if link.invoice_id == claim.purchase_invoice
+                             and row.invoice_id == link.invoice_id and row.invoice_line_id == link.invoice_line_id}
+            if claimed_lines != {row.receipt_line_id: row.quantity for row in selected}:
+                raise _unverified()
+            return {"order_id": order.name, "purchase_invoice": claim.purchase_invoice, "replayed": True}
+        matched = match_after_reconciliation(posted, invoice_lines, links, selected, verified_invoice_coverage=True)
+    except BillMatchError as error:
+        raise AccessError(error.code, 409, str(error)) from error
+    billed_rows = [{**lot_rows[line.receipt_line_id], "qty": Decimal(line.quantity)} for line in matched]
+    savepoint = "partial_bill_" + uuid4().hex
+    frappe.db.savepoint(savepoint)
+    try:
+        reference = payload["reference"].strip()
+        bill = payables._post_bill_from_verified_rows(access, order, billed_rows, amount, reference, record_lots=True)
+        frappe.get_doc({"doctype": DOCTYPE, "company": access.company_id, "supplier_order": order.name,
+                        "native_supplier": supplier, "reference": reference, "reference_key": key, "request_fingerprint": digest,
+                        "purchase_invoice": bill, "currency": currency, "amount": str(amount)}).insert(ignore_permissions=True)
+        _record_audit(access.company_id, access.membership, f"supplier order {order.name}", access.actor,
+                      "supplier_partial_bill_recorded", {},
+                      {"purchase_invoice": bill, "amount": str(amount), "receipt_lines": len(billed_rows)})
+        return {"order_id": order.name, "purchase_invoice": bill, "replayed": False}
+    except Exception:
+        frappe.db.rollback(save_point=savepoint)
+        raise
