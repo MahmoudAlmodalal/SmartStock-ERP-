@@ -418,6 +418,27 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.click('[data-test="confirm"]');
   const panel = page.locator('[data-test="pending"]');
   await panel.waitFor();
+  const reference = await panel.locator('[data-test="pending-operation-reference"]').innerText();
+  assert.match(reference, /^[0-9a-f-]{36}$/);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: { writeText: async value => { window.smartstockCopiedFixtureRef = value; } }
+    });
+  });
+  const copy = panel.locator('[data-test="copy-pending-operation-reference"]');
+  await copy.click();
+  const copyFeedback = panel.locator('[data-test="pending-reference-copy-status"]');
+  await copyFeedback.getByText("Operation reference copied.", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.smartstockCopiedFixtureRef), reference);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: { writeText: async () => { throw new DOMException("Fixture clipboard denied", "NotAllowedError"); } }
+    });
+  });
+  await copy.click();
+  await copyFeedback.getByText(/copy it manually/).waitFor();
+  check("pending operation reference can be copied or read after clipboard denial without posting",
+    await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference && posts === 1);
   await panel.locator('[data-test="receipt-check-result"]').click();
   await panel.locator('[data-test="receipt-result-status"]').getByText(/No recorded result yet/).waitFor();
   check("an unconfirmed receipt check leaves the reference pending and blocks a new receipt",
