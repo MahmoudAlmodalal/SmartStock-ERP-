@@ -510,6 +510,53 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await page.context().close();
 }
 
+
+// A second tab can save a pending reference while the first displays an older result.
+{
+  const page = await open("single");
+  await page.selectOption('[data-test="product"]', { index: 1 });
+  await page.fill('[data-test="shelf-search"]', "A-01");
+  await page.getByRole("radio").first().check();
+  await page.fill('[data-test="quantity"]', "2");
+  await page.click('[data-test="review"]');
+  let posts = 0;
+  page.on("request", request => { if (isFixturePost(request, "post_receipt")) posts++; });
+  await scenario({ dropNext: true });
+  await page.click('[data-test="confirm"]');
+  const pending = page.locator('[data-test="pending"]');
+  await pending.locator('[data-test="receipt-check-result"]').click();
+  const view = pending.locator('[data-test="view-recorded-receipt"]');
+  await view.waitFor();
+  const oldReference = await pending.locator('[data-test="pending-operation-reference"]').innerText();
+  const other = await page.context().newPage();
+  try {
+    await other.goto(page.url());
+    await other.locator('[data-test="pending-operation-reference"]').waitFor();
+    const replacement = await other.evaluate(old => {
+      const key = Object.keys(localStorage).find(key => key.startsWith("smartstock:pending-receipt:"));
+      const previous = key && JSON.parse(localStorage.getItem(key));
+      if (previous?.operation_ref !== old) throw new Error("Expected the old receipt reference in both tabs");
+      const next = { ...previous, operation_ref: crypto.randomUUID(), quantity: "3" };
+      localStorage.setItem(key, JSON.stringify(next));
+      return next.operation_ref;
+    }, oldReference);
+    await view.click();
+    const reference = pending.locator('[data-test="pending-operation-reference"]');
+    await page.waitForFunction(expected =>
+      document.querySelector('[data-test="pending-operation-reference"]')?.textContent === expected, replacement);
+    assert.equal(await view.count(), 0);
+    assert.equal(await page.locator('[data-test="done"]').count(), 0);
+    assert.ok(await page.locator('[data-test="review"]').isDisabled());
+    await page.reload();
+    await pending.locator('[data-test="pending-operation-reference"]').waitFor();
+    check("opening an earlier recorded receipt preserves another tab's newer pending reference without a stock write",
+      await reference.innerText() === replacement &&
+      await page.locator('[data-test="review"]').isDisabled() && posts === 1);
+  } finally {
+    await page.context().close();
+  }
+}
+
 // 3. Uncertain submission: response dropped, reload, retry with the same reference.
 {
   const page = await open("both");

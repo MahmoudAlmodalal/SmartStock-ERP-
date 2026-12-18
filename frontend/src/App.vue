@@ -27,7 +27,7 @@ import Quotes from "./Quotes.vue";
 import BlindCountWorkspace from "./BlindCountWorkspace.vue";
 import { formatRoute, parseRoute, type Route, type View } from "./route";
 import { applyTheme, theme, THEMES, type Theme } from "./theme";
-import { clearPending, loadPending, newOperationRef, pendingKey, savePending } from "./pending";
+import { clearPending, loadPending, newOperationRef, pendingKey, releaseRecordedPending, savePending } from "./pending";
 import { directReceiptQuantity } from "./unit-quantity";
 
 const ctx = ref<Context | null>(null);
@@ -776,15 +776,13 @@ function viewRecordedReceipt() {
       busy.value || receiptResultBusy.value || view.value !== "receiving" ||
       !matchesPendingReceipt(checked.receipt, request)) return;
   receiptDiscardError.value = false;
+  let current: ReceiptRequest | null;
   try {
-    // Surface blocked browser storage instead of assuming the saved reference was removed.
-    localStorage.getItem(savedKey);
-    clearPending(localStorage, savedKey, request.operation_ref);
+    current = releaseRecordedPending(localStorage, savedKey, request);
   } catch {
     receiptDiscardError.value = true;
     return;
   }
-  const current = loadPending(localStorage, savedKey);
   if (current) {
     pending.value = current;
     return;
