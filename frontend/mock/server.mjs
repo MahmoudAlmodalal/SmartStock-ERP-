@@ -1356,13 +1356,14 @@ createServer(async (req, res) => {
     case "list_balances": {
       if (company(companyId) !== true) return;
       const rows = [];
+      const term = (q.get("search") || "").trim();
+      const needle = term.toLowerCase();
       const visible=[...Object.entries(PRODUCTS),...state.catalog.map(p=>[p.product_id,{...p,company:A,unit:p.unit_code}])];
       for (const [pid, p] of visible) {
         if (p.company !== companyId) continue;
         const locs = scope(state.user).filter((l) => state.stock.get(`${pid}|${l.id}`));
         if (!locs.length) continue;
-        const term = (q.get("search") || "").toLowerCase();
-        if (![p.sku,p.name,...locs.map(l => l.code)].some(v => v.toLowerCase().includes(term))) continue;
+        if (p.barcode !== term && ![p.sku,p.name,...locs.map(l => l.code)].some(v => v.toLowerCase().includes(needle))) continue;
         rows.push({
           product_id: pid, sku: p.sku, name: p.name, unit_code: p.unit,
           reserved_quantity: "0",

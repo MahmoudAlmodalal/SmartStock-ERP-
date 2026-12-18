@@ -23,7 +23,7 @@ from smartstock.fixture_data import (
     WAREHOUSE_B,
 )
 from smartstock.picking import confirm_pick
-from smartstock.stock_reads import list_shelf_contents
+from smartstock.stock_reads import list_balances, list_shelf_contents
 from smartstock.test_invitations import acting_as
 from smartstock.test_orders import balance, put_stock
 from smartstock.test_picking import reserved_orders
@@ -134,6 +134,14 @@ class TestShelfContents(IntegrationTestCase):
                 self.assertNotIn("barcode", result["shelves"][0]["items"][0])
                 self.assertEqual(list_shelf_contents(COMPANY_A, search=code[:-1])["shelves"], [])
                 self.assertEqual(list_shelf_contents(COMPANY_A, search=code.lstrip("0"))["shelves"], [])
+                balances = list_balances(COMPANY_A, search=f" {code} ")["balances"]
+                self.assertEqual(len(balances), 1)
+                self.assertEqual(balances[0]["sku"], "RAM-001")
+                self.assertEqual(balances[0]["total_quantity"], "4")
+                self.assertEqual([row["location_id"] for row in balances[0]["locations"]], [LOCATION_A1_A01])
+                self.assertNotIn("barcode", balances[0])
+                self.assertEqual(list_balances(COMPANY_A, search=code[:-1])["balances"], [])
+                self.assertEqual(list_balances(COMPANY_A, search=code.lstrip("0"))["balances"], [])
 
     def test_opening_a_shelf_does_not_include_the_other_shelf_with_its_printed_code(self):
         with signed_in_as(ADMINISTRATOR):

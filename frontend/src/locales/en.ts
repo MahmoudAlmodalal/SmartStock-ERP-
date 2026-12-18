@@ -88,7 +88,7 @@ export default {
   assignedPickHandoffExpired: "This code has expired. Generate a new one if needed.",
   assignedPickHandoffFailed: "The code could not be generated. Check the order is still confirmed and try again.",
   stockRefresh: "Refresh balances",
-  stockQuery: "Search by SKU, name or shelf",
+  stockQuery: "Search by SKU, name or shelf, or scan a barcode",
   globalSearch: "Search workspace",
   favorite: "Favorite",
   viewAll: "View all",

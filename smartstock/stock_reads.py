@@ -198,7 +198,7 @@ def list_balances(
             "company": company.company_id,
             **({"name": public_uuid(product_id, "product_id")} if product_id else {}),
         },
-        ["name", "sku", "item", "unit_code"],
+        ["name", "sku", "item", "unit_code", "barcode"],
         order_by="sku asc, name asc",
     )
     by_item = {p.item: p for p in products}
@@ -221,14 +221,15 @@ def list_balances(
         grouped.setdefault(row.item_code, []).append(row)
     # Total the whole authorized balance first, then page at product level.
     rows = []
-    needle = (search or "").strip().casefold()
+    term = (search or "").strip()
+    needle = term.casefold()
     names = {}
     if needle and by_item:
         names = dict(frappe.get_all("Item", {"name": ["in", list(by_item)]},
                                     ["name", "item_name"], as_list=True))
     for item, product in by_item.items():
         entries = grouped.get(item, [])
-        if needle and not any(needle in str(value).casefold() for value in (
+        if needle and product.barcode != term and not any(needle in str(value).casefold() for value in (
             product.sku, names.get(item, ""), *(locations[e.warehouse].location_code for e in entries)
         )):
             continue

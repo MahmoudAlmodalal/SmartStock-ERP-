@@ -114,10 +114,6 @@ const query = ref(new URLSearchParams(location.hash.split("?")[1]));
 const filter = ref("");
 const stockPage = ref(1);
 const stockUpdating = ref(false);
-const filtered = computed(() => balances.value.filter(b => {
-  const q = filter.value.trim().toLowerCase();
-  return !q || [b.sku, b.name ?? "", ...b.locations.map(l => l.location_code)].some(v => v.toLowerCase().includes(q));
-}));
 function navigate(target: View, q = "", stage = "") {
   const params = new URLSearchParams();
   if (q) params.set("q",q);
@@ -156,10 +152,12 @@ function searchStock(page = 1) {
   refreshId++;
   stockFailed.value = false;
   stockUpdating.value = true;
-  stockTimer = setTimeout(() => {
-    stockTimer = undefined;
-    if (view.value === "stock") void refreshStockSearch();
-  }, 200);
+  stockTimer = setTimeout(submitStockSearch, 200);
+}
+function submitStockSearch() {
+  if (stockTimer === undefined) return;
+  cancelStockTimer();
+  if (view.value === "stock") void refreshStockSearch();
 }
 let generation = 0;
 let refreshId = 0;
@@ -870,12 +868,12 @@ const movementColumns=computed(()=>[
           <p v-if="view === 'stock' && reportFailed" role="alert" class="mb-2 text-sm text-red-800 dark:text-red-300" data-test="report-error">{{ t("reportDownloadFailed") }}</p>
           <button v-if="view === 'stock'" type="button" class="mb-2 ms-2 min-h-11 rounded border border-slate-500 px-3 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600" data-test="stock-refresh"
             :disabled="stockUpdating || expired || offline" @click="refreshVisibleStock">{{ t("stockRefresh") }}</button>
-          <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
+          <label v-if="view === 'stock'" class="stock-filter"><Search :size="18"/><input type="search" v-model="filter" @input="searchStock()" @keydown.enter.prevent="submitStockSearch" data-test="stock-filter" :aria-label="t('stockQuery')" :placeholder="t('stockQuery')" /></label>
           <p v-if="view === 'stock' && stockUpdating" role="status" class="subtle" data-test="stock-updating">{{ t("loading") }}</p>
           <Pager v-if="view === 'stock' && !stockUpdating && !stockFailed" :total="balanceTotal" :page="stockPage" @change="searchStock" />
           <p v-if="balances.length < balanceTotal && (view !== 'stock' || (!stockUpdating && !stockFailed))" class="subtle">{{ t("stockRange",{count:balances.length,total:balanceTotal}) }}</p>
-          <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !(view === 'stock' ? filtered : balances).length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
-          <div v-for="b in (view === 'stock' ? (stockUpdating || stockFailed ? [] : filtered) : balances)" :key="b.product_id" class="mb-3" data-test="balance">
+          <p v-if="!stockFailed && (view !== 'stock' || !stockUpdating) && !balances.length" class="subtle">{{ t(filter && view === 'stock' ? "stockEmpty" : "noBalances") }}</p>
+          <div v-for="b in (view === 'stock' && (stockUpdating || stockFailed) ? [] : balances)" :key="b.product_id" class="mb-3" data-test="balance">
             <p class="balance-line"><span class="code">{{ b.sku }}</span><span>{{ t("statAvailable") }} <strong class="num">{{ fmt(b.available_quantity) }}</strong></span>
               <span>{{ t("statReserved") }} {{ fmt(b.reserved_quantity) }}</span><span>{{ t("total") }}: <span class="num" data-test="total">{{ totalFor(b) }}</span> {{ b.unit_code }}</span></p>
             <table class="mt-1 w-full text-sm">

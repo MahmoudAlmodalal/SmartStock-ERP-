@@ -90,7 +90,7 @@ const de: typeof en = {
   assignedPickHandoffExpired: "Der Code ist abgelaufen. Erstellen Sie bei Bedarf einen neuen.",
   assignedPickHandoffFailed: "Der Code konnte nicht erstellt werden. Prüfen Sie, ob der Auftrag noch bestätigt ist, und versuchen Sie es erneut.",
   stockRefresh: "Bestand aktualisieren",
-  stockQuery: "SKU, Name oder Regal suchen",
+  stockQuery: "SKU, Name oder Regal suchen oder Barcode scannen",
   globalSearch: "Arbeitsbereich durchsuchen",
   favorite: "Favorit",
   viewAll: "Alle anzeigen",

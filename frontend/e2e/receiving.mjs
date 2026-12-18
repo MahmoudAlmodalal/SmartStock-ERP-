@@ -127,6 +127,29 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const csvText = (await import("node:fs")).readFileSync(csvPath, "utf8");
   check("the stock report downloads as a CSV with the header and both shelves", download.suggestedFilename() === "stock-report.csv" && csvText.includes("warehouse,shelf,sku,unit,on_hand,reserved,available") && csvText.includes("A-01") && csvText.includes("B-03"));
   await shot(page, "erp-stock-report");
+  const stockScan = page.locator('[data-test="stock-filter"]');
+  const stockBarcode = "000918273645";
+  const scanned = [];
+  const recordScan = request => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith(".list_balances") && url.searchParams.get("search") === stockBarcode) scanned.push(request.method());
+  };
+  page.on("request", recordScan);
+  try {
+    await stockScan.fill(stockBarcode.slice(0, -1));
+    await stockScan.press("Enter");
+    await page.getByText("No matching stock").waitFor();
+    await stockScan.fill(stockBarcode);
+    await stockScan.press("Enter");
+    await page.locator('[data-test="balance"]').filter({ hasText: "RAM-001" }).waitFor();
+    await stockScan.fill("A-01");
+    await stockScan.press("Enter");
+    await page.locator('[data-test="balance"]').filter({ hasText: "RAM-001" }).waitFor();
+    check("Stock accepts the exact scanned barcode with leading zeroes but not its prefix",
+      JSON.stringify(scanned) === JSON.stringify(["GET"]));
+  } finally {
+    page.off("request", recordScan);
+  }
   const link = page.locator('a[data-shelf]').filter({ hasText: "A-01" }).first();
   const href = await link.getAttribute("href");
   const linkedShelf = new URLSearchParams(href.split("?")[1]).get("shelf");
