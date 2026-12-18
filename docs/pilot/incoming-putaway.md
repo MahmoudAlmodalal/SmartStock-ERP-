@@ -10,6 +10,10 @@ The [populated restore rehearsal](https://github.com/MahmoudAlmodalal/SmartStock
 
 The [verified preview counts](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49413194608) distinguish two units on the bench, two still belonging to the selected receipt, and two available on the shelf. After the remaining move they read zero, zero, and four. The [preview-state tests](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49414784596) reject stale results when the operator or source receipt changes. The read-only panel has no public route or submit action. These are engineering checks, not sign-off on an operator pilot.
 
+The [concurrent stock fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50340502758) sent simultaneous requests from two independently authorized accounts for the last two ordinary units on receipt A. One transfer committed, the other was refused, and receipt B's units on the same bench stayed on hold. Exact replay returned the existing transfer without adding a receipt or bill. The [dedicated restore](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50348414296) matched the winning register record, its ERPNext transfer and transfer line, and the two signed ledger entries on an isolated restored site.
+
+The [two-shelf fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50352166450) refused a destination in another warehouse, even for an account assigned to both warehouses. Two authorized workers moved one unit each from receipt B to different approved shelves in the original warehouse. Both transfers matched their recorded destinations, repeating each request recovered its original movement, and receipt A gained no transfer record. No new receipt or bill was posted. This was a server fixture, not an enabled operator screen.
+
 ## Before enabling the operator workflow
 
 | Scenario to validate in SmartStock | Evidence required |
@@ -19,7 +23,7 @@ The [verified preview counts](https://github.com/MahmoudAlmodalal/SmartStock-ERP
 | Separate tracked and exception flows | Match each required serial or batch and put away only what was physically verified. Unreadable serials and damaged, unexpected or excess units remain unavailable and are reviewed separately. Do not infer an identity or introduce opening stock. |
 | Accounting, audit and restore | Match the exact receipt child and native transfer, actor, shelf and quantity. Moving stock creates neither a receipt nor a bill. Restore the test site with a populated operation register and prove the same retry still recovers the original movement. |
 
-Before any pilot write, bind the reference to the company and canonical payload, verify the exact native movement, and recheck role, approved hold and available remainder in the same transaction that records the transfer. Keep unresolved histories blocked rather than treating an unknown result as a new move. The fixture verifies a durable operation register after restore, but does not establish two simultaneous writers, a user-facing posting retry, or operator acceptance.
+Before any pilot write, bind the reference to the company and canonical payload, verify the exact native movement, and recheck role, approved hold and available remainder in the same transaction that records the transfer. Keep unresolved histories blocked rather than treating an unknown result as a new move. The fixture verifies concurrent writes and a durable operation register for ordinary units. A user-facing posting retry, serial and batch cases, and operator acceptance are still unverified.
 
 ## Operator handoff for a supervised rehearsal
 

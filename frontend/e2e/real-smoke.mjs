@@ -339,6 +339,28 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
       await pending.locator('[data-test="pending-operation-reference"]').innerText() === snapshot.next &&
       await pending.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"],[data-test="view-recorded-receipt"]').count() === 0 &&
       await stale.locator('[data-test="review"]').isDisabled() && writes === 0);
+    const beforeCopy = await readShelf();
+    const handoff = pending.locator('[data-test="pending-operations-handoff"]');
+    await stale.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new DOMException("Fixture denied copy", "NotAllowedError")) },
+      });
+    });
+    const fallback = handoff.locator('[data-test="pending-handoff-text"]');
+    assert.equal(await fallback.count(), 0);
+    await handoff.locator('[data-test="copy-operations-handoff"]').click();
+    await fallback.waitFor();
+    const lines = (await fallback.innerText()).split("\n");
+    const afterCopy = await readShelf();
+    check("real: manual handoff preserves the current unresolved reference, exact shelf and unchanged ledger",
+      lines.includes("Pending operation reference: " + snapshot.next) &&
+      !lines.some(line => line.includes(sent.body.operation_ref)) &&
+      lines.includes("SKU: RAM-001") &&
+      lines.includes("Quantity: 4 " + sent.body.expected_unit_code) &&
+      lines.some(line => /^Shelf: .+ \/ A-01$/.test(line)) &&
+      writes === 0 && afterCopy.total === beforeCopy.total && afterCopy.quantity === beforeCopy.quantity &&
+      await stale.locator('[data-test="review"]').isDisabled());
   } finally {
     if (snapshot) await page.evaluate(({ key, original }) => localStorage.setItem(key, original), snapshot);
     await stale.close();
