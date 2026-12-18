@@ -1086,6 +1086,7 @@ export default {
     quote_not_found: "This sales record was not found.",
     quote_expired: "This quote has expired.",
     marketplace_hold: "Reconcile the marketplace update before fulfilling the order.",
+    supplier_payment_invoice_changed: "The supplier invoice changed after review. This attempt posted no payment. Reload and review the current invoice.",
     supplier_payment_draft_mismatch: "The payment draft did not match the invoice and payment details. This attempt posted no payment. Review the invoice before retrying.",
     payables_configuration: "Configure the approved supplier and accounts before posting.",
     return_quarantine_unavailable: "The returns quarantine must be active and separate from saleable shelves.",

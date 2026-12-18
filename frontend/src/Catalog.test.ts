@@ -253,7 +253,8 @@ describe("catalog product editor", () => {
     expect(submit.disabled).toBe(true);
     expect(root.querySelector<HTMLButtonElement>('[data-test="order-return"]')!.disabled).toBe(true);
     expect(root.querySelector('[data-test="supplier-payment-pending"]')?.textContent).toContain("PINV-1");
-    expect(record).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: "pay-order", amount: "15.25", reference: "FIXTURE-REF" });
+    expect(record).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: "pay-order", amount: "15.25",
+      reference: "FIXTURE-REF", expected_invoice: "PINV-1" });
     root.querySelector<HTMLButtonElement>('[data-test="supplier-payment-check"]')!.click();
     await flush();
     expect(read).toHaveBeenCalledExactlyOnceWith("company", "pay-order");

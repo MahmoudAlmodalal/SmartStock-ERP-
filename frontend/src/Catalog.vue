@@ -811,7 +811,7 @@ async function sendSupplierPayment(attempt: SupplierPaymentAttempt, retry: boole
   error.value = null;
   supplierPaymentOutcome.value = null;
   try {
-    const order = await api.recordSupplierPayment(attempt.request);
+    const order = await api.recordSupplierPayment({ ...attempt.request, expected_invoice: attempt.invoiceId });
     if (!returnViewActive) return;
     const outcome = matchSupplierPayment(attempt, [order]);
     if (outcome.state !== "found") throw new ApiError("server", 502, "Missing matching payment allocation.");

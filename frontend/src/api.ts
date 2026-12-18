@@ -89,6 +89,7 @@ export type ApiErrorCode =
   | "return_quarantine_unavailable"
   | "payables_configuration"
   | "supplier_payment_draft_mismatch"
+  | "supplier_payment_invoice_changed"
   | "server"
   | "unknown";
 
@@ -171,6 +172,7 @@ const KNOWN: ApiErrorCode[] = [
   "return_quarantine_unavailable",
   "payables_configuration",
   "supplier_payment_draft_mismatch",
+  "supplier_payment_invoice_changed",
   "authentication_required",
   "permission_denied",
   "company_inactive",
@@ -732,7 +734,7 @@ export const api = {
     call<SupplierOrder>("POST", "reverse_supplier_order", body).then((r) => r.data),
   recordSupplierInvoice: (body: { company_id: string; order_id: string; amount: string; reference: string }): Promise<SupplierOrder> =>
     call<SupplierOrder>("POST", "record_supplier_invoice", body).then((r) => r.data),
-  recordSupplierPayment: (body: { company_id: string; order_id: string; amount: string; reference: string }) =>
+  recordSupplierPayment: (body: { company_id: string; order_id: string; amount: string; reference: string; expected_invoice?: string }) =>
     call<SupplierOrder>("POST", "record_supplier_payment", body).then((r) => r.data),
   printBuildPickList: (company_id: string, work_order: string) =>
     call<{ html: string }>("GET", "print_build_pick_list", { company_id, work_order, locale: locale.value }).then((r) => r.data.html),

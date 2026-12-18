@@ -659,7 +659,7 @@ def record_supplier_invoice(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def record_supplier_payment(payload):
-    unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference"})
+    unknown = sorted(set(payload) - {"company_id", "order_id", "amount", "reference", "expected_invoice"})
     if unknown:
         raise _invalid(unknown[0], "Not accepted.")
     access = require_company_access(public_uuid(payload.get("company_id"), "company_id"))
@@ -670,8 +670,19 @@ def record_supplier_payment(payload):
     if not isinstance(reference, str) or not 1 <= len(reference.strip()) <= 64:
         raise _invalid("reference", "Use 1 to 64 characters for the payment reference.")
     reference = reference.strip()
+    expected_invoice = payload.get("expected_invoice")
+    if "expected_invoice" in payload and (
+        not isinstance(expected_invoice, str) or not expected_invoice or expected_invoice.strip() != expected_invoice
+        or len(expected_invoice) > 140
+    ):
+        raise _invalid("expected_invoice", "Use the exact invoice shown during review.")
     frappe.db.get_value("SmartStock Company", access.company_id, "name", for_update=True)
     order = _locked_order(access.company_id, public_uuid(payload.get("order_id"), "order_id"))
+    # The current browser always sends its reviewed invoice. Omission remains
+    # supported for existing callers which did not previously send the field.
+    if expected_invoice is not None and order.purchase_invoice != expected_invoice:
+        raise AccessError("supplier_payment_invoice_changed", 409,
+                          "The supplier invoice changed since review. This attempt posted no payment.")
     if order.purchase_invoice:
         same_reference = [row for row in payables.invoice_payments(order.purchase_invoice, access.erpnext_company)
                           if (row.reference or "").casefold() == reference.casefold()]

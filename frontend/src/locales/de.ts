@@ -1088,6 +1088,7 @@ const de: typeof en = {
     quote_not_found: "Dieser Verkaufsdatensatz wurde nicht gefunden.",
     quote_expired: "Dieses Angebot ist abgelaufen.",
     marketplace_hold: "Die Marktplatzänderung muss vor der Abwicklung geprüft werden.",
+    supplier_payment_invoice_changed: "Die Lieferantenrechnung hat sich seit der Prüfung geändert. Bei diesem Versuch wurde keine Zahlung erfasst. Lade und prüfe die aktuelle Rechnung.",
     supplier_payment_draft_mismatch: "Der Zahlungsentwurf passte nicht zur Rechnung und zu den Zahlungsdaten. Bei diesem Versuch wurde keine Zahlung erfasst. Prüfe die Rechnung vor einem neuen Versuch.",
     payables_configuration: "Vor der Buchung den freigegebenen Lieferanten und die Konten zuordnen.",
     return_quarantine_unavailable: "Die Retourenquarantäne muss aktiv und von Verkaufsbeständen getrennt sein.",

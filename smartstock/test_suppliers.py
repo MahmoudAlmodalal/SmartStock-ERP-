@@ -1438,8 +1438,15 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual([frappe.db.count(kind) for kind in ("Stock Entry", "Stock Ledger Entry")], stock_before)
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: invoice_lot_evidence(COMPANY_A, self.order)), "permission_denied")
-            payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
+            payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1", "expected_invoice": invoice.name}
             original_payment_count = frappe.db.count("Payment Entry", {"company": company})
+            with patch("smartstock.payables.post_payment") as should_not_post:
+                self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "expected_invoice": "OLD-PINV"})),
+                                 "supplier_payment_invoice_changed")
+                self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "expected_invoice": " "})),
+                                 "validation_error")
+                should_not_post.assert_not_called()
+            self.assertEqual(frappe.db.count("Payment Entry", {"company": company}), original_payment_count)
 
             def misdirected_draft(*args, **kwargs):
                 draft = get_payment_entry(*args, **kwargs)
@@ -1455,7 +1462,10 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["native_payment_allocations"]["count"], 0)
             paid = record_supplier_payment(payment)
             self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])
+            self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "expected_invoice": "OLD-PINV"})),
+                             "supplier_payment_invoice_changed")
             self.assertEqual(frappe.db.get_value("Payment Entry", paid["payment_entry"], "docstatus"), 1)
+            print("PASS supplier payment binds the reviewed invoice before posting or replay", flush=True)
             self.assertEqual(float(paid["outstanding_amount"]), 25)
             print("PASS supplier payment draft: unrelated invoice blocked before any payment or ledger change", flush=True)
             self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "amount": "14"})), "idempotency_conflict")

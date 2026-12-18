@@ -5791,7 +5791,8 @@ if (results.every(([, ok]) => ok)) {
       await finance.locator('[data-test="supplier-payment-confirmed"]').getByText(payment.data.payment_entry, { exact: true }).waitFor();
       await holdPayment.waitFor({ state: "detached" });
       check("real: a lost supplier payment reply recovers the original exact allocation without another ledger write",
-        payment.body.amount === "1.25" && paymentPosts === 1 && paymentEvidence.orders.length === 1
+        payment.body.amount === "1.25" && payment.body.expected_invoice === paymentBill.data.purchase_invoice &&
+          paymentPosts === 1 && paymentEvidence.orders.length === 1
           && paymentEvidence.orders[0].purchase_invoice === paymentBill.data.purchase_invoice
           && paymentEvidence.orders[0].payments.length === 1
           && paymentEvidence.orders[0].payments[0].payment_entry === payment.data.payment_entry
