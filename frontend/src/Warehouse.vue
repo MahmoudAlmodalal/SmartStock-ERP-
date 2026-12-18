@@ -7,6 +7,12 @@ import { numberFormat, t } from "./i18n";
 const props = defineProps<{ companyId: string; warehouse?:string; initial?: string }>();
 const data = ref<ShelfContents | null>(null);
 const search = ref(props.initial ?? "");
+const searchInput = ref<HTMLInputElement>();
+const filtered = computed(() => search.value.trim().length > 0);
+function clearSearch() {
+  search.value = "";
+  searchInput.value?.focus();
+}
 const error = ref<ApiError | null>(null);
 const loaded = ref(false);
 const canRetry = computed(() => {
@@ -84,7 +90,7 @@ const input = "field";
       <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">{{ t("warehouseIntro") }}</p>
       <label class="mt-3 block text-sm font-medium">
         {{ t("warehouseSearch") }}
-        <input v-model="search" :class="input" type="search" data-test="warehouse-search" />
+        <input ref="searchInput" v-model="search" :class="input" type="search" data-test="warehouse-search" />
       </label>
 
       <div v-if="error" class="mt-3 rounded border border-red-600 bg-red-50 p-3 text-red-900">
@@ -94,6 +100,12 @@ const input = "field";
       <p v-else-if="!loaded" role="status" class="mt-3 text-sm">{{ t("loading") }}</p>
       <template v-else-if="data">
         <Pager :total="data.total" :page="data.page" @change="load"/>
+        <div v-if="filtered" class="mt-3 flex flex-wrap items-center gap-2">
+          <p role="status" data-test="warehouse-filtered-totals">{{ t("warehouseFilteredTotals") }}</p>
+          <button type="button" class="action" data-test="warehouse-clear-search" @click="clearSearch">
+            {{ t("warehouseClearSearch") }}
+          </button>
+        </div>
         <dl class="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4" data-test="warehouse-stats">
           <div>
             <dt class="text-slate-600 dark:text-slate-300">{{ t("statShelves") }}</dt>

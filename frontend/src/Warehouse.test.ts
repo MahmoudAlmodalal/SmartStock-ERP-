@@ -71,6 +71,24 @@ describe("warehouse shelf search", () => {
     expect(shownShelf()).toBe("B-03");
   });
 
+  it("labels filtered quantities and clears just the search while keeping the same warehouse", async () => {
+    const fetch = vi.spyOn(api, "shelfContents").mockResolvedValueOnce(shelf("ALL"))
+      .mockResolvedValueOnce(shelf("MATCH")).mockResolvedValueOnce(shelf("ALL"));
+    mount("WH-A");
+    await finish();
+    expect(root.querySelector('[data-test="warehouse-filtered-totals"]')).toBeNull();
+    search(" RAM ");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(shownShelf()).toBe("MATCH");
+    expect(root.querySelector('[data-test="warehouse-filtered-totals"]')?.getAttribute("role")).toBe("status");
+    root.querySelector<HTMLButtonElement>('[data-test="warehouse-clear-search"]')!.click();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetch.mock.calls).toEqual([["company", undefined, 1, "WH-A"], ["company", "RAM", 1, "WH-A"],
+      ["company", undefined, 1, "WH-A"]]);
+    expect(root.querySelector('[data-test="warehouse-filtered-totals"]')).toBeNull();
+    expect(shownShelf()).toBe("ALL");
+  });
+
   it("ignores an earlier failure even during the debounce for the latest search", async () => {
     const earlier = pending();
     vi.spyOn(api, "shelfContents").mockReturnValueOnce(earlier.promise).mockResolvedValueOnce(shelf("A-01"));

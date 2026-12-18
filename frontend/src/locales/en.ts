@@ -239,6 +239,8 @@ export default {
   warehouseIntro: "Everything the company holds, shelf by shelf. Quantities come live from the stock ledger.",
   warehouseSearch: "Search shelf, SKU or product",
   warehouseEmpty: "No shelf matches.",
+  warehouseFilteredTotals: "Totals reflect this search. Clear it to see all stock in this view.",
+  warehouseClearSearch: "Clear search",
   warehouseShelfEmpty: "This shelf is empty.",
   stagingTitle: "In staging",
   stagingHelp: "Picked for orders, waiting for dispatch.",

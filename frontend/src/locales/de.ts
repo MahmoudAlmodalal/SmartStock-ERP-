@@ -241,6 +241,8 @@ const de: typeof en = {
   warehouseIntro: "Alles, was das Unternehmen hält – Regal für Regal. Mengen kommen live aus dem Lagerbuch.",
   warehouseSearch: "Regal, SKU oder Produkt suchen",
   warehouseEmpty: "Kein Regal passt.",
+  warehouseFilteredTotals: "Die Summen beziehen sich auf diese Suche. Lösche sie, um den gesamten Bestand dieser Ansicht zu sehen.",
+  warehouseClearSearch: "Suche löschen",
   warehouseShelfEmpty: "Dieses Regal ist leer.",
   stagingTitle: "Im Staging",
   stagingHelp: "Für Aufträge kommissioniert, wartet auf den Versand.",
