@@ -1,13 +1,18 @@
 """Shelf-first warehouse view tests. Run on a fixture site: bench run-tests --app smartstock."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from smartstock.access import AccessError
+from smartstock.catalog import create_product
 from smartstock.fixture_data import (
     ADMINISTRATOR,
     COMPANY_A,
     COMPANY_B,
+    ITEM_A,
+    ITEM_B,
     LOCATION_A1_A01,
     LOCATION_A2_A01,
     OWNER,
@@ -83,6 +88,32 @@ class TestShelfContents(IntegrationTestCase):
             self.assertTrue(all(i["sku"] == "RAM-001" for s in by_sku["shelves"] for i in s["items"]))
             self.assertEqual(by_sku["totals"]["on_hand"], "4")
             self.assertEqual(list_shelf_contents(COMPANY_A, search="nothing-here")["shelves"], [])
+
+    def test_warehouse_reads_item_names_in_one_company_batch(self):
+        with signed_in_as(ADMINISTRATOR):
+            extra = create_product({
+                "company_id": COMPANY_A,
+                "sku": "WAREHOUSE-NAME-BATCH",
+                "name": "Unstocked batch fixture",
+                "unit_code": "pcs",
+            })
+            item = frappe.db.get_value("SmartStock Company Product", extra["product_id"], "item")
+            label = frappe.db.get_value("Item", ITEM_A, "item_name")
+            put_stock(4)
+            with (
+                patch.object(frappe, "get_all", wraps=frappe.get_all) as all_rows,
+                patch.object(frappe.db, "get_value", wraps=frappe.db.get_value) as one_value,
+            ):
+                result = list_shelf_contents(COMPANY_A, search=label)
+            calls = [c for c in all_rows.call_args_list if c.args and c.args[0] == "Item"]
+            self.assertEqual(len(calls), 1)
+            names = calls[0].args[1]["name"][1]
+            self.assertIn(ITEM_A, names)
+            self.assertIn(item, names)
+            self.assertNotIn(ITEM_B, names)
+            self.assertFalse(any(c.args and c.args[0] == "Item" for c in one_value.call_args_list))
+            self.assertEqual(result["totals"]["on_hand"], "4")
+            self.assertEqual(result["shelves"][0]["items"][0]["name"], label)
 
     def test_exact_barcode_reads_only_stock_in_assigned_warehouses(self):
         # Use one session for rollback; change only the app actor for the second read.

@@ -317,9 +317,11 @@ def list_shelf_contents(
             ["name", "sku", "item", "unit_code", "barcode"],
         )
     }
-    item_names = {
-        item: frappe.db.get_value("Item", item, "item_name") for item in products
-    }
+    # Batch names for the authorized company's products; large catalogs should
+    # not issue a separate Item read for every SKU on each shelf search.
+    item_names = dict(frappe.get_all(
+        "Item", {"name": ["in", list(products)]}, ["name", "item_name"], as_list=True,
+    )) if products else {}
     by_erp = {row.erpnext_warehouse: row for row in locations}
     bins = (
         frappe.get_all(
@@ -339,7 +341,7 @@ def list_shelf_contents(
             {
                 "product_id": product.name,
                 "sku": product.sku,
-                "name": item_names[product.item],
+                "name": item_names.get(product.item),
                 "barcode": product.barcode,
                 "unit_code": product.unit_code,
                 "quantity": row.actual_qty,
@@ -388,7 +390,7 @@ def list_shelf_contents(
             and product_matches(
                 term,
                 products[row.item_code].sku,
-                item_names[row.item_code],
+                item_names.get(row.item_code),
                 products[row.item_code].barcode,
             )
         ]
@@ -398,7 +400,7 @@ def list_shelf_contents(
                     {
                         "product_id": products[row.item_code].name,
                         "sku": products[row.item_code].sku,
-                        "name": item_names[products[row.item_code].item],
+                        "name": item_names.get(row.item_code),
                         "unit_code": products[row.item_code].unit_code,
                         "quantity": row.actual_qty,
                         "reserved_quantity": row.reserved_stock or 0,
