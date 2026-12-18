@@ -219,15 +219,6 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
   const tally = request => { if (isFixturePost(request, "post_receipt")) writes++; };
   page.on("request", tally);
   try {
-    let warned = false;
-    page.once("dialog", async dialog => {
-      warned = /does not reverse any stock/i.test(dialog.message());
-      await dialog.dismiss();
-    });
-    await page.locator('[data-test="discard-pending-receipt"]').click();
-    assert.ok(warned);
-    check("real: cancelling discard keeps the original receipt reference available without a stock write",
-      writes === 0 && await page.locator('[data-test="pending"]').isVisible());
     await page.locator('[data-test="receipt-check-result"]').click();
     const result = page.locator('[data-test="receipt-result-status"]');
     await result.getByText(new RegExp(sent.data.movement_id)).waitFor();
@@ -259,10 +250,16 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
       localStorage.setItem(key, JSON.stringify(next));
       return { key, original, next: next.operation_ref };
     }, sent.body.operation_ref);
-    await pending.locator('[data-test="retry-pending"]').click();
-    await pending.locator('[data-test="pending-retry-notice"]').waitFor();
-    check("real: stale receipt retry adopts the newer local reference without a stock write",
+    await pending.locator('[data-test="receipt-check-result"]').click();
+    await pending.locator('[data-test="pending-check-notice"]').waitFor();
+    check("real: a status check from a stale tab adopts the newer local reference without a stock write",
       await pending.locator('[data-test="pending-operation-reference"]').innerText() === snapshot.next &&
+      await stale.locator('[data-test="review"]').isDisabled() && writes === 0);
+    await pending.locator('[data-test="receipt-check-result"]').click();
+    await pending.locator('[data-test="pending-operations-handoff"]').waitFor();
+    check("real: unconfirmed receipt remains held for Operations with no action to resend or discard",
+      await pending.locator('[data-test="pending-operation-reference"]').innerText() === snapshot.next &&
+      await pending.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"],[data-test="view-recorded-receipt"]').count() === 0 &&
       await stale.locator('[data-test="review"]').isDisabled() && writes === 0);
   } finally {
     if (snapshot) await page.evaluate(({ key, original }) => localStorage.setItem(key, original), snapshot);

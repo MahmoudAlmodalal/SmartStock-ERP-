@@ -190,12 +190,12 @@ async function receive(page, shelfSearch, shelfText, qty) {
     await page.locator('[data-test="pending-receipt-sku"]').waitFor();
     assert.equal(await exactOption.count(), 0);
     assert.equal(await page.locator('[data-test="pending-receipt-sku"]').innerText(), sku);
-    await page.locator('[data-test="retry-pending"]').click();
+    await page.locator('[data-test="receipt-check-result"]').click();
+    await page.locator('[data-test="view-recorded-receipt"]').click();
     await page.locator('[data-test="done"]').waitFor();
-    assert.equal(posts.length, 2);
-    assert.deepEqual(posts[0], posts[1]);
-    check("pending receipt remembers the off-page reviewed SKU without sending it in the replay payload",
-      posts[0].product_id === product && !("reviewed_sku" in posts[1]) &&
+    assert.equal(posts.length, 1);
+    check("off-page reviewed SKU survives reload and read-back without appearing in the post payload",
+      posts[0].product_id === product && !("reviewed_sku" in posts[0]) &&
       await page.locator('[data-test="receipt-result-sku"]').innerText() === sku &&
       (await scenario({})).receipts === 1);
   } finally {
@@ -492,37 +492,31 @@ async function receive(page, shelfSearch, shelfText, qty) {
   const resultGate = new Promise(resolve => { sendResult = resolve; });
   const delayResult = async route => { await resultGate; await route.continue(); };
   await page.route(isResult, delayResult);
-  const retry = panel.locator('[data-test="retry-pending"]');
+  const checkStatus = panel.locator('[data-test="receipt-check-result"]');
   try {
     const checkSent = page.waitForRequest(request => isResult(new URL(request.url())));
-    await panel.locator('[data-test="receipt-check-result"]').click();
+    await checkStatus.click();
     await checkSent;
-    assert.ok(await retry.isDisabled());
-    // dispatchEvent bypasses actionability checks but must not reach a stock write.
-    await retry.dispatchEvent("click");
+    assert.ok(await checkStatus.isDisabled());
+    assert.equal(await panel.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"]').count(), 0);
     assert.equal(posts, 1);
   } finally {
     sendResult();
   }
   await panel.locator('[data-test="receipt-result-status"]').getByText(/No recorded result yet/).waitFor();
   await page.unroute(isResult, delayResult);
-  check("a pending receipt cannot retry while the read-only status request is running",
-    posts === 1 && await retry.isEnabled());
-  check("an unconfirmed receipt check leaves the reference pending and blocks a new receipt",
-    posts === 1 && await panel.isVisible() && await page.locator('[data-test="review"]').isDisabled());
-  const discard = panel.locator('[data-test="discard-pending-receipt"]');
-  let warning = "";
-  const dismiss = async dialog => { warning = dialog.message(); await dialog.dismiss(); };
-  page.once("dialog", dismiss);
-  await discard.click();
-  assert.match(warning, /does not reverse any stock/i);
-  assert.ok(await panel.isVisible());
-  assert.ok(await page.locator('[data-test="review"]').isDisabled());
-  page.once("dialog", dialog => dialog.accept());
-  await discard.click();
-  await panel.waitFor({ state: "hidden" });
-  check("discarding a pending receipt needs explicit confirmation and causes no stock submission",
-    posts === 1 && await page.locator('[data-test="review"]').isEnabled());
+  const handoff = panel.locator('[data-test="pending-operations-handoff"]');
+  await handoff.getByText(/Give this operation reference to Operations/).waitFor();
+  check("an unconfirmed receipt preserves its reference and directs to Operations without a stock write",
+    posts === 1 && (await scenario({})).receipts === 0 && await panel.isVisible() &&
+    await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
+    await page.locator('[data-test="review"]').isDisabled() &&
+    await panel.locator('[data-test="retry-pending"],[data-test="discard-pending-receipt"],[data-test="view-recorded-receipt"]').count() === 0);
+  await page.reload();
+  await panel.locator('[data-test="pending-operation-reference"]').waitFor();
+  check("reload preserves an unresolved reference and cannot submit or discard it",
+    await panel.locator('[data-test="pending-operation-reference"]').innerText() === reference &&
+    await page.locator('[data-test="review"]').isDisabled() && posts === 1);
   await page.context().close();
 }
 
@@ -642,9 +636,9 @@ async function receive(page, shelfSearch, shelfText, qty) {
       localStorage.setItem(key, JSON.stringify(next));
       return next.operation_ref;
     }, replacement);
-    await pending.locator('[data-test="retry-pending"]').click();
-    await pending.locator('[data-test="pending-retry-notice"]').getByText(/Nothing was sent/).waitFor();
-    check("retry from a stale tab adopts the newer pending receipt without a stock write",
+    await pending.locator('[data-test="receipt-check-result"]').click();
+    await pending.locator('[data-test="pending-check-notice"]').getByText(/a newer receipt reference/).waitFor();
+    check("checking from a stale tab adopts the newer pending receipt without a stock write",
       await reference.innerText() === latest && posts === 1 &&
       await page.locator('[data-test="review"]').isDisabled());
   } finally {
@@ -666,7 +660,7 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("network error says it may have posted", /may or may not/.test(await page.locator('[data-test="error"]').innerText()));
   const review = page.locator('[data-test="review"]');
   check("a pending stock receipt blocks starting another receipt",
-    await review.isDisabled() && await page.locator('[data-test="retry-pending"]').isEnabled());
+    await review.isDisabled() && await page.locator('[data-test="receipt-check-result"]').isEnabled());
   await page.evaluate(() => document.querySelector('[data-test="review"]').form.dispatchEvent(new Event("submit", { cancelable: true })));
   check("submitting the pending receipt form cannot open a fresh review",
     (await page.locator('[data-test="confirm"]').count()) === 0);
@@ -736,19 +730,25 @@ async function receive(page, shelfSearch, shelfText, qty) {
   await first.click('[data-test="confirm"]');
   await started;
   await scenario({ dropNext: true });
-  await second.click('[data-test="confirm"]');
-  await second.waitForSelector('[data-test="pending"]');
-  release();
+  try {
+    await second.click('[data-test="confirm"]');
+    await second.waitForSelector('[data-test="error"]');
+    await second.waitForSelector('[data-test="pending"]');
+  } finally {
+    release();
+  }
   await first.waitForSelector('[data-test="done"]');
   await second.reload();
   await second.waitForSelector('[data-test="product"]');
   const retained = await second.locator('[data-test="pending"]').isVisible();
   check("an older receipt acknowledgement does not erase a newer pending receipt in a second tab", retained);
   if (retained) {
-    await second.click('[data-test="retry-pending"]');
-    await second.waitForSelector('[data-test="done"]');
-    check("both tab receipts are posted only once even after retry",
-      /already posted/.test(await second.locator('[data-test="done"]').innerText()) &&
+    await second.click('[data-test="receipt-check-result"]');
+    await second.click('[data-test="view-recorded-receipt"]');
+    await second.waitForSelector('[data-test="receipt-read-only"]');
+    await second.waitForFunction(() => document.querySelector('[data-test="total"]')?.textContent === "8" &&
+      document.querySelectorAll('[data-test="movement"]').length === 2);
+    check("both tab receipts are posted only once after read-only recovery",
       (await second.locator('[data-test="movement"]').count()) === 2 &&
       (await second.locator('[data-test="total"]').innerText()) === "8");
   }
@@ -796,10 +796,10 @@ async function receive(page, shelfSearch, shelfText, qty) {
     response.status() === 201 && await page.locator('[data-test="done"]').isVisible());
   await page.reload();
   await page.waitForSelector('[data-test="pending"]');
-  await page.click('[data-test="retry-pending"]');
-  await page.waitForSelector('[data-test="done"]');
-  check("retrying the retained reference after reload leaves a single posting",
-    /already posted/.test(await page.locator('[data-test="done"]').innerText()) &&
+  await page.click('[data-test="receipt-check-result"]');
+  await page.click('[data-test="view-recorded-receipt"]');
+  await page.waitForSelector('[data-test="receipt-read-only"]');
+  check("opening the retained reference after reload leaves a single posting",
     (await page.locator('[data-test="movement"]').count()) === 1 &&
     (await page.locator('[data-test="total"]').innerText()) === "4");
   await page.context().close();

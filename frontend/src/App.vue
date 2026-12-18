@@ -96,7 +96,7 @@ const receiptReadOnly = ref(false);
 const pending = ref<ReceiptRequest | null>(null);
 const receiptStorageError = ref(false);
 const receiptDiscardError = ref(false);
-const pendingRetryNotice = ref<"newer" | "blocked">();
+const pendingCheckNotice = ref<"newer" | "blocked">();
 const receiptResultBusy = ref(false);
 const pendingReferenceCopy = ref<"copied" | "manual">();
 const receiptResultCheck = ref<{ status: "unconfirmed" | "error" } | { status: "recorded"; receipt: ReceiptResult }>();
@@ -760,6 +760,19 @@ async function checkPendingReceipt() {
   if (!request || receiptResultCheck.value?.status === "recorded" || receiptResultBusy.value ||
       busy.value || expired.value || offline.value || !companyReady.value) return;
   const initialKey = key.value;
+  if (!initialKey || request.company_id !== companyId.value || view.value !== "receiving") return;
+  pendingCheckNotice.value = undefined;
+  try {
+    const saved = inspectPending(localStorage, initialKey, request.company_id);
+    if (saved && saved.operation_ref !== request.operation_ref) {
+      pending.value = saved;
+      pendingCheckNotice.value = "newer";
+      return;
+    }
+  } catch {
+    pendingCheckNotice.value = "blocked";
+    return;
+  }
   const ticket = ++receiptResultTicket;
   const current = () => ticket === receiptResultTicket && key.value === initialKey && companyReady.value &&
     view.value === "receiving" && pending.value?.operation_ref === request.operation_ref;
@@ -815,42 +828,6 @@ function viewRecordedReceipt() {
   if (!offline.value) void refresh();
 }
 
-function retryPending() {
-  const request = pending.value;
-  if (!request || !key.value || receiptResultCheck.value?.status === "recorded" ||
-      receiptResultBusy.value || busy.value || expired.value || offline.value ||
-      !companyReady.value || request.company_id !== companyId.value) return;
-  receiptDiscardError.value = false;
-  pendingRetryNotice.value = undefined;
-  try {
-    const saved = inspectPending(localStorage, key.value, request.company_id);
-    if (saved && saved.operation_ref !== request.operation_ref) {
-      pending.value = saved;
-      pendingRetryNotice.value = "newer";
-      return;
-    }
-  } catch {
-    pendingRetryNotice.value = "blocked";
-    return;
-  }
-  return send(request);
-}
-function discardPending() {
-  const saved = pending.value;
-  const initialKey = key.value;
-  if (busy.value || receiptResultBusy.value || receiptResultCheck.value?.status === "recorded" || !saved || !initialKey ||
-      !window.confirm(t("pendingDiscardConfirm"))) return;
-  if (key.value !== initialKey || pending.value?.operation_ref !== saved.operation_ref) return;
-  try {
-    clearPending(localStorage, initialKey, saved.operation_ref);
-  } catch {
-    receiptDiscardError.value = true;
-    return;
-  }
-  pending.value = null;
-  receiptDiscardError.value = false;
-  again();
-}
 function again() {
   step.value = "form";
   result.value = null;
@@ -873,7 +850,7 @@ watch([key, () => pending.value?.operation_ref, view], () => {
   receiptResultBusy.value = false;
   receiptResultCheck.value = undefined;
   pendingReferenceCopy.value = undefined;
-  pendingRetryNotice.value = undefined;
+  pendingCheckNotice.value = undefined;
 }, { flush: "sync" });
 watch([productId, () => product.value?.tracking, () => product.value?.unit_code, locationId], () => {
   serialText.value = batchNumber.value = "";
@@ -1027,11 +1004,10 @@ const movementColumns=computed(()=>[
           <h2 class="font-semibold">{{ t("pendingTitle") }}</h2>
           <template v-if="receiptResultCheck?.status !== 'recorded'">
             <p class="mt-1 text-sm">{{ t("pendingBody") }}</p>
-            <p class="mt-1 text-sm">{{ t("pendingDiscardNote") }}</p>
           </template>
           <p v-if="receiptDiscardError" class="mt-1 text-sm" data-test="receipt-discard-error">{{ t("pendingDiscardError") }}</p>
-          <p v-if="pendingRetryNotice" class="mt-1 text-sm" role="status" data-test="pending-retry-notice">
-            {{ t(pendingRetryNotice === "newer" ? "pendingRetryNewer" : "pendingRetryStorageBlocked") }}
+          <p v-if="pendingCheckNotice" class="mt-1 text-sm" role="status" data-test="pending-check-notice">
+            {{ t(pendingCheckNotice === "newer" ? "pendingCheckNewer" : "pendingCheckStorageBlocked") }}
           </p>
           <p v-if="pendingSku" class="mt-1 text-sm">{{ t("colSku") }}: <bdi class="code" data-test="pending-receipt-sku">{{ pendingSku }}</bdi></p>
           <p class="mt-1 text-sm"><span class="num">{{ fmt(pending.quantity) }}</span> {{ pending.expected_unit_code }} · {{ shelfName(pending.location_id).warehouse }} <span class="code">{{ shelfName(pending.location_id).code }}</span></p>
@@ -1046,16 +1022,13 @@ const movementColumns=computed(()=>[
             {{ receiptResultCheck.status === "recorded" ? t("pendingResultRecorded", { reference: receiptResultCheck.receipt.movement_id }) :
               t(receiptResultCheck.status === "unconfirmed" ? "pendingResultUnconfirmed" : "pendingResultFailed") }}
           </p>
+          <p v-if="receiptResultCheck?.status === 'unconfirmed' || receiptResultCheck?.status === 'error' || pendingCheckNotice === 'blocked'"
+            class="mt-1 text-sm" data-test="pending-operations-handoff">{{ t("pendingOperationsHandoff") }}</p>
           <div class="mt-3 flex flex-wrap gap-3">
             <button v-if="receiptResultCheck?.status === 'recorded'" :class="[button, 'bg-blue-700 text-white']"
               :disabled="busy || expired || receiptResultBusy" data-test="view-recorded-receipt" @click="viewRecordedReceipt">{{ t("viewRecordedReceipt") }}</button>
-            <template v-else>
-              <button :class="[button, 'border border-slate-500']" :disabled="receiptResultBusy || busy || expired || offline"
-                data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
-              <button :class="[button, 'bg-blue-700 text-white']" :disabled="receiptResultBusy || busy || expired || offline" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
-              <button :class="[button, 'border border-slate-500']" :disabled="busy || receiptResultBusy"
-                data-test="discard-pending-receipt" @click="discardPending">{{ t("pendingDiscard") }}</button>
-            </template>
+            <button v-else :class="[button, 'bg-blue-700 text-white']" :disabled="receiptResultBusy || busy || expired || offline"
+              data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
           </div>
         </section>
 
