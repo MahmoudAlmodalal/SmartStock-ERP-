@@ -26,7 +26,7 @@ const props = defineProps<{
   buttonClass: string;
 }>();
 const selected = defineModel<SkuSelection | null>({ required: true });
-const emit = defineEmits<{ barcodeSelected: [] }>();
+const emit = defineEmits<{ barcodeSelected: []; barcodeRejected: []; barcodePending: [pending: boolean] }>();
 const search = ref("");
 const query = computed(() => search.value.trim());
 const matches = ref<Product[]>([]);
@@ -35,6 +35,8 @@ const loading = ref(false);
 const failed = ref(false);
 const barcodeUnmatched = ref(false);
 const scannedSku = ref("");
+const checkingBarcode = ref(false);
+const retryBarcode = ref(false);
 
 const eligible = (product: Product) => props.tracked
   ? !!product.tracking && product.tracking !== "none" : product.active && (!props.ordinaryPieces || ((product.tracking ?? "none") === "none" && product.unit_code === "pcs"));
@@ -57,9 +59,21 @@ const selectedId = computed({
 
 let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+function setBarcodePending(pending: boolean) {
+  if (checkingBarcode.value === pending) return;
+  checkingBarcode.value = pending;
+  emit("barcodePending", pending);
+}
+function rejectBarcode() {
+  selected.value = null;
+  emit("barcodeRejected");
+}
 function searchSku(debounce: boolean, fromEnter = false) {
   const currentQuery = query.value;
   const request = ++revision;
+  const checking = !!currentQuery && fromEnter && props.selectExactBarcode === true;
+  retryBarcode.value = checking;
+  setBarcodePending(checking);
   clearTimeout(timer);
   matches.value = [];
   truncated.value = false;
@@ -74,7 +88,7 @@ function searchSku(debounce: boolean, fromEnter = false) {
       if (request !== revision) return;
       matches.value = result.products.filter(eligible);
       truncated.value = result.total > result.products.length;
-      if (fromEnter && props.selectExactBarcode) {
+      if (checking) {
         const exact = matches.value.filter(product => product.barcode === currentQuery && !isExcluded(product.product_id));
         if (exact.length === 1) {
           scannedSku.value = exact[0].sku;
@@ -84,12 +98,19 @@ function searchSku(debounce: boolean, fromEnter = false) {
           }
         } else {
           barcodeUnmatched.value = true;
+          rejectBarcode();
         }
       }
     } catch {
-      if (request === revision) failed.value = true;
+      if (request === revision) {
+        failed.value = true;
+        if (checking) rejectBarcode();
+      }
     } finally {
-      if (request === revision) loading.value = false;
+      if (request === revision) {
+        loading.value = false;
+        setBarcodePending(false);
+      }
     }
   };
   if (debounce) timer = setTimeout(run, 250);
@@ -99,7 +120,7 @@ watch(query, () => searchSku(true), { flush: "sync" });
 watch(() => !!selected.value && isExcluded(selected.value.product_id), (excluded) => {
   if (excluded) selected.value = null;
 }, { immediate: true });
-onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
+onBeforeUnmount(() => { ++revision; clearTimeout(timer); setBarcodePending(false); });
 </script>
 
 <template>
@@ -118,7 +139,7 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
   <div v-else-if="failed" class="text-sm">
     <p role="alert">{{ t(tracked ? "trackingSkuSearchFailed" : "activeSkuSearchFailed") }}</p>
     <button type="button" :class="[buttonClass, 'border border-slate-500']"
-      :data-test="searchTest + '-search-retry'" @click="searchSku(false)">{{ t("retry") }}</button>
+      :data-test="searchTest + '-search-retry'" @click="searchSku(false, retryBarcode)">{{ t("retry") }}</button>
   </div>
   <p v-else-if="truncated" class="text-sm">{{ t("catalogSearchRefine") }}</p>
   <p v-else-if="query && !matches.length" class="text-sm" role="status"
@@ -126,7 +147,7 @@ onBeforeUnmount(() => { ++revision; clearTimeout(timer); });
   <p v-else-if="query && !candidates.length" class="text-sm" role="status"
     :data-test="searchTest + '-search-not-selectable'">{{ t("skuSearchNotSelectable") }}</p>
   <label class="block"><span class="font-medium">{{ t("product") }}</span>
-    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required"
+    <select v-model="selectedId" :class="inputClass" :data-test="selectTest" :required="required" :disabled="checkingBarcode"
       :aria-invalid="invalid || undefined" :aria-describedby="describedBy">
       <option value="">{{ placeholder ?? "–" }}</option>
       <option v-for="p in choices" :key="p.product_id" :value="p.product_id">{{ p.sku }}<template v-if="p.name && !tracked"> · {{ p.name }}</template></option>

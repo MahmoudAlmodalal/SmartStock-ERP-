@@ -852,7 +852,7 @@ export default {
   supplierDraftConflict: "This reference belongs to a different draft. Review the order list before creating a new draft.",
   activeSkuSearch: "Find an active product by SKU",
   receivingBarcodeHint: "Scan a barcode and press Enter to select that product.",
-  receivingBarcodeUnmatched: "No exact barcode selected. Choose a product from the results.",
+  receivingBarcodeUnmatched: "No exact barcode. The previous selection was cleared. Choose a product from the results.",
   receivingBarcodeSelected: "Selected {sku}. Check the quantity before review.",
   skuSearchNotSelectable: "The matching products cannot be selected here.",
   activeSkuSearchFailed: "Could not search active products.",

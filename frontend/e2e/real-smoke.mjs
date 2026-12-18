@@ -91,6 +91,12 @@ check("real products are listed", optionCount >= 2);
     await page.waitForFunction(expected => document.querySelector('[data-test="product"]')?.value === expected, fixtureRam);
     check("real: scanning with leading zeroes selects the received SKU without carrying quantity or posting",
       await page.locator('[data-test="quantity"]').inputValue() === "" && posts === 0);
+    await page.fill('[data-test="quantity"]', "3");
+    await search.fill("009999999999");
+    await search.press("Enter");
+    await page.locator('[data-test="receiving-barcode-unmatched"]').waitFor();
+    check("real: an unmatched scan clears the previous receiving SKU and quantity without posting",
+      await product.inputValue() === "" && await page.locator('[data-test="quantity"]').inputValue() === "" && posts === 0);
   } finally {
     page.off("request", record);
     await search.fill("");

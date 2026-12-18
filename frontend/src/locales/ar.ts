@@ -854,7 +854,7 @@ const ar: typeof en = {
   supplierDraftConflict: "هذا المرجع يخص مسودة مختلفة. راجع قائمة الطلبات قبل إنشاء مسودة جديدة.",
   activeSkuSearch: "ابحث عن منتج نشط برمزه",
   receivingBarcodeHint: "امسح الباركود واضغط Enter لاختيار الصنف.",
-  receivingBarcodeUnmatched: "لم يتم اختيار صنف بالباركود. اختر صنفاً من النتائج.",
+  receivingBarcodeUnmatched: "ما في باركود مطابق. انلغى الاختيار السابق؛ اختَر صنفاً من النتائج.",
   receivingBarcodeSelected: "تم اختيار {sku}. تأكّد من الكمية قبل المراجعة.",
   skuSearchNotSelectable: "المنتجات المطابقة ما بتقدر تختارها هون.",
   activeSkuSearchFailed: "تعذّر البحث عن المنتجات النشطة.",

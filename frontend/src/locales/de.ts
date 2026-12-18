@@ -854,7 +854,7 @@ const de: typeof en = {
   supplierDraftConflict: "Diese Referenz gehört zu einem anderen Entwurf. Prüfen Sie die Bestellliste, bevor Sie einen neuen Entwurf anlegen.",
   activeSkuSearch: "Aktives Produkt nach SKU suchen",
   receivingBarcodeHint: "Barcode scannen und mit Enter den Artikel auswählen.",
-  receivingBarcodeUnmatched: "Kein Artikel per Barcode ausgewählt. Wähle einen Artikel aus den Ergebnissen.",
+  receivingBarcodeUnmatched: "Kein exakter Barcode. Die vorherige Auswahl wurde gelöscht. Wähle einen Artikel aus den Ergebnissen.",
   receivingBarcodeSelected: "{sku} ausgewählt. Prüfe vor der Vorschau die Menge.",
   skuSearchNotSelectable: "Die passenden Produkte können hier nicht ausgewählt werden.",
   activeSkuSearchFailed: "Aktive Produkte konnten nicht gesucht werden.",

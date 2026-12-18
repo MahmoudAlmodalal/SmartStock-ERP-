@@ -73,6 +73,7 @@ function resetMovementHistory() {
 }
 
 const receiptProduct = ref<SkuSelection | null>(null);
+const receiptBarcodePending = ref(false);
 const productId = computed(() => receiptProduct.value?.product_id ?? "");
 const locationId = ref("");
 const shelfSearch = ref("");
@@ -258,6 +259,7 @@ async function loadCompany() {
   loadingCompany.value = true;
   resetStockReport();
   receiptProduct.value = null;
+  receiptBarcodePending.value = false;
   locationId.value = quantity.value = shelfSearch.value = serialText.value = batchNumber.value = "";
   switching.value = true;
   more.value = saving.value = saveFailed.value = stockFailed.value = false;
@@ -604,7 +606,7 @@ function validate(): boolean {
 }
 
 function toReview() {
-  if (expired.value || busy.value || pending.value || !companyReady.value) return;
+  if (expired.value || busy.value || pending.value || receiptBarcodePending.value || !companyReady.value) return;
   error.value = null;
   receiptStorageError.value = false;
   if (validate()) step.value = "review";
@@ -901,8 +903,8 @@ const movementColumns=computed(()=>[
 
             <template v-if="step === 'form'">
               <ActiveSkuPicker v-model="receiptProduct" :company-id="companyId" :products="products" select-exact-barcode
-                @barcode-selected="quantity = ''"
-                search-test="receiving" select-test="product" :input-class="input" :button-class="button"
+                @barcode-selected="quantity = ''" @barcode-rejected="quantity = ''"
+                @barcode-pending="receiptBarcodePending = $event" search-test="receiving" select-test="product" :input-class="input" :button-class="button"
                 :invalid="fieldErrors.product" :described-by="fieldErrors.product ? 'e-product' : undefined"
                 :placeholder="t('productPlaceholder')" />
               <span v-if="fieldErrors.product" id="e-product" class="text-sm text-red-700">✕ {{ t("fieldErrors.product") }}</span>
@@ -939,7 +941,7 @@ const movementColumns=computed(()=>[
                 <span v-if="fieldErrors.batch" class="text-sm text-red-800 dark:text-red-300">{{ t("receiptBatchError") }}</span>
               </label>
 
-              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending" data-test="review">{{ t("review") }}</button>
+              <button type="submit" :class="[button, 'bg-blue-700 text-white']" :disabled="expired || busy || !!pending || receiptBarcodePending" data-test="review">{{ t("review") }}</button>
             </template>
 
             <template v-else>

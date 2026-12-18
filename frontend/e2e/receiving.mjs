@@ -67,7 +67,29 @@ async function receive(page, shelfSearch, shelfText, qty) {
   check("receiving selects an exact scanned barcode without posting or carrying an old quantity",
     await page.locator('[data-test="quantity"]').inputValue() === "" &&
     writes === 0 && await page.locator('[data-test="done"]').count() === 0);
-  await page.context().close();
+  const unmatched = "009999999999";
+  const read = url => url.pathname.endsWith(".list_products") && url.searchParams.get("search") === unmatched;
+  let unblock;
+  const gate = new Promise(resolve => { unblock = resolve; });
+  const hold = async route => { await gate; await route.continue(); };
+  await page.route(read, hold);
+  try {
+    await page.fill('[data-test="quantity"]', "3");
+    const requested = page.waitForRequest(request => read(new URL(request.url())));
+    await search.fill(unmatched);
+    await search.press("Enter");
+    await requested;
+    const during = await page.locator('[data-test="review"]').isDisabled();
+    unblock();
+    await page.locator('[data-test="receiving-barcode-unmatched"]').waitFor();
+    check("an unknown receiving scan blocks review while checking and clears the previous SKU and quantity",
+      during && await product.inputValue() === "" &&
+      await page.locator('[data-test="quantity"]').inputValue() === "" && writes === 0);
+  } finally {
+    unblock();
+    await page.unroute(read, hold);
+    await page.context().close();
+  }
 }
 
 // 1. Two receipts, then reload shows both postings and total 15.
