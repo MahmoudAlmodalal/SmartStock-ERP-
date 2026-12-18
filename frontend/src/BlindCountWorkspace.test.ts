@@ -208,4 +208,29 @@ describe("blind count shelf pagination", () => {
     expect(movements).not.toHaveBeenCalled();
   });
 
+  it("reads a scanned shelf immediately on Enter without previewing a count or selecting a shelf", async () => {
+    const { balances, movements } = setup(true);
+    const preview = vi.spyOn(api, "previewBlindCount");
+    vi.useFakeTimers();
+    try {
+      mountShelfPicker();
+      await settle();
+      choose("blind-count-product", "p");
+      const field = root.querySelector<HTMLInputElement>('[data-test="blind-count-shelf-search"]')!;
+      field.value = "  A-01  ";
+      field.dispatchEvent(new Event("input"));
+      expect(api.locations).toHaveBeenCalledOnce();
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(api.locations).toHaveBeenLastCalledWith(company, "A-01", 1);
+      await settle();
+      await vi.advanceTimersByTimeAsync(350);
+      expect(api.locations).toHaveBeenCalledTimes(2);
+      expect(root.querySelector<HTMLSelectElement>('[data-test="blind-count-shelf"]')?.value).toBe("");
+      expect(root.querySelector<HTMLSelectElement>('[data-test="blind-count-product"]')?.value).toBe("p");
+      expect(preview).not.toHaveBeenCalled();
+      expect(balances).not.toHaveBeenCalled();
+      expect(movements).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
 });

@@ -47,6 +47,7 @@ function loadShelves(delay = false) {
   const currentPage = page.value;
   const query = search.value.trim();
   clearTimeout(shelfTimer);
+  shelfTimer = undefined;
   shelvesBusy.value = true;
   shelvesError.value = false;
   locations.value = [];
@@ -74,7 +75,7 @@ function loadShelves(delay = false) {
       if (revision === shelfRevision) shelvesBusy.value = false;
     }
   };
-  if (delay) shelfTimer = setTimeout(run, 250);
+  if (delay) shelfTimer = setTimeout(() => { shelfTimer = undefined; void run(); }, 250);
   else void run();
 }
 
@@ -83,6 +84,11 @@ function searchShelves(event: Event) {
   locationId.value = "";
   page.value = 1;
   loadShelves(true);
+}
+
+function submitShelfSearch() {
+  // A scanner's Enter completes only the shelf search, never the count preview.
+  if (shelfTimer !== undefined) loadShelves();
 }
 
 function shelfPage(step: number) {
@@ -175,7 +181,7 @@ const button = "min-h-11 rounded border border-slate-500 px-4 disabled:opacity-5
     <form v-if="!hasDraft" class="space-y-3" @submit.prevent="inspectScope">
       <label class="block">{{ t("blindCountShelfSearch") }}
         <input :value="search" type="search" :class="input" maxlength="64" autocomplete="off"
-          data-test="blind-count-shelf-search" @input="searchShelves">
+          data-test="blind-count-shelf-search" @input="searchShelves" @keydown.enter.prevent="submitShelfSearch">
       </label>
       <p v-if="shelvesBusy" role="status">{{ t("loading") }}</p>
       <div v-else-if="shelvesError" role="alert">
