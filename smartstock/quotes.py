@@ -35,11 +35,11 @@ def _text(payload, field, maximum):
     return raw.strip()
 
 
-def _scoped(doctype, company, value, field):
+def _scoped(doctype, company, value, field, *, for_update=False):
     ident = public_uuid(value, field)
     if not frappe.db.exists(doctype, {"name": ident, "company": company}):
         raise AccessError("quote_not_found", 404, "This sales record was not found in this company.")
-    return frappe.get_doc(doctype, ident)
+    return frappe.get_doc(doctype, ident, for_update=True) if for_update else frappe.get_doc(doctype, ident)
 
 
 def _create(doctype, access, **fields):
@@ -82,8 +82,34 @@ def _products(company):
     return {row.name: row for row in frappe.get_all(PRODUCT, {"company": company, "active": 1}, ["name", "sku", "sales_rate"])}
 
 
+def _price_list_view(row, matches):
+    prices = frappe.parse_json(row.prices_json)
+    relevant = {ident: matches[ident] for ident in prices if ident in matches}
+    return {"price_list_id": row.name, "title": row.title, "revision": str(row.modified), "prices": prices,
+            "product_skus": {ident: product.sku for ident, product in relevant.items()},
+            "archived_product_ids": [ident for ident, product in relevant.items() if not product.active]}
+
+
+def _price_list_products(company, rows):
+    ids = sorted({ident for row in rows for ident in frappe.parse_json(row.prices_json)})
+    return {row.name: row for row in frappe.get_all(
+        PRODUCT, filters={"company": company, "name": ["in", ids]}, fields=["name", "sku", "active"],
+    )} if ids else {}
+
+
+def get_price_list(company_id, price_list_id):
+    access = _manager(public_uuid(company_id, "company_id"))
+    row = _scoped(PRICE_LIST, access.company_id, price_list_id, "price_list_id")
+    return _price_list_view(row, _price_list_products(access.company_id, [row]))
+
+
 def save_price_list(payload):
-    access = _access(payload, ("title", "prices"), ("price_list_id",))
+    access = _access(payload, ("title", "prices"), ("price_list_id", "expected_revision"))
+    doc = _scoped(PRICE_LIST, access.company_id, payload["price_list_id"], "price_list_id", for_update=True) if payload.get("price_list_id") else None
+    if doc and payload.get("expected_revision") != str(doc.modified):
+        raise AccessError("idempotency_conflict", 409, "Price list changed. Review the current prices before saving.")
+    if not doc and "expected_revision" in payload:
+        raise _invalid("expected_revision", "Only an existing price list has a revision.")
     title = _text(payload, "title", 100)
     products = _products(access.company_id)
     raw = payload.get("prices")
@@ -95,7 +121,6 @@ def save_price_list(payload):
         if ident not in products or ident in prices:
             raise _invalid("prices", "Each price must belong to a distinct active company product.")
         prices[ident] = f"{_rate(price, 'prices'):.2f}"
-    doc = _scoped(PRICE_LIST, access.company_id, payload["price_list_id"], "price_list_id") if payload.get("price_list_id") else None
     duplicate = frappe.db.get_value(PRICE_LIST, {"company": access.company_id, "title": title}, "name")
     if duplicate and (not doc or duplicate != doc.name):
         raise _invalid("title", "A price list already has this name.")
@@ -105,7 +130,7 @@ def save_price_list(payload):
     else:
         doc = _create(PRICE_LIST, access, title=title, prices_json=frappe.as_json(prices))
     _audit(access, doc, "sales_price_list_saved", {"price_list": doc.name, "product_count": len(prices)})
-    return {"price_list_id": doc.name, "title": title, "prices": prices,
+    return {"price_list_id": doc.name, "title": title, "revision": str(doc.modified), "prices": prices,
             "product_skus": {ident: products[ident].sku for ident in prices}, "archived_product_ids": []}
 
 
@@ -124,17 +149,9 @@ def _quote_view(quote, codes=None):
 def list_sales(company_id, search=None):
     access = _manager(public_uuid(company_id, "company_id"))
     customers = frappe.get_all(CUSTOMER, {"company": access.company_id}, ["name", "display_name", "destination_country", "phone"], order_by="display_name asc, name asc")
-    lists = frappe.get_all(PRICE_LIST, {"company": access.company_id}, ["name", "title", "prices_json"], order_by="title asc, name asc")
-    price_lists = [{"price_list_id": row.name, "title": row.title, "prices": frappe.parse_json(row.prices_json)} for row in lists]
-    product_ids = sorted({ident for row in price_lists for ident in row["prices"]})
-    # Include archived products here so the editor can identify and remove old entries.
-    priced_products = {row.name: row for row in frappe.get_all(
-        PRODUCT, filters={"company": access.company_id, "name": ["in", product_ids]}, fields=["name", "sku", "active"],
-    )} if product_ids else {}
-    for row in price_lists:
-        matches = [priced_products[ident] for ident in row["prices"] if ident in priced_products]
-        row["product_skus"] = {product.name: product.sku for product in matches}
-        row["archived_product_ids"] = [product.name for product in matches if not product.active]
+    lists = frappe.get_all(PRICE_LIST, {"company": access.company_id}, ["name", "title", "prices_json", "modified"], order_by="title asc, name asc")
+    priced_products = _price_list_products(access.company_id, lists)
+    price_lists = [_price_list_view(row, priced_products) for row in lists]
     matches = {}
     if search:
         term = str(search).strip()[:140]
@@ -222,7 +239,9 @@ def _create_quote(access, payload):
     for product_id, quantity in requested:
         product = products.get(product_id)
         if not product:
-            raise _invalid("lines", "Use distinct active company products and positive whole quantities.")
+            # Echo only the submitted ID; never resolve another company's SKU.
+            raise AccessError("validation_error", 400, "A selected product is not available.",
+                              {"lines": "Use active company products.", "product_id": product_id})
         rate = prices.get(product_id, product.sales_rate)
         if not rate:
             raise AccessError("invoice_rate_missing", 409, "Set a net selling price for every quoted product.", {"sku": product.sku})

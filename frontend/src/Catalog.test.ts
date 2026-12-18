@@ -89,6 +89,82 @@ describe("catalog product editor", () => {
     expect(root.querySelector('[role="tabpanel"] [data-test="catalog-error"]')).not.toBeNull();
   });
 
+  it("saves exact keypad product rates and rejects ambiguous or overprecision amounts", async () => {
+    vi.spyOn(api, "product").mockResolvedValue({ ...detail(0), approved_rate: "10.00", sales_rate: "20.00" });
+    const update = vi.spyOn(api, "updateProduct").mockResolvedValue(products[0]);
+    await openEdit(0);
+    const set = (key: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="edit-${key}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+      return field;
+    };
+    const submit = () => root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    const receipt = set("rate", "");
+    await flush();
+    submit();
+    expect(receipt.getAttribute("aria-invalid")).toBe("true");
+    const sales = set("sales-rate", "١٥٬٥٠");
+    set("rate", "٩٫٢٥");
+    await flush();
+    submit();
+    expect(sales.getAttribute("aria-invalid")).toBe("true");
+    set("sales-rate", "١٥٫٥٠١");
+    submit();
+    expect(update).not.toHaveBeenCalled();
+    set("sales-rate", "۱۵٫۵۰");
+    submit();
+    await flush();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0]).toMatchObject({ product_id: "A", approved_rate: "9.25", sales_rate: "15.50" });
+  });
+
+  it("allows a product name change without inventing an optional receipt rate", async () => {
+    vi.spyOn(api, "product").mockResolvedValue(detail(0));
+    const update = vi.spyOn(api, "updateProduct").mockResolvedValue(products[0]);
+    await openEdit(0);
+    const name = root.querySelector<HTMLInputElement>('[data-test="edit-name"]')!;
+    name.value = "New name";
+    name.dispatchEvent(new Event("input"));
+    root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    await flush();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0]).toMatchObject({ product_id: "A", name: "New name" });
+    expect(update.mock.calls[0][0]).not.toHaveProperty("approved_rate");
+  });
+
+  it("blocks a stale product edit until the same product is explicitly reloaded", async () => {
+    const read = vi.spyOn(api, "product")
+      .mockResolvedValueOnce({ ...detail(0), sales_rate: "15.50", revision: "old" })
+      .mockResolvedValueOnce({ ...detail(0), sales_rate: "17.50", revision: "new" });
+    const update = vi.spyOn(api, "updateProduct")
+      .mockRejectedValueOnce(new ApiError("idempotency_conflict", 409, "Changed"))
+      .mockResolvedValueOnce(products[0]);
+    await openEdit(0);
+    const sales = () => root.querySelector<HTMLInputElement>('[data-test="edit-sales-rate"]')!;
+    sales().value = "99.00";
+    sales().dispatchEvent(new Event("input"));
+    const submit = () => root.querySelector('[data-test="edit-form"]')!.dispatchEvent(new Event("submit"));
+    submit();
+    await flush();
+    expect(root.querySelector('[data-test="edit-product-conflict"]')).not.toBeNull();
+    expect(sales().value).toBe("99.00");
+    expect(update.mock.calls[0][0]).toMatchObject({ revision: "old", sales_rate: "99.00" });
+    submit();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    root.querySelector<HTMLButtonElement>('[data-test="edit-product-reload"]')!.click();
+    await flush();
+    expect(read).toHaveBeenNthCalledWith(2, "company", "A");
+    expect(root.querySelector('[data-test="edit-product-conflict"]')).toBeNull();
+    expect(sales().value).toBe("17.50");
+    sales().value = "18.00";
+    sales().dispatchEvent(new Event("input"));
+    submit();
+    await flush();
+    expect(update.mock.calls[1][0]).toMatchObject({ revision: "new", sales_rate: "18.00" });
+  });
+
   it("requires an explicit agreed price and replays that same priced draft after reload", async () => {
     expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
     vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [], pricing_currency: "EUR" });
@@ -128,10 +204,10 @@ describe("catalog product editor", () => {
       expect(root.querySelector<HTMLInputElement>('[data-test="supplier-agreement-rate"]')!.value).toBe("");
       set("order-product", "A", "change");
       await flush();
-      set("supplier-agreement-rate", "100.00001");
+      set("supplier-agreement-rate", "١٠٠٫٠٠٠٠١");
       submit();
       expect(request).not.toHaveBeenCalled();
-      set("supplier-agreement-rate", "100.0000");
+      set("supplier-agreement-rate", "١٠٠٫٠٠٠٠");
       submit();
       await flush();
       const first = request.mock.calls[0][0];
@@ -148,6 +224,86 @@ describe("catalog product editor", () => {
     } finally {
       sessionStorage.removeItem(key);
     }
+  });
+
+  it("does not let an older supplier list erase an acknowledged new draft", async () => {
+    const supplier = { supplier_id: "supplier-1", name: "Synthetic draft supplier", email: "", active: true };
+    const saved: SupplierOrder = {
+      order_id: "new-supplier-draft", supplier_id: supplier.supplier_id, supplier: supplier.name,
+      product_id: "A", quantity: 6, lines: [{ product_id: "A", quantity: 6 }],
+      status: "draft", location_id: null, stock_entry: null, invoice_amount: null, invoice_reference: null,
+    };
+    let returnOldList!: (result: Awaited<ReturnType<typeof api.supplierOrders>>) => void;
+    const oldList = new Promise<Awaited<ReturnType<typeof api.supplierOrders>>>(resolve => { returnOldList = resolve; });
+    const lists = vi.mocked(api.supplierOrders);
+    lists.mockResolvedValueOnce({ orders: [] }).mockReturnValueOnce(oldList).mockResolvedValue({ orders: [saved] });
+    vi.mocked(api.suppliers).mockResolvedValue({ suppliers: [supplier] });
+    const createSupplier = vi.spyOn(api, "addSupplier").mockResolvedValue(supplier);
+    const createOrder = vi.spyOn(api, "createSupplierOrder").mockResolvedValue(saved);
+    const set = (test: string, value: string, event = "input") => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event(event));
+    };
+    await tab("suppliers");
+    set("supplier-name", supplier.name);
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-add"]')!.form!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(lists).toHaveBeenCalledTimes(3));
+    expect(createSupplier).toHaveBeenCalledTimes(1);
+    await tab("orders");
+    set("order-supplier", supplier.supplier_id, "change");
+    set("order-product", "A", "change");
+    set("order-qty", "6");
+    if (root.querySelector('[data-test="order-unit-cost"]')) set("order-unit-cost", "10");
+    await flush();
+    root.querySelector('[data-test="supplier-order-form"]')!.dispatchEvent(new Event("submit"));
+    await vi.waitFor(() => expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain(supplier.name));
+    expect(createOrder).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(lists).toHaveBeenCalledTimes(4));
+    returnOldList({ orders: [], pricing_currency: "USD", amendment_proposals: true });
+    await flush();
+    expect(root.querySelector('[data-test="supplier-order"]')?.textContent).toContain("A × 6");
+    expect(root.querySelector('[data-test="supplier-draft-saved"]')).not.toBeNull();
+    expect(root.querySelector('[data-test="supplier-agreement-mode"]')).toBeNull();
+    expect(createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks an uncertain supplier payment by exact invoice and does not submit it twice", async () => {
+    const order: SupplierOrder = {
+      order_id: "pay-order", supplier_id: "supplier-1", supplier: "Synthetic supplier", product_id: "A", quantity: 1,
+      status: "received", lines: [], location_id: null, stock_entry: "receipt-1",
+      invoice_amount: "40.00", invoice_reference: "BILL-1", purchase_invoice: "PINV-1", outstanding_amount: "40.00", payments: [],
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    const record = vi.spyOn(api, "recordSupplierPayment").mockRejectedValueOnce(new ApiError("network", 0, "reply interrupted"));
+    const read = vi.spyOn(api, "supplierOrderLookup").mockResolvedValue({ orders: [{ ...order, outstanding_amount: "24.75",
+      payments: [{ payment_entry: "PAY-1", amount: "15.25", reference: "FIXTURE-REF", posting_date: "2026-12-17" }],
+    }] });
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    await tab("orders");
+    const amount = root.querySelector<HTMLInputElement>('[data-test="supplier-payment-amount"]')!;
+    amount.value = "١٥٫٢٥";
+    amount.dispatchEvent(new Event("input"));
+    const reference = root.querySelector<HTMLInputElement>('[data-test="supplier-payment-reference"]')!;
+    reference.value = "FIXTURE-REF";
+    reference.dispatchEvent(new Event("input"));
+    await flush();
+    const submit = root.querySelector<HTMLButtonElement>('[data-test="supplier-payment-submit"]')!;
+    submit.click();
+    await flush();
+    expect(submit.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('[data-test="order-return"]')!.disabled).toBe(true);
+    expect(root.querySelector('[data-test="supplier-payment-pending"]')?.textContent).toContain("PINV-1");
+    expect(record).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: "pay-order", amount: "15.25", reference: "FIXTURE-REF" });
+    root.querySelector<HTMLButtonElement>('[data-test="supplier-payment-check"]')!.click();
+    await flush();
+    expect(read).toHaveBeenCalledExactlyOnceWith("company", "pay-order");
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="supplier-payment-confirmed"]')?.textContent).toContain("PAY-1");
+    expect(root.querySelector('[data-test="supplier-outstanding"]')?.textContent).toContain("24.75");
   });
 
   it("shows historical receipt value only when the response includes a verified posted cost", async () => {
@@ -246,6 +402,72 @@ describe("catalog product editor", () => {
     expect(posting).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("checks a held supplier return after reload without posting again (native bill: %s)", async (native) => {
+    const order: SupplierOrder = { order_id: "held-return", supplier_id: "s", supplier: "Fixture Supplier",
+      product_id: "A", quantity: 2, status: "received", lines: [{ product_id: "A", quantity: 2 }],
+      location_id: "shelf-a", stock_entry: "RECEIPT-1", invoice_amount: "40", invoice_reference: "BILL-REF",
+      purchase_invoice: native ? "BILL-NATIVE" : null };
+    const other = { ...order, order_id: "other-return", supplier: "Other Supplier" };
+    const returned: SupplierOrder = { ...order, status: "returned", return_stock_entry: "RETURN-1",
+      purchase_credit: native ? "CREDIT-1" : null, invoice_voided: true };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order, other] });
+    vi.spyOn(api, "supplierReceipts").mockResolvedValue({ receipts: [{
+      stock_entry: "RECEIPT-1", reference: null, warehouse_name: "Stores", location_code: "A-01",
+      lines: [{ product_id: "A", sku: "RAM-07", quantity: 2 }],
+    }] });
+    const reverse = vi.spyOn(api, "reverseSupplierOrder").mockRejectedValue(new TypeError("Fixture response lost"));
+    const lookup = vi.spyOn(api, "supplierOrderLookup").mockRejectedValueOnce(new TypeError("Fixture status read failed"))
+      .mockResolvedValueOnce({ orders: [other] })
+      .mockResolvedValueOnce({ orders: [returned] });
+    const key = 'smartstock:pending-supplier-return:' + JSON.stringify(["company", "admin"]);
+    const reload = async () => {
+      app.unmount();
+      app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+      app.mount(root);
+      await flush();
+      await tab("orders");
+    };
+    const click = async (name: string) => {
+      root.querySelector<HTMLButtonElement>('[data-test="' + name + '"]')!.click();
+      await flush();
+    };
+    try {
+      await reload();
+      await click("order-return");
+      const effect = root.querySelector('[data-test="supplier-return-invoice-effect"]')?.textContent;
+      expect(effect).toContain("BILL-REF");
+      expect(effect).toContain(translate(locale.value, native ? "supplierReturnReviewCredit" : "supplierReturnReviewReferenceOnly"));
+      expect(effect).not.toContain(translate(locale.value, native ? "supplierReturnReviewReferenceOnly" : "supplierReturnReviewCredit"));
+      await click("supplier-return-confirm");
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual([{
+        companyId: "company", orderId: order.order_id, supplierId: "s", receiptEntry: "RECEIPT-1",
+        ...(native ? { purchaseInvoice: "BILL-NATIVE" } : {}),
+      }]);
+      await reload();
+      const buttons = root.querySelectorAll<HTMLButtonElement>('[data-test="order-return"]');
+      expect(buttons[0].disabled).toBe(true);
+      expect(buttons[1].disabled).toBe(false);
+      const readState = () => root.querySelector('[data-test="supplier-return-read-result"]')?.textContent;
+      await click("supplier-return-check");
+      expect(readState()).toContain(translate(locale.value, "supplierReturnReadUnavailable"));
+      expect(buttons[0].disabled).toBe(true);
+      await click("supplier-return-check");
+      expect(readState()).toContain(translate(locale.value, "supplierReturnReadUnverified"));
+      expect(root.querySelector('[data-test="supplier-return-hold"]')).not.toBeNull();
+      expect(root.querySelector('[data-test="supplier-return-recovered"]')).toBeNull();
+      await click("supplier-return-check");
+      expect(readState()).toBeUndefined();
+      const evidence = root.querySelector('[data-test="supplier-return-recovered"]')?.textContent;
+      expect(evidence).toContain("RETURN-1");
+      expect(evidence).toContain(native ? "CREDIT-1" : translate(locale.value, "supplierReturnCreditUnverified"));
+      expect(evidence).not.toContain(native ? translate(locale.value, "supplierReturnCreditUnverified") : "CREDIT-1");
+      expect(sessionStorage.getItem(key)).toBeNull();
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls).toEqual(Array.from({ length: 3 }, () => ["company", order.order_id]));
+    } finally { sessionStorage.removeItem(key); }
+  });
+
   it("shows the Finance hold without marking an already credited supplier order returned", async () => {
     const order: SupplierOrder = {
       order_id: "credited-receipt", supplier_id: "s", supplier: "Synthetic Supplier", product_id: "A",
@@ -323,7 +545,7 @@ describe("catalog product editor", () => {
       button("supplier-proposal-open").click();
       await flush();
       expect(button("supplier-proposal-submit").disabled).toBe(true);
-      set("supplier-proposal-rate", "110.00");
+      set("supplier-proposal-rate", "۱۱۰٫۰۰");
       set("supplier-proposal-reason", "New price offered by supplier");
       await flush();
       button("supplier-proposal-submit").click();
@@ -397,7 +619,7 @@ describe("catalog product editor", () => {
     await flush();
     const amount = root.querySelector<HTMLInputElement>('[data-test="supplier-bill-preview-quantity"]')!;
     const chosen = root.querySelector<HTMLButtonElement>('[data-test="supplier-bill-preview-selected"]')!;
-    for (const invalid of ["3", "1.5", "0", "-1"]) {
+    for (const invalid of ["٣", "١٫٥", "۰", "-١", "١٬٠٠٠"]) {
       amount.value = invalid;
       amount.dispatchEvent(new Event("input"));
       chosen.click();
@@ -406,7 +628,7 @@ describe("catalog product editor", () => {
     }
     expect(preview).toHaveBeenCalledTimes(2);
     preview.mockResolvedValueOnce({ ...matched, receipt_subtotal: "10.00", lines: [{ ...matched.lines[0], quantity: 1, subtotal: "10.00" }] });
-    amount.value = "1";
+    amount.value = "۱";
     amount.dispatchEvent(new Event("input"));
     chosen.click();
     await flush();
@@ -455,6 +677,8 @@ describe("catalog product editor", () => {
     for (const changed of [
       { ...result, currency: "USD" },
       { ...result, lines: [{ ...result.lines[0], unit_rate: "50.00" }, result.lines[1]] },
+      { ...result, lines: [{ ...result.lines[0], subtotal: "8.00" }, result.lines[1]], receipt_subtotal: "28.00" },
+      { ...result, receipt_subtotal: "28.00" },
     ]) {
       preview.mockResolvedValueOnce(changed);
       open.click();
@@ -625,9 +849,17 @@ describe("catalog warehouse switching", () => {
     expect(root.querySelector<HTMLSelectElement>('[data-test="order-product"]')?.value).toBe(offPage.product_id);
     expect(root.querySelector('[data-test="supplier-draft-search-empty"]')).not.toBeNull();
     const qty = root.querySelector<HTMLInputElement>('[data-test="order-qty"]')!;
-    qty.value = "2";
+    const addLine = root.querySelector<HTMLButtonElement>('[data-test="order-add-line"]')!;
+    for (const invalid of ["٢٫٥", "١٠٠٠٠٠١", "٠"]) {
+      qty.value = invalid;
+      qty.dispatchEvent(new Event("input"));
+      addLine.click();
+      await flush();
+      expect(root.querySelector('[data-test="order-line"]')).toBeNull();
+    }
+    qty.value = "۲";
     qty.dispatchEvent(new Event("input"));
-    root.querySelector<HTMLButtonElement>('[data-test="order-add-line"]')!.click();
+    addLine.click();
     await search("");
     expect(root.querySelector('[data-test="order-line"]')?.textContent).toContain("SKU-101 × 2");
   });

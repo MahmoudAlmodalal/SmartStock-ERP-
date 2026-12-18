@@ -4,13 +4,23 @@
 
 Use the [Finance worksheet](finance-acceptance.md), [language checklist](localization.md) and [measurement guide](assessment.md) with this record.
 
-## Latest verified development build
+## Recent verified development builds
 
-[`c07193a` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) passed 336 Frappe tests, 193 of 193 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. The restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.
+[`012a83f` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49969715343) passed 349 Frappe tests, 243 of 243 browser checks against ERPNext, 20 synthetic PDF checks, and a restore onto a second disposable site on December 17, 2026. These are engineering checks. No retailer data or production system was used, and the pilot decision remains unchanged.
 
-The same run matched serial receipt, dispatch and return posting times to ERPNext's ledger, and verified 18 synthetic ERPNext PDFs across Arabic, English and German. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+[`cbfcd74` on the development branch](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49637436524) passed 342 Frappe tests, 194 of 194 browser checks against ERPNext and a restore onto a second disposable site on December 15, 2026. It verified 20 synthetic PDFs, including Arabic and English invoices that retained the original serial, quantity and agreed amount after a catalog price change. Physical printing, operator review and Finance sign-off remain open. See the [localization acceptance checklist](localization.md).
+
+The earlier [`c07193a` fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49483944029) matched serial receipt, dispatch and return timestamps to the ERPNext ledger. Its restore verified two receipt-line links on one native supplier invoice, one price-proposal record, one put-away and its original transfer, and two native serial-to-lot links. It did not post a supplier payment or contact a live Finance system.
 
 The browser smoke run does not satisfy [latency acceptance under a representative workload](performance.md). The offline checker is ready to evaluate a capture, but no retailer-sized run or pilot result is recorded here.
+
+### Assigned picking on an Arabic phone: read-only fixture
+
+[The dedicated disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49731146332) started with one reserved order. The supervisor issued a short-lived code for the selected order. On the Arabic phone viewport, the assigned employee saw the exact SKU and shelf; an unknown code and an ordinary viewer were refused. Leaving the preview hid it, and returning fetched it again. The supervisor countdown refreshed after returning and hid the expired code without issuing a new one.
+
+[The follow-up ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49989682217) paused the recheck on the Arabic phone viewport: it showed the waiting message, hid the previous shelf and read the same code once before restoring the current shelf. A separate local mock-browser check exercised a failed read and manual retry. See [the fixture phone instructions](runbook.md#recheck-assigned-pick-shelves-on-the-fixture-phone).
+
+This proves a preview and code handoff only. The dedicated test posted no pick, dispatch, stock movement or order write. It does not prove an employee can complete a pick through staging or replace the [assigned-staff pilot checks](v1-entry-checklist.md#assigned-staff-picking-separate-from-the-timing-smoke).
 
 ### Supplier purchasing and freight
 
@@ -24,6 +34,168 @@ The browser smoke run does not satisfy [latency acceptance under a representativ
 The accepted-only native receipt check compares the full received count with the accepted stock quantity and requires the original receipt child's exact posted stock movement. It stops on missing or conflicting evidence. This is read-only and does not tell Finance how many units remain available to bill.
 
 These are engineering checks, not pilot sign-offs. See also the [incoming hold and put-away pilot check](incoming-putaway.md). The [supplier invoice notes](supplier-invoice-reconciliation.md) keep receipt, bill and freight validation separate.
+
+### A different recorded label during an assembly inspection
+
+[The disposable ERPNext browser run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50026641000) simulated a different recorded label in the inspection read while a checklist was open. The old observations could not be saved. Starting a new check used the recorded label and blank fields; neither the refresh nor restart wrote an inspection. All 252 browser checks and the second-site restore passed. See [how to handle a different label](runbook.md#if-a-different-device-label-appears-during-assembly-inspection). The test did not record a second technician's observation or release a shipment from the simulated result.
+
+### Customer portal search after an interrupted read
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50021224926) opened the native customer portal for a granted synthetic account and interrupted the order read. It showed neither partial list as a result. Retrying fetched orders and repairs for the same account and term without any write from the portal. The synthetic grant was removed after the check. All 251 browser checks and the second-site restore passed. See [how to retry a portal search](runbook.md#retry-an-interrupted-search-in-the-customer-portal).
+
+A separate local Arabic-phone browser test simulated an empty second page of repairs. **Previous** returned to page one using only repair-list reads for the same account, without reloading orders or writing records. That behavior was checked against the mock API, not with ERPNext repair paging. The [disposable ERPNext regression run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50023419606) passed all 251 existing browser checks and the second-site restore.
+
+### Report summary after a failed read
+
+[The disposable ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50005473997) loaded the report, then simulated two responses in the browser without changing permissions. A temporary error kept the previous period and figures visible. An explicit refusal cleared the summary and removed the ageing export control. All 249 browser checks and the second-site restore passed. See [how to check the reporting period after a read failure](runbook.md#check-the-reporting-period-after-a-read-failure).
+
+### Arabic keypad quantities in a shared receiving draft
+
+[The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50031204092) rejected a fractional Arabic keypad entry, then read **١** as one whole unit for the selected serialized item. Saving recorded one draft line, not a stock movement. All 253 browser checks and the second-site restore passed. See [how to enter a quantity with an Arabic keyboard](runbook.md#enter-a-shared-receiving-quantity-on-an-arabic-keyboard).
+
+### Arabic keypad quantities in a direct shelf receipt
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50033972999) rejected **٣٫٥** before confirmation, then posted **٣** as three whole units after explicit review and confirmation. After a lost reply and page reload, retry returned the original movement. The ledger gained one movement and the selected shelf gained three units. All 254 browser checks and the second-site restore passed. See [the direct receiving steps](runbook.md#enter-a-direct-receiving-quantity-on-an-arabic-keyboard).
+
+### Arabic keypad quantities in manual picking
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50036022096) blocked a fractional quantity and a quantity greater than the reservation, then confirmed **١** as the one reserved unit. All 254 browser checks and the second-site restore passed. In the local mock browser, **٣** staged three of five reserved units and left two open; a fractional or above-reservation entry could not be confirmed, and an all-zero pick stayed disabled. See [how to enter collected quantities](runbook.md#enter-a-collected-quantity-on-an-arabic-keyboard).
+
+### Arabic keypad quantities in repair approval and issue
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50038393069) rejected a fractional approval quantity and blocked an issue above the approved amount. Keypad input recorded approval for one part without a stock movement or invoice. Issuing one approved unit and replaying after a lost reply left one issue; refreshing history did not send it again. All 255 browser checks and the second-site restore passed. See [the separate approval and issue steps](runbook.md#enter-a-repair-part-quantity-on-an-arabic-keyboard). This did not test live customer consent or permit production repair posting.
+
+### Arabic keypad minutes in a repair activity
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50069128642) recorded exactly 30 minutes from Arabic keypad input. Fractional, zero, and over-limit entries were blocked. When the save response was hidden, retry returned the original activity with no extra labor cost or stock movement. All 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time on an Arabic keyboard](runbook.md#record-repair-time-on-an-arabic-keyboard).
+
+### Arabic keypad gross limit for repair consent
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50090285976) sent exactly 96.50, read back the same gross limit, and did not create an invoice or a new stock issue. A parts-only warranty approval recorded zero, and ambiguous grouping and overprecision were refused. All 352 Frappe tests, 261 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering the amount authorized by the customer](runbook.md#record-the-customer-approved-repair-limit-on-an-arabic-keyboard).
+
+### Enter an exact sales price with an Arabic keypad
+
+[The disposable ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50112477354) saved **١٥٫٥٠** as 15.50 and used that exact rate in a two-unit quote totaling 31.00. The browser refused fractional cents, ambiguous grouping, and zero. It passed 352 Frappe tests, all 265 browser checks, 20 synthetic PDFs, and the isolated restore. See [entering a price list rate](runbook.md#enter-a-price-list-rate-on-an-arabic-keyboard). These are synthetic prices, not an approved retailer price list.
+
+### Enter exact catalog prices with an Arabic keypad
+
+[The disposable ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50117339836) entered **٥٫٠٠** for the approved receipt rate and **۱۵٫۵۰** for the selling rate of a test SKU. Ambiguous grouping blocked saving. Reopening the product showed the distinct exact values 5.00 and 15.50. All 352 Frappe tests, 266 browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering catalog rates](runbook.md#enter-receipt-and-selling-rates-in-the-catalog). A missing optional receipt rate can remain blank for a product that has never had one; the editor does not invent a value.
+
+### Enter agreed supplier rates with an Arabic keypad
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50114959485) saved exact 10.00 and 5.00 unit rates for different SKUs. It entered **١١** as a price proposal for three outstanding units only; the existing rate stayed in place until approval, and the original partial receipt retained its posted rate after approval. All 352 Frappe tests, 265 browser checks, 20 synthetic PDF checks and the isolated restore passed. Local parser checks also preserved four decimal places without rounding and rejected extra precision, zero, and ambiguous grouping. See [entering a supplier rate](runbook.md#enter-agreed-supplier-rates-on-an-arabic-keyboard). No supplier was contacted and no funds were transferred.
+
+### Recover a supplier payment entry after an interrupted reply
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50101978162) registered a 1.25 allocation against a synthetic 5.00 purchase invoice, then hid the accepted response. An exact order read found the original payment entry and 3.75 outstanding without recording another entry. No funds were transferred. All 352 Frappe tests, 264 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The local test also verified that only the exact reference, amount and invoice can confirm the original allocation. See [checking a supplier payment entry](runbook.md#check-a-supplier-payment-entry-after-an-interrupted-reply).
+
+### Match posted supplier allocations after restoring a backup
+
+[The disposable ERPNext restore](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50108858712) matched one posted test allocation against its original supplier order and purchase invoice. It passed 352 Frappe tests, all 264 browser checks against ERPNext, and 20 test PDF checks. Matching allocation counts or payment totals alone are not enough: the check compares a fingerprint of the original invoice and order links, allocation amount, and payment record. It logs only the number of matched allocations, not payment details. No real payments were made.
+
+### Recover a supplier invoice after an interrupted reply
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50098630359) submitted one 5.00 synthetic supplier bill from Arabic keypad input and hid the accepted response. An exact order read recovered the original ERPNext Purchase Invoice without a second bill or a payment. All 352 Frappe tests, 263 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock covered the reference-only outcome: one exact read recovered the original reference without another write. See [checking a supplier invoice after an interruption](runbook.md#check-a-supplier-invoice-after-an-interrupted-reply).
+
+### Recover a repair invoice after reloading the same tab
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50105345353) recovered the original test invoice after a reload using only the saved repair visit reference, one exact read, and no second invoice request or stock movement. Local browser tests also blocked the invoice request when the reference could not be stored, and required review of a blank fee after a reload revealed that the original write never arrived.
+
+### Recover a repair invoice after an interrupted reply
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50096173018) issued one synthetic ERPNext repair invoice for a service fee of 80.25 before hiding the response. An exact visit read recovered the original invoice without a second invoice request or stock movement. All 352 Frappe tests, 262 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate local mock also dropped the request before it reached the server: a negative read did not resend it, and the explicit retry reused the original amount and request. See [checking the repair invoice after an interruption](runbook.md#check-the-repair-invoice-after-an-interrupted-reply).
+
+### Arabic keypad service fee for a repair invoice
+
+The local mock browser sent exactly 80.25 when the user entered Arabic keypad digits and did not send invalid amounts. [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50092765241) verified a net fee of 80.25 and a gross amount of 96.30 with synthetic tax. A limit of 96.29 prevented posting; equivalent amounts returned the original invoice and a changed rate was refused. No stock entry was created. All 352 Frappe tests, 261 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The native fee/cents check is a server fixture, not a live accounting test. See [entering the repair service fee](runbook.md#enter-a-repair-service-fee-on-an-arabic-keyboard).
+
+### Arabic keypad hourly costs for repair labor
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50087826653) recorded an hourly cost of 62.50 and an internal labor total of exactly 31.25 for 30 minutes. After the response was interrupted, retry returned the original activity without another charge or stock movement. All 352 Frappe tests, 260 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [recording repair time and its hourly cost](runbook.md#record-repair-time-on-an-arabic-keyboard).
+
+### Arabic keypad quantity in a manufacturing release
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50040843064) blocked a fractional quantity before release, then scheduled one unit on the selected site date from **١**. The plan read was interrupted after the release. Reloading opened that work order without another release. All 256 browser checks and the second-site restore passed. See [the manufacturing quantity and retry steps](runbook.md#enter-a-manufacturing-work-order-quantity-on-an-arabic-keyboard).
+
+### Arabic keypad values in a replenishment rule
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50043442421) blocked a stock target equal to the minimum, then saved **١١**, **٢٣** and **۴** as a minimum of 11, a target of 23 and four supplier lead days. The rule was read back for the same SKU outside the first Catalog page. All 256 browser checks and the second-site restore passed. See [the replenishment rule steps](runbook.md#enter-a-replenishment-rule-on-an-arabic-keyboard).
+
+### Arabic keypad quantities in a sales quote
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50046081542) blocked a fractional value and staged **٢** as one line of two units, which stayed intact when the product search changed. After the quote reply was lost, retry returned the same quote without a duplicate. All 256 browser checks and the second-site restore passed. In the local mock browser, a fractional input restored blank rather than being rounded, and **۷** restored as 7. See [the quote entry steps](runbook.md#enter-a-quote-line-quantity-on-an-arabic-keyboard).
+
+### Arabic keypad order-line limit
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50048244340) blocked saving the profile with a fractional order-line limit. The valid keypad entry **٥٠٠** was sent as 500 and remained 500 after reload, with the dispatch preference intact. All 256 browser checks and the second-site restore passed. See [how to enter the order-line limit](runbook.md#set-the-order-line-limit-on-an-arabic-keyboard).
+
+### Company profile settings saved together
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50050836006) verified that the profile form saves company details, the dispatch preference and the order-line limit in one request. The Frappe integration test rejected invalid values without changing any of those settings or their audit records. All 257 browser checks and the second-site restore passed. See [the company profile settings steps](runbook.md#save-company-profile-settings-together).
+
+### Company settings stay closed until the first read succeeds
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50053340501) interrupted the initial company-profile read. Profile editing stayed closed while members were still listed. Retry read the same company, restored its recorded settings and did not send a profile save. All 258 browser checks and the second-site restore passed. See [how to reload company settings before editing](runbook.md#reload-company-settings-before-editing).
+
+### Checking company settings after an interrupted save response
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50055472987) interrupted the browser reply after the profile save. The form prevented another write while the result was uncertain. Checking the saved settings read the same company, matched the recorded values and did not repeat the save. All 258 browser checks and the second-site restore passed. See [how to check saved company settings](runbook.md#check-company-settings-after-a-lost-save-reply).
+
+### An older company-profile draft does not overwrite current settings
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50059097304) used two snapshots of the same company profile. The Frappe test rejected a save based on the older snapshot without changing the current profile or its audit history. An explicit edit based on the current snapshot then saved successfully. The browser suite also verified a lost reply could still be checked without another write. All 258 browser checks and the second-site restore passed. See [how to review settings changed elsewhere](runbook.md#review-company-settings-changed-in-another-tab).
+
+### Arabic keypad quantities in supplier order and partial receipt
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50061261274) read **٤** as four units in a supplier-order draft and replayed the same order after an interrupted reply. A separate partial receipt read **۲** as two units and replay returned the existing stock entry, with no second delivery posted. All 258 browser checks and the second-site restore passed. See [the supplier quantity steps](runbook.md#enter-supplier-order-and-partial-receipt-quantities-on-an-arabic-keyboard).
+
+### Arabic keypad quantity in a split shipment
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50064516433) rejected a fractional and an excessive shipment quantity, then dispatched exactly one unit from **١**. After losing the response, retry returned the same delivery note. The next delivery contained only the one remaining unit. All 258 browser checks and the second-site restore passed. See [the split-shipment quantity steps](runbook.md#enter-split-shipment-quantities-on-an-arabic-keyboard).
+
+### Acknowledged supplier draft and a delayed order list
+
+The frontend regression delays an older supplier-list response until a new draft is acknowledged and visible. Before the fix the delayed response removed the row. With the fix it leaves the original draft and current purchasing options intact without repeating the creation request. [The disposable ERPNext regression suite](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50084914904) passed all 352 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore. It also confirmed that a retry returned the original supplier draft and verified the existing receipt and return paths. The forced response-order check is local; the native suite exercises normal supplier creation, receipt and return.
+
+### Arabic keypad measurements in a carrier quote
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50082258724) confirmed that the server sent the exact four measurements and their units to a fake quote adapter without making a label purchase or requesting a transaction. A measurement with too many decimals was rejected before reaching the adapter. All 352 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. The separate mock browser check submitted a quote for 1.5 kg and verified no purchase request. This is not live-provider acceptance. See [entering parcel measurements](runbook.md#enter-parcel-measurements-on-an-arabic-keyboard).
+
+### Arabic keypad quantity in a selected supplier invoice preview
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50079280457) previewed one of two received units at the original rate of 10.00 EUR without posting a supplier invoice or moving stock. Zero, fractional, or excessive quantities triggered no preview request. After isolating the independent return fixture's persisted draft, all 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [previewing received supplier units on an Arabic keyboard](runbook.md#preview-received-supplier-units-on-an-arabic-keyboard).
+
+### Arabic keypad quantity in a direct stock count
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50074521009) saved exactly 499 units for an SKU outside the first Catalog page. A blank or fractional count could not be submitted. Replay after the lost response returned the original count and ERPNext stock entry. After adjusting the independent supplier fixture to wait for its exact refreshed draft, all 351 Frappe tests, 259 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [entering a direct count on an Arabic keyboard](runbook.md#enter-a-direct-stock-count-on-an-arabic-keyboard). This is separate from blind counts, independent recount, and approval.
+
+### Arabic keypad quantity in a selected return
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50066855464) posted exactly one selected unit to quarantine from Arabic keypad input. An invalid quantity blocked the whole submission; replay returned the original quarantine voucher. All 351 Frappe tests, 258 real-backend browser checks, 20 synthetic PDF checks, and the isolated restore passed. See [how to enter a selected return quantity](runbook.md#enter-selected-return-quantities-on-an-arabic-keyboard).
+
+### Opening shared receiving after an interrupted read
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49994061527) interrupted the first read of a shared delivery. The line editor and confirmation stayed closed. **Retry** loaded the same company, warehouse and delivery without writing a line. The later, separate draft exercise saved a serialized draft without posting stock. All 247 browser checks and the second-site restore passed. See [the first-read retry in the runbook](runbook.md#retry-the-first-read-of-a-shared-delivery).
+
+### Reloading an acknowledged shared receiving draft
+
+[The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49999759490) saved a serialized draft line, then interrupted the list read. SmartStock showed that the change was saved and kept editing and stock confirmation disabled. **Retry** loaded the same delivery, showed exactly one draft line and did not repeat the save or change either shelf's stock ledger. All 248 browser checks and the second-site restore passed. See [the runbook for an acknowledged save](runbook.md#reload-a-shared-delivery-after-the-line-was-saved).
+
+### Recovering a saved product draft
+
+[The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49982407169) interrupted the read of a saved product draft. **Reload saved draft** read the same company's workspace and restored the saved SKU without creating a product or writing a workspace preference during the retry. All 246 browser checks and the second-site restore passed. A separate local browser check with a mock API verified that newer form edits and a different saved draft are both preserved without a write. See [draft recovery in the runbook](runbook.md#recover-a-workspace-draft-after-a-failed-read).
+
+### Membership edits after an interrupted read
+
+[The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49976091023) saved a synthetic member change, interrupted the member-list reload, and verified that another change could not be sent from the stale list. **Retry** read the recorded state within the same company without repeating the mutation. The exercise restored the fixture user's role and active status. All 245 browser checks and the second-site restore passed; no live membership was changed.
+
+### Replenishment rule editing after a read failure
+
+[The disposable ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49747272725) interrupted the rule-list read after a fixture stock count. The unsaved minimum stayed in the form, Save and Remove remained disabled, and Retry read the updated availability without saving or deleting a rule. The component test separately verified that only an explicit Save after recovery sends the edited threshold.
+
+For operator practice, record which values are still unsaved after recovering the list. Compare them with the intended thresholds before saving; a successful retry is a read, not a confirmation that edits were saved.
+
+[The acknowledged-removal check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49956935082) covered a different case: ERPNext saved the removal, but reading the rule list immediately afterward failed. Once SmartStock says the change was saved, use **Retry** to reload the rules. The selected SKU stays in the form, but the old supplier and thresholds clear after the read confirms the rule is gone. Do not remove it again. The disposable fixture recorded one removal, then a same-company read; 240 of 240 browser checks and the restore passed.
 
 ### Order import and operator recovery
 
@@ -45,6 +217,20 @@ These checks do not approve the real seller export. Use a redacted sample to con
 | No accounting transfers from the rehearsal target | [`baf535e`](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49013584606) stopped automatic delivery and manual retry without clearing pending transfers. | Finance chooses the destination and checks amounts, taxes and references in an approved test environment. No live destination was verified. |
 
 Use the [offline checks below](#check-the-seller-sample-locally) to validate the seller-file shape and opening-stock export before loading anything. Keep the migration rehearsal target isolated. Run Finance transfer acceptance separately, using only the approved test destination, rather than enabling delivery on the rehearsal target.
+
+### Recovering the in-app notification inbox
+
+- [Refresh and access checks](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49720704333): a simulated temporary failure kept the last confirmed alerts for the same company and blocked marking them as read. A simulated permission refusal cleared the alerts and badge even when a parallel feed responded; a later authorized refresh restored the list. No real membership was changed.
+- [Mute save and retry](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49724004195): a simulated failed save left the checkbox and order alerts unchanged. A successful ERPNext save then hid the order alerts, and the test restored the fixture user's original preference. The disposable run passed 206 browser checks and restored the backup on a second site.
+
+This verifies in-app behavior with synthetic orders. It does not verify external delivery, change live notification preferences, or replace an operator walkthrough.
+
+### Recovering an interrupted shelf search
+
+- [ERPNext browser check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49737007858): the first read for shelf B-03 was deliberately interrupted. The UI hid the old shelves and totals, and Retry requested the same search and page from ERPNext. The result showed B-03 only.
+- Component checks covered retrying page two with the same warehouse and search, and hiding results without offering Retry after an explicit permission refusal. No inventory writes or role changes were part of the exercise.
+
+During operator practice, have the employee search within the assigned warehouse and recover a temporary read failure without starting a new search or relying on quantities from the previous page. Record the observed result in the private [practice record](operator-practice-record.md).
 
 ### Direct sales quotes and order handoff
 
@@ -92,6 +278,8 @@ The development part-issue API can accept one scanned serial for a serial-only p
 
 Use the [serialized replacement rehearsal](runbook.md#serialized-repair-replacement-rehearsal) to collect the actual technician's evidence on the candidate before considering live work.
 
+[Inventory trace recovery on disposable ERPNext](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49741301167) separated a temporary interruption from a simulated permission refusal. After the temporary interruption, the last confirmed movement page remained and Retry reused its exact movement boundary. After the refusal, previous movements, original assembly and service visits disappeared; a new explicit lookup requested page one again and restored only the currently allowed result. The test did not change a real account's permissions or post inventory as part of the lookup.
+
 Before a real pilot, the operator must match each device, serial and repair ID to a physical custody record, reconcile any replacement part to its shelf voucher, and confirm handover. Finance must review the service item and test invoice separately. Neither sign-off is recorded here.
 
 ### Repair consent release gate
@@ -124,6 +312,44 @@ The owner's [device-history decision](https://github.com/MahmoudAlmodalal/SmartS
 The development API records a failed test or a separate retest for a staged single-device build and links it to the operator, order, Work Order and posted manufacturing entry. The inspection distinguishes a captured label from a serial on the positive, posted ERPNext manufacturing movement. An untracked build remains unverified even if all checks pass. The experimental completion API accepts one scanned serial for a serial-only single-unit build, checks the posted manufacturing movement, and reserves that same serial for the order rather than an older stocked unit. The order's completion screen asks for one supported serial, and an interrupted submission can be retried with the exact same scan and operation reference after reloading the same tab. It never resends automatically. Saving an inspection does not send a shipment. The opt-in `smartstock_require_assembly_inspection` map (SmartStock company ID to `true`) applies only to a new dispatch for an order with a Work Order. It requires a passing latest inspection and verifies that the exact native manufactured serial is selected and posted. It refuses a passing checklist on an untracked build. This mode remains a candidate for isolated tests, not a production setting. Before sending a built device in a pilot, verify that the exact finished serial, Work Order, technician, time and evidence appear together; that missing or failed checks prevent a new Delivery Note; and that a complete retest can release only the inspected device. Verify separately that ordinary stocked orders retain their current fulfillment flow.
 
 [The scoped ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49188876380) passed 152 browser checks, 241 Frappe tests and a restore. It blocked both missing and failed checks without posting the shipment, then delivered the original scanned serial on a single note after a passing retest. The serial trace API also has a read-only original-assembly view: it reads consumed quantities and any recorded identities from the posted manufacturing entry of a verified single unit, not the planned bill of materials. It neither labels untracked parts nor claims to know which parts are currently installed after service. Production cutover and current-component reconciliation still require separate evidence.
+
+## Reports: recover one read without reloading the others
+
+[Development-branch ERPNext run 49691628121](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49691628121) tested commit `ff995cd` on a disposable site. The browser received a one-time failure for selected reports; retries read from ERPNext.
+
+- **Audit history:** A failed audit read left the summary and stock-ageing controls usable. Retrying fetched only audit rows.
+- **Operations summary:** A failed summary read left audit rows visible. Retrying used the reporting period returned by the ERPNext site, with no audit or backlog reload.
+- **Daily backlog:** Retrying matched the snapshot dates returned by ERPNext (or the explicit empty state) without reloading the summary or audit history.
+
+All 199 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and the restore to a second disposable site passed. This confirms fixture recovery after an interrupted read; it does not establish production recovery times, customer data accuracy, or operator or Finance acceptance.
+
+[Development-branch ERPNext run 49949572386](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49949572386) added an audit access-refusal case at `c986f69`. After the first page displayed records read from ERPNext, the browser received a synthetic permission denial on the same company's second-page request. SmartStock cleared the prior audit rows, removed the page controls, and showed the access message without offering an audit retry. The already loaded operations summary remained usable. This differs from a temporary interruption, which keeps the last verified audit page and offers a read-only retry.
+
+The run passed 238 of 238 browser checks, 349 Frappe tests, and 20 synthetic PDF checks. Restore to a second disposable site passed. The refusal was simulated; no real role assignments or production data changed.
+
+### Manufacturing plan: use the displayed dates
+
+**Displayed period** is the range covered by the work orders and workstation capacity on screen. Changing a date field doesn't change that label until **Apply period** loads the new results. If the read fails, the previously loaded results keep their original dates. You can apply the new range again without releasing another work order.
+
+[The disposable ERPNext run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49952729181) verified this after a synthetic work-order release and a simulated read interruption. A successful read switched the displayed period, and the test counted one release. All 239 browser checks and the restore passed; this does not establish operator acceptance.
+
+## Dashboard: recover saved layout and waiting orders independently
+
+[Development-branch ERPNext run 49705345478](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49705345478) tested commit `0acd19b` on a disposable site. After a one-time failure, retrying dashboard layout read both saved layouts without saving settings or fetching the summary or stock figures again. Separately, retrying the waiting-order preview issued one read for up to five waiting orders, matched the returned references, and kept the preview open. The separate full Orders screen still uses its normal page size.
+
+All 201 browser checks, 344 Frappe tests, the 20 synthetic PDF checks, and restore to a second disposable site passed. These tests establish recovery behavior on the synthetic fixture, not production performance or operator acceptance.
+
+[The exact-order Dashboard follow-up](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49964450562) opened one waiting order by its internal ID and showed that same record after reloading the page. Use **View all orders** to return to the unfiltered list. The fixture also checked that matching seller references stay separate across accounts and companies. All 242 browser checks and the restore to a second disposable site passed. This is synthetic evidence, not operator acceptance.
+
+[The seller-labelled notification follow-up](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49966681277) opened only the selected order in the same company, without falling back to a broad search. It checked that the displayed seller and market matched the returned order. All 243 browser checks and the second-site restore passed on synthetic data.
+
+## Supervised build return: re-inspect a changed list
+
+On the [disposable ERPNext fixture](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49709299308) for `b7dd5c1`, a supervisor's earlier inspected list became stale after a damaged part was moved to quarantine. Sending the old list revision was rejected before any return movement or change to the shelf and work-in-progress balances. Confirming the new list created one return movement; repeating that confirmation did not create a second one. The quarantined unit did not become available stock.
+
+The current interface attaches the revision of the inspected list. Existing API clients that omit the optional revision retain their earlier behavior and are not covered by the stale-list rejection. The fixture passed 344 Frappe tests, 201 browser checks, 20 synthetic PDFs and the restore to a second disposable site. This does not approve warehouse operating procedures, production writes, or pilot cutover.
+
+**Optional company policy.** [Run 49713357594](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49713357594) on `42fa142` verified that a company with revision enforcement enabled rejects a missing revision without moving parts, and that a current revision returns them once. [Run 49714702965](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/49714702965) on `5d868d2` verified that enabling it for a different company does not require a revision for this company's legacy client. Each run passed 344 Frappe tests, 201 browser checks, 20 synthetic PDFs and the second-site restore. The option defaults off. Before asking for rollout approval, inventory every returning client and verify with a supervisor on an isolated site that each client reads the latest list, sends its revision, and handles a refusal without trying to bypass it.
 
 ## Earlier fixture evidence on the development branch
 

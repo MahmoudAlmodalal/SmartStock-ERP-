@@ -70,3 +70,4 @@ export function displaySiteTime(value: string) {
 export const unitLabel = (code = "") => code === "pcs" ? t("piece") : code;
 export const displayDate = (iso: string) => locale.value === "ar"
   ? iso.replace(/^(\d{4})-(\d{2})-(\d{2})/, "$3/$2/$1") : iso;
+export const movementQuantityFormat = computed(() => new Intl.NumberFormat(locale.value, { signDisplay: "exceptZero", maximumFractionDigits: 8 }));

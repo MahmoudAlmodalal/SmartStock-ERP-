@@ -179,7 +179,12 @@ class TestAssemblyFlow(IntegrationTestCase):
             self.assertEqual(cancel_build({"company_id": COMPANY_A, "work_order": wo})["status"], "return_pending")
             self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "awaiting_stock")
             self.assertEqual(code(self, lambda: complete_build({"company_id": COMPANY_A, "work_order": wo, "operation_reference": "c-2"})), "work_order_state")
-            self.assertEqual(confirm_build_return({"company_id": COMPANY_A, "work_order": wo, "inspected": True})["status"], "cancelled")
+            # Enabling the revision requirement for another company must not affect this client.
+            with patch.dict(frappe.conf, {"smartstock_require_build_return_revision": {COMPANY_B: True}}):
+                self.assertEqual(
+                    confirm_build_return({"company_id": COMPANY_A, "work_order": wo, "inspected": True})["status"],
+                    "cancelled",
+                )
             self.assertEqual(balance(), ("2", "0", "2"))
             self.assertEqual(shelf_and_wip(wo), (0, 0))
             self.assertEqual(release_build({"company_id": COMPANY_A, "bom": bom, "quantity": 1})["status"], "released")
@@ -275,6 +280,7 @@ class TestAssemblyToOrder(IntegrationTestCase):
             build = {"company_id": COMPANY_A, "work_order": wo}
             pick_build({**build, "operation_reference": "pick"})
             cancel_build(build)
+            old_revision = list_orders(COMPANY_A)["orders"][0]["build"]["return_revision"]
             item = frappe.db.get_value("SmartStock Company Product", PRODUCT_A, "item")
             failure = {**build, "item_code": item, "reason": "damaged on removal", "operation_reference": "inspection"}
             for _ in range(2):
@@ -282,7 +288,27 @@ class TestAssemblyToOrder(IntegrationTestCase):
                 self.assertEqual(result["status"], "return_pending")
                 self.assertEqual(len(result["failures"]), 1)
             self.assertEqual(shelf_and_wip(wo), (1, 1))
-            confirm_build_return({**build, "inspected": True})
+            current_revision = list_orders(COMPANY_A)["orders"][0]["build"]["return_revision"]
+            self.assertNotEqual(current_revision, old_revision)
+            self.assertEqual(result["return_revision"], current_revision)
+            return_entries = {"remarks": ["like", f"SmartStock return of {wo} by %"], "docstatus": 1}
+            before = frappe.db.count("Stock Entry", return_entries)
+            self.assertEqual(code(self, lambda: confirm_build_return({
+                **build, "inspected": True, "return_revision": old_revision,
+            })), "build_return_changed")
+            self.assertEqual(frappe.db.count("Stock Entry", return_entries), before)
+            self.assertEqual(shelf_and_wip(wo), (1, 1))
+
+            with patch.dict(frappe.conf, {"smartstock_require_build_return_revision": {COMPANY_A: True}}):
+                self.assertEqual(code(self, lambda: confirm_build_return({**build, "inspected": True})),
+                                 "build_return_changed")
+                self.assertEqual(frappe.db.count("Stock Entry", return_entries), before)
+                self.assertEqual(shelf_and_wip(wo), (1, 1))
+                for _ in range(2):
+                    self.assertEqual(confirm_build_return({
+                        **build, "inspected": True, "return_revision": current_revision,
+                    })["status"], "cancelled")
+            self.assertEqual(frappe.db.count("Stock Entry", return_entries), before + 1)
             self.assertEqual(balance(), ("1", "0", "1"))
             self.assertEqual(shelf_and_wip(wo), (0, 0))
 

@@ -214,8 +214,14 @@ def _view(batch):
     return {**datev._view(batch), "provider": "generic", "file_format": batch.file_format}
 
 
-def list_batches(company_id):
+def list_batches(company_id, batch_id=None):
     access = _finance(public_uuid(company_id, "company_id"))
+    if batch_id is not None:
+        # Exact readback for one batch, whichever export table holds it.
+        batch = _batch(access, batch_id)
+        if batch:
+            return {"batches": [_view(batch)]}
+        return datev.list_batches(company_id, batch_id)
     rows = frappe.get_all(
         BATCH,
         filters={"company": access.company_id},

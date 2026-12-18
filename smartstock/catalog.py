@@ -74,8 +74,8 @@ def _lock_company(company_id: str) -> None:
     frappe.db.get_value(COMPANY, company_id, "name", for_update=True)
 
 
-def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
-    row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "sales_rate", "active"], as_dict=True)
+def _view(name: str, *, with_rate: bool, with_revision: bool = False) -> dict[str, Any]:
+    row = frappe.db.get_value(PRODUCT, name, ["sku", "barcode", "item", "unit_code", "approved_rate", "sales_rate", "active", "modified"], as_dict=True)
     item = frappe.db.get_value("Item", row.item, ["item_name", "has_serial_no", "has_batch_no"], as_dict=True)
     out = {
         "product_id": name,
@@ -87,6 +87,8 @@ def _view(name: str, *, with_rate: bool) -> dict[str, Any]:
         "tracking": tracking_mode(item),
         "has_movements": _has_movements(row.item),
     }
+    if with_revision:
+        out["revision"] = str(row.modified)
     if with_rate:
         out["approved_rate"] = None if not row.approved_rate else f"{Decimal(str(row.approved_rate)):.2f}"
         out["sales_rate"] = None if not row.sales_rate else f"{Decimal(str(row.sales_rate)):.2f}"
@@ -201,6 +203,9 @@ def update_product(payload: dict[str, Any]) -> dict[str, Any]:
     fields = {k: (v or None if k == "barcode" else v) for k, v in changes.items() if k in ("unit_code", "approved_rate", "sales_rate", "barcode", "active")}
     if fields:
         frappe.db.set_value(PRODUCT, product_id, fields)
+    elif "name" in changes:
+        # A rename updates Item, but that must also invalidate Product editors.
+        frappe.db.set_value(PRODUCT, product_id, "modified", frappe.utils.now_datetime())
     after = _view(product_id, with_rate=True)
     action = "product_archived" if changes.get("active") == 0 else "product_restored" if changes.get("active") == 1 else "product_updated"
     _audit(access, product_id, row.sku, action, before, after)
@@ -212,7 +217,7 @@ def get_product(company_id: str, product_id: str) -> dict[str, Any]:
     product_id = public_uuid(product_id, "product_id")
     if not frappe.db.exists(PRODUCT, {"name": product_id, "company": access.company_id}):
         raise AccessError("product_not_found", 404, "The product was not found in this company.")
-    return _view(product_id, with_rate=True)
+    return _view(product_id, with_rate=True, with_revision=True)
 
 
 def find_by_barcode(company_id: str, barcode: str) -> dict[str, Any]:

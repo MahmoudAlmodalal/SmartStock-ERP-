@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import LocalDate from "./LocalDate.vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { api, ApiError, type OperationsSummary } from "./api";
-import { displayDate, displaySiteTime, numberFormat, t } from "./i18n";
+import { api, ApiError, type ApiErrorCode, type OperationsSummary } from "./api";
+import { dateFormat, displayDate, displaySiteTime, numberFormat, t } from "./i18n";
 import ManufacturingPlan from "./ManufacturingPlan.vue";
 
 const props = defineProps<{ companyId: string; userLogin?: string; canSchedule?: boolean }>();
@@ -11,7 +11,12 @@ const end = ref("");
 const applied = ref([start.value, end.value]);
 const summary = ref<OperationsSummary>();
 const audit = ref<Awaited<ReturnType<typeof api.operationsAudit>>>();
-const error = ref<ApiError>();
+const auditLastPage = computed(() => audit.value ? Math.max(1, Math.ceil(audit.value.total / audit.value.page_size)) : 1);
+const auditBusy = ref(false);
+const auditFailedPage = ref<number>();
+const auditAccessError = ref<ApiErrorCode>();
+const error = ref<ApiErrorCode | "loadFailed">();
+const summaryAccessError = ref<ApiErrorCode>();
 const busy = ref(false);
 let active = true;
 onBeforeUnmount(() => { active = false; });
@@ -20,23 +25,50 @@ const button = "action";
 const input = "field";
 const num = (amount: string | number) => numberFormat.value.format(Number(amount));
 
+function deniedReport(failure: unknown): ApiErrorCode | undefined {
+  if (!(failure instanceof ApiError)) return;
+  if (failure.code === "company_inactive" || failure.code === "authentication_required") return failure.code;
+  if (failure.status === 401) return "authentication_required";
+  if (failure.status === 403 || failure.code === "permission_denied") return "permission_denied";
+}
+
 async function run(action: () => Promise<void>) {
+  if (busy.value || summaryAccessError.value) return;
   busy.value = true;
   error.value = undefined;
   try {
     await action();
   } catch (failure) {
-    error.value = failure as ApiError;
+    const denied = deniedReport(failure);
+    if (denied) {
+      summary.value = undefined;
+      previous.value = undefined;
+      previousRange.value = [];
+      applied.value = [];
+      summaryAccessError.value = denied;
+    } else {
+      error.value = failure instanceof ApiError && failure.status < 500
+        && failure.code !== "network" && failure.code !== "server" ? failure.code : "loadFailed";
+    }
   } finally {
     busy.value = false;
   }
 }
 const history = ref<Awaited<ReturnType<typeof api.backlog>>>();
 const historyError = ref(false);
-onMounted(async()=>{
-  try { history.value = await api.backlog(props.companyId); }
-  catch { historyError.value = true; }
-});
+const historyBusy = ref(false);
+async function loadHistory() {
+  if (historyBusy.value) return;
+  historyBusy.value = true;
+  historyError.value = false;
+  try {
+    history.value = await api.backlog(props.companyId);
+  } catch {
+    historyError.value = true;
+  } finally {
+    historyBusy.value = false;
+  }
+}
 const previous = ref<OperationsSummary>();
 const previousRange = ref<string[]>([]);
 const comparison = computed(() => {
@@ -64,9 +96,25 @@ const loadSummary = () => run(async () => {
   applied.value = [...period];
   previous.value = undefined;
 });
-const loadAudit = (page: number) => run(async () => {
-  audit.value = await api.operationsAudit(props.companyId, page);
-});
+async function loadAudit(page: number) {
+  if (auditBusy.value) return;
+  auditBusy.value = true;
+  auditFailedPage.value = undefined;
+  auditAccessError.value = undefined;
+  try {
+    audit.value = await api.operationsAudit(props.companyId, page);
+  } catch (failure) {
+    const denied = deniedReport(failure);
+    if (denied) {
+      audit.value = undefined;
+      auditAccessError.value = denied;
+      return;
+    }
+    auditFailedPage.value = page;
+  } finally {
+    auditBusy.value = false;
+  }
+}
 const downloadAgeing = () => run(async () => {
   const company = props.companyId;
   const cutoff = end.value;
@@ -80,28 +128,40 @@ const downloadAgeing = () => run(async () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-onMounted(() => run(async () => {
-  const [initial, history] = await Promise.all([
-    api.operationsSummary(props.companyId), api.operationsAudit(props.companyId, 1),
-  ]);
+const loadInitialSummary = () => run(async () => {
+  const initial = await api.operationsSummary(props.companyId);
   summary.value = initial;
-  audit.value = history;
   start.value = initial.period_start;
   end.value = initial.period_end;
   applied.value = [initial.period_start, initial.period_end];
-}));
+});
+onMounted(() => {
+  void loadInitialSummary();
+  void loadAudit(1);
+  void loadHistory();
+});
 </script>
 
 <template>
   <section class="space-y-4" data-test="reports">
     <h2 class="text-xl font-semibold">{{ t("navReports") }}</h2>
-    <p v-if="error" role="alert">{{ t("errors." + error.code) }}</p>
-    <details class="panel">
+    <p v-if="busy && !summary" role="status" data-test="reports-summary-loading">{{ t("reportLoadingSummary") }}</p>
+    <p v-if="summaryAccessError" role="alert" data-test="reports-summary-access-error">{{ t("errors." + summaryAccessError) }}</p>
+    <div v-else-if="error" class="space-y-2">
+      <p role="alert">{{ t(error === "loadFailed" ? error : "errors." + error) }}</p>
+      <button v-if="!summary" type="button" :class="button" :disabled="busy"
+        data-test="reports-summary-retry" @click="loadInitialSummary">{{ t("reportRetrySummary") }}</button>
+    </div>
+    <details class="panel" data-test="reports-backlog-history" :aria-busy="historyBusy">
       <summary class="cursor-pointer">{{ t("backlog") }}</summary>
-      <p v-if="historyError" role="alert">{{ t("loadFailed") }}</p>
-      <p v-else-if="!history">{{ t("loading") }}</p>
-      <p v-else-if="!history.length">{{ t("noHistory") }}</p>
-      <table v-else class="w-full text-start">
+      <div v-if="historyError" class="space-y-2">
+        <p role="alert">{{ t("loadFailed") }}</p>
+        <button type="button" :class="button" :disabled="historyBusy" data-test="reports-backlog-retry"
+          @click="loadHistory">{{ t("reportRetryBacklog") }}</button>
+      </div>
+      <p v-if="!history && historyBusy" role="status">{{ t("loading") }}</p>
+      <p v-else-if="history && !history.length">{{ t("noHistory") }}</p>
+      <table v-else-if="history" class="w-full text-start">
         <thead><tr><th>{{ t("backlog") }}</th><th>{{ t("reportOpenOrders") }}</th><th>{{ t("reportOpenPurchases") }}</th></tr></thead>
         <tbody><template v-for="(row,i) in history" :key="row.day">
           <tr v-if="i && Date.parse(history[i-1].day)-Date.parse(row.day)>86400000"><td colspan="3">{{ t("noHistory") }}</td></tr>
@@ -121,7 +181,7 @@ onMounted(() => run(async () => {
         </dl>
       </div>
       <div :class="card">
-        <form class="flex flex-wrap items-end gap-3" @submit.prevent="loadSummary">
+        <form class="flex flex-wrap items-end gap-3" @submit.prevent="loadSummary" data-test="reports-summary-period">
           <label>{{ t("datevStart") }}<LocalDate data-test="report-start" v-model="start" type="date" :class="input" required /></label>
           <label>{{ t("datevEnd") }}<LocalDate data-test="report-end" v-model="end" type="date" :min="start" :class="input" required /></label>
           <button data-test="report-apply" :class="button" :disabled="busy">{{ t("reportApplyPeriod") }}</button>
@@ -153,19 +213,28 @@ onMounted(() => run(async () => {
     </template>
     <ManufacturingPlan v-if="canSchedule" :class="card" :company-id="companyId"
       :business-date="summary?.business_date" :user-login="userLogin" :input="input" :button="button" />
-    <div v-if="audit" :class="card">
+    <div v-if="audit || auditBusy || auditAccessError || auditFailedPage !== undefined" :class="card" data-test="reports-audit">
       <h3 class="font-semibold">{{ t("reportAudit") }}</h3>
-      <p v-if="!audit.rows.length">{{ t("reportNoAudit") }}</p>
-      <ul v-else class="mt-2 divide-y divide-slate-300 text-sm dark:divide-slate-700">
+      <p v-if="auditBusy" role="status" data-test="reports-audit-loading">{{ t("loading") }}</p>
+      <p v-if="auditAccessError" role="alert" data-test="reports-audit-access-error">{{ t("errors." + auditAccessError) }}</p>
+      <div v-else-if="auditFailedPage !== undefined" class="space-y-2">
+        <p role="alert">{{ t("loadFailed") }}</p>
+        <button type="button" :class="button" :disabled="auditBusy" data-test="reports-audit-retry"
+          @click="loadAudit(auditFailedPage ?? 1)">{{ t("reportRetryAudit") }}</button>
+      </div>
+      <p v-if="audit && !audit.rows.length">{{ t("reportNoAudit") }}</p>
+      <ul v-else-if="audit" class="mt-2 divide-y divide-slate-300 text-sm dark:divide-slate-700">
         <li v-for="row in audit.rows" :key="row.name" class="py-2">
           <time>{{ displaySiteTime(row.creation) }}</time> · {{ row.actor }}<br>
           <span class="font-medium">{{ row.action }}</span> · {{ row.target_user }}
         </li>
       </ul>
-      <div v-if="audit.total > audit.page_size" class="mt-3 flex gap-2">
-        <button type="button" :class="button" :disabled="busy || audit.page <= 1" @click="loadAudit(audit.page - 1)">{{ t("reportPrevious") }}</button>
-        <button type="button" :class="button" :disabled="busy || audit.page * audit.page_size >= audit.total" @click="loadAudit(audit.page + 1)">{{ t("reportNext") }}</button>
-      </div>
+      <nav v-if="audit && (auditLastPage > 1 || audit.page > 1)" :aria-label="t('reportAudit')"
+        class="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" :class="button" :disabled="auditBusy || audit.page <= 1" @click="loadAudit(audit.page - 1)">{{ t("reportPrevious") }}</button>
+        <span aria-live="polite" data-test="reports-audit-page">{{ t("ordersPage", { page: audit.page, pages: Math.max(audit.page, auditLastPage) }) }}</span>
+        <button type="button" :class="button" :disabled="auditBusy || audit.page >= auditLastPage" @click="loadAudit(audit.page + 1)">{{ t("reportNext") }}</button>
+      </nav>
     </div>
   </section>
 </template>

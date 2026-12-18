@@ -28,6 +28,8 @@ let lookupRevision = 0;
 
 let current = true;
 let statusRevision = 0;
+let sessionRead: number | undefined;
+let workspaceAway = false;
 let interval: ReturnType<typeof setInterval>;
 const recoveryScope = computed(() => draft.value?.request);
 const baseline = computed(() => draft.value?.baseline_id);
@@ -75,6 +77,10 @@ function keep(value: BlindCountDraft) {
     return false;
   }
 }
+
+const validLeaseState = (state: unknown): state is BlindCountState =>
+  typeof state === "string" && ["active", "idle_warning", "expired", "not_acquired", "closed", "changed"].includes(state);
+const validStartLeaseState = (state: unknown): boolean => validLeaseState(state) && state !== "changed";
 
 function localStart() {
   if (!canAct() || !props.scope || draft.value || handoffId.value || lookupBusy.value
@@ -151,7 +157,9 @@ async function start() {
   try {
     const result = await api.startBlindCount(saved.request);
     if (!current) return;
-    if (!isBlindCountId(result.baseline_id)) throw new ApiError("unknown", 0, "Invalid baseline");
+    if (!isBlindCountId(result?.baseline_id) || !validStartLeaseState(result.state)) {
+      throw new ApiError("server", 502, "Invalid count start acknowledgement.");
+    }
     if (keep({ request: saved.request, baseline_id: result.baseline_id })) {
       timing.value = result.state;
     }
@@ -182,6 +190,7 @@ async function checkStatus() {
   try {
     const { state } = await api.blindCountStatus({ company_id: props.companyId, baseline_id: id });
     if (revision !== statusRevision) return;
+    if (!validLeaseState(state)) throw new ApiError("server", 502, "Invalid count lease status.");
     timing.value = state;
     error.value = "";
   } catch (e) {
@@ -192,8 +201,9 @@ async function checkStatus() {
 }
 
 async function checkSession() {
-  if (document.hidden || !current) return;
+  if (document.hidden || !current || sessionRead === statusRevision) return;
   const revision = ++statusRevision;
+  sessionRead = revision;
   sessionVerified.value = false;
   try {
     const context = await api.context(props.companyId);
@@ -208,6 +218,8 @@ async function checkSession() {
     await checkStatus();
   } catch (e) {
     if (revision === statusRevision) report(e);
+  } finally {
+    if (sessionRead === revision) sessionRead = undefined;
   }
 }
 
@@ -232,6 +244,10 @@ async function resume() {
   error.value = "";
   try {
     const result = await api.resumeBlindCount({ company_id: props.companyId, baseline_id: id });
+    if (current && result?.state !== "active") {
+      timing.value = null;
+      throw new ApiError("server", 502, "The count lease was not confirmed.");
+    }
     if (current) timing.value = result.state;
   } catch (e) {
     if (current && e instanceof ApiError && e.code === "count_baseline_changed") timing.value = "changed";
@@ -310,13 +326,27 @@ function clearFinished() {
   }
 }
 
+function suspendWorkspace() {
+  if (!current || workspaceAway) return;
+  workspaceAway = true;
+  ++statusRevision;
+  sessionVerified.value = false;
+}
+
+function resumeWorkspace() {
+  if (!workspaceAway || document.hidden || !current) return;
+  workspaceAway = false;
+  void checkSession();
+}
+
 function visibility() {
-  if (document.hidden) {
-    ++statusRevision;
-    sessionVerified.value = false;
-  } else {
-    void checkSession();
-  }
+  if (document.hidden) suspendWorkspace();
+  else resumeWorkspace();
+}
+
+function recheckSession() {
+  if (workspaceAway) resumeWorkspace();
+  else void checkSession();
 }
 
 onMounted(() => {
@@ -332,8 +362,11 @@ onMounted(() => {
   }
   interval = setInterval(() => { void checkStatus(); }, 30_000);
   document.addEventListener("visibilitychange", visibility);
-  window.addEventListener("focus", checkSession);
-  window.addEventListener("online", checkSession);
+  window.addEventListener("pagehide", suspendWorkspace);
+  window.addEventListener("pageshow", resumeWorkspace);
+  window.addEventListener("focus", recheckSession);
+  window.addEventListener("online", recheckSession);
+  if (document.hidden) suspendWorkspace();
 });
 
 onBeforeUnmount(() => {
@@ -342,8 +375,10 @@ onBeforeUnmount(() => {
   ++lookupRevision;
   clearInterval(interval);
   document.removeEventListener("visibilitychange", visibility);
-  window.removeEventListener("focus", checkSession);
-  window.removeEventListener("online", checkSession);
+  window.removeEventListener("pagehide", suspendWorkspace);
+  window.removeEventListener("pageshow", resumeWorkspace);
+  window.removeEventListener("focus", recheckSession);
+  window.removeEventListener("online", recheckSession);
 });
 </script>
 

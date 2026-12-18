@@ -1,0 +1,211 @@
+import { createApp, nextTick, type App } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, ApiError, type DeliveryLine, type Location, type Product } from "./api";
+import Delivery from "./Delivery.vue";
+
+vi.mock("./draftQueue", () => ({ draftQueue: async () => ({ list: async () => [] }) }));
+
+const scope = { company_id: "company", warehouse: "warehouse", delivery: "delivery" };
+const caller = "worker@example.invalid";
+const products: Product[] = ["tracked-a", "tracked-b", "plain"].map(product_id => ({
+  product_id, sku: product_id, name: product_id, unit_code: "pcs", active: true,
+  tracking: product_id === "plain" ? "none" : "serial_batch",
+}));
+const locations: Location[] = ["shelf-a", "shelf-b"].map(location_id => ({
+  location_id, location_code: location_id, label: "", warehouse_id: "warehouse", warehouse_name: "Fixture", active: true,
+}));
+const old: DeliveryLine = { id: "line", revision: 7, assignee: caller, history: [], result: null, request: {
+  company_id: "company", warehouse_id: "warehouse", operation_ref: "ref", location_id: "shelf-b",
+  product_id: "tracked-a", expected_unit_code: "pcs", quantity: "2", serial_numbers: ["OLD-1", "OLD-2"], batch_number: "OLD-BATCH",
+} };
+let app: App;
+let host: HTMLDivElement;
+const field = <T extends HTMLElement = HTMLInputElement>(key: string) =>
+  host.querySelector<T>(`[data-test="delivery-${key}"]`)!;
+function change(key: string, value: string, event = "input") {
+  field(key).value = value;
+  field(key).dispatchEvent(new Event(event));
+}
+const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); await nextTick(); };
+const submit = () => field("save").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+const canSave = () => !field<HTMLButtonElement>("save").disabled;
+
+describe("shared receiving draft identity", () => {
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+    app = createApp(Delivery, { company: "company", delivery: "delivery", initialShelf: "shelf-a",
+      login: caller, products, locations, blocked: false });
+  });
+  afterEach(() => { app.unmount(); host.remove(); vi.restoreAllMocks(); });
+
+  it("keeps line editing closed until the selected delivery is read successfully", async () => {
+    const load = vi.spyOn(api, "delivery")
+      .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] });
+    const save = vi.spyOn(api, "changeLine");
+    app.mount(host);
+    await flush();
+    expect(load).toHaveBeenCalledExactlyOnceWith(scope);
+    expect(field("product")).toBeNull();
+    expect(field("confirm-mine")).toBeNull();
+    field<HTMLButtonElement>("read-retry").click();
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenLastCalledWith(scope);
+    expect(field("product")).not.toBeNull();
+    expect(field("confirm-mine")).not.toBeNull();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges a saved line and retries only reading before more changes", async () => {
+    const load = vi.spyOn(api, "delivery").mockResolvedValueOnce({ supervisor: false, lines: [] })
+      .mockRejectedValueOnce(new ApiError("network", 0, "Read unavailable"))
+      .mockResolvedValueOnce({ supervisor: false, lines: [old] });
+    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+    app.mount(host);
+    await flush();
+    change("product", "plain", "change");
+    await flush();
+    submit();
+    await flush();
+    expect(save).toHaveBeenCalledOnce();
+    expect(field("saved-readback")).not.toBeNull();
+    expect(field<HTMLButtonElement>("confirm-mine").disabled).toBe(true);
+    expect(field<HTMLSelectElement>("product").disabled).toBe(true);
+    change("product", "plain", "change");
+    await flush();
+    submit();
+    expect(save).toHaveBeenCalledOnce();
+    field<HTMLButtonElement>("saved-read-retry").click();
+    await flush();
+    expect(load.mock.calls).toEqual([[scope], [scope], [scope]]);
+    expect(save).toHaveBeenCalledOnce();
+    expect(field("saved-readback")).toBeNull();
+    expect(field<HTMLSelectElement>("product").disabled).toBe(false);
+    expect(host.querySelector("article")?.textContent).toContain("tracked-a");
+  });
+
+  it("accepts Arabic keypad digits for shared receiving and posts a canonical positive whole quantity", async () => {
+    vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
+    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+    app.mount(host);
+    await flush();
+    change("product", "plain", "change");
+    await flush();
+    for (const invalid of ["٠", "١٫٥", "١٬٠٠٠", "١٠٠٠٠٠٠"]) {
+      const input = host.querySelector<HTMLInputElement>('form input[inputmode="numeric"], form input[type="number"]')!;
+      input.value = invalid;
+      input.dispatchEvent(new Event("input"));
+      await flush();
+      expect(canSave()).toBe(false);
+      submit();
+    }
+    expect(save).not.toHaveBeenCalled();
+    const count = host.querySelector<HTMLInputElement>('form input[inputmode="numeric"], form input[type="number"]')!;
+    count.value = "٢۳";
+    count.dispatchEvent(new Event("input"));
+    await flush();
+    expect(canSave()).toBe(true);
+    submit();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith(scope, expect.objectContaining({
+      action: "add", request: expect.objectContaining({ product_id: "plain", quantity: "23" }),
+    }));
+  });
+
+  it("discards serials and batch when a different product or shelf is selected", async () => {
+    vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [] });
+    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+    app.mount(host);
+    await flush();
+    change("product", "tracked-a", "change");
+    await flush();
+    change("batch", "WRONG-BATCH");
+    change("serials", "WRONG-SERIAL");
+    await flush();
+    expect(canSave()).toBe(true);
+    change("product", "tracked-b", "change");
+    await flush();
+    expect(field("batch").value).toBe("");
+    expect(field("serials").value).toBe("");
+    expect(canSave()).toBe(false);
+    submit();
+    expect(save).not.toHaveBeenCalled();
+    change("batch", "BATCH-B");
+    change("serials", "SERIAL-B");
+    await flush();
+    change("shelf", "shelf-b", "change");
+    await flush();
+    expect(field("batch").value).toBe("");
+    expect(field("serials").value).toBe("");
+    expect(canSave()).toBe(false);
+    change("batch", "BATCH-ON-B");
+    change("serials", "SERIAL-ON-B");
+    await flush();
+    submit();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith(scope, expect.objectContaining({ request: {
+      product_id: "tracked-b", location_id: "shelf-b", expected_unit_code: "pcs",
+      quantity: "1", batch_number: "BATCH-ON-B", serial_numbers: ["SERIAL-ON-B"],
+    } }));
+  });
+
+  it("does not send other lines after the delivery panel closes during confirmation", async () => {
+    vi.spyOn(api, "delivery").mockResolvedValue({
+      supervisor: false, lines: [old, { ...old, id: "next-line" }],
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let release!: (line: DeliveryLine) => void;
+    const save = vi.spyOn(api, "changeLine").mockImplementationOnce(() =>
+      new Promise(resolve => { release = resolve; }));
+    app.mount(host);
+    await flush();
+    const confirm = field<HTMLButtonElement>("confirm-mine");
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
+    expect(save).toHaveBeenCalledExactlyOnceWith(scope, {
+      action: "confirm", id: old.id, revision: old.revision, expected_actor: caller,
+    });
+    const details = host.querySelector<HTMLDetailsElement>("details.delivery")!;
+    details.open = false;
+    details.dispatchEvent(new Event("toggle"));
+    await flush();
+    expect(field("confirm-mine")).toBeNull();
+    const openButton = details.querySelector<HTMLButtonElement>("button")!;
+    expect(openButton.disabled).toBe(true);
+    release(old);
+    await flush();
+    expect(save).toHaveBeenCalledOnce();
+    expect(openButton.disabled).toBe(false);
+  });
+
+  it("restores the selected row for editing and rejects duplicate or excess serials", async () => {
+    vi.spyOn(api, "delivery").mockResolvedValue({ supervisor: false, lines: [old] });
+    const save = vi.spyOn(api, "changeLine").mockResolvedValue(old);
+    app.mount(host);
+    await flush();
+    host.querySelector<HTMLButtonElement>("article button")!.click();
+    await flush();
+    expect(field("shelf").value).toBe("shelf-b");
+    expect(field("batch").value).toBe("OLD-BATCH");
+    expect(field("serials").value).toBe("OLD-1\nOLD-2");
+    change("serials", "FIRST\nfirst");
+    await flush();
+    expect(canSave()).toBe(false);
+    change("serials", "FIRST\nSECOND\nTHIRD");
+    await flush();
+    expect(canSave()).toBe(false);
+    submit();
+    expect(save).not.toHaveBeenCalled();
+    change("serials", "FIRST\nSECOND");
+    await flush();
+    expect(canSave()).toBe(true);
+    submit();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith(scope, expect.objectContaining({
+      id: "line", revision: 7, action: "edit",
+      request: expect.objectContaining({ serial_numbers: ["FIRST", "SECOND"], batch_number: "OLD-BATCH" }),
+    }));
+  });
+});

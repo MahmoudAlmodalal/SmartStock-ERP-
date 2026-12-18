@@ -97,6 +97,7 @@ def _view(order, invoice, shipment=None) -> dict[str, Any]:
         "synchronization": _sync(order.company, invoice.name),
         **invoice_balance(invoice),
         "order_id": order.name,
+        "shipment_id": shipment.name if shipment else None,
         "invoice": invoice.name,
         "delivery_note": source.delivery_note,
         "sales_order": order.sales_order,
@@ -214,7 +215,7 @@ def issue_invoice(payload: dict[str, Any]) -> dict[str, Any]:
     frappe.db.set_value(source.doctype, source.name, {"sales_invoice": invoice.name, "billing_snapshot": frappe.as_json(billing) if billing else None})
     source.reload()
     if not uses_datev:
-        excluded = ("synchronization", "billing", "total_amount", "outstanding_amount", "paid_amount", "payment_status")
+        excluded = ("synchronization", "billing", "shipment_id", "total_amount", "outstanding_amount", "paid_amount", "payment_status")
         _queue(access, order, invoice, {k: v for k, v in _view(order, invoice, shipment).items() if k not in excluded} | {"external_order_id": order.external_order_id, "customer": invoice.customer, "company_id": access.company_id})
     _record_audit(access.company_id, order.name, order.external_order_id, access.actor, "invoice_issued", {}, {"invoice": invoice.name, "delivery_note": source.delivery_note, "reference": ref})
     return _view(order, invoice, shipment)
@@ -474,7 +475,7 @@ def print_invoice(company_id: str, order_id: str, format: str = "html", shipment
     return render_invoice(data, shipment_id, format, locale=locale)
 
 
-def render_invoice(data, shipment_id, format, reference_label=None, *, locale="de"):
+def render_invoice(data, shipment_id, format, *, locale="de", reference_kind="delivery"):
     from smartstock.picking import _document
     from smartstock.printouts import identifier, labels, page
 
@@ -499,7 +500,7 @@ def render_invoice(data, shipment_id, format, reference_label=None, *, locale="d
         separator = "\u200f · " if locale == "ar" else " · "
         facts = separator.join(value for value in (billing["name"], billing["country"], billing["vat_id"]) if value)
         details = f"<p>{frappe.utils.escape_html(facts)}</p>"
-    reference = f"{identifier(data['invoice'], locale)}, {reference_label or t['delivery']} {identifier(data['delivery_note'], locale)}"
+    reference = f"{identifier(data['invoice'], locale)}, {t[reference_kind]} {identifier(data['delivery_note'], locale)}"
     from smartstock.printouts import payment_html
     details += payment_html(data, locale)
     html = page(t["invoice"], reference, [t["description"], t["quantity"], t["price"], t["amount"]], rows, details, locale=locale)

@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import { runBlindCountSmoke, runBlindRecountHandoff, runBlindReviewSmoke } from "./blind-count-real.mjs";
 import { countReply, fixturePostReply, isFixturePost } from "./count-recovery.mjs";
 
+import { verifySupplierApprovalReadback } from "./supplier-approval-readback.mjs";
+
 const SITE = process.env.SITE ?? "fixture-ci-a.smartstock.localhost";
 const PORT = process.env.PORT;
 assert.match(SITE, /^fixture-[a-z0-9][a-z0-9-]{0,39}-a\.smartstock\.localhost$/);
@@ -68,6 +70,85 @@ await page.waitForFunction(() => document.querySelectorAll('[data-test="product"
 const optionCount = await page.locator('[data-test="product"] option').count();
 check("real products are listed", optionCount >= 2);
 
+{
+  const product = page.locator('[data-test="product"]');
+  const fixtureRam = "a0000000-0000-4000-8002-000000000001";
+  const barcode = "000918273645";
+  const search = page.locator('[data-test="receiving-sku-search"]');
+  await product.locator(`option[value="${fixtureRam}"]`).waitFor({ state: "attached" });
+  await product.selectOption("");
+  assert.equal(await product.inputValue(), "");
+  await page.fill('[data-test="quantity"]', "7");
+  let posts = 0;
+  const record = request => {
+    const url = new URL(request.url());
+    if (url.origin === BASE && url.pathname.endsWith(".post_receipt") && request.method() === "POST") posts++;
+  };
+  page.on("request", record);
+  try {
+    const searched = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.origin === BASE && url.pathname.endsWith(".list_products") &&
+        url.searchParams.get("search") === barcode && url.searchParams.get("active") === "1" && response.ok();
+    });
+    await search.fill(barcode);
+    await search.press("Enter");
+    const { message } = await (await searched).json();
+    assert.ok(message.products.some(row => row.product_id === fixtureRam && row.barcode === barcode));
+    await page.waitForFunction(expected => document.querySelector('[data-test="product"]')?.value === expected, fixtureRam);
+    check("real: scanning with leading zeroes selects the received SKU without carrying quantity or posting",
+      await page.locator('[data-test="quantity"]').inputValue() === "" && posts === 0);
+    await page.fill('[data-test="quantity"]', "3");
+    await search.fill("009999999999");
+    await search.press("Enter");
+    await page.locator('[data-test="receiving-barcode-unmatched"]').waitFor();
+    check("real: an unmatched scan clears the previous receiving SKU and quantity without posting",
+      await product.inputValue() === "" && await page.locator('[data-test="quantity"]').inputValue() === "" && posts === 0);
+  } finally {
+    page.off("request", record);
+    await search.fill("");
+  }
+}
+
+// Search in a shared receiving draft even when its initial ERPNext catalog page omits the SKU.
+{
+  const colleagueTab = await context.newPage();
+  const sku = "a0000000-0000-4000-8002-000000000001";
+  const company = "a0000000-0000-4000-8000-000000000001";
+  const initial = url => url.origin === BASE && url.pathname.endsWith(".list_products") && !url.searchParams.has("search");
+  await colleagueTab.route(initial, async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    await route.fulfill({ response, json: { ...payload, message: {
+      ...payload.message, products: payload.message.products.filter(product => product.product_id !== sku),
+    } } });
+  });
+  let writes = 0;
+  colleagueTab.on("request", request => {
+    const url = new URL(request.url());
+    if (request.method() === "POST" && url.origin === BASE && url.pathname.endsWith(".change_delivery_line")) writes++;
+  });
+  try {
+    await colleagueTab.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    const shared = colleagueTab.locator(".delivery");
+    await shared.locator("summary").click();
+    await shared.locator('[data-test="delivery-shelf"]').selectOption("a0000000-0000-4000-8003-000000000001");
+    await shared.locator("button").first().click();
+    const product = shared.locator('[data-test="delivery-product"]');
+    await product.waitFor();
+    const option = product.locator(`option[value="${sku}"]`);
+    assert.equal(await option.count(), 0);
+    await shared.locator('[data-test="shared-delivery-sku-search"]').fill("RAM-001");
+    await option.waitFor({ state: "attached" });
+    await product.selectOption(sku);
+    await shared.locator('[data-test="shared-delivery-sku-search"]').fill("");
+    check("real: shared receiving finds an off-page SKU and retains it without writing a draft",
+      await product.inputValue() === sku && await shared.locator('[data-test="delivery-save"]').isEnabled() && writes === 0);
+  } finally {
+    await colleagueTab.close();
+  }
+}
+
 // Hide just this fixture SKU from the initial list; the searched result still comes from ERPNext.
 const initialReceivingList = url => url.pathname.endsWith(".list_products") && !url.searchParams.has("search");
 await page.route(initialReceivingList, async route => {
@@ -113,9 +194,26 @@ const readShelf = () => page.evaluate(async scope => {
   return { quantity: Number(balances.balances[0]?.total_quantity ?? 0), movements: ledger.movements, total: ledger.total };
 }, receiptScope);
 const beforeReceipt = await readShelf();
-await page.fill('[data-test="quantity"]', "3");
+// Leave a second tab open on warehouse balances while the existing fixture receipt posts.
+const warehouseObserver = await context.newPage();
+const warehouseSearch = '[data-test="warehouse-search"]';
+const observedTotal = warehouseObserver.locator('[data-test="warehouse-total-on-hand"]');
+const watchedQuery = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents")
+  && url.searchParams.get("company_id") === receiptScope.company_id
+  && url.searchParams.get("search") === "A-01";
+await warehouseObserver.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/warehouse?q=A-01`);
+await observedTotal.waitFor();
+assert.equal(await warehouseObserver.locator(warehouseSearch).inputValue(), "A-01");
+await warehouseObserver.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: "A-01" }).first().waitFor();
+const warehouseBeforeReceipt = Number(await observedTotal.innerText());
+assert.ok(Number.isFinite(warehouseBeforeReceipt));
+await page.fill('[data-test="quantity"]', "٣٫٥");
+await page.click('[data-test="review"]');
+assert.equal(await page.locator('[data-test="confirm"]').count(), 0);
+await page.fill('[data-test="quantity"]', "٣");
 await page.click('[data-test="review"]');
 const sent = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="confirm"]'), { loseReply: true });
+check("real: direct receipt posts the reviewed Arabic-keypad quantity as three whole units", sent.body.quantity === "3");
 await page.locator('[data-test="error"]').waitFor();
 check("real: an acknowledged server receipt with a lost browser reply blocks a fresh receipt",
   !!sent.data.movement_id && await page.locator('[data-test="review"]').isDisabled());
@@ -137,12 +235,327 @@ check("real: retry leaves exactly one ERPNext movement and three added units",
   posted.length === 1 && posted[0].movement_id === sent.data.movement_id && posted[0].quantity === "3");
 await shot("real-receipt-done");
 
+try {
+  assert.equal(Number(await observedTotal.innerText()), warehouseBeforeReceipt);
+  const requests = [];
+  const track = request => {
+    const url = new URL(request.url());
+    if (url.origin === BASE && url.pathname.startsWith("/api/method/smartstock.api.")) {
+      requests.push([request.method(), url]);
+    }
+  };
+  warehouseObserver.on("request", track);
+  try {
+    const [fresh] = await Promise.all([
+      warehouseObserver.waitForResponse(response => watchedQuery(new URL(response.url())) && response.ok()),
+      warehouseObserver.locator('[data-test="warehouse-refresh-stock"]').click(),
+    ]);
+    const reply = (await fresh.json()).message;
+    assert.equal(reply.page, 1);
+    assert.equal(Number(reply.totals.on_hand), warehouseBeforeReceipt + 3);
+    await warehouseObserver.waitForFunction(expected =>
+      Number(document.querySelector('[data-test="warehouse-total-on-hand"]')?.textContent) === expected,
+    warehouseBeforeReceipt + 3);
+    assert.equal(await warehouseObserver.locator(warehouseSearch).inputValue(), "A-01");
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0][0], "GET");
+    assert.ok(watchedQuery(requests[0][1]));
+    assert.equal(requests[0][1].searchParams.get("page"), "1");
+    check("real: warehouse refresh reads the three received units from another tab without resetting the filter or writing stock", true);
+  } finally {
+    warehouseObserver.off("request", track);
+  }
+} finally {
+  await warehouseObserver.close();
+}
+
+
 await page.reload();
 await page.waitForSelector('[data-test="balance"]', { timeout: 30000 });
 check("balances render from the real backend", (await page.locator('[data-test="balance"]').count()) >= 1);
 const movements = await page.locator('[data-test="movement"]').count();
 check("reload shows the real posting history", movements >= 1);
 await shot("real-balances-after-reload");
+
+// Let an older successful read arrive while a newer real stock search is pending.
+{
+  const initialStock = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === BASE && url.pathname.endsWith(".list_balances") && response.ok() &&
+      url.searchParams.get("company_id") === receiptScope.company_id &&
+      url.searchParams.get("page") === "1" && !url.searchParams.has("search");
+  });
+  await page.click('[data-test="nav-stock"]');
+  await page.locator('[data-view="stock"]').waitFor();
+  await initialStock;
+  await page.locator('[data-test="stock-updating"]').waitFor({ state: "hidden" });
+  await page.locator('[data-test="balance"]').first().waitFor();
+  const isBalanceSearch = term => url => url.origin === BASE && url.pathname.endsWith(".list_balances")
+    && url.searchParams.get("company_id") === receiptScope.company_id && url.searchParams.get("search") === term;
+  const previous = isBalanceSearch("RAM-001");
+  const current = isBalanceSearch("A-01");
+  let releasePrevious, releaseCurrent;
+  const previousGate = new Promise(resolve => { releasePrevious = resolve; });
+  const currentGate = new Promise(resolve => { releaseCurrent = resolve; });
+  const holdPrevious = async route => { await previousGate; await route.continue(); };
+  const holdCurrent = async route => { await currentGate; await route.continue(); };
+  const queryReads = [];
+  const capture = request => {
+    const url = new URL(request.url());
+    const endpoint = url.pathname.split(".").at(-1);
+    if (url.origin === BASE && ["list_products", "list_locations", "list_balances", "list_movements"].includes(endpoint)) {
+      queryReads.push(endpoint);
+    }
+  };
+  await page.route(previous, holdPrevious);
+  await page.route(current, holdCurrent);
+  page.on("request", capture);
+  try {
+    const filter = page.locator('[data-test="stock-filter"]');
+    const oldRequest = page.waitForRequest(request => previous(new URL(request.url())));
+    await filter.fill("RAM-001");
+    await oldRequest;
+    const newRequest = page.waitForRequest(request => current(new URL(request.url())));
+    await filter.fill("A-01");
+    await newRequest;
+    const oldResult = page.waitForResponse(response => previous(new URL(response.url())) && response.ok());
+    releasePrevious();
+    const prior = (await (await oldResult).json()).message;
+    assert.ok(prior.balances.length > 0);
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    assert.equal(await page.locator('[data-test="stock-updating"]').count(), 1);
+    const newResult = page.waitForResponse(response => current(new URL(response.url())) && response.ok());
+    releaseCurrent();
+    const latest = (await (await newResult).json()).message;
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.equal(await filter.inputValue(), "A-01");
+    assert.equal(await page.locator('[data-test="balance"]').count(), latest.balances.length);
+    assert.equal(await page.locator('[data-test="stock-updating"]').count(), 0);
+    check("real: a superseded stock search never shows its balances while the latest search is loading", true);
+    assert.deepEqual(queryReads, ["list_balances", "list_balances"]);
+    check("real: stock search reads only balances after the workspace has loaded", true);
+  } finally {
+    page.off("request", capture);
+    releasePrevious();
+    releaseCurrent();
+    await page.unroute(previous, holdPrevious);
+    await page.unroute(current, holdCurrent);
+  }
+  // Opening an old page after newer stock changes should keep the filter.
+  const watchedPages = [];
+  const countPages = request => {
+    const url = new URL(request.url());
+    if (isBalanceSearch("A-01")(url)) watchedPages.push(url.searchParams.get("page"));
+  };
+  page.on("request", countPages);
+  try {
+    const returned = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return isBalanceSearch("A-01")(url) && url.searchParams.get("page") === "1" && response.ok();
+    });
+    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=A-01&page=3"; });
+    const finalPage = (await (await returned).json()).message;
+    await page.waitForFunction(() => {
+      const params = new URLSearchParams(location.hash.split("?")[1]);
+      return params.get("q") === "A-01" && !params.has("page");
+    });
+    assert.deepEqual(watchedPages, ["3", "1"]);
+    assert.equal(finalPage.page, 1);
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), finalPage.balances.length);
+    check("real: an unavailable stock page returns to the remaining page of the same search", true);
+  } finally {
+    page.off("request", countPages);
+  }
+  const correctedAttempts = [];
+  const isSavedSearch = isBalanceSearch("A-01");
+  let interruptFirstPage = true;
+  const interruptCorrection = route => {
+    const number = new URL(route.request().url()).searchParams.get("page");
+    correctedAttempts.push(number);
+    if (number === "1" && interruptFirstPage) {
+      interruptFirstPage = false;
+      return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fallback fixture error" } } });
+    }
+    return route.continue();
+  };
+  await page.route(isSavedSearch, interruptCorrection);
+  try {
+    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=A-01&page=3"; });
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    const params = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
+    assert.equal(params.get("q"), "A-01");
+    assert.equal(params.has("page"), false);
+    await retry.click();
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.deepEqual(correctedAttempts, ["3", "1", "1"]);
+    check("real: Stock retries the corrected page directly after a fallback interruption", true);
+  } finally {
+    await page.unroute(isSavedSearch, interruptCorrection);
+  }
+
+  const refreshRequests = [];
+  const trackRefresh = request => {
+    if (isBalanceSearch("A-01")(new URL(request.url()))) {
+      refreshRequests.push([request.method(), new URL(request.url()).searchParams.get("page")]);
+    }
+  };
+  page.on("request", trackRefresh);
+  try {
+    const refresh = page.locator('[data-test="stock-refresh"]');
+    const currentRoute = new URL(page.url()).hash;
+    const [response] = await Promise.all([
+      page.waitForResponse(response => isBalanceSearch("A-01")(new URL(response.url())) && response.ok()),
+      refresh.evaluate(button => { button.click(); button.click(); }),
+    ]);
+    const readback = (await response.json()).message;
+    await page.locator('[data-test="balance"]').first().waitFor();
+    assert.deepEqual(refreshRequests, [["GET", "1"]]);
+    assert.equal(new URL(page.url()).hash, currentRoute);
+    assert.equal(await page.locator('[data-test="balance"]').count(), readback.balances.length);
+    check("real: refreshing Stock keeps its search and page and sends one read despite two clicks", true);
+  } finally {
+    page.off("request", trackRefresh);
+  }
+
+  {
+    const latest = page.locator('[data-test="movement-latest"]');
+    await latest.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-test="movement-latest"]')?.disabled);
+    const requests = [];
+    const track = request => {
+      const url = new URL(request.url());
+      const endpoint = url.pathname.split(".").at(-1);
+      if (url.origin === BASE && ["list_movements", "list_balances", "list_locations", "list_products"].includes(endpoint)) {
+        requests.push([request.method(), endpoint, url.searchParams.get("page")]);
+      }
+    };
+    const selectedRoute = new URL(page.url()).hash;
+    page.on("request", track);
+    try {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.origin === BASE && url.pathname.endsWith(".list_movements") &&
+            url.searchParams.get("company_id") === receiptScope.company_id &&
+            url.searchParams.get("page") === "1" && response.ok();
+        }),
+        latest.evaluate(button => { button.click(); button.click(); }),
+      ]);
+      assert.equal((await response.json()).message.page, 1);
+      await page.waitForFunction(() => !document.querySelector('[data-test="movement-latest"]')?.disabled);
+      assert.deepEqual(requests, [["GET", "list_movements", "1"]]);
+      assert.equal(new URL(page.url()).hash, selectedRoute);
+      check("real: refreshing latest Stock movements sends one isolated read despite two clicks", true);
+    } finally {
+      page.off("request", track);
+    }
+  }
+
+  {
+    const productMovements = page.locator('[data-test="stock-product-movements"]').first();
+    await productMovements.waitFor();
+    const productId = await productMovements.getAttribute("data-product-id");
+    assert.ok(productId);
+    const history = page.locator('[data-test="movement-history"]');
+    const initialHash = new URL(page.url()).hash;
+    const matches = (url, product) => url.origin === BASE && url.pathname.endsWith(".list_movements") &&
+      url.searchParams.get("company_id") === receiptScope.company_id &&
+      url.searchParams.get("page") === "1" && url.searchParams.get("product_id") === product;
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.ok() && matches(new URL(response.url()), productId)),
+      productMovements.click(),
+    ]);
+    const filtered = (await response.json()).message.movements;
+    assert.ok(filtered.length);
+    assert.ok(filtered.every(row => row.product_id === productId));
+    await history.locator('[data-test="movement"]:visible').first().waitFor();
+    await Promise.all([
+      page.waitForResponse(response => response.ok() && matches(new URL(response.url()), null)),
+      history.locator('[data-test="clear-movement-product"]').click(),
+    ]);
+    await history.locator('[data-test="movement"]:visible').first().waitFor();
+    assert.equal(await history.locator('[data-test="movement-product-filter"]').count(), 0);
+    assert.equal(new URL(page.url()).hash, initialHash);
+    check("real: viewing one Stock product filters authorized movements and leaves balance search intact", true);
+  }
+
+  const transientSearch = isBalanceSearch("RAM-001");
+  const reads = [];
+  const record = request => {
+    const url = new URL(request.url());
+    const endpoint = url.pathname.split(".").at(-1);
+    if (url.origin === BASE && ["list_balances", "list_locations", "list_movements", "list_products"].includes(endpoint)) {
+      reads.push([request.method(), url.href]);
+    }
+  };
+  let interrupted = false;
+  const cutFirst = route => {
+    if (interrupted) return route.continue();
+    interrupted = true;
+    return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fixture read error" } } });
+  };
+  await page.route(transientSearch, cutFirst);
+  page.on("request", record);
+  try {
+    await page.locator('[data-test="stock-filter"]').fill("RAM-001");
+    const retry = page.locator('[data-test="stock-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="balance"]').count(), 0);
+    const [recovered] = await Promise.all([
+      page.waitForResponse(response => transientSearch(new URL(response.url())) && response.ok()),
+      retry.click(),
+    ]);
+    const currentBalances = (await recovered.json()).message;
+    await page.locator('[data-test="balance"]').first().waitFor();
+    check("real: a Stock retry repeats only the same balance read after an interruption",
+      reads.length === 2 && reads[0][0] === "GET" && reads[1][0] === "GET" &&
+      reads[0][1] === reads[1][1] && transientSearch(new URL(reads[0][1])) &&
+      await page.locator('[data-test="balance"]').count() === currentBalances.balances.length);
+  } finally {
+    page.off("request", record);
+    await page.unroute(transientSearch, cutFirst);
+  }
+  await page.click('[data-test="nav-receiving"]');
+}
+
+// Follow the clickable shelf from the real stock view without matching a printed
+// shelf code that can appear in another warehouse.
+{
+  await page.click('[data-test="nav-stock"]');
+  const exactLink = page.locator(`a[data-shelf="${receiptScope.product_id}${receiptScope.location_id}"]`);
+  await exactLink.waitFor();
+  const link = new URL(await exactLink.getAttribute("href"), BASE);
+  const params = new URLSearchParams(link.hash.split("?")[1]);
+  const warehouse = params.get("warehouse");
+  assert.equal(params.get("shelf"), receiptScope.location_id);
+  assert.ok(warehouse);
+  const shelfRead = (response, direct) => {
+    const url = new URL(response.url());
+    return url.origin === BASE && url.pathname.endsWith(".list_shelf_contents") && response.ok()
+      && url.searchParams.get("company_id") === receiptScope.company_id
+      && url.searchParams.get("warehouse_id") === warehouse
+      && url.searchParams.get("location_id") === (direct ? receiptScope.location_id : null);
+  };
+  const [focused] = await Promise.all([page.waitForResponse(response => shelfRead(response, true)), exactLink.click()]);
+  const exactShelf = (await focused.json()).message;
+  assert.deepEqual(exactShelf.shelves.map(shelf => shelf.location_id), [receiptScope.location_id]);
+  assert.equal(exactShelf.staging, null);
+  await page.locator('[data-test="warehouse-shelf"]').waitFor();
+  assert.equal(await page.locator('[data-test="warehouse-shelf"]').count(), 1);
+  assert.equal(Number(await page.locator('[data-test="warehouse-total-on-hand"]').innerText()), Number(exactShelf.totals.on_hand));
+  const [expanded] = await Promise.all([
+    page.waitForResponse(response => shelfRead(response, false)),
+    page.locator('[data-test="warehouse-all-shelves"]').click(),
+  ]);
+  const sameWarehouse = (await expanded.json()).message;
+  assert.ok(sameWarehouse.total > 1);
+  assert.ok(sameWarehouse.shelves.every(shelf => shelf.warehouse_id === warehouse));
+  check("real: stock opens the exact shelf and expands back to all shelves of the same warehouse", true);
+  await page.click('[data-test="nav-receiving"]');
+}
 
 // Warehouse screen against the real backend: shelf-first rows with live totals.
 await page.click('[data-test="nav-warehouse"]');
@@ -154,9 +567,84 @@ check("real warehouse lists shelves by code", shelfRows.some((row) => row.includ
 const shelfOnHand = (await page.locator('[data-test="warehouse-shelf-on-hand"]').allInnerTexts()).map(Number);
 check("real shelf shows the received quantity", shelfOnHand.some((qty) => qty >= 3));
 await shot("real-warehouse");
-await page.fill('[data-test="warehouse-search"]', "B-03");
-await page.waitForFunction(() => document.querySelectorAll('[data-test="warehouse-shelf"]').length === 1, null, { timeout: 15000 });
-check("real warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
+{
+  const shelfSearch = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents")
+    && url.searchParams.get("search") === "B-03";
+  const requested = [];
+  const interruptOnce = async route => {
+    assert.equal(route.request().method(), "GET");
+    requested.push(route.request().url());
+    if (requested.length === 1) return route.fulfill({ status: 503, json: {
+      error: { code: "server", message: "Temporary fixture interruption" },
+    } });
+    return route.continue();
+  };
+  await page.route(shelfSearch, interruptOnce);
+  try {
+    await page.fill('[data-test="warehouse-search"]', "B-03");
+    const retry = page.locator('[data-test="warehouse-retry"]');
+    await retry.waitFor();
+    assert.equal(await page.locator('[data-test="warehouse-shelf"]').count(), 0);
+    assert.equal(await page.locator('[data-test="warehouse-stats"]').count(), 0);
+    const recovered = page.waitForResponse(response => shelfSearch(new URL(response.url())) && response.ok());
+    await retry.click();
+    assert.equal((await recovered).status(), 200);
+    await page.locator('[data-test="warehouse-shelf-code"]').filter({ hasText: "B-03" }).waitFor();
+    assert.equal(requested.length, 2);
+    assert.equal(requested[0], requested[1]);
+    assert.equal(new URL(requested[1]).searchParams.get("page"), "1");
+    check("real: retry repeats the same shelf search after an interruption without showing old balances", true);
+    check("real warehouse search narrows to one shelf", (await page.locator('[data-test="warehouse-shelf"]').count()) === 1);
+  } finally {
+    await page.unroute(shelfSearch, interruptOnce);
+  }
+}
+// Use real shelves and two real follow-up reads. Only inflate the first
+// response's total to model a page becoming unavailable between requests.
+{
+  const exactSearch = url => url.origin === BASE && url.pathname.endsWith(".list_shelf_contents") &&
+    url.searchParams.get("search") === "A-01";
+  const pages = [];
+  let survivingShelves = [];
+  const modelStaleCount = async route => {
+    assert.equal(route.request().method(), "GET");
+    const pageNo = Number(new URL(route.request().url()).searchParams.get("page"));
+    pages.push(pageNo);
+    if (pages.length !== 1) return route.continue();
+    assert.equal(pageNo, 1);
+    const real = await route.fetch();
+    assert.ok(real.ok());
+    const body = await real.json();
+    assert.ok(body.message.shelves.length > 0);
+    survivingShelves = body.message.shelves.map(shelf => [shelf.warehouse_name, shelf.location_code]);
+    body.message.total = body.message.page_size + 1;
+    return route.fulfill({ response: real, json: body });
+  };
+  await page.route(exactSearch, modelStaleCount);
+  try {
+    await page.fill('[data-test="warehouse-search"]', "A-01");
+    const next = page.locator('[data-test="warehouse"]').getByRole("button", { name: "Next", exact: true });
+    await next.waitFor();
+    await next.click();
+    await next.waitFor({ state: "detached" });
+    const recoveredShelves = page.locator('[data-test="warehouse-shelf"]');
+    await recoveredShelves.first().waitFor();
+    const rendered = await recoveredShelves.evaluateAll(rows => rows.map(row => ({
+      code: row.querySelector('[data-test="warehouse-shelf-code"]').textContent.trim(),
+      description: row.querySelector("header").textContent,
+    })));
+    assert.equal(rendered.length, survivingShelves.length);
+    for (const [warehouse, code] of survivingShelves) {
+      assert.ok(rendered.some(row => row.code === code && row.description.includes(warehouse)));
+    }
+    assert.deepEqual(pages, [1, 2, 1]);
+    assert.equal(await page.locator('[data-test="warehouse-empty"]').count(), 0);
+    assert.equal(await page.locator('[data-test="warehouse-search"]').inputValue(), "A-01");
+    check("real: a disappeared warehouse page returns to the surviving shelf with the same search", true);
+  } finally {
+    await page.unroute(exactSearch, modelStaleCount);
+  }
+}
 await page.click('[data-test="nav-receiving"]');
 
 async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); }
@@ -171,7 +659,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
   const button = '[data-test="report-download"]';
   const stockContext = await smokeContext({ ignoreHTTPSErrors: true, acceptDownloads: true });
   const owner = await stockContext.newPage();
-  let release;
+  let release, releaseSameCompany;
   try {
     await page.click('[data-test="nav-stock"]');
     const [download] = await Promise.all([page.waitForEvent("download"), page.click(button)]);
@@ -231,11 +719,58 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await owner.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     check("real: a delayed stock report from a previously selected company does not download",
       oldResponse.ok() && (await owner.evaluate(() => window.stockExportClicks)) === 1);
+
+    let reportRequests = 0;
+    const sameCompanyGate = new Promise(resolve => { releaseSameCompany = resolve; });
+    const holdFirst = async route => {
+      if (++reportRequests === 1) await sameCompanyGate;
+      await route.continue();
+    };
+    await owner.route(next, holdFirst);
+    const original = owner.waitForRequest(request => next(new URL(request.url())));
+    await owner.click(button);
+    await original;
+    await owner.click('[data-test="nav-home"]');
+    await owner.waitForURL(`**#/${companyB}/home`);
+    await owner.click('[data-test="nav-stock"]');
+    await owner.waitForURL(`**#/${companyB}/stock`);
+    await Promise.all([owner.waitForEvent("download"), owner.click(button)]);
+    const lateSameCompany = owner.waitForResponse(response => next(new URL(response.url())));
+    releaseSameCompany();
+    await (await lateSameCompany).finished();
+    await owner.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("real: reopening Stock in the same company allows a fresh CSV and discards the previous request",
+      reportRequests === 2 && (await owner.evaluate(() => window.stockExportClicks)) === 2);
+    await owner.unroute(next, holdFirst);
+
+    const labelWrongCompany = async route => {
+      const reply = await route.fetch();
+      assert.ok(reply.ok());
+      const received = await reply.json();
+      assert.equal(received.message.company_id, companyB);
+      await route.fulfill({ response: reply, json: {
+        ...received, message: { ...received.message, company_id: companyA },
+      } });
+    };
+    await owner.route(next, labelWrongCompany);
+    try {
+      await owner.click(button);
+      await owner.locator('[data-test="report-error"]').waitFor();
+      assert.equal(await owner.evaluate(() => window.stockExportClicks), 2);
+    } finally {
+      await owner.unroute(next, labelWrongCompany);
+    }
+    const [matching] = await Promise.all([owner.waitForEvent("download"), owner.click(button)]);
+    check("real: a mismatched CSV company is discarded and an exact-company retry can download",
+      matching.suggestedFilename() === "stock-report.csv" &&
+      (await owner.evaluate(() => window.stockExportClicks)) === 3 &&
+      await owner.locator('[data-test="report-error"]').count() === 0);
   } catch (error) {
     console.log("stock export flow failed:", String(error).slice(0, 400));
     check("real: stock export flow", false);
   } finally {
     release?.();
+    releaseSameCompany?.();
     await stockContext.close();
     await page.click('[data-test="nav-receiving"]');
   }
@@ -258,6 +793,41 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="nav-catalog"]');
     await admin.click('[data-test="catalog-tab-suppliers"]');
     await admin.waitForSelector('[data-test="supplier-name"]', { timeout: 30000 });
+
+    // Workspace draft only: do not create a product or submit a business action.
+    const draftSku = admin.locator('[data-test="product-sku"]');
+    const originalSku = await draftSku.inputValue();
+    const fixtureSku = "SMOKE-READBACK-DRAFT";
+    const productPref = url => url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "product";
+    const productPrefWrite = request => isFixturePost(request, "save_workspace") && request.postDataJSON()?.category === "product";
+    const [savedDraftPreference] = await Promise.all([
+      admin.waitForResponse(response => response.ok() && productPrefWrite(response.request()), { timeout: 30000 }),
+      draftSku.fill(fixtureSku),
+    ]);
+    await draftSku.locator("xpath=ancestor::form").getByText("Draft saved", { exact: true }).waitFor({ timeout: 30000 });
+    await admin.route(productPref, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    let recoveryWrites = 0;
+    const countRecoveryWrites = request => {
+      if (productPrefWrite(request) || isFixturePost(request, "create_product")) recoveryWrites++;
+    };
+    admin.on("request", countRecoveryWrites);
+    try {
+      await admin.reload();
+      const retryDraft = admin.locator('[data-test="productDraft-read-retry"]');
+      await retryDraft.waitFor({ timeout: 45000 });
+      const [read] = await Promise.all([
+        admin.waitForResponse(response => response.ok() && response.request().method() === "GET" && productPref(new URL(response.url())), { timeout: 30000 }),
+        retryDraft.click(),
+      ]);
+      await draftSku.locator("xpath=ancestor::form").getByText("Draft restored", { exact: true }).waitFor({ timeout: 30000 });
+      const state = (await read.json()).message;
+      check("real: a failed product draft read retries the same workspace without posting a product or replacing the saved draft",
+        new URL(read.url()).searchParams.get("company_id") === savedDraftPreference.request().postDataJSON().company_id &&
+        state.value.fields.sku === fixtureSku && (await draftSku.inputValue()) === fixtureSku && recoveryWrites === 0);
+    } finally { admin.off("request", countRecoveryWrites); }
+    await draftSku.fill(originalSku);
+    await draftSku.locator("xpath=ancestor::form").getByText("Draft saved", { exact: true }).waitFor({ timeout: 30000 });
+
     await admin.fill('[data-test="supplier-name"]', "Smoke Supplier");
     await admin.click('[data-test="supplier-add"]');
     await admin.waitForSelector('[data-test="supplier"]', { timeout: 30000 });
@@ -265,7 +835,11 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="catalog-tab-orders"]');
     await admin.selectOption('[data-test="order-supplier"]', { label: "Smoke Supplier" });
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
-    await admin.fill('[data-test="order-qty"]', "4");
+    await admin.fill('[data-test="order-qty"]', "٤٫٥");
+    await admin.click('[data-test="order-add-line"]');
+    await admin.locator('[data-test="order-invalid"]').waitFor();
+    assert.equal(await admin.locator('[data-test="order-line"]').count(), 0);
+    await admin.fill('[data-test="order-qty"]', "٤");
     const draftBaseline = await admin.locator('[data-test="supplier-order"]').count();
     const lostDraft = await fixturePostReply(admin, "create_supplier_order",
       () => admin.click('[data-test="order-add"]'), { loseReply: true });
@@ -280,8 +854,9 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(count => document.querySelectorAll('[data-test="supplier-order"]').length === count,
       draftBaseline + 1, { timeout: 30000 });
     assert.deepEqual(retriedDraft.body, lostDraft.body);
-    check("real: manual supplier draft replay after reload creates only one order",
-      lostDraft.data.order_id === retriedDraft.data.order_id);
+    check("real: Arabic keypad supplier draft records four units and replay returns the same order",
+      lostDraft.body.lines.length === 1 && lostDraft.body.lines[0].quantity === 4 &&
+        lostDraft.data.order_id === retriedDraft.data.order_id);
     const order = admin.locator('[data-test="supplier-order"]').last();
     const replenishment = admin.locator('[data-test="replenishment"]');
     await replenishment.getByRole("button", { name: "Stock replenishment", exact: true }).click();
@@ -328,7 +903,51 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="catalog-tab-products"]');
     await admin.waitForFunction(() => document.body.innerText.includes("SMOKE-2"), null, { timeout: 30000 });
     check("real: a second product is added", true);
-    setRateSafe({ sku: "SMOKE-2", company: "a0000000-0000-4000-8000-000000000001" }, 5);
+    const skuEditor = admin.locator('[data-test="product"]').filter({ hasText: "SMOKE-2" })
+      .locator('[data-test="edit-product"]');
+    await skuEditor.click();
+    const editProduct = admin.locator('[data-test="edit-form"]');
+    await editProduct.locator('[data-test="edit-rate"]').fill("٥٫٠٠");
+    const salesRate = editProduct.locator('[data-test="edit-sales-rate"]');
+    await salesRate.fill("١٥٬٥٠");
+    assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
+    await salesRate.fill("۱۵٫۵۰");
+    const savedRates = await fixturePostReply(admin, "update_product", () => editProduct.locator('[data-test="edit-save"]').click());
+    await editProduct.waitFor({ state: "hidden" });
+    await skuEditor.click();
+    await editProduct.waitFor();
+    check("real: catalog keypad receipt and sales rates reopen at their exact cents",
+      savedRates.body.approved_rate === "5.00" && savedRates.body.sales_rate === "15.50" &&
+      await editProduct.locator('[data-test="edit-rate"]').inputValue() === "5.00" &&
+      await editProduct.locator('[data-test="edit-sales-rate"]').inputValue() === "15.50");
+    const otherEditor = await admin.context().newPage();
+    try {
+      await otherEditor.goto(admin.url());
+      await otherEditor.locator('[data-test="product"]').filter({ hasText: "SMOKE-2" })
+        .locator('[data-test="edit-product"]').click();
+      const otherForm = otherEditor.locator('[data-test="edit-form"]');
+      await otherForm.locator('[data-test="edit-sales-rate"]').fill("17.50");
+      const freshWrite = await fixturePostReply(otherEditor, "update_product",
+        () => otherForm.locator('[data-test="edit-save"]').click());
+      await salesRate.fill("99.00");
+      const [staleWrite] = await Promise.all([
+        admin.waitForResponse(r => isFixturePost(r.request(), "update_product")),
+        editProduct.locator('[data-test="edit-save"]').click(),
+      ]);
+      await editProduct.locator('[data-test="edit-product-conflict"]').waitFor();
+      assert.equal(staleWrite.status(), 409);
+      assert.equal(await salesRate.inputValue(), "99.00");
+      assert(await editProduct.locator('[data-test="edit-save"]').isDisabled());
+      await editProduct.locator('[data-test="edit-product-reload"]').click();
+      await editProduct.waitFor();
+      const staleRevision = staleWrite.request().postDataJSON().revision;
+      check("real: a stale catalog editor cannot replace the newer sales price from another tab",
+        !!staleRevision && freshWrite.body.revision === staleRevision &&
+        freshWrite.data.sales_rate === "17.50" && await salesRate.inputValue() === "17.50");
+    } finally {
+      await otherEditor.close();
+    }
+    await editProduct.locator('[data-test="edit-cancel"]').click();
     setRateSafe("a0000000-0000-4000-8002-000000000001", 10);
     // A reload must bring the suppliers and the earlier order back (they were only loaded after adding one).
     await admin.reload();
@@ -339,13 +958,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.locator('[data-test="supplier-agreement-mode"]').check();
     await admin.selectOption('[data-test="order-product"]', { index: 1 });
     await admin.fill('[data-test="order-qty"]', "5");
-    await admin.fill('[data-test="supplier-agreement-rate"]', "10.00");
+    await admin.fill('[data-test="supplier-agreement-rate"]', "١٠٫٠٠");
     await admin.click('[data-test="order-add-line"]');
     await admin.selectOption('[data-test="order-product"]', { label: "SMOKE-2 · Smoke second" });
     await admin.fill('[data-test="order-qty"]', "3");
-    await admin.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    await admin.fill('[data-test="supplier-agreement-rate"]', "۵٫۰۰");
     const agreed = await fixturePostReply(admin, "create_supplier_order", () => admin.click('[data-test="order-add"]'));
-    check("real: the Finance draft submits the exact agreed price for each SKU in the company currency",
+    check("real: Arabic keypad supplier rates keep the exact price for each SKU in the company currency",
       agreed.body.agreed_currency === "EUR" && agreed.body.lines.map(line => line.agreed_unit_rate).join(",") === "10.00,5.00");
     await admin.waitForFunction(() => document.querySelectorAll('[data-test="supplier-order"]').length === 2, null, { timeout: 30000 });
     const two = admin.locator('[data-test="supplier-order"]').last();
@@ -357,7 +976,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: Finance can reopen the exact saved prices without repricing the supplier draft",
       savedPrices.includes("10 EUR") && savedPrices.includes("5 EUR"));
     await two.locator('[data-test="order-shelf"]').selectOption({ index: 1 });
-    await two.locator('[data-test="part-qty"]').first().fill("2");
+    await two.locator('[data-test="part-qty"]').first().fill("۲");
     const receivePart = (options) => fixturePostReply(admin, "receive_supplier_order",
       () => two.locator('[data-test="order-receive-part"]').click({ timeout: 30000 }), options);
     const fixtureProduct = "a0000000-0000-4000-8002-000000000001";
@@ -379,17 +998,20 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => admin.locator('[data-test="supplier-receipt-retry"]').click({ timeout: 30000 }));
     await admin.locator('[data-test="supplier-receipt-pending"]').waitFor({ state: "hidden", timeout: 30000 });
     assert.deepEqual(replay.body, firstPart.body);
-    check("real: a partial receipt replay reuses its stock entry without receiving a second delivery", replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
+    check("real: an Arabic keypad partial supplier receipt posts two units once",
+      firstPart.body.lines.length === 1 && firstPart.body.lines[0].quantity === 2 &&
+        replay.data.stock_entry === firstPart.data.stock_entry && (await two.innerText()).includes("2/5"));
     await stage("real-catalog-supplier-partial");
     await two.locator('[data-test="supplier-proposal-open"]').first().click();
     const proposalPanel = two.locator('[data-test="supplier-proposal-panel"]');
     const beforeProposal = await proposalPanel.locator('[data-test="supplier-proposal-snapshot"]').innerText();
-    await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("11");
+    await proposalPanel.locator('[data-test="supplier-proposal-rate"]').fill("١١");
     await proposalPanel.locator('[data-test="supplier-proposal-reason"]').fill("Synthetic supplier proposal in fixture");
     const proposedRate = await fixturePostReply(admin, "propose_supplier_price", () => proposalPanel.locator('[data-test="supplier-proposal-submit"]').click());
     await proposalPanel.locator('[data-test="supplier-proposal-saved"]').waitFor();
     check("real: Finance proposes 11 for only the three outstanding units and the old agreed price remains unchanged",
-      beforeProposal.includes("3 × 10 EUR") && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
+      proposedRate.body.proposed_unit_rate === "11" && beforeProposal.includes("3 × 10 EUR")
+        && proposedRate.data.status === "pending" && proposedRate.data.open_units === 3 &&
       proposedRate.data.proposed_unit_rate === "11" && (await two.locator('[data-test="supplier-saved-agreement"]').innerText()).includes("10 EUR"));
     await proposalPanel.locator('[data-test="supplier-proposal-close"]').click();
     const reviewerContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 } });
@@ -413,6 +1035,42 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         evidence.includes("10 → 11 EUR") && evidence.includes("3 outstanding units") &&
         evidence.includes("Synthetic supplier proposal in fixture") &&
         await storedProposal.locator('[data-test="supplier-review-approve"]').isDisabled());
+      const proposalRead = url => url.origin === BASE && url.pathname.endsWith(".review_supplier_price_proposal")
+        && url.searchParams.get("proposal_id") === proposedRate.data.proposal_id;
+      let readCount = 0;
+      const invalidRevisionOnce = async route => {
+        assert.equal(route.request().method(), "GET");
+        readCount++;
+        if (readCount !== 1) return route.continue();
+        const response = await route.fetch();
+        assert.equal(response.status(), 200);
+        const payload = await response.json();
+        payload.message.price_revision = -1;
+        return route.fulfill({ response, json: payload });
+      };
+      const attemptedApprovals = [];
+      const recordApproval = request => {
+        if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".approve_supplier_price_proposal")) {
+          attemptedApprovals.push(request);
+        }
+      };
+      reviewer.on("request", recordApproval);
+      await reviewer.route(proposalRead, invalidRevisionOnce);
+      try {
+        await storedProposal.locator('[data-test="supplier-review-load"]').click();
+        await storedProposal.getByRole("alert").waitFor();
+        assert.equal(await storedProposal.locator('[data-test="supplier-review-evidence"]').count(), 0);
+        assert.equal(await storedProposal.locator('[data-test="supplier-review-approve"]').count(), 0);
+        await storedProposal.locator('[data-test="supplier-review-load"]').click();
+        await storedProposal.locator('[data-test="supplier-review-evidence"]').getByText(/10 → 11 EUR/).waitFor();
+        assert.equal(await storedProposal.locator('[data-test="supplier-review-approve"]').isDisabled(), true);
+        assert.equal(readCount, 2);
+        assert.equal(attemptedApprovals.length, 0);
+        check("real: supplier price review hides a malformed revision and reopens the real proposal without approval", true);
+      } finally {
+        await reviewer.unroute(proposalRead, invalidRevisionOnce);
+        reviewer.off("request", recordApproval);
+      }
       // Do not approve in this browser journey. The seller invoice below must remain at its original value.
     } finally {
       await reviewerContext.close();
@@ -440,20 +1098,43 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         JSON.stringify(previewPosts) === '["preview_supplier_bill"]');
       await previewLot.locator('[data-test="supplier-bill-preview-select"]').click();
       const quantity = previewLot.locator('[data-test="supplier-bill-preview-quantity"]');
-      await quantity.fill("3");
-      await previewLot.locator('[data-test="supplier-bill-preview-selected"]').click();
-      await previewLot.locator('[data-test="supplier-bill-preview-quantity-error"]').waitFor();
-      assert.equal(previewPosts.length, 1);
-      await quantity.fill("1");
+      for (const invalid of ["٣", "١٫٥", "٠"]) {
+        await quantity.fill(invalid);
+        await previewLot.locator('[data-test="supplier-bill-preview-selected"]').click();
+        await previewLot.locator('[data-test="supplier-bill-preview-quantity-error"]').waitFor();
+        assert.equal(previewPosts.length, 1);
+      }
+      await quantity.fill("١");
       const selected = await fixturePostReply(admin, "preview_supplier_bill",
         () => previewLot.locator('[data-test="supplier-bill-preview-selected"]').click());
       const selectedSubtotal = await previewLot.locator('[data-test="supplier-bill-preview-total"]').innerText();
       const selectedLine = await previewLot.locator('[data-test="supplier-bill-preview-result-line"] bdi').allInnerTexts();
-      check("real: Finance can preview one unit of a two-unit supplier receipt without posting a bill",
+      check("real: Arabic keypad quantity previews one received supplier unit without posting a bill",
+        selected.body.lines.length === 1 && selected.body.lines[0].quantity === 1 &&
         selected.data.posted === false && selected.data.lines[0].quantity === 1 && selected.data.receipt_subtotal === "10.00" &&
         selectedSubtotal === "10.00 EUR" && JSON.stringify(previewPosts) === '["preview_supplier_bill","preview_supplier_bill"]');
       check("real: supplier bill preview displays the exact SKU, selected quantity, original rate, and line subtotal",
         selectedLine.join("|") === `RAM-001|1|${selected.data.lines[0].unit_rate} EUR|10.00 EUR`);
+      // Keep native receipt and price evidence intact; alter only the mock browser reply.
+      const previewEndpoint = url => url.pathname.endsWith(".preview_supplier_bill");
+      await admin.route(previewEndpoint, async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        assert(response.ok() && body.message?.receipt_subtotal === "10.00");
+        await route.fulfill({ response, json: { ...body, message: { ...body.message, receipt_subtotal: "10.01" } } });
+      }, { times: 1 });
+      const showSelected = previewLot.locator('[data-test="supplier-bill-preview-selected"]');
+      await showSelected.click();
+      await previewLot.getByRole("alert").waitFor();
+      assert.equal(await previewLot.locator('[data-test="supplier-bill-preview-result"]').count(), 0);
+      const corrected = await fixturePostReply(admin, "preview_supplier_bill", () => showSelected.click());
+      const recoveredTotal = previewLot.locator('[data-test="supplier-bill-preview-total"]');
+      await recoveredTotal.waitFor();
+      assert.equal(await recoveredTotal.innerText(), "10.00 EUR");
+      check("real: supplier preview hides a mismatched subtotal and rereads the same lot without billing",
+        corrected.data.receipt_subtotal === "10.00" && JSON.stringify(corrected.body) === JSON.stringify(selected.body) &&
+        await two.locator('[data-test="invoice-save"]').count() === 0 && previewPosts.length === 4 &&
+        previewPosts.every(method => method === "preview_supplier_bill"));
     } finally {
       admin.off("request", countPreviewPosts);
       await previewHistory.click();
@@ -548,13 +1229,115 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       reviewed.some(line => line.includes("B-03") && line.includes("RAM-001 × 2")) &&
       reviewed.some(line => line.includes("A-01") && line.includes("SMOKE-2 × 3")) &&
       invoiceEffect.includes("SMOKE-INV-1") && await two.locator('[data-test="order-invoice"]').isVisible());
+    // In an isolated tab, an interruption before transport must not release the hold.
+    // Re-open the original tab only for the independent after-commit exercise below.
+    const beforeReturnTab = await adminCtx.newPage();
+    try {
+      const orderId = fullRemainder.data.order_id;
+      const companyId = fullRemainder.body.company_id;
+      assert.ok(orderId && companyId);
+      await beforeReturnTab.goto(admin.url());
+      const search = beforeReturnTab.locator('[data-test="supplier-order-search"]');
+      await search.fill(orderId);
+      const isolatedOrder = beforeReturnTab.locator('[data-test="supplier-order"]');
+      await isolatedOrder.locator('[data-test="order-invoice"]').waitFor();
+      await isolatedOrder.locator('[data-test="order-return"]').click();
+      const confirmInTab = isolatedOrder.locator('[data-test="supplier-return-confirm"]:enabled');
+      await confirmInTab.waitFor();
+      let sentBeforeTransport = 0;
+      beforeReturnTab.on("request", request => {
+        if (isFixturePost(request, "reverse_supplier_order")) ++sentBeforeTransport;
+      });
+      await beforeReturnTab.evaluate(() => {
+        const normal = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".reverse_supplier_order")) {
+            window.fetch = normal;
+            return Promise.reject(new TypeError("Fixture supplier return interrupted before transport"));
+          }
+          return normal(url, options);
+        };
+      });
+      await confirmInTab.click();
+      const pending = beforeReturnTab.locator('[data-test="supplier-return-hold"]');
+      await pending.getByText(orderId, { exact: true }).waitFor();
+      await beforeReturnTab.reload();
+      await pending.getByText(orderId, { exact: true }).waitFor();
+      await search.fill(orderId);
+      await beforeReturnTab.evaluate(({ companyId, orderId }) => {
+        const normal = window.fetch.bind(window);
+        window.fetch = (input, options) => {
+          const url = new URL(input, location.href);
+          if ((options?.method ?? "GET") === "GET" && url.pathname.endsWith(".list_supplier_orders") &&
+              url.searchParams.get("company_id") === companyId && url.searchParams.get("order_id") === orderId) {
+            window.fetch = normal;
+            return Promise.reject(new TypeError("Fixture supplier return status could not be read"));
+          }
+          return normal(input, options);
+        };
+      }, { companyId, orderId });
+      const state = pending.locator('[data-test="supplier-return-read-result"]');
+      await pending.locator('[data-test="supplier-return-check"]').click();
+      await state.getByText("Could not check the recorded status.", { exact: false }).waitFor();
+      assert(await isolatedOrder.locator('[data-test="order-return"]').isDisabled());
+      assert.equal(sentBeforeTransport, 0);
+      const [response] = await Promise.all([
+        beforeReturnTab.waitForResponse(reply => {
+          const url = new URL(reply.url());
+          return reply.request().method() === "GET" && url.pathname.endsWith(".list_supplier_orders") &&
+            url.searchParams.get("company_id") === companyId && url.searchParams.get("order_id") === orderId;
+        }),
+        pending.locator('[data-test="supplier-return-check"]').click(),
+      ]);
+      assert.ok(response.ok());
+      const recorded = (await response.json()).message.orders;
+      assert.equal(recorded.length, 1);
+      assert.equal(recorded[0].order_id, orderId);
+      assert.equal(recorded[0].status, "received");
+      assert.ok(!recorded[0].return_stock_entry && !recorded[0].purchase_credit);
+      await state.getByText("The status check did not confirm a matching return.", { exact: false }).waitFor();
+      await pending.locator('[data-test="supplier-return-check"]:enabled').waitFor();
+      assert(await isolatedOrder.locator('[data-test="order-return"]').isDisabled());
+      assert.equal(await beforeReturnTab.locator('[data-test="supplier-return-recovered"]').count(), 0);
+      assert.equal(sentBeforeTransport, 0);
+      assert.deepEqual(await readReturnBalances(), beforeReturn);
+      check("real: supplier return interrupted before transport stays held after reload without moving stock or sending a return", true);
+      check("real: supplier return distinguishes unavailable status from a successful read with no return without replaying", true);
+    } finally {
+      await beforeReturnTab.close();
+    }
     await two.locator('[data-test="order-return"]').click();
-    const [returnResponse] = await Promise.all([
-      admin.waitForResponse(response => new URL(response.url()).pathname.endsWith(".reverse_supplier_order") && response.request().method() === "POST"),
-      review.locator('[data-test="supplier-return-confirm"]').click(),
+    const lostReturn = await fixturePostReply(admin, "reverse_supplier_order",
+      () => review.locator('[data-test="supplier-return-confirm"]').click(), { loseReply: true });
+    const postedReturn = lostReturn.data;
+    assert.equal(postedReturn.status, "returned");
+    assert.ok(postedReturn.return_stock_entry);
+    assert.ok(!postedReturn.purchase_invoice && !postedReturn.purchase_credit,
+      "This fixture must record a bill reference without a native payable");
+    const returnHold = admin.locator('[data-test="supplier-return-hold"]');
+    await returnHold.getByText(postedReturn.order_id, { exact: true }).waitFor();
+    await admin.reload();
+    await returnHold.getByText(postedReturn.order_id, { exact: true }).waitFor();
+    const [readback] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.request().method() === "GET" && url.pathname.endsWith(".list_supplier_orders") &&
+          url.searchParams.get("company_id") === lostReturn.body.company_id &&
+          url.searchParams.get("order_id") === postedReturn.order_id;
+      }),
+      returnHold.locator('[data-test="supplier-return-check"]').click(),
     ]);
-    assert.equal(returnResponse.status(), 200);
-    const postedReturn = (await returnResponse.json()).message;
+    assert.ok(readback.ok());
+    const recorded = (await readback.json()).message.orders;
+    assert.equal(recorded.length, 1);
+    assert.equal(recorded[0].order_id, postedReturn.order_id);
+    assert.equal(recorded[0].return_stock_entry, postedReturn.return_stock_entry);
+    assert.ok(!recorded[0].purchase_credit);
+    const recovered = admin.locator('[data-test="supplier-return-recovered"]');
+    await recovered.getByText(postedReturn.return_stock_entry, { exact: true }).waitFor();
+    await recovered.getByText("supplier credit not verified", { exact: false }).waitFor();
+    await returnHold.waitFor({ state: "detached" });
+    assert.equal(returnPosts, 1);
     await two.locator('[data-test="order-invoice-voided"]').waitFor({ timeout: 45000 });
     const visibleReturn = await two.locator('[data-test="supplier-return-stock-entry"] bdi').innerText();
     check("real: supplier return displays its posted inventory reference, not a receipt reference",
@@ -583,6 +1366,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }
     if (!exactReturn) console.log("fixture return balances before/after:", JSON.stringify([beforeReturn, await readReturnBalances()]));
     check("real: confirming one supplier return removes the previewed quantity from each receipt shelf", exactReturn);
+    check("real: lost supplier return recovers its original stock voucher after reload without a second write or a credit claim",
+      exactReturn && returnPosts === 1);
     check("real: returning the invoiced order voids the invoice", (await two.innerText()).includes("returned"));
     await stage("real-catalog-supplier-voided");
 
@@ -784,9 +1569,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await rulePicker.selectOption(found.product_id);
       const supplierSelect = replenishment.getByRole("combobox").nth(1);
       await supplierSelect.selectOption({ label: "Smoke Supplier" });
-      await replenishment.getByLabel("Minimum stock").fill("11");
-      await replenishment.getByLabel("Target stock").fill("23");
-      await replenishment.getByLabel("Supplier lead time in days").fill("4");
+      await replenishment.getByLabel("Minimum stock").fill("١١");
+      const reorderTarget = replenishment.getByLabel("Target stock");
+      const reorderSave = replenishment.locator('[data-test="reorder-save"]');
+      await reorderTarget.fill("١١");
+      assert(await reorderSave.isDisabled());
+      await reorderTarget.fill("٢٣");
+      await replenishment.getByLabel("Supplier lead time in days").fill("۴");
       await ruleSearch.fill("no-matching-reorder-sku");
       await replenishment.locator('[data-test="reorder-search-empty"]').waitFor();
       assert.equal(await rulePicker.inputValue(), found.product_id);
@@ -795,12 +1584,42 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         () => replenishment.getByRole("button", { name: "Save", exact: true }).click());
       const rules = (await (await rulesRead).json()).message.rules;
       const retrieved = rules.find(rule => rule.product_id === found.product_id);
-      check("real: replenishment saves and reloads thresholds for a SKU outside the first Catalog page",
+      check("real: Arabic keypad replenishment thresholds save and reload for a SKU outside the first Catalog page",
         savedRule.body.product_id === found.product_id && retrieved?.sku === "SMOKE-2" &&
         retrieved.supplier_id === savedRule.body.supplier_id && retrieved.minimum === 11 &&
         retrieved.target === 23 && retrieved.lead_days === 4);
-      await replenishment.getByRole("button", { name: "Remove replenishment rule", exact: true }).click();
-      await replenishment.getByRole("button", { name: "SMOKE-2", exact: true }).waitFor({ state: "hidden" });
+      const remove = replenishment.getByRole("button", { name: "Remove replenishment rule", exact: true });
+      const retryRules = replenishment.locator('[data-test="replenishment-retry"]');
+      let removalWrites = 0;
+      const countRemoval = request => { if (isFixturePost(request, "set_reorder_rule")) removalWrites++; };
+      admin.on("request", countRemoval);
+      try {
+        const removed = await fixturePostReply(admin, "set_reorder_rule", () => remove.click(),
+          { failNextRead: "reorder_rules" });
+        assert.equal(removed.data.product_id, found.product_id);
+        assert.deepEqual(removed.body, { company_id: savedRule.body.company_id, product_id: found.product_id });
+        await retryRules.waitFor({ timeout: 30000 });
+        const readError = replenishment.locator('[data-test="replenishment-refresh-error"]').getByRole("alert");
+        assert.match(await readError.innerText(), /replenishment rule change was saved/);
+        assert.equal(await replenishment.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
+        const [recovered] = await Promise.all([
+          admin.waitForResponse(response => isRulesRead(response) && response.ok(), { timeout: 30000 }),
+          retryRules.click(),
+        ]);
+        const current = (await recovered.json()).message.rules;
+        await retryRules.waitFor({ state: "detached" });
+        await remove.waitFor({ state: "detached" });
+        await replenishment.getByRole("button", { name: "SMOKE-2", exact: true }).waitFor({ state: "hidden" });
+        check("real: an acknowledged replenishment removal reloads the same company and clears the old fields without another write",
+          new URL(recovered.url()).searchParams.get("company_id") === removed.body.company_id &&
+          current.every(rule => rule.product_id !== found.product_id) &&
+          await rulePicker.inputValue() === found.product_id &&
+          await supplierSelect.inputValue() === "" &&
+          await replenishment.getByLabel("Minimum stock").inputValue() === "0" &&
+          await replenishment.getByLabel("Target stock").inputValue() === "1" &&
+          await replenishment.getByLabel("Supplier lead time in days").inputValue() === "0" &&
+          await remove.count() === 0 && removalWrites === 1);
+      } finally { admin.off("request", countRemoval); }
     } finally {
       await admin.unroute(productList);
     }
@@ -852,16 +1671,97 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
     check("real: selecting a local order file fills the draft without importing", importPosts === 0);
     admin.off("request", recordImport);
+    let importSaves = 0;
+    const countImportSaves = request => {
+      if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++importSaves;
+    };
+    admin.on("request", countImportSaves);
     const saved = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'), { loseReply: true });
     const unconfirmed = admin.locator('[data-test="import-unconfirmed"]');
     await unconfirmed.waitFor();
     check("real: a lost import reply keeps the original draft for a read-only check",
       saved.data.orders_new === 1 && await admin.inputValue('[data-test="import-file"]') === csv);
+    await admin.reload();
+    await unconfirmed.waitFor();
+    assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
+    const marker = await admin.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-seller-import:"));
+      return key ? sessionStorage.getItem(key) : "";
+    });
+    assert.match(marker ?? "", /^[a-f0-9]{64}$/);
+    await admin.fill('[data-test="import-seller"]', saved.body.seller_account);
+    await admin.fill('[data-test="import-marketplace"]', saved.body.marketplace);
+    await admin.fill('[data-test="import-file"]', csv + "\nSMOKE-UNMATCHED-COPY,i1,2026-12-01,RAM-001,1");
+    let wrongFileRequests = 0;
+    const observeWrongFile = request => { if (isFixturePost(request, "import_orders")) ++wrongFileRequests; };
+    admin.on("request", observeWrongFile);
+    await admin.click('[data-test="import-preview"]');
+    await admin.locator('[data-test="import-hold-mismatch"]').waitFor();
+    assert.equal(wrongFileRequests, 0);
+    assert(await admin.locator('[data-test="import-run"]').isDisabled());
+    admin.off("request", observeWrongFile);
+    await admin.locator('[data-test="import-picker"]').setInputFiles({
+      name: "same-synthetic-order.csv", mimeType: "text/csv", buffer: Buffer.from(csv),
+    });
+    await admin.waitForFunction(value => document.querySelector('[data-test="import-file"]')?.value === value, csv);
     const reconciled = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-preview"]'));
     assert.deepEqual(reconciled.body, { ...saved.body, dry_run: "1" });
     await unconfirmed.waitFor({ state: "hidden" });
     check("real: preview after a lost reply recognizes the saved order without adding another",
       reconciled.data.dry_run === true && reconciled.data.orders_new === 0 && reconciled.data.orders_duplicate === 1);
+    await admin.locator('[data-test="import-already-present"]').waitFor();
+    assert.equal(await admin.inputValue('[data-test="import-file"]'), "");
+    assert.equal(importSaves, 1);
+    assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-seller-import:"))));
+    admin.off("request", countImportSaves);
+    check("real: refreshing a held import remembers only a fingerprint and retrieves the original order without another save", true);
+
+    // An interrupted save before transport is different from a committed write with a missing reply.
+    // Keep its test draft in an independent tab so the original order flow can continue unchanged.
+    const heldImportTab = await adminCtx.newPage();
+    try {
+      await heldImportTab.goto(admin.url());
+      const originalDraft = csv + "\nSMOKE-UNSENT-1,i1,2026-12-01,RAM-001,1";
+      await heldImportTab.fill('[data-test="import-seller"]', "Smoke Seller");
+      await heldImportTab.fill('[data-test="import-marketplace"]', "DE");
+      await heldImportTab.fill('[data-test="import-file"]', originalDraft);
+      let actualSaves = 0;
+      heldImportTab.on("request", request => {
+        if (isFixturePost(request, "import_orders") && request.postDataJSON().dry_run === "0") ++actualSaves;
+      });
+      await heldImportTab.evaluate(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".import_orders")
+              && JSON.parse(options.body).dry_run === "0") {
+            window.fetch = originalFetch;
+            return Promise.reject(new TypeError("Fixture import interrupted before transport"));
+          }
+          return originalFetch(url, options);
+        };
+      });
+      await heldImportTab.locator('[data-test="import-run"]').click();
+      const heldImport = heldImportTab.locator('[data-test="import-unconfirmed"]');
+      await heldImport.waitFor();
+      const preview = await fixturePostReply(heldImportTab, "import_orders",
+        () => heldImportTab.locator('[data-test="import-preview"]').click());
+      await heldImport.getByText("This preview can’t account for every order.", { exact: false }).waitFor();
+      assert.equal(preview.body.file_text, originalDraft);
+      assert.equal(preview.body.dry_run, "1");
+      assert.deepEqual([preview.data.orders_duplicate, preview.data.orders_new, preview.data.orders_review], [1, 1, 0]);
+      assert.deepEqual(preview.data.preview_missing_order_refs, ["SMOKE-UNSENT-1"]);
+      const missing = heldImportTab.locator('[data-test="import-missing-refs"]');
+      await missing.getByText("SMOKE-UNSENT-1", { exact: true }).waitFor();
+      assert.equal(await missing.locator("li").count(), 1);
+      assert.equal(await missing.getByText("SMOKE-100-1", { exact: true }).count(), 0);
+      check("real: the held preview identifies the exact missing order reference without listing the saved match", true);
+      assert.equal(actualSaves, 0);
+      assert(await heldImportTab.locator('[data-test="import-run"]').isDisabled());
+      assert.equal(await heldImportTab.inputValue('[data-test="import-file"]'), originalDraft);
+      check("real: an interrupted seller save with a mix of present and missing orders stays held without resending", true);
+    } finally {
+      await heldImportTab.close();
+    }
     await admin.click('[data-test="tab-ordersTitle"]');
     await admin.waitForSelector('[data-test="order"]', { timeout: 30000 });
     // The fixture site may already hold orders from earlier checks; pick ours by its marketplace order id.
@@ -937,9 +1837,16 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const reserved = ord.locator('[data-test="collect-qty"]');
     check("real: the recovered order still has exactly its one reserved unit to pick",
       await reserved.count() === 1 && await reserved.inputValue() === "1");
-    await ord.locator('[data-test="pick-collected"]').click();
+    const confirmCollected = ord.locator('[data-test="pick-collected"]');
+    for (const invalid of ["١٫٥", "٢"]) {
+      await reserved.fill(invalid);
+      assert(await confirmCollected.isDisabled() && await reserved.getAttribute("aria-invalid") === "true");
+    }
+    await reserved.fill("١");
+    const collected = await fixturePostReply(admin, "confirm_pick", () => confirmCollected.click());
     await admin.waitForSelector('[data-status="picked"]', { timeout: 45000 });
-    check("real: the order is picked", true);
+    check("real: Arabic keypad picking confirms the exact reserved whole quantity",
+      collected.body.picked?.length === 1 && collected.body.picked[0].quantity === 1);
     await ord.locator('[data-test="order-dispatch"]').click();
     await admin.waitForSelector('[data-status="dispatched"]', { timeout: 45000 });
     check("real: the order is dispatched", true);
@@ -954,13 +1861,44 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const siteConf = (args) => execSync(`../runtime/compose exec -T backend bench --site ${SITE} ${args}`, { stdio: "pipe", timeout: 60000 });
     siteConf("set-config smartstock_accounting_destination smartstock.test_invoice.synthetic");
     setAccountingMode("lose_ack");
-    await ord.locator('[data-test="invoice-issue"]').click();
+    const recordedInvoice = await fixturePostReply(admin, "issue_invoice",
+      () => ord.locator('[data-test="invoice-issue"]').click(), { loseReply: true });
+    const invoiceCheck = admin.locator('[data-test="invoice-issue-check"]');
+    await invoiceCheck.waitFor();
+    assert(await ord.locator('[data-test="invoice-issue"]').isDisabled());
+    const invoiceMarker = await admin.evaluate(() => Object.entries(sessionStorage)
+      .find(([key]) => key.startsWith("smartstock:pending-sales-invoice:"))?.[1]);
+    assert.deepEqual(JSON.parse(invoiceMarker), { orderId: recordedInvoice.body.order_id });
+    // The invoice recovery reload also clears unrelated import fields.
+    const { seller_account: returnSeller, marketplace: returnMarket } = saved.body;
+    assert(returnSeller && returnMarket);
+    await admin.reload();
+    await invoiceCheck.waitFor();
+    const invoiceRead = admin.waitForRequest(request => request.method() === "GET"
+      && new URL(request.url()).pathname.endsWith(".get_invoice"));
+    await invoiceCheck.click();
+    const readOrder = new URL((await invoiceRead).url()).searchParams.get("order_id");
+    await ord.getByText(recordedInvoice.data.invoice, { exact: true }).waitFor();
+    check("real: after reload the opaque order reference reads the recorded invoice without another issue",
+      readOrder === recordedInvoice.body.order_id && await invoiceCheck.count() === 0);
     await ord.locator('[data-test="invoice-panel"]').waitFor({ timeout: 60000 });
     check("real: an invoice is issued and shows its number and transfer state", (await ord.locator('[data-test="invoice-number"]').innerText()).trim().length > 0 && (await ord.locator('[data-test="invoice-sync"]').innerText()).trim().length > 0);
     await stage("real-orders-invoiced");
     try {
       // Read the stored state while the background worker processes the transfer.
       const invoiceNumber = await ord.locator('[data-test="invoice-number"]').innerText();
+      await admin.route(url => url.pathname.endsWith(".get_invoice"), async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.invoice = "FIXTURE-DIFFERENT-INVOICE";
+        body.message.synchronization = { status: "confirmed", destination: "default", external_reference: "FIXTURE-WRONG-REF" };
+        await route.fulfill({ response, json: body });
+      }, { times: 1 });
+      await ord.locator('[data-test="transfer-refresh"]').click();
+      await ord.locator('[data-test="transfer-unverified"]').waitFor();
+      check("real: a simulated wrong-invoice status reply cannot change the visible invoice transfer state",
+        (await ord.locator('[data-test="invoice-number"]').innerText()) === invoiceNumber &&
+        (await ord.locator('[data-test="invoice-external"]').count()) === 0);
       for (let i = 0; i < 6; i++) {
         if (i > 0) await admin.waitForTimeout(3000);
         const [response] = await Promise.all([
@@ -991,8 +1929,22 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await stage("real-orders-reconcile");
       await ord.locator('[data-test="transfer-earlier"]').selectOption("posted");
       await ord.locator('[data-test="transfer-reference"]').fill("EXT-SMOKE-1");
-      await ord.locator('[data-test="transfer-retry"]').click();
-      await ord.locator('[data-test="invoice-external"]').filter({ hasText: "EXT-SMOKE-1" }).waitFor({ timeout: 45000 });
+      let reconciliationPosts = 0;
+      const observeReconciliation = request => { if (isFixturePost(request, "retry_transfer")) reconciliationPosts++; };
+      admin.on("request", observeReconciliation);
+      try {
+        const reconciledTransfer = await fixturePostReply(admin, "retry_transfer",
+          () => ord.locator('[data-test="transfer-retry"]').click(), { loseReply: true });
+        await ord.locator('[data-test="transfer-unverified"]').waitFor();
+        assert(await ord.locator('[data-test="transfer-retry"]').isDisabled());
+        assert.equal(await ord.locator('[data-test="transfer-earlier"]').inputValue(), "");
+        await ord.locator('[data-test="transfer-refresh"]').click();
+        await ord.locator('[data-test="invoice-external"]').filter({ hasText: "EXT-SMOKE-1" }).waitFor({ timeout: 45000 });
+        check("real: a lost accounting reconciliation reply is read back without another write",
+          reconciliationPosts === 1 && reconciledTransfer.body.invoice === invoiceNumber
+          && reconciledTransfer.data.external_reference === "EXT-SMOKE-1"
+          && await ord.locator('[data-test="transfer-unverified"]').count() === 0);
+      } finally { admin.off("request", observeReconciliation); }
       check("real: stating the earlier posting confirms the transfer with its reference and ends the retry", (await ord.locator('[data-test="transfer-retry"]').count()) === 0);
     } finally {
       // bench has no remove-config: an empty value switches the destination off (the connector treats it as not configured).
@@ -1006,20 +1958,143 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: the invoice printout opens from the backend in the selected language", await bill.locator("html").getAttribute("lang") === "en");
     await bill.close();
     await ord.locator('[data-test="order-more"]').click();
-    await ord.locator('[data-test="shipment-return"]').click();
+    await ord.locator('[data-test="return-select-lines"]').click();
+    const keypadReturn = ord.locator('[data-test="return-line-quantity"]');
+    const submitKeypadReturn = ord.locator('[data-test="return-selected-submit"]');
+    for (const invalid of ["١٫٥", "٢"]) {
+      await keypadReturn.fill(invalid);
+      assert(await submitKeypadReturn.isDisabled());
+    }
+    await keypadReturn.fill("١");
+    const initialReturn = await fixturePostReply(admin, "return_shipment",
+      () => submitKeypadReturn.click(), { loseReply: true });
+    const pendingReceipt = admin.locator('[data-test="return-receipt-pending"]');
+    await pendingReceipt.waitFor();
+    await admin.reload();
+    await pendingReceipt.waitFor();
+    await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
+    assert(await ord.locator('[data-test="return-restock"]').isDisabled());
+    const recoveredReturn = await fixturePostReply(admin, "return_shipment",
+      () => pendingReceipt.locator('[data-test="return-receipt-retry"]').click());
+    assert.deepEqual(recoveredReturn.body, initialReturn.body);
+    const voucher = initialReturn.data.delivery_return;
+    assert.ok(voucher && recoveredReturn.data.delivery_return === voucher);
+    await admin.locator('[data-test="return-receipt-confirmed"]').getByText(voucher, { exact: true }).waitFor();
+    const returnHistory = await admin.evaluate(async ({ company_id, order_id }) => {
+      const result = await fetch("/api/method/smartstock.api.v1.return_history?" + new URLSearchParams({ company_id, order_id }),
+        { cache: "no-store" });
+      if (!result.ok) throw new Error("Fixture return history failed: " + result.status);
+      return (await result.json()).message.returns;
+    }, initialReturn.body);
+    assert.deepEqual(returnHistory.map(row => [row.delivery_return, row.disposition, row.credit_note]),
+      [[voucher, null, null]]);
+    check("real: Arabic keypad return quantity posts one unit and the retry recovers its original quarantine voucher",
+      initialReturn.body.lines.length === 1 && initialReturn.body.lines[0].quantity === 1);
     await ord.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
     check("real: the returned shipment waits in quarantine without a credit note", (await ord.locator('[data-test="credit-note"]').count()) === 0);
+
+    // Separate tab, so a local unresolved hold never gets cleared to resume or replay an approval.
+    // The committed-response-loss scenario below remains an independent operation in the original tab.
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    assert.equal(await ord.locator('[data-test="credit-note"]').count(), 0);
+    const creditSource = recoveredReturn.data.invoice;
+    assert.ok(creditSource);
+    function inspectionArtifacts() {
+      const args = [initialReturn.body.company_id, initialReturn.body.order_id, voucher, creditSource];
+      const out = execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE,
+        "execute", "smartstock.test_invoice.fixture_inspection_artifacts", "--args", JSON.stringify(args)],
+      { timeout: 30000, encoding: "utf8", stdio: "pipe" });
+      const items = JSON.parse(out.trim().split(/\r?\n/).at(-1));
+      assert.deepEqual(Object.keys(items).sort(), ["audit", "credits", "stock"]);
+      for (const names of Object.values(items)) assert(Array.isArray(names));
+      return items;
+    }
+    const heldBefore = inspectionArtifacts();
+    assert.deepEqual(heldBefore, { stock: [], credits: [], audit: [] });
+    const holdTab = await adminCtx.newPage();
+    try {
+      await holdTab.goto(admin.url());
+      const held = holdTab.locator('[data-test="order"]').filter({ hasText: "SMOKE-100-1" });
+      await held.locator('[data-status="return_inspection"]').waitFor({ timeout: 60000 });
+      let sent = 0;
+      holdTab.on("request", request => { if (isFixturePost(request, "inspect_return")) ++sent; });
+      await holdTab.evaluate(() => {
+        const realFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".inspect_return")) {
+            window.fetch = realFetch;
+            return Promise.reject(new TypeError("Fixture interruption before transport"));
+          }
+          return realFetch(url, options);
+        };
+      });
+      await held.locator('[data-test="return-scrap"]').click();
+      const hold = holdTab.locator('[data-test="return-inspection-pending"]');
+      await hold.getByText(voucher, { exact: true }).waitFor();
+      await holdTab.reload();
+      await hold.getByText(voucher, { exact: true }).waitFor();
+      for (let i = 0; i < 2; ++i) {
+        const read = holdTab.waitForResponse(response => new URL(response.url()).pathname.endsWith(".return_history"), { timeout: 45000 });
+        await hold.locator('[data-test="return-inspection-recheck"]').click();
+        assert((await read).ok());
+        await hold.getByText("The return is still shown in quarantine.", { exact: false }).waitFor();
+      }
+      assert(await held.locator('[data-test="return-restock"]').isDisabled());
+      assert(await held.locator('[data-test="return-scrap"]').isDisabled());
+      assert.equal(await holdTab.locator('[data-test="return-inspection-recorded"]').count(), 0);
+      assert.equal(sent, 0);
+      assert.deepEqual(inspectionArtifacts(), heldBefore);
+      check("real: an inspection interrupted before transport stays held after reload without stock, credit or audit writes", true);
+    } finally {
+      await holdTab.close();
+    }
     await ord.locator('[data-test="return-shelf"]').selectOption({ index: 1 });
-    await ord.locator('[data-test="return-restock"]').click();
+    let inspectionWrites = 0;
+    const watchApproval = request => { if (isFixturePost(request, "inspect_return")) ++inspectionWrites; };
+    admin.on("request", watchApproval);
+    const inspection = await fixturePostReply(admin, "inspect_return",
+      () => ord.locator('[data-test="return-restock"]').click(), { loseReply: true });
+    const pendingInspection = admin.locator('[data-test="return-inspection-pending"]');
+    await pendingInspection.getByText(voucher, { exact: true }).waitFor();
+    assert(await ord.locator('[data-test="return-restock"]').isDisabled());
+    await admin.reload();
+    await pendingInspection.getByText(voucher, { exact: true }).waitFor();
+    await pendingInspection.locator('[data-test="return-inspection-recheck"]').click();
+    const recorded = admin.locator('[data-test="return-inspection-recorded"]');
+    await recorded.getByText(voucher, { exact: true }).waitFor();
+    for (const reference of [inspection.data.stock_entry, inspection.data.credit_note]) {
+      assert(reference);
+      await recorded.getByText(reference, { exact: true }).waitFor();
+    }
+    await pendingInspection.waitFor({ state: "detached" });
+    assert.equal(inspectionWrites, 1);
+    admin.off("request", watchApproval);
+    const completedHistory = await admin.evaluate(async ({ company_id, order_id }) => {
+      const result = await fetch("/api/method/smartstock.api.v1.return_history?" + new URLSearchParams({ company_id, order_id }),
+        { cache: "no-store" });
+      if (!result.ok) throw new Error("Fixture completed return history failed: " + result.status);
+      return (await result.json()).message.returns;
+    }, initialReturn.body);
+    assert.deepEqual(completedHistory.map(row => [row.delivery_return, row.disposition, row.stock_entry, row.credit_note]),
+      [[voucher, "restock", inspection.data.stock_entry, inspection.data.credit_note]]);
+    const committedArtifacts = inspectionArtifacts();
+    assert.deepEqual(committedArtifacts.stock, [inspection.data.stock_entry]);
+    assert.deepEqual(committedArtifacts.credits, [inspection.data.credit_note]);
+    assert.equal(committedArtifacts.audit.length, 1);
+    check("real: inspection readback shows the original stock and credit vouchers without another approval", true);
     await ord.locator('[data-status="returned"]').waitFor({ timeout: 60000 });
     check("real: approving the inspected return shows the credit note", (await ord.locator('[data-test="credit-note"]').count()) === 1);
     await stage("real-orders-returned");
 
     // The same fixture browser must reconcile a lost split-shipment reply before shipping the remainder.
+    await admin.fill('[data-test="import-seller"]', returnSeller);
+    await admin.fill('[data-test="import-marketplace"]', returnMarket);
     const splitRef = "SMOKE-SPLIT-LOST-1";
     await admin.click('[data-test="tab-sellerFiles"]');
     await admin.fill('[data-test="import-file"]', [H, `${splitRef}\ti1\t2026-12-01\tRAM-001\t2`].join("\n"));
-    await admin.click('[data-test="import-run"]');
+    const splitImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(splitImport.data.orders_new, 1);
+    assert.equal(splitImport.data.orders_review, 0);
     await admin.click('[data-test="tab-ordersTitle"]');
     const split = admin.locator('[data-test="order"]').filter({
       has: admin.getByText(splitRef, { exact: true }),
@@ -1029,8 +2104,14 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await split.locator('[data-test="order-more"]').click();
     await split.locator('[data-test="shipment-select"]').click();
     const splitForm = split.locator('[data-test="shipment-quantities"]');
-    await splitForm.getByRole("spinbutton").fill("1");
-    const submitSplit = () => splitForm.locator('button:not([type])').click();
+    const splitQuantity = splitForm.locator('[data-test="shipment-line-quantity"]');
+    const submitSplitButton = splitForm.locator('button:not([type])');
+    for (const invalid of ["١٫٥", "٣"]) {
+      await splitQuantity.fill(invalid);
+      assert(await submitSplitButton.isDisabled());
+    }
+    await splitQuantity.fill("١");
+    const submitSplit = () => submitSplitButton.click();
     const sent = await fixturePostReply(admin, "dispatch_order", submitSplit, { loseReply: true });
     await split.locator('[data-status="partially_dispatched"]').waitFor();
     await admin.locator('[data-test="shipment-pending"]').waitFor();
@@ -1043,8 +2124,8 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       () => admin.locator('[data-test="shipment-retry"]').click());
     await admin.locator('[data-test="shipment-pending"]').waitFor({ state: "hidden" });
     const shipmentRows = split.locator('[data-test="order-shipment"]');
-    check("real: replay of the split shipment returns the same delivery note and leaves one shipment",
-      !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
+    check("real: Arabic keypad split shipment sends one unit and replay returns the same delivery note",
+      sent.body.lines.length === 1 && sent.body.lines[0].quantity === 1 && !!sent.data.shipment_id && replayed.data.shipment_id === sent.data.shipment_id &&
       replayed.data.delivery_note === sent.data.delivery_note && (await shipmentRows.count()) === 1);
     assert.deepEqual(replayed.body, sent.body);
     const final = await fixturePostReply(admin, "dispatch_order", () => remaining.click());
@@ -1056,6 +2137,198 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       final.body.lines.length === 1 && final.body.lines[0].item_code === firstLine.item_code &&
       firstLine.quantity === 1 && final.body.lines[0].quantity === 1);
     await stage("real-split-shipment-recovered");
+
+    // Use a dedicated order in the disposable fixture. Confirming its return restores the starting stock.
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    // The split-shipment recovery reload cleared the import form.
+    await admin.fill('[data-test="import-seller"]', returnSeller);
+    await admin.fill('[data-test="import-marketplace"]', returnMarket);
+    const cancellationRef = "SMOKE-CANCEL-READBACK-1";
+    await admin.fill('[data-test="import-file"]', [H, `${cancellationRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    const cancellationImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(cancellationImport.data.orders_new, 1);
+    const cancellationOrder = admin.locator('[data-test="order"]').filter({
+      has: admin.getByText(cancellationRef, { exact: true }),
+    });
+    const stagingQuantity = () => admin.evaluate(async (company_id) => {
+      const url = "/api/method/smartstock.api.v1.list_shelf_contents?" + new URLSearchParams({ company_id });
+      const response = await fetch(url, { cache: "no-store" });
+      if (!response.ok) throw new Error("Fixture staging read failed: " + response.status);
+      const data = (await response.json()).message;
+      return Number(data.staging?.items.find(item => item.sku === "RAM-001")?.quantity ?? 0);
+    }, cancellationImport.body.company_id);
+    const stagedBefore = await stagingQuantity();
+    assert(Number.isFinite(stagedBefore));
+    await cancellationOrder.locator('[data-test="order-confirm"]').click();
+    await cancellationOrder.locator('[data-status="confirmed"]').waitFor({ timeout: 60000 });
+    await cancellationOrder.locator('[data-test="order-pick"]').click();
+    await cancellationOrder.locator('[data-status="picked"]').waitFor({ timeout: 60000 });
+    assert.equal(await stagingQuantity(), stagedBefore + 1);
+    // An isolated tab interrupts the request before transport; one read cannot authorize a retry.
+    const unconfirmedCancelTab = await adminCtx.newPage();
+    try {
+      await unconfirmedCancelTab.goto(admin.url());
+      const held = unconfirmedCancelTab.locator('[data-test="order"]').filter({
+        has: unconfirmedCancelTab.getByText(cancellationRef, { exact: true }),
+      });
+      await held.locator('[data-status="picked"]').waitFor({ timeout: 60000 });
+      let cancellationsSent = 0;
+      unconfirmedCancelTab.on("request", request => { if (isFixturePost(request, "cancel_order")) ++cancellationsSent; });
+      await unconfirmedCancelTab.evaluate(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".cancel_order")) {
+            window.fetch = originalFetch;
+            return Promise.reject(new TypeError("Fixture cancellation interrupted before transport"));
+          }
+          return originalFetch(url, options);
+        };
+      });
+      await held.locator('[data-test="order-cancel"]').click();
+      const pending = unconfirmedCancelTab.locator('[data-test="order-cancel-pending"]');
+      await pending.getByText(cancellationRef, { exact: true }).waitFor();
+      await unconfirmedCancelTab.reload();
+      await pending.getByText(cancellationRef, { exact: true }).waitFor();
+      await pending.locator('[data-test="order-cancel-check"]').click();
+      await pending.getByText("The status check did not confirm cancellation", { exact: false }).waitFor();
+      assert.equal(cancellationsSent, 0);
+      assert(await held.locator('[data-test="order-dispatch"]').isDisabled());
+      assert.equal(await held.locator('[data-test="order-return"]').count(), 0);
+      assert.equal(await stagingQuantity(), stagedBefore + 1);
+      check("real: cancellation lost before transport stays unresolved after reload and leaves staging untouched", true);
+    } finally {
+      await unconfirmedCancelTab.close();
+    }
+    let cancellationPosts = 0;
+    const watchCancellation = request => { if (isFixturePost(request, "cancel_order")) ++cancellationPosts; };
+    admin.on("request", watchCancellation);
+    const heldCancellation = await fixturePostReply(admin, "cancel_order",
+      () => cancellationOrder.locator('[data-test="order-cancel"]').click(), { loseReply: true });
+    assert.equal(heldCancellation.data.status, "return_pending");
+    const cancellationPending = admin.locator('[data-test="order-cancel-pending"]');
+    await cancellationPending.getByText(cancellationRef, { exact: true }).waitFor();
+    assert(await cancellationOrder.locator('[data-test="order-dispatch"]').isDisabled());
+    const cancellationMarker = await admin.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-order-cancellations:"));
+      return key ? JSON.parse(sessionStorage.getItem(key)) : [];
+    });
+    assert.deepEqual(cancellationMarker, [{ companyId: heldCancellation.body.company_id,
+      orderId: heldCancellation.body.order_id, orderReference: cancellationRef }]);
+    await admin.reload();
+    await cancellationPending.getByText(cancellationRef, { exact: true }).waitFor();
+    const confirmPieces = cancellationOrder.locator('[data-test="order-return"]');
+    await confirmPieces.waitFor();
+    assert(await confirmPieces.isDisabled());
+    await cancellationPending.locator('[data-test="order-cancel-check"]').click();
+    await admin.locator('[data-test="order-cancel-readback"]').getByText(cancellationRef, { exact: true }).waitFor();
+    await cancellationOrder.locator('[data-status="return_pending"]').waitFor({ timeout: 60000 });
+    assert.equal(cancellationPosts, 1);
+    assert.equal(await stagingQuantity(), stagedBefore + 1);
+    admin.off("request", watchCancellation);
+    check("real: lost order cancellation leaves the unit in staging and reads it without another cancel", true);
+    assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-cancellations:"))));
+    check("real: refreshing a held cancellation restores the exact order and never resends the cancel", true);
+    const returned = await fixturePostReply(admin, "confirm_return", () => cancellationOrder.locator('[data-test="order-return"]').click());
+    assert.equal(returned.data.status, "cancelled");
+    await cancellationOrder.locator('[data-status="cancelled"]').waitFor();
+    assert.equal(await stagingQuantity(), stagedBefore);
+    check("real: separately confirming the physical return releases the staged unit", true);
+
+    const confirmRef = "SMOKE-ORDER-CONFIRM-READBACK-1";
+    await admin.fill('[data-test="import-seller"]', returnSeller);
+    await admin.fill('[data-test="import-marketplace"]', returnMarket);
+    await admin.fill('[data-test="import-file"]', [H, `${confirmRef}\ti1\t2026-12-01\tRAM-001\t1`].join("\n"));
+    const confirmImport = await fixturePostReply(admin, "import_orders", () => admin.click('[data-test="import-run"]'));
+    assert.equal(confirmImport.data.orders_new, 1);
+    const confirmOrder = admin.locator('[data-test="order"]').filter({ has: admin.getByText(confirmRef, { exact: true }) });
+    // Losing a confirmation before transport cannot prove that it is safe to send again.
+    const interruptedConfirmTab = await adminCtx.newPage();
+    try {
+      await interruptedConfirmTab.goto(admin.url());
+      const held = interruptedConfirmTab.locator('[data-test="order"]').filter({
+        has: interruptedConfirmTab.getByText(confirmRef, { exact: true }),
+      });
+      await held.locator('[data-status="imported"]').waitFor({ timeout: 60000 });
+      let posts = 0;
+      interruptedConfirmTab.on("request", request => { if (isFixturePost(request, "confirm_order")) ++posts; });
+      await interruptedConfirmTab.evaluate(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && new URL(url, location.href).pathname.endsWith(".confirm_order")) {
+            window.fetch = originalFetch;
+            return Promise.reject(new TypeError("Fixture confirmation interrupted before transport"));
+          }
+          return originalFetch(url, options);
+        };
+      });
+      const confirmButton = held.locator('[data-test="order-confirm"]');
+      await confirmButton.click();
+      const pending = interruptedConfirmTab.locator('[data-test="order-confirm-pending"]');
+      await pending.getByText(confirmRef, { exact: true }).waitFor();
+      await interruptedConfirmTab.reload();
+      await pending.getByText(confirmRef, { exact: true }).waitFor();
+      await confirmButton.waitFor();
+      assert(await confirmButton.isDisabled());
+      const [reply] = await Promise.all([
+        interruptedConfirmTab.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && url.pathname.endsWith(".list_orders") &&
+            url.searchParams.get("company_id") === confirmImport.body.company_id &&
+            url.searchParams.get("order_reference") === confirmRef;
+        }),
+        pending.locator('[data-test="order-confirm-check"]').click(),
+      ]);
+      assert(reply.ok());
+      const exact = (await reply.json()).message.orders;
+      assert.equal(exact.length, 1);
+      assert.equal(exact[0].external_order_id, confirmRef);
+      assert.equal(exact[0].status, "imported");
+      assert.equal(exact[0].sales_order, null);
+      await pending.locator('[data-test="order-confirm-check"]:enabled').waitFor();
+      assert(await confirmButton.isDisabled());
+      assert.equal(await held.locator('[data-test="order-pick"]').count(), 0);
+      assert.equal(await interruptedConfirmTab.locator('[data-test="order-confirm-readback"]').count(), 0);
+      assert.equal(posts, 0);
+      check("real: confirmation interrupted before transport stays unresolved after reload without a sales order or a retry", true);
+    } finally {
+      await interruptedConfirmTab.close();
+    }
+    let sentConfirms = 0;
+    const observeConfirms = request => { if (isFixturePost(request, "confirm_order")) ++sentConfirms; };
+    admin.on("request", observeConfirms);
+    const savedConfirmation = await fixturePostReply(admin, "confirm_order",
+      () => confirmOrder.locator('[data-test="order-confirm"]').click(), { loseReply: true });
+    assert.equal(savedConfirmation.data.status, "confirmed");
+    assert(savedConfirmation.data.sales_order);
+    const heldConfirmation = admin.locator('[data-test="order-confirm-pending"]');
+    await heldConfirmation.getByText(confirmRef, { exact: true }).waitFor();
+    assert(await confirmOrder.locator('[data-test="order-confirm"]').isDisabled());
+    const confirmationMarker = await admin.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(key => key.startsWith("smartstock:pending-order-confirmations:"));
+      return key ? JSON.parse(sessionStorage.getItem(key)) : [];
+    });
+    assert.deepEqual(confirmationMarker, [{ companyId: savedConfirmation.body.company_id,
+      orderId: savedConfirmation.body.order_id, orderReference: confirmRef }]);
+    await admin.reload();
+    await heldConfirmation.getByText(confirmRef, { exact: true }).waitFor();
+    await confirmOrder.locator('[data-test="order-pick"]').waitFor();
+    assert(await confirmOrder.locator('[data-test="order-pick"]').isDisabled());
+    await heldConfirmation.locator('[data-test="order-confirm-check"]').click();
+    const evidence = admin.locator('[data-test="order-confirm-readback"]');
+    await evidence.getByText(savedConfirmation.data.sales_order, { exact: true }).waitFor();
+    await confirmOrder.locator('[data-status="confirmed"]').waitFor({ timeout: 60000 });
+    assert.equal(sentConfirms, 1);
+    admin.off("request", observeConfirms);
+    await confirmOrder.locator('[data-test="order-picklist"]').click();
+    const reservedOnce = confirmOrder.locator('[data-test="collect-qty"]');
+    await reservedOnce.waitFor();
+    assert.equal(await reservedOnce.count(), 1);
+    assert.equal(await reservedOnce.inputValue(), "1");
+    check("real: a lost confirmation reads one original sales order and keeps exactly one reserved unit without another confirmation", true);
+    assert(await admin.evaluate(() => !Object.keys(sessionStorage).some(key => key.startsWith("smartstock:pending-order-confirmations:"))));
+    check("real: a held confirmation survives tab reload and recovers the exact sales order without repeating its reservation", true);
+    await confirmOrder.locator('[data-test="order-cancel"]').click();
+    await confirmOrder.locator('[data-status="cancelled"]').waitFor({ timeout: 60000 });
   } catch (error) {
     console.log("orders flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
@@ -1213,9 +2486,30 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       trace.push(`${new Date().toISOString().slice(11, 23)} ${r.request().method()} ${u.split("/").pop().split("?")[0]} ${r.status()} ${note}`);
     });
     await admin.waitForSelector('[data-test="nav-members"]', { timeout: 45000 });
+    const matchProfile = url => url.pathname.endsWith(".get_company_profile");
+    let failedCompany = "";
+    await admin.route(matchProfile, async route => {
+      const request = route.request();
+      assert.equal(request.method(), "GET");
+      failedCompany = new URL(request.url()).searchParams.get("company_id");
+      await route.abort("failed");
+    }, { times: 1 });
     await admin.click('[data-test="nav-members"]');
     await admin.waitForSelector('[data-test="member"]', { timeout: 30000 });
     check("real: members are listed", (await admin.locator('[data-test="member"]').count()) >= 1);
+    const profileRetry = admin.locator('[data-test="profile-read-retry"]');
+    await profileRetry.waitFor();
+    assert.equal(await admin.locator('[data-test="profile-save"]').count(), 0);
+    const [recoveredProfile] = await Promise.all([
+      admin.waitForResponse(response => response.request().method() === "GET" && response.ok() && matchProfile(new URL(response.url()))),
+      profileRetry.click(),
+    ]);
+    await admin.locator('[data-test="profile-save"]').waitFor();
+    const restoredProfile = (await recoveredProfile.json()).message;
+    check("real: a failed initial company profile read hides editing until the exact profile is reloaded",
+      !!failedCompany && restoredProfile.company_id === failedCompany &&
+        await admin.locator('[data-test="profile-order-limit"]').inputValue() === String(restoredProfile.max_line_quantity) &&
+        !trace.some(row => row.includes(" POST ")));
     await admin.fill('[data-test="invite-email"]', "smoke.invitee@example.invalid");
     await admin.selectOption('[data-test="invite-role"]', "Viewer");
     await admin.click('[data-test="invite-send"]');
@@ -1230,9 +2524,36 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.fill('[data-test="profile-email"]', "office@example.invalid");
     await admin.fill('[data-test="profile-address"]', "1 Example Street, 10115 Berlin");
     await admin.check('[data-test="profile-notify-dispatch"]');
-    await admin.fill('[data-test="profile-order-limit"]', "500");
-    await admin.click('[data-test="profile-save"]');
-    await admin.waitForSelector('[data-test="profile-saved"]', { timeout: 30000 });
+    const limit = admin.locator('[data-test="profile-order-limit"]');
+    const saveProfile = admin.locator('[data-test="profile-save"]');
+    await limit.fill("٥٫٥");
+    assert(await saveProfile.isDisabled());
+    await limit.fill("٥٠٠");
+    const writes = [];
+    const trackProfileWrites = request => {
+      for (const method of ["update_company_profile", "set_order_limit", "set_notifications"]) {
+        if (isFixturePost(request, method)) writes.push(method);
+      }
+    };
+    admin.on("request", trackProfileWrites);
+    const savedProfile = await fixturePostReply(admin, "update_company_profile", () => saveProfile.click(), { loseReply: true });
+    const checkProfileSave = admin.locator('[data-test="profile-check-save"]');
+    await checkProfileSave.waitFor();
+    assert(await saveProfile.isDisabled());
+    const [observedProfile] = await Promise.all([
+      admin.waitForResponse(response => response.request().method() === "GET" && response.ok() && matchProfile(new URL(response.url()))),
+      checkProfileSave.click(),
+    ]);
+    const checked = (await observedProfile.json()).message;
+    await admin.locator('[data-test="profile-save-readback"]').getByText("The saved settings match your changes.").waitFor();
+    admin.off("request", trackProfileWrites);
+    check("real: a lost company profile save reply is verified by reading without a second write",
+      writes.join(",") === "update_company_profile" && savedProfile.body.max_line_quantity === 500
+        && savedProfile.body.notify_dispatch === true && savedProfile.data.legal_name === "Smoke Company GmbH"
+        && checked.company_id === savedProfile.data.company_id && checked.max_line_quantity === 500
+        && /^[0-9a-f]{64}$/.test(savedProfile.body.expected_revision)
+        && savedProfile.body.expected_revision === restoredProfile.profile_revision
+        && checked.profile_revision !== restoredProfile.profile_revision);
     await admin.reload();
     await admin.waitForSelector('[data-test="profile-legal-name"]', { timeout: 45000 });
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-legal-name"]')?.value === "Smoke Company GmbH", null, { timeout: 30000 }).catch(async (e) => {
@@ -1242,7 +2563,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     });
     check("real: the company profile is saved and still there after a reload", true);
     await admin.waitForFunction(() => document.querySelector('[data-test="profile-order-limit"]')?.value === "500" && document.querySelector('[data-test="profile-notify-dispatch"]')?.checked === true, null, { timeout: 30000 });
-    check("real: the dispatch notification setting and the order line limit are kept after a reload", true);
+    check("real: the dispatch setting and Arabic keypad order line limit are kept after a reload", true);
     await stage("real-members-profile");
     // A member whose role may be changed (not the signed-in administrator): change role, deactivate, reload, then restore.
     const rows = admin.locator('[data-test="member"]');
@@ -1268,7 +2589,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.waitForSelector(`[data-test="member"][data-user="${target}"]`, { timeout: 45000 });
       await admin.waitForFunction(([u, v]) => document.querySelector(`[data-test="member"][data-user="${u}"] [data-test="role"]`)?.value === v, [target, next], { timeout: 30000 });
       check("real: a changed member role is kept after a reload", true);
-      await row().locator('[data-test="toggle-active"]').click();
+      const toggleActive = row().locator('[data-test="toggle-active"]');
+      let directoryWrites = 0;
+      const countDirectoryWrites = request => { if (isFixturePost(request, "update_member")) directoryWrites++; };
+      admin.on("request", countDirectoryWrites);
+      try {
+        const saved = await fixturePostReply(admin, "update_member", () => toggleActive.click(), { failNextRead: "list_members" });
+        assert.equal(saved.body.user, target);
+        assert.equal(saved.body.active, 0);
+        const retryDirectory = admin.locator('[data-test="members-directory-retry"] button');
+        await retryDirectory.waitFor({ timeout: 30000 });
+        assert.equal(await toggleActive.isDisabled(), true);
+        assert.equal(await admin.locator('[data-test="invite-send"]').isDisabled(), true);
+        const [directory] = await Promise.all([
+          admin.waitForResponse(response => response.ok() && response.request().method() === "GET" &&
+            new URL(response.url()).pathname.endsWith(".list_members"), { timeout: 30000 }),
+          retryDirectory.click(),
+        ]);
+        await retryDirectory.waitFor({ state: "detached" });
+        const { members: refreshed } = (await directory.json()).message;
+        check("real: an acknowledged member change requires a fresh directory and retry does not repeat the write",
+          directoryWrites === 1 && new URL(directory.url()).searchParams.get("company_id") === saved.body.company_id &&
+          refreshed.some(member => member.user === target && !member.active) && await toggleActive.isEnabled());
+      } finally { admin.off("request", countDirectoryWrites); }
       await admin.waitForFunction((u) => /–/.test(document.querySelector(`[data-test="member"][data-user="${u}"]`)?.textContent ?? ""), target, { timeout: 30000 });
       check("real: a member can be deactivated", true);
       await stage("real-members-role");
@@ -1331,12 +2674,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.ok((await (await searchResponse).json()).message.products.some(product => product.product_id === omitted.product_id));
     await picker.selectOption(omitted.product_id);
     await admin.selectOption('[data-test="count-shelf"]', { index: 1 });
-    await admin.fill('[data-test="count-qty"]', "499");
+    await admin.fill('[data-test="count-qty"]', "٤٩٩٫٥");
+    await admin.click('[data-test="count-save"]');
+    await admin.locator('[data-test="count-invalid"]').waitFor();
+    await admin.fill('[data-test="count-qty"]', "٤٩٩");
     await search.fill("no-matching-stock-count-sku");
     await admin.locator('[data-test="count-search-empty"]').waitFor();
     assert.equal(await picker.inputValue(), omitted.product_id);
     const first = await countReply(admin, '[data-test="count-save"]', { loseReply: true });
-    check("real: stock count saves the selected SKU outside the first Catalog page",
+    check("real: Arabic keypad stock count saves exactly 499 for the SKU outside the first Catalog page",
       first.body.product_id === omitted.product_id && first.count.product_id === omitted.product_id &&
       first.count.counted_quantity === 499);
     await admin.unroute(productList);
@@ -1367,16 +2713,48 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const coverage = panel.getByRole("button", { name: sku, exact: true }).locator("..").locator('[data-test="replenishment-coverage"]');
     const availableBefore = Number((await coverage.innerText()).match(/Available: (-?[\d.]+)/)?.[1]);
     assert.ok(Number.isFinite(availableBefore));
+    const editedMinimum = panel.getByLabel("Minimum stock");
+    await editedMinimum.fill("501");
+    const readRules = url => url.origin === BASE && url.pathname.endsWith(".reorder_rules");
+    let rulesReads = 0;
+    let ruleWrites = 0;
+    const interruptRules = route => {
+      assert.equal(route.request().method(), "GET");
+      rulesReads++;
+      if (rulesReads !== 1) return route.continue();
+      return route.fulfill({ status: 503, json: { error: { code: "server", message: "Temporary fixture interruption" } } });
+    };
+    const countRuleWrite = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".set_reorder_rule")) ruleWrites++;
+    };
+    await admin.route(readRules, interruptRules);
+    admin.on("request", countRuleWrite);
     await admin.click('[data-test="catalog-tab-count"]');
-    await admin.fill('[data-test="count-qty"]', "500");
-    const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
-    await admin.locator('[data-test="count-history-error"]').waitFor();
-    const availableAfter = availableBefore + finalCount.count.difference;
     const savedCount = await admin.locator('[data-test="count-saved"]').isVisible();
-    await admin.click('[data-test="catalog-tab-orders"]');
-    await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
-    check("real: a saved count refreshes open replenishment independently of count history",
-      finalCount.count.difference === 1 && savedCount);
+    try {
+      await admin.fill('[data-test="count-qty"]', "500");
+      const finalCount = await countReply(admin, '[data-test="count-save"]', { failNextRead: "list_counts" });
+      await admin.locator('[data-test="count-history-error"]').waitFor();
+      await admin.click('[data-test="catalog-tab-orders"]');
+      const retryRules = panel.locator('[data-test="replenishment-retry"]');
+      await retryRules.waitFor();
+      assert.equal(await editedMinimum.inputValue(), "501");
+      assert.equal(await panel.getByRole("button", { name: "Save", exact: true }).isDisabled(), true);
+      assert.equal(await panel.getByRole("button", { name: "Remove replenishment rule", exact: true }).isDisabled(), true);
+      await retryRules.click();
+      const availableAfter = availableBefore + finalCount.count.difference;
+      await coverage.filter({ hasText: `Available: ${availableAfter} ·` }).waitFor({ timeout: 45000 });
+      assert.equal(await editedMinimum.inputValue(), "501");
+      assert.equal(await panel.getByRole("button", { name: "Save", exact: true }).isEnabled(), true);
+      assert.equal(ruleWrites, 0);
+      assert.equal(rulesReads, 2);
+      check("real: replenishment preserves edits and allows no rule write until its list recovers", true);
+      check("real: a saved count refreshes open replenishment independently of count history",
+        finalCount.count.difference === 1 && savedCount);
+    } finally {
+      admin.off("request", countRuleWrite);
+      await admin.unroute(readRules, interruptRules);
+    }
     await admin.click('[data-test="catalog-tab-count"]');
     await admin.click('[data-test="count-history-refresh"]');
     await admin.locator('[data-test="count-history-error"]').waitFor({ state: "hidden" });
@@ -1404,10 +2782,13 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await admin.click('[data-test="nav-reports"]');
     const reports = admin.locator('[data-test="reports"]');
     await reports.getByText("Audit history").waitFor({ timeout: 30000 });
-    await reports.getByText("Orders awaiting work").waitFor({ timeout: 30000 });
+    // The backlog history table can repeat this label after the day's snapshot.
+    await reports.getByRole("term").filter({ hasText: /^Orders awaiting work$/ }).waitFor({ timeout: 30000 });
     check("real: reports show the open-work and stock figures from ERPNext", true);
-    const rows = await reports.locator("ul li").count();
-    check("real: the audit history lists the actions earlier flows recorded", rows >= 1);
+    const auditPanel = reports.locator('[data-test="reports-audit"]');
+    const auditRows = auditPanel.locator("ul li");
+    await auditRows.first().waitFor({ timeout: 30000 });
+    check("real: the audit history lists the actions earlier flows recorded", await auditRows.count() >= 1);
     await admin.fill('input[type="date"] >> nth=0', "2020-01-01");
     await reports.getByRole("button", { name: "Apply" }).first().click().catch(() => {});
     await admin.waitForTimeout(1500);
@@ -1419,7 +2800,377 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const cutoff = await reports.locator('input[type="date"]').nth(1).inputValue();
     check("real: the stock ageing CSV filename uses the displayed cutoff", !!cutoff &&
       download.suggestedFilename() === `stock-ageing-${cutoff}.csv`);
+    // Simulate one interrupted read, then let the browser retry against the disposable ERPNext site.
+    const reportMethod = (url, method) => new URL(url).pathname.endsWith("." + method);
+    await admin.click('[data-test="nav-stock"]');
+    await reports.waitFor({ state: "detached" });
+    await admin.route(url => url.pathname.endsWith(".operations_audit"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.click('[data-test="nav-reports"]');
+    const retry = auditPanel.getByRole("button", { name: "Reload audit history", exact: true });
+    const workFigure = reports.getByRole("term").filter({ hasText: /^Orders awaiting work$/ });
+    await retry.waitFor({ timeout: 30000 });
+    await workFigure.waitFor({ timeout: 30000 });
+    const applyPeriod = reports.locator('[data-test="reports-summary-period"]')
+      .getByRole("button", { name: "Apply period", exact: true });
+    check("real: a failed audit read leaves the ERPNext summary and ageing controls usable",
+      (await applyPeriod.isEnabled()) && (await reports.getByRole("button", { name: /ageing/i }).isEnabled()));
+
+    const retryRequests = [];
+    const recordReportRead = request => {
+      if (["operations_audit", "operations_summary", "backlog_history"].some(method => reportMethod(request.url(), method))) {
+        retryRequests.push(request);
+      }
+    };
+    admin.on("request", recordReportRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => reportMethod(response.url(), "operations_audit") && response.ok(),
+          { timeout: 30000 }),
+        retry.click(),
+      ]);
+      await auditRows.first().waitFor({ timeout: 30000 });
+      check("real: retry returns ERPNext audit rows with one read and no summary or backlog reload",
+        retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && (await retry.count()) === 0 &&
+        (await workFigure.isVisible()) && (await applyPeriod.isEnabled()));
+    } finally {
+      admin.off("request", recordReportRead);
+    }
+    // Interrupt the summary and backlog reads independently. Native audit rows still load.
+    await admin.click('[data-test="nav-stock"]');
+    await reports.waitFor({ state: "detached" });
+    await admin.route(url => url.pathname.endsWith(".operations_summary"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.route(url => url.pathname.endsWith(".backlog_history"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.click('[data-test="nav-reports"]');
+    const retrySummary = reports.getByRole("button", { name: "Reload operations summary", exact: true });
+    await retrySummary.waitFor({ timeout: 30000 });
+    await auditRows.first().waitFor({ timeout: 30000 });
+    check("real: a failed summary read keeps the native audit rows visible",
+      (await auditRows.count()) >= 1 && (await applyPeriod.count()) === 0);
+    retryRequests.length = 0;
+    admin.on("request", recordReportRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => reportMethod(response.url(), "operations_summary") && response.ok(),
+          { timeout: 30000 }),
+        retrySummary.click(),
+      ]);
+      await workFigure.waitFor({ timeout: 30000 });
+      await retrySummary.waitFor({ state: "detached" });
+      const appliedDate = await reports.locator('[data-test="reports-summary-period"] input[type="date"]').first().inputValue();
+      const payload = (await reloaded.json()).message;
+      check("real: the summary retry uses the ERPNext period without reloading the other reports",
+        retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && (await auditRows.count()) >= 1 &&
+        appliedDate === payload.period_start && (await applyPeriod.isEnabled()));
+    } finally {
+      admin.off("request", recordReportRead);
+    }
+    const backlog = reports.locator('[data-test="reports-backlog-history"]');
+    await backlog.locator("summary").click();
+    const retryBacklog = backlog.getByRole("button", { name: "Reload daily backlog", exact: true });
+    await retryBacklog.waitFor({ timeout: 30000 });
+    retryRequests.length = 0;
+    admin.on("request", recordReportRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => reportMethod(response.url(), "backlog_history") && response.ok(),
+          { timeout: 30000 }),
+        retryBacklog.click(),
+      ]);
+      const { days } = (await reloaded.json()).message;
+      await retryBacklog.waitFor({ state: "detached" });
+      const ready = days.length ? backlog.locator("td[title]").first() : backlog.getByText("No snapshot available", { exact: true });
+      await ready.waitFor({ timeout: 30000 });
+      const dateCells = await backlog.locator("td[title]").allTextContents();
+      check("real: backlog recovery reflects the ERPNext snapshots without reloading summary or audit",
+        retryRequests.length === 1 && retryRequests[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && JSON.stringify(dateCells) === JSON.stringify(days.map(row => row.day)) &&
+        (await workFigure.isVisible()) && (await auditRows.count()) >= 1);
+    } finally {
+      admin.off("request", recordReportRead);
+    }
+    // Keep the first page's native audit rows. Only adjust its paging metadata so this
+    // scenario does not depend on the number of audit records made by earlier flows.
+    await admin.click('[data-test="nav-stock"]');
+    await reports.waitFor({ state: "detached" });
+    const firstAuditPage = url => url.pathname.endsWith(".operations_audit") && url.searchParams.get("page") === "1";
+    let firstAuditCompany;
+    await admin.route(firstAuditPage, async route => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      const envelope = await response.json();
+      const result = envelope.message;
+      firstAuditCompany = new URL(route.request().url()).searchParams.get("company_id");
+      result.total = Math.max(result.total, result.page_size + 1);
+      await route.fulfill({ response, json: envelope });
+    }, { times: 1 });
+    await admin.click('[data-test="nav-reports"]');
+    await Promise.all([
+      auditRows.first().waitFor({ timeout: 30000 }),
+      workFigure.waitFor({ timeout: 30000 }),
+    ]);
+    const secondAuditPage = url => url.pathname.endsWith(".operations_audit") && url.searchParams.get("page") === "2";
+    await admin.route(secondAuditPage, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Fixture: audit access refused." } },
+    }), { times: 1 });
+    const [refused] = await Promise.all([
+      admin.waitForResponse(response => secondAuditPage(new URL(response.url())) && response.status() === 403, { timeout: 30000 }),
+      auditPanel.getByRole("button", { name: "Next", exact: true }).click(),
+    ]);
+    const auditAccessError = auditPanel.locator('[data-test="reports-audit-access-error"]');
+    await auditAccessError.waitFor({ timeout: 30000 });
+    check("real: an audit access refusal clears previously loaded native rows and pagination but leaves the summary usable",
+      !!firstAuditCompany && new URL(refused.url()).searchParams.get("company_id") === firstAuditCompany &&
+      refused.request().method() === "GET" && (await auditRows.count()) === 0 &&
+      (await auditPanel.getByRole("button").count()) === 0 && (await retry.count()) === 0 &&
+      (await auditAccessError.textContent()).trim() === "You do not have access to this company, warehouse or action." &&
+      (await workFigure.isVisible()) && (await applyPeriod.isEnabled()));
+    // Exercise the summary's UI response to a temporary error and an explicit
+    // fixture denial without changing the administrator or ERPNext permissions.
+    const attemptedPeriod = url => reportMethod(url.href, "operations_summary")
+      && url.searchParams.has("period_start") && url.searchParams.has("period_end");
+    const reportForm = reports.locator('[data-test="reports-summary-period"]');
+    const datesBefore = await reportForm.locator('input[type="date"]').evaluateAll(nodes => nodes.map(node => node.value));
+    const workCard = workFigure.locator("..");
+    const metricBefore = await workCard.innerText();
+    await admin.route(attemptedPeriod, route => route.fulfill({
+      status: 503, json: { error: { code: "server", message: "Fixture: summary temporarily unavailable." } },
+    }), { times: 1 });
+    const [temporarySummary] = await Promise.all([
+      admin.waitForResponse(response => attemptedPeriod(new URL(response.url())) && response.status() === 503),
+      applyPeriod.click(),
+    ]);
+    await reports.getByRole("alert").filter({ hasText: /^Could not load this section\.$/ }).waitFor();
+    assert.equal(await workCard.innerText(), metricBefore);
+    assert(await reportForm.isVisible());
+    await admin.route(attemptedPeriod, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Fixture: summary access refused." } },
+    }), { times: 1 });
+    const [refusedSummary] = await Promise.all([
+      admin.waitForResponse(response => attemptedPeriod(new URL(response.url())) && response.status() === 403),
+      applyPeriod.click(),
+    ]);
+    await reports.locator('[data-test="reports-summary-access-error"]').waitFor({ timeout: 30000 });
+    const refusedPeriod = new URL(refusedSummary.url()).searchParams;
+    check("real: temporary summary error keeps the verified period but a refusal clears figures and export",
+      temporarySummary.request().method() === "GET" && refusedSummary.request().method() === "GET" &&
+      refusedSummary.url() === temporarySummary.url() && refusedPeriod.get("company_id") === firstAuditCompany &&
+      refusedPeriod.get("period_start") === datesBefore[0] && refusedPeriod.get("period_end") === datesBefore[1] &&
+      (await reportForm.count()) === 0 && (await workFigure.count()) === 0 &&
+      (await reports.getByRole("button", { name: /ageing/i }).count()) === 0 &&
+      (await reports.locator('[data-test="reports-summary-retry"]').count()) === 0 &&
+      (await reports.locator('[data-test="reports-backlog-history"]').count()) === 1);
     await stage("real-reports");
+    const overviewLayout = url => url.pathname.endsWith(".workspace_preference") &&
+      /^((personal)|(template))-overview$/.test(url.searchParams.get("category") ?? "");
+    await admin.route(url => overviewLayout(url) && url.searchParams.get("category") === "personal-overview",
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await admin.click('[data-test="nav-home"]');
+    const dashboard = admin.locator('[data-test="dashboard"]');
+    const overview = dashboard.locator('[data-test="dashboard-overview"]');
+    if ((await overview.getAttribute("aria-pressed")) !== "true") {
+      await overview.click();
+      await dashboard.locator('[data-test="dashboard-overview"][aria-pressed="true"]').waitFor();
+    }
+    const waitingMetric = dashboard.getByRole("button", { name: "Orders awaiting work", exact: true });
+    await waitingMetric.waitFor({ timeout: 30000 });
+    const retryLayout = dashboard.locator('[data-test="dashboard-layout-retry"]');
+    const customize = dashboard.getByText("Customize metrics", { exact: true });
+    await retryLayout.waitFor({ timeout: 30000 });
+    const retriedLayoutReads = [];
+    const recordLayout = request => {
+      const url = new URL(request.url());
+      if (overviewLayout(url) || ["save_workspace", "operations_summary", "list_shelf_contents"]
+        .some(method => reportMethod(url.href, method))) retriedLayoutReads.push(request);
+    };
+    admin.on("request", recordLayout);
+    try {
+      await retryLayout.click();
+      await customize.waitFor({ timeout: 30000 });
+      await retryLayout.waitFor({ state: "detached" });
+      check("real: dashboard layout recovery reads both saved settings and does not write or reload figures",
+        retriedLayoutReads.length === 2 && retriedLayoutReads.every(request =>
+          request.method() === "GET" && overviewLayout(new URL(request.url()))) &&
+        retriedLayoutReads.map(request => new URL(request.url()).searchParams.get("category")).sort().join(",") ===
+          "personal-overview,template-overview" && (await waitingMetric.isVisible()));
+    } finally {
+      admin.off("request", recordLayout);
+    }
+    const waitingRead = url => url.pathname.endsWith(".list_orders") && url.searchParams.get("stage") === "waiting";
+    await admin.route(waitingRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await waitingMetric.click();
+    const waitingPreview = dashboard.locator('[data-test="metric-preview"]');
+    const retryWaiting = waitingPreview.locator('[data-test="waiting-preview-retry"]');
+    await retryWaiting.waitFor({ timeout: 30000 });
+    const dashboardReads = [];
+    const recordDashboardRead = request => {
+      const url = new URL(request.url());
+      if (waitingRead(url) || ["operations_summary", "list_shelf_contents"].some(method => reportMethod(url.href, method))) {
+        dashboardReads.push(request);
+      }
+    };
+    let previewOrder;
+    let previewCompany;
+    admin.on("request", recordDashboardRead);
+    try {
+      const [reloaded] = await Promise.all([
+        admin.waitForResponse(response => waitingRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+        retryWaiting.click(),
+      ]);
+      const { orders } = (await reloaded.json()).message;
+      [previewOrder] = orders;
+      previewCompany = new URL(reloaded.url()).searchParams.get("company_id");
+      const displayed = waitingPreview.locator("a.dash-row b");
+      const ready = orders.length ? displayed.first() : waitingPreview.getByText("No orders yet. Import a seller file above.", { exact: true });
+      await ready.waitFor({ timeout: 30000 });
+      check("real: dashboard waiting-list retry reads only the ERPNext waiting orders and keeps the panel open",
+        dashboardReads.length === 1 && dashboardReads[0].url() === reloaded.url() &&
+        reloaded.request().method() === "GET" && new URL(reloaded.url()).searchParams.get("page_size") === "5" &&
+        orders.length <= 5 && (await waitingMetric.getAttribute("aria-expanded")) === "true" &&
+        JSON.stringify(await displayed.allTextContents()) === JSON.stringify(orders.slice(0, 5).map(row => row.external_order_id)));
+    } finally {
+      admin.off("request", recordDashboardRead);
+    }
+    await stage("real-dashboard-waiting-retry");
+
+    assert.ok(previewOrder && previewCompany, "The disposable Dashboard fixture needs one waiting order");
+    const exactOrderReply = response => {
+      const url = new URL(response.url());
+      return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_orders") &&
+        url.searchParams.get("order_id") === previewOrder.order_id;
+    };
+    const matching = await waitingPreview.locator("a.dash-row").first().getAttribute("href");
+    assert.equal(new URL(matching, admin.url()).hash.split("?")[1], "record=" + previewOrder.order_id);
+    const [linked] = await Promise.all([
+      admin.waitForResponse(exactOrderReply, { timeout: 30000 }),
+      waitingPreview.locator("a.dash-row").first().click(),
+    ]);
+    const scope = new URL(linked.url()).searchParams;
+    const visibleOrders = admin.locator('[data-test="order"]');
+    const linkRow = visibleOrders.locator('[data-test="order-ref"]').filter({ hasText: previewOrder.external_order_id });
+    await linkRow.waitFor({ timeout: 30000 });
+    assert.equal(scope.get("company_id"), previewCompany);
+    assert.equal(scope.get("page_size"), "1");
+    assert.equal(scope.has("search") || scope.has("order_reference"), false);
+    assert.deepEqual((await linked.json()).message.orders.map(order => order.order_id), [previewOrder.order_id]);
+    assert.equal(await visibleOrders.count(), 1);
+    const [reopened] = await Promise.all([
+      admin.waitForResponse(exactOrderReply, { timeout: 30000 }),
+      admin.reload(),
+    ]);
+    const nativeOrders = (await reopened.json()).message.orders;
+    await linkRow.waitFor({ timeout: 30000 });
+    await admin.waitForFunction(() => document.activeElement?.id === "ordersTitle", null, { timeout: 10000 });
+    check("real: the exact order heading receives keyboard focus after a reload", true);
+    const allOrders = admin.locator('[data-test="orders-open-all"]');
+    check("real: a waiting Dashboard link opens one native order and retains its ID after reload",
+      nativeOrders.length === 1 && nativeOrders[0].order_id === previewOrder.order_id &&
+      new URL(reopened.url()).searchParams.get("company_id") === previewCompany &&
+      (await visibleOrders.count()) === 1 && (await allOrders.isVisible()));
+    await allOrders.click();
+    await admin.locator('[data-test="orders-search"]').waitFor({ timeout: 30000 });
+    await admin.click('[data-test="nav-home"]');
+    await dashboard.waitFor({ timeout: 30000 });
+
+    const bell = admin.getByRole("button", { name: /^Notifications [0-9]+$/ });
+    const inbox = admin.getByRole("dialog", { name: "Notifications", exact: true });
+    const inboxRead = url => url.pathname.endsWith(".inbox");
+    const alertSettings = url => url.pathname.endsWith(".workspace_preference") && url.searchParams.get("category") === "alerts";
+    const [inboxResponse] = await Promise.all([
+      admin.waitForResponse(response => inboxRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      bell.click(),
+    ]);
+    const { events } = (await inboxResponse.json()).message;
+    const sample = events.find(event => event.view === "orders");
+    assert.ok(sample, "The disposable site should have an outstanding order alert");
+    const alert = inbox.getByText(sample.label, { exact: true }).first();
+    await alert.waitFor({ timeout: 30000 });
+    await inbox.locator("header button").click();
+    await inbox.waitFor({ state: "hidden" });
+
+    await admin.route(inboxRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await bell.click();
+    const retryInbox = inbox.locator('[data-test="inbox-retry"]');
+    await retryInbox.waitFor({ timeout: 30000 });
+    const markAll = inbox.locator('[data-test="inbox-mark-all"]');
+    check("real: a transient inbox failure preserves ERPNext alerts but disables marking them read",
+      (await alert.isVisible()) && (await markAll.isDisabled()));
+
+    // Inject an authorization response without changing the signed-in fixture's real membership.
+    await admin.route(alertSettings, route => route.fulfill({
+      status: 403, json: { error: { code: "permission_denied", message: "Access changed for this test" } },
+    }), { times: 1 });
+    await Promise.all([
+      admin.waitForResponse(response => alertSettings(new URL(response.url())) && response.status() === 403, { timeout: 30000 }),
+      retryInbox.click(),
+    ]);
+    await alert.waitFor({ state: "hidden", timeout: 30000 });
+    check("real: an inbox permission refusal clears the previously verified alerts",
+      (await markAll.count()) === 0 && (await retryInbox.isVisible()) &&
+      (await admin.locator('[aria-label="Notifications 0"]').isVisible()));
+
+    await Promise.all([
+      admin.waitForResponse(response => inboxRead(new URL(response.url())) && response.ok(), { timeout: 30000 }),
+      retryInbox.click(),
+    ]);
+    await alert.waitFor({ timeout: 30000 });
+    check("real: inbox alerts reappear only after authorized reads succeed",
+      (await retryInbox.count()) === 0 && (await alert.isVisible()));
+    await stage("real-inbox-recovery");
+
+    // Only change the isolated fixture user's notification preference, and restore it before leaving.
+    const orderAlerts = inbox.locator('[data-test="inbox-mute-orders"]');
+    await inbox.locator('[data-test="inbox-mute-orders"]:enabled').waitFor();
+    assert.equal(await orderAlerts.isChecked(), true);
+    const preferenceSave = request => reportMethod(request.url(), "save_workspace") &&
+      request.method() === "POST" && request.postDataJSON()?.category === "alerts";
+    await admin.route(url => url.pathname.endsWith(".save_workspace"),
+      route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    await orderAlerts.click();
+    await retryInbox.waitFor({ timeout: 30000 });
+    check("real: a failed inbox preference save keeps the acknowledged checkbox and alerts",
+      (await orderAlerts.isChecked()) && (await alert.isVisible()));
+    await retryInbox.click();
+    await inbox.locator('[data-test="inbox-mute-orders"]:enabled').waitFor();
+    const setOrders = () => Promise.all([
+      admin.waitForResponse(response => preferenceSave(response.request()) && response.ok(), { timeout: 30000 }),
+      orderAlerts.click(),
+    ]);
+    try {
+      const [saved] = await setOrders();
+      await alert.waitFor({ state: "hidden", timeout: 30000 });
+      check("real: saving the inbox preference hides the order alerts only after ERPNext confirms it",
+        (await saved.json()).message.value.muted.includes("orders") && !(await orderAlerts.isChecked()));
+    } finally {
+      await inbox.locator('[data-test="inbox-mute-orders"]:enabled').waitFor();
+      if (!(await orderAlerts.isChecked())) await setOrders();
+    }
+    await alert.waitFor({ timeout: 30000 });
+    assert.ok(sample.record && sample.source, "The native order alert must identify its record and seller context");
+    const exactAlert = inbox.getByText(sample.label, { exact: true }).locator("..")
+      .filter({ has: admin.getByText(sample.source, { exact: true }) }).first();
+    await exactAlert.waitFor({ timeout: 30000 });
+    const [followed] = await Promise.all([
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return response.ok() && response.request().method() === "GET" &&
+          url.pathname.endsWith(".list_orders") && url.searchParams.get("order_id") === sample.record;
+      }, { timeout: 30000 }),
+      exactAlert.click(),
+    ]);
+    const alertQuery = new URL(followed.url()).searchParams;
+    const { orders: alertOrders } = (await followed.json()).message;
+    const alertRows = admin.locator('[data-test="order"]');
+    await alertRows.first().waitFor({ timeout: 30000 });
+    check("real: a seller-labelled alert opens its exact native order without broadening the search",
+      alertQuery.get("company_id") === previewCompany && !alertQuery.has("search") && !alertQuery.has("order_reference") &&
+      alertOrders.length === 1 && alertOrders[0].order_id === sample.record &&
+      [alertOrders[0].seller_account, alertOrders[0].marketplace].filter(Boolean).join(" · ") === sample.source &&
+      (await alertRows.count()) === 1 && (await alertRows.locator('[data-test="order-ref"]').innerText()) === sample.label);
   } catch (error) {
     console.log("reports flow failed:", String(error).slice(0, 400));
     console.log((await admin.locator("body").innerText()).slice(0, 800));
@@ -1497,8 +3248,45 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       }
     };
     await recordInspection.click();
-    await labelInput.fill(deviceLabel);
+    await labelInput.fill("FIXTURE-OTHER-LABEL");
     assert(await saveInspection.isDisabled(), "An incomplete inspection must not be submitted.");
+    await fillInspection("memory");
+    assert(await saveInspection.isEnabled());
+    const inspectionRead = url => url.pathname.endsWith(".latest_assembly_inspection")
+      && url.searchParams.get("order_id") === started.order_id;
+    let inspectionWrites = 0;
+    const countInspection = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".record_assembly_inspection")) inspectionWrites++;
+    };
+    admin.on("request", countInspection);
+    try {
+      // Simulate another technician recording the intended label while this
+      // form is open. No fixture inspection is written by this interception.
+      await admin.route(inspectionRead, route => route.fulfill({ json: { message: {
+        work_order: started.work_order, can_record: true, latest: {
+          inspection_id: "fixture-competing-check", device_serial: deviceLabel, passed: false,
+          recorded_at: "2026-12-17 10:00:00", serial_status: "unverified", checks: [],
+        },
+      } } }), { times: 1 });
+      await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+      await inspectionPanel.locator('[data-test="assembly-inspection-label-conflict"]').waitFor();
+      assert.equal(await labelInput.inputValue(), "FIXTURE-OTHER-LABEL");
+      assert(await saveInspection.isDisabled());
+      await inspectionForm.evaluate(form => form.dispatchEvent(new Event("submit", { cancelable: true })));
+      await admin.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+      assert.equal(inspectionWrites, 0);
+      await inspectionPanel.locator('[data-test="assembly-inspection-restart"]').click();
+      assert.equal(await labelInput.inputValue(), deviceLabel);
+      assert((await inspectionForm.locator('[data-test="assembly-inspection-evidence"]').evaluateAll(nodes =>
+        nodes.map(input => input.value))).every(value => value === ""));
+      assert(await saveInspection.isDisabled());
+      await inspectionPanel.locator('[data-test="assembly-inspection-refresh"]').click();
+      await inspectionPanel.getByText("No device inspection is recorded yet.", { exact: true }).waitFor();
+      assert.equal(inspectionWrites, 0);
+      check("real: a changed assembly label blocks the old checklist and starts blank without an inspection write", true);
+    } finally {
+      admin.off("request", countInspection);
+    }
     await fillInspection("memory");
     const firstInspection = await fixturePostReply(admin, "record_assembly_inspection", () => saveInspection.click(), { loseReply: true });
     const retryInspection = inspectionPanel.locator('[data-test="assembly-inspection-retry"]');
@@ -1694,15 +3482,107 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const ram = await priceProduct.locator("option").filter({ hasText: /^RAM-001 ·/ }).getAttribute("value");
     assert.ok(ram);
     await priceProduct.selectOption(ram);
-    await admin.fill('[data-test="quote-price-value"]', "15.50");
+    for (const invalid of ["١٥٫٥٠١", "١٥٬٥٠", "٠"]) {
+      await admin.fill('[data-test="quote-price-value"]', invalid);
+      assert(await admin.locator('[data-test="quote-price-add"]').isDisabled());
+    }
+    await admin.fill('[data-test="quote-price-value"]', "١٥٫٥٠");
     await admin.click('[data-test="quote-price-add"]');
-    await fixturePostReply(admin, "save_sales_price_list", () => admin.click('[data-test="quote-price-list-save"]'));
+    const keypadPrice = await fixturePostReply(admin, "save_sales_price_list", () => admin.click('[data-test="quote-price-list-save"]'));
+    assert.equal(keypadPrice.body.prices[ram], "15.50");
+    const draftList = admin.locator('[data-test="quote-select-price-list"]');
+    await draftList.locator("option").filter({ hasText: priceList }).waitFor({ state: "attached" });
+    check("real: saving a price list does not change the current quote's selected pricing source",
+      await draftList.inputValue() === "");
     await admin.selectOption('[data-test="quote-select-customer"]', { label: `${buyer} · DE` });
     await admin.selectOption('[data-test="quote-select-price-list"]', { label: priceList });
     await admin.selectOption('[data-test="quote-product"]', ram);
-    await admin.fill('[data-test="quote-quantity"]', "2");
+    await admin.fill('[data-test="quote-quantity"]', "٢٫٥");
+    assert(await admin.locator('[data-test="quote-line-add"]').isDisabled());
+    await admin.fill('[data-test="quote-quantity"]', "٢");
     await admin.click('[data-test="quote-line-add"]');
+    const search = admin.locator('[data-test="quote-sku-search"]');
+    const quotePicker = admin.locator('[data-test="quote-product"]');
+    const matchesSearch = (response, query) => {
+      const url = new URL(response.url());
+      return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_products") &&
+        url.searchParams.get("search") === query && url.searchParams.get("active") === "1";
+    };
+    const [matched] = await Promise.all([
+      admin.waitForResponse(response => matchesSearch(response, "RAM-001"), { timeout: 30000 }),
+      search.fill("RAM-001"),
+    ]);
+    const { message: products } = await matched.json();
+    const excludedMatch = admin.locator('[data-test="quote-search-not-selectable"]');
+    await excludedMatch.waitFor({ timeout: 30000 });
+    assert.deepEqual(products.products.map(product => product.product_id), [ram]);
+    assert.deepEqual(await quotePicker.locator("option").evaluateAll(options => options.map(option => option.value)), [""]);
+    assert.match(await excludedMatch.innerText(), /matching products cannot be selected here/i);
+    const absent = "no-quote-sku-" + randomPrefix;
+    const [unmatched] = await Promise.all([
+      admin.waitForResponse(response => matchesSearch(response, absent), { timeout: 30000 }),
+      search.fill(absent),
+    ]);
+    const { message: empty } = await unmatched.json();
+    await admin.locator('[data-test="quote-search-empty"]').waitFor({ timeout: 30000 });
+    assert.equal(empty.total, 0);
+    assert.equal(await excludedMatch.count(), 0);
+    const selectedSource = await draftList.inputValue();
+    const lineSource = admin.locator('[data-test="quote-line-price-source"]');
+    assert.equal((await lineSource.innerText()).trim(), "Price list override");
+    await draftList.selectOption("");
+    await admin.locator('[data-test="quote-source-review"]').waitFor();
+    assert(await admin.locator('[data-test="quote-create"]').isDisabled());
+    assert.equal(await draftList.inputValue(), selectedSource);
+    await admin.locator('[data-test="quote-source-confirm"]').click();
+    assert.equal(await draftList.inputValue(), "");
+    assert.equal((await lineSource.innerText()).trim(), "Catalog price");
+    await draftList.selectOption(selectedSource);
+    await admin.locator('[data-test="quote-source-confirm"]').click();
+    check("real: a populated quote draft requires explicit pricing-source review before issuing",
+      await draftList.inputValue() === selectedSource &&
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
+      await admin.locator('[data-test="quote-create"]').isEnabled());
+    check("real: draft lines distinguish the selected price-list override from the catalog fallback",
+      (await lineSource.innerText()).trim() === "Price list override");
+    await admin.locator('[data-test="quote-line-edit"]').click();
+    const lineUnits = admin.locator('[data-test="quote-line-edit-units"]');
+    await lineUnits.fill("٢٫٥");
+    assert(await admin.locator('[data-test="quote-line-apply"]').isDisabled());
+    assert(await admin.locator('[data-test="quote-create"]').isDisabled());
+    await lineUnits.fill("٣");
+    await admin.locator('[data-test="quote-line-apply"]').click();
+    assert((await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 3"));
+    await admin.locator('[data-test="quote-line-edit"]').click();
+    await lineUnits.fill("٢");
+    await admin.locator('[data-test="quote-line-apply"]').click();
+    check("real: Arabic keypad whole quantities edit the exact staged quote line without changing its price source",
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
+      await draftList.inputValue() === selectedSource);
+    await admin.route(url => url.pathname.endsWith(".create_sales_quote"),
+      route => route.fulfill({ status: 409, json: { error: { code: "invoice_rate_missing", fields: { sku: "RAM-001" } } } }), { times: 1 });
+    await admin.locator('[data-test="quote-create"]').click();
+    const quoteMissingPrice = admin.locator('[data-test="quote-missing-sales-price"]');
+    await quoteMissingPrice.waitFor();
+    check("real: a simulated missing quote price names the SKU and preserves the draft",
+      (await quoteMissingPrice.innerText()).includes("RAM-001 has no selling price") &&
+      (await admin.locator('[data-test="quote-draft-lines"]').innerText()).includes("RAM-001 × 2") &&
+      await draftList.inputValue() === selectedSource && await admin.locator('[data-test="quote-create"]').isEnabled());
+    await admin.route(url => url.pathname.endsWith(".create_sales_quote"),
+      route => route.fulfill({ status: 400, json: { error: { code: "validation_error", fields: {
+        lines: "Use active company products.", product_id: ram,
+      } } } }), { times: 1 });
+    await admin.locator('[data-test="quote-create"]').click();
+    const unavailableQuoteLine = admin.locator('[data-test="quote-line-unavailable"]');
+    await unavailableQuoteLine.waitFor();
+    check("real: simulated unavailable quote product focuses the exact draft row without removing it",
+      (await unavailableQuoteLine.innerText()).includes("RAM-001 × 2") &&
+      (await unavailableQuoteLine.innerText()).includes("Item unavailable") &&
+      await unavailableQuoteLine.evaluate(row => row === document.activeElement) &&
+      await draftList.inputValue() === selectedSource);
     const sentQuote = await fixturePostReply(admin, "create_sales_quote", () => admin.click('[data-test="quote-create"]'), { loseReply: true });
+    check("real: Arabic keypad quantity stages one native quote line with two units, even after a SKU search",
+      sentQuote.body.lines.length === 1 && sentQuote.body.lines[0].product_id === ram && sentQuote.body.lines[0].quantity === 2);
     const quotePending = admin.locator('[data-test="quote-pending"]');
     await quotePending.waitFor();
     await admin.reload();
@@ -1714,11 +3594,135 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.deepEqual(retriedQuote.data, sentQuote.data);
     await quotePending.waitFor({ state: "detached" });
     const savedQuote = retriedQuote.data;
+    check("real: an Arabic keypad price persists at exact cents and is used by its two-unit quote",
+      keypadPrice.data.prices[ram] === "15.50" && savedQuote.total === "31.00");
     const quote = admin.locator('[data-test="quote-result"]').filter({ hasText: savedQuote.quote_id });
     await quote.waitFor();
     check("real: retry returns the original quote without a duplicate",
       (await admin.locator('[data-test="quote-result"]').filter({ hasText: buyer }).count()) === 1 && savedQuote.total === "31.00");
+    const priceName = admin.locator('[data-test="quote-price-list-name"]');
+    await admin.getByRole("button", { name: priceList, exact: true }).click();
+    const otherPriceEditor = await ctx.newPage();
+    try {
+      await otherPriceEditor.goto(admin.url());
+      await otherPriceEditor.getByRole("button", { name: priceList, exact: true }).click();
+      await otherPriceEditor.locator('[data-test="quote-price-sku-search"]').fill("RAM-001");
+      await otherPriceEditor.locator('[data-test="quote-price-product"]').selectOption(ram);
+      await otherPriceEditor.locator('[data-test="quote-price-value"]').fill("17.50");
+      await otherPriceEditor.locator('[data-test="quote-price-add"]').click();
+      const current = await fixturePostReply(otherPriceEditor, "save_sales_price_list",
+        () => otherPriceEditor.locator('[data-test="quote-price-list-save"]').click());
+      assert.equal(current.data.prices[ram], "17.50");
+      await priceName.fill(priceList + " stale draft");
+      const [stale] = await Promise.all([
+        admin.waitForResponse(response => isFixturePost(response.request(), "save_sales_price_list")),
+        admin.locator('[data-test="quote-price-list-save"]').click(),
+      ]);
+      assert.equal(stale.status(), 409);
+      await admin.locator('[data-test="price-list-conflict"]').waitFor();
+      assert.equal(await priceName.inputValue(), priceList + " stale draft");
+      assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
+      const [exact] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".get_sales_price_list")
+            && url.searchParams.get("price_list_id") === current.data.price_list_id;
+        }),
+        admin.locator('[data-test="price-list-reload"]').click(),
+      ]);
+      const { message: latest } = await exact.json();
+      await admin.locator('[data-test="price-list-conflict"]').waitFor({ state: "detached" });
+      check("real: a stale sales price list cannot overwrite the latest rate or reprice a saved quote",
+        current.body.expected_revision === stale.request().postDataJSON().expected_revision &&
+        latest.prices[ram] === "17.50" && await priceName.inputValue() === priceList &&
+        (await quote.innerText()).includes("31.00"));
+    } finally { await otherPriceEditor.close(); }
+    const reviewedTitle = priceList + " checked";
+    let priceWrites = 0;
+    const countPriceWrites = request => { if (isFixturePost(request, "save_sales_price_list")) priceWrites++; };
+    admin.on("request", countPriceWrites);
+    try {
+      await priceName.fill(reviewedTitle);
+      const posted = await fixturePostReply(admin, "save_sales_price_list",
+        () => admin.locator('[data-test="quote-price-list-save"]').click(), { loseReply: true });
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+      assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
+      const [checked] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".get_sales_price_list")
+            && url.searchParams.get("price_list_id") === posted.data.price_list_id;
+        }),
+        admin.locator('[data-test="price-list-check-save"]').click(),
+      ]);
+      const { message: recoveredList } = await checked.json();
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor({ state: "detached" });
+      check("real: an interrupted existing price list save reads exact saved rates without another write",
+        priceWrites === 1 && recoveredList.revision === posted.data.revision && recoveredList.title === reviewedTitle &&
+        recoveredList.prices[ram] === "17.50" && (await quote.innerText()).includes("31.00"));
+    } finally { admin.off("request", countPriceWrites); }
+    priceWrites = 0;
+    admin.on("request", countPriceWrites);
+    try {
+      const refreshedTitle = reviewedTitle + " reopened";
+      await priceName.fill(refreshedTitle);
+      const posted = await fixturePostReply(admin, "save_sales_price_list",
+        () => admin.locator('[data-test="quote-price-list-save"]').click(), { loseReply: true });
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+      const stored = await admin.evaluate(() => Object.entries(sessionStorage)
+        .filter(([key]) => key.startsWith("smartstock:pending-price-list:")).map(([, value]) => value));
+      assert.deepEqual(stored, [posted.data.price_list_id]);
+      await admin.reload();
+      await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+      assert.equal(await priceName.inputValue(), "");
+      await admin.locator('[data-test="price-list-check-save"]').click();
+      await admin.locator('[data-test="price-list-save-review"]').waitFor();
+      check("real: a price list save reload retains only its opaque reference and never resends",
+        priceWrites === 1 && await priceName.inputValue() === refreshedTitle &&
+        (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50") &&
+        (await quote.innerText()).includes("31.00"));
+    } finally { admin.off("request", countPriceWrites); }
     const company = new URL(admin.url()).hash.split("/")[1];
+    const beforeUnsent = await priceName.inputValue();
+    const interceptedListSave = url => url.pathname.endsWith(".save_sales_price_list");
+    let blockedBeforeSend = 0;
+    await admin.route(interceptedListSave, route => { blockedBeforeSend++; return route.abort("failed"); }, { times: 1 });
+    await priceName.fill(beforeUnsent + " unsent draft");
+    await admin.locator('[data-test="quote-price-list-save"]').click();
+    await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+    await admin.locator('[data-test="price-list-check-save"]').click();
+    const mismatch = admin.locator('[data-test="price-list-conflict"]');
+    await mismatch.waitFor();
+    assert(await admin.locator('[data-test="quote-price-list-save"]').isDisabled());
+    assert.equal(await priceName.inputValue(), beforeUnsent + " unsent draft");
+    assert.match(await mismatch.innerText(), /does not match the changes you tried to save/);
+    await admin.locator('[data-test="price-list-reload"]').click();
+    await mismatch.waitFor({ state: "detached" });
+    check("real: an unsent price list edit stays for review without claiming that another price was saved",
+      blockedBeforeSend === 1 && await priceName.inputValue() === beforeUnsent &&
+      (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50"));
+    const unavailableKey = "smartstock:pending-price-list:" + JSON.stringify([company, process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com"]);
+    await admin.evaluate(({ key, id }) => sessionStorage.setItem(key, id),
+      { key: unavailableKey, id: keypadPrice.data.price_list_id });
+    await admin.reload();
+    await admin.locator('[data-test="price-list-save-pending"]').waitFor();
+    await admin.route(url => url.pathname.endsWith(".get_sales_price_list"),
+      route => route.fulfill({ status: 404, json: { error: { code: "quote_not_found" } } }), { times: 1 });
+    let unavailableWrites = 0;
+    const countUnavailableWrite = request => {
+      if (isFixturePost(request, "save_sales_price_list")) unavailableWrites++;
+    };
+    admin.on("request", countUnavailableWrite);
+    try {
+      await admin.locator('[data-test="price-list-check-save"]').click();
+      await admin.locator('[data-test="price-list-discard-unavailable"]').waitFor();
+      assert.equal(await admin.evaluate(key => sessionStorage.getItem(key), unavailableKey), keypadPrice.data.price_list_id);
+      await admin.locator('[data-test="price-list-check-save"]').click();
+      await admin.locator('[data-test="price-list-save-review"]').waitFor();
+      check("real: an unavailable price-list reference can be checked again with no price write",
+        unavailableWrites === 0 && await admin.evaluate(key => sessionStorage.getItem(key), unavailableKey) === null &&
+        (await admin.locator('[data-test="quote-price-lines"]').innerText()).includes("17.50"));
+    } finally { admin.off("request", countUnavailableWrite); }
     const conversionState = () => admin.evaluate(async ({ company, quoteId }) => {
       const query = new URLSearchParams({ company_id: company, page_size: "10" });
       const read = async method => {
@@ -1759,6 +3763,87 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       afterConversion.auditTotal === beforeConversion.auditTotal + 1
         && beforeConversion.quoteAudits === 0 && afterConversion.quoteAudits === 1
         && afterConversion.movements === beforeConversion.movements);
+
+    // Use only the exact synthetic direct order just created on the disposable site.
+    const portalLogin = "viewer@smartstock.example.com";
+    const contacts = admin.locator('[data-test="portal-contacts"]');
+    await contacts.getByRole("combobox").selectOption({ label: buyer });
+    await contacts.locator('input[type="email"]').fill(portalLogin);
+    const grant = await fixturePostReply(admin, "set_portal_access", () =>
+      contacts.getByRole("button", { name: "Grant portal access", exact: true }).click());
+    assert.ok(grant.data.grant_id && grant.data.active);
+    const contact = contacts.locator("li").filter({ hasText: portalLogin });
+    const portalCtx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 390, height: 844 } });
+    try {
+      const portal = await portalCtx.newPage();
+      // The hash entry is development-only; test the actual ERPNext website route.
+      const entry = await portal.goto(BASE + "/smartstock-portal");
+      assert.equal(entry.status(), 200);
+      await portal.locator("#app[data-customer-portal]").waitFor({ state: "attached" });
+      await portal.fill('[data-test="usr"]', portalLogin);
+      await portal.fill('[data-test="pwd"]', PASSWORD);
+      const [opened] = await Promise.all([
+        portal.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname.endsWith(".portal_orders") && url.searchParams.get("account_id") === grant.data.grant_id;
+        }),
+        portal.click('[data-test="signin-submit"]'),
+      ]);
+      assert.equal(opened.status(), 200, "The granted synthetic portal account must load its orders.");
+      const initialOrders = (await opened.json()).message.orders;
+      assert.deepEqual(initialOrders.map(row => row.order_id), [converted.order_id]);
+      const initial = initialOrders[0];
+      assert.equal(initial.lines.length, 1);
+      assert.equal(initial.lines[0].sku, "RAM-001");
+      assert.equal(Number(initial.lines[0].quantity), 2);
+      const portalOrder = portal.locator('[data-test="portal-order"]');
+      await portalOrder.getByText(initial.reference, { exact: true }).waitFor();
+      const visibleOrder = await portalOrder.innerText();
+      const trialSearch = (url, method) => url.pathname.endsWith("." + method)
+        && url.searchParams.get("account_id") === grant.data.grant_id
+        && url.searchParams.get("search") === converted.order_id;
+      const searchOrders = url => trialSearch(url, "portal_orders");
+      const searchRepairs = url => trialSearch(url, "portal_repairs");
+      await portal.route(searchOrders, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+      await portal.getByRole("searchbox").fill(converted.order_id);
+      await Promise.all([
+        portal.waitForResponse(response => searchOrders(new URL(response.url())) && response.status() === 503),
+        portal.getByRole("button", { name: "Search", exact: true }).click(),
+      ]);
+      const issue = portal.locator('[data-test="portal-records-error"]');
+      await issue.getByRole("alert").waitFor();
+      assert.match(await issue.innerText(), /Could not load orders and repairs/);
+      assert.equal(await portalOrder.count(), 0);
+      assert.equal(await portal.locator("#navRepairs").count(), 0);
+      const requests = [];
+      const observe = request => {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith("/api/method/smartstock.api.v1.")) requests.push([request.method(), url]);
+      };
+      portal.on("request", observe);
+      try {
+        const [orderRead] = await Promise.all([
+          portal.waitForResponse(response => searchOrders(new URL(response.url())) && response.ok()),
+          portal.waitForResponse(response => searchRepairs(new URL(response.url())) && response.ok()),
+          issue.locator('[data-test="portal-records-retry"]').click(),
+        ]);
+        assert.deepEqual((await orderRead.json()).message.orders.map(row => row.order_id), [converted.order_id]);
+        await portalOrder.getByText(initial.reference, { exact: true }).waitFor();
+        assert.equal(await portalOrder.innerText(), visibleOrder);
+        assert.equal(await issue.count(), 0);
+        assert.equal(requests.filter(([method, url]) => method === "GET" && (searchOrders(url) || searchRepairs(url))).length, 2);
+        assert.equal(requests.filter(([method]) => method === "POST").length, 0);
+        check("real: the customer portal retries the same order and repair search without writing or showing a partial result", true);
+      } finally {
+        portal.off("request", observe);
+      }
+    } finally {
+      await portalCtx.close();
+      const revoked = await fixturePostReply(admin, "set_portal_access", () =>
+        contact.getByRole("button", { name: "Revoke access", exact: true }).click());
+      assert.equal(revoked.data.grant_id, grant.data.grant_id);
+      assert.equal(revoked.data.active, false);
+    }
     await admin.click('[data-test="nav-orders"]');
     await admin.click('[data-test="tab-sellerFiles"]');
     const refs = Array.from({ length: 101 }, (_, i) => `SMOKE-PAGE-${randomPrefix}-${String(i + 1).padStart(3, "0")}`);
@@ -2029,9 +4114,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalForm.locator('[data-test="repair-approval-time"]').fill("2025-01-01T10:30:00+01:00");
     await approvalForm.locator('[data-test="repair-approval-channel"]').selectOption("written");
     await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-${token}`);
-    await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
+    const approvedAmount = approvalForm.locator('[data-test="repair-approval-amount"]');
+    await approvedAmount.fill("٠٫٠٠");
     await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(receiptScope.product_id);
-    await approvalForm.locator('[data-test="repair-approval-add-part"]').click();
+    const approvalQuantity = approvalForm.locator('[data-test="repair-approval-quantity"]');
+    const addApprovedPart = approvalForm.locator('[data-test="repair-approval-add-part"]');
+    await approvalQuantity.fill("١٫٥");
+    assert(await addApprovedPart.isDisabled());
+    await approvalQuantity.fill("۱");
+    await addApprovedPart.click();
     const saveApproval = approvalForm.locator('[data-test="repair-approval-submit"]');
     assert(await saveApproval.isDisabled());
     await approvalForm.locator('[data-test="repair-approval-attest"]').check();
@@ -2059,14 +4150,21 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalSummary.getByText(firstApproval.data.approval_id, { exact: true }).waitFor();
     const afterApproval = await readShelf();
     check("real: recording a free warranty approval does not move stock or issue an invoice",
-      (await approvalSummary.innerText()).includes("RAM-001 × 1") && afterApproval.quantity === beforeRepair.quantity
+      firstApproval.body.max_gross === "0.00" && reviewedRepair.current_approval.max_gross === "0"
+        && (await approvalSummary.innerText()).includes("RAM-001 × 1") && afterApproval.quantity === beforeRepair.quantity
         && reviewedRepair.invoice === null && reviewedRepair.activities.length === 0);
     await detail.locator('[data-test="repair-part-product"]').selectOption(receiptScope.product_id);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(receiptScope.location_id);
+    const issueQuantity = detail.locator('[data-test="repair-part-quantity"]');
+    const issuePart = detail.getByRole("button", { name: "Use part", exact: true });
+    await issueQuantity.fill("٢");
+    assert(await issuePart.isDisabled());
+    await issueQuantity.fill("١");
     const sentPart = await fixturePostReply(admin, "issue_repair_part",
       () => detail.getByRole("button", { name: "Use part", exact: true }).click(), { loseReply: true });
     assert.equal(sentPart.body.repair_id, ticket.repair_id);
-    assert.equal(sentPart.body.quantity, 1);
+    check("real: Arabic keypad input records a one-part approval and issues exactly one approved unit",
+      sentPart.body.quantity === 1 && firstApproval.body.parts[0].quantity === 1);
     const pending = panel.locator('[data-test="repair-part-pending"]');
     await pending.waitFor();
     await admin.reload();
@@ -2123,13 +4221,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await approvalForm.locator('[data-test="repair-approval-time"]').fill("2025-01-01T11:30:00+01:00");
     await approvalForm.locator('[data-test="repair-approval-channel"]').selectOption("written");
     await approvalForm.locator('[data-test="repair-approval-evidence"]').fill(`FIXTURE-APPROVAL-SCAN-${token}`);
-    await approvalForm.locator('[data-test="repair-approval-amount"]').fill("0.00");
+    await approvedAmount.fill("۹۶٫۵۰");
     await approvalForm.locator('[data-test="repair-approval-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
     await approvalForm.locator('[data-test="repair-approval-product"]').selectOption(trackedProduct);
     await approvalForm.locator('[data-test="repair-approval-add-part"]').click();
     await approvalForm.locator('[data-test="repair-approval-attest"]').check();
-    const trackedApproval = await fixturePostReply(admin, "record_repair_approval", () => saveApproval.click());
+    for (const invalid of ["٩٦٬٥٠", "96,500", "٩٦٫٥٠٠٠٠٠١"]) {
+      await approvedAmount.fill(invalid);
+      assert(await saveApproval.isDisabled());
+    }
+    await approvedAmount.fill("۹۶٫۵۰");
+    const [trackedApproval, approvalReadback] = await Promise.all([
+      fixturePostReply(admin, "record_repair_approval", () => saveApproval.click()),
+      admin.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(".repair_detail") && url.searchParams.get("repair_id") === ticket.repair_id && response.ok();
+      }),
+    ]);
+    const { message: trackedDetails } = await approvalReadback.json();
     await approvalSummary.getByText(trackedApproval.data.approval_id, { exact: true }).waitFor();
+    check("real: repair consent records the exact Arabic keypad approval limit without a new part or invoice write",
+      trackedApproval.body.max_gross === "96.50" && trackedDetails.current_approval.max_gross === "96.5"
+        && trackedDetails.invoice === null && trackedDetails.activities.length === 1
+        && trackedDetails.activities[0].stock_entry === sentPart.data.stock_entry);
     await detail.locator('[data-test="repair-part-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
     await detail.locator('[data-test="repair-part-product"]').selectOption(trackedProduct);
     await detail.locator('[data-test="repair-part-shelf"]').selectOption(trackedShelf);
@@ -2164,6 +4278,10 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     }, { company_id: receiptScope.company_id, product_id: trackedProduct, kind: "serial", identifier });
     const outbound = rows => rows.filter(row => Number(row.quantity) < 0);
     const issued = outbound(await tracePart(stockSerial));
+    // ERPNext may rename the Stock Ledger Entry after the first read. The exact
+    // serial's posted voucher, shelf, timestamp and quantity are the movement proof.
+    const movementFacts = rows => rows.map(({ movement_id, ...facts }) => facts);
+    const assertOriginalIssue = rows => assert.deepEqual(movementFacts(outbound(rows)), movementFacts(issued));
     const other = outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A"));
     assert.equal(issued.length, 1);
     assert.equal(issued[0].voucher_no, replayedScan.data.stock_entry);
@@ -2210,7 +4328,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const list = detail.locator('[data-test="repair-installations"]');
     await list.getByText("FIXTURE-PHYSICAL-CHECK", { exact: true }).waitFor();
     assert.equal(await list.locator("li").count(), 1);
-    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assertOriginalIssue(await tracePart(stockSerial));
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
     check("real: installation attestation survives a reload without moving either part again", true);
 
@@ -2274,7 +4392,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     assert.ok(shownProof.includes(beforeSlots.data.component_check_id) && shownProof.includes(savedSlots.data.component_check_id));
     assert.ok(!shownProof.includes("Removed serial"));
     assert.equal(await detail.locator('[data-test="repair-replacement-row"]').count(), 0);
-    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assertOriginalIssue(await tracePart(stockSerial));
     check("real: repair preview shows the exact paired observations without saving a replacement or moving stock", true);
 
     await previewResult.locator('[data-test="repair-replacement-select"]').click();
@@ -2288,6 +4406,15 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     await rescan.fill("WRONG-SCANNED-LABEL");
     assert(await saveReplacement.isDisabled(), "A different scanned serial cannot be submitted");
     await rescan.fill(oldSerial);
+    const attestReplacement = replacementForm.locator('[data-test="repair-replacement-attest"]');
+    assert(!(await attestReplacement.isChecked()), "Rescanning cannot reuse the earlier attestation");
+    assert(await saveReplacement.isDisabled(), "Restoring the original serial requires fresh attestation");
+    await attestReplacement.check();
+    await replacementForm.locator('[data-test="repair-replacement-evidence"]').fill("FIXTURE-REPLACEMENT-UPDATED");
+    assert(!(await attestReplacement.isChecked()), "Changing the evidence reference clears attestation");
+    assert(await saveReplacement.isDisabled(), "The updated reference requires fresh attestation");
+    await attestReplacement.check();
+    check("real: changed repair serial or evidence requires fresh physical attestation", true);
     let replacementPosts = 0;
     const observeReplacement = request => {
       if (isFixturePost(request, "record_repair_replacement")) replacementPosts++;
@@ -2315,6 +4442,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
 
       const savedReplacement = await fixturePostReply(admin, "record_repair_replacement", () => saveReplacement.click(), { loseReply: true });
       assert.equal(savedReplacement.body.removed_serial, oldSerial);
+      assert.equal(savedReplacement.body.evidence_reference, "FIXTURE-REPLACEMENT-UPDATED");
       assert.equal(savedReplacement.body.before_check_id, beforeSlots.data.component_check_id);
       assert.equal(savedReplacement.body.after_check_id, savedSlots.data.component_check_id);
       assert.equal(savedReplacement.body.physical_replacement_confirmed, true);
@@ -2323,6 +4451,19 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
       await admin.reload();
       await replacementPending.getByText(oldSerial, { exact: true }).waitFor();
       assert.equal(replacementPosts, 1, "Reload must not automatically resend the recorded operation");
+      await admin.route(url => url.pathname.endsWith(".record_repair_replacement"), async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.message.installation_id = "a0000000-0000-4000-8000-000000000009";
+        await route.fulfill({ response, json: body });
+      }, { times: 1 });
+      const mismatched = await fixturePostReply(admin, "record_repair_replacement",
+        () => replacementPending.locator('[data-test="repair-replacement-retry"]').click());
+      await panel.getByRole("alert").filter({ hasText: "The server did not answer cleanly" }).waitFor();
+      check("real: a mismatched replacement confirmation keeps the same safe retry pending",
+        replacementPosts === 2 && mismatched.body.operation_reference === savedReplacement.body.operation_reference
+          && await replacementPending.count() === 1
+          && await panel.locator('[data-test="repair-replacement-confirmed"]').count() === 0);
       const replay = await fixturePostReply(admin, "record_repair_replacement",
         () => replacementPending.locator('[data-test="repair-replacement-retry"]').click(), { failNextRead: "repair_detail" });
       assert.deepEqual(replay, savedReplacement);
@@ -2330,16 +4471,90 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
         .getByText(savedReplacement.data.replacement_id, { exact: true }).waitFor();
       await panel.locator('[data-test="repair-history-stale"]').waitFor();
       assert.equal(await replacementPending.count(), 0);
+      const postsBeforeHistoryRefresh = replacementPosts;
+      assert.equal(postsBeforeHistoryRefresh, 3);
       await panel.locator('[data-test="repair-history-retry"]').click();
       const replacementRow = detail.locator('[data-test="repair-replacement-row"]');
       await replacementRow.getByText(oldSerial, { exact: true }).waitFor();
       assert.equal(await replacementRow.count(), 1);
       assert.equal(await preview.count(), 0, "Once recorded, the installation is no longer eligible");
-      assert.equal(replacementPosts, 2);
-      assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+      assert.equal(replacementPosts, 3);
+      assertOriginalIssue(await tracePart(stockSerial));
       check("real: physical replacement requires the matching rescan and retries as one record without moving stock", true);
-      check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === 2);
+      check("real: refreshing the acknowledged replacement history after a failed read does not resend the write", replacementPosts === postsBeforeHistoryRefresh);
     } finally { admin.off("request", observeReplacement); }
+
+    const beforeLabor = await readShelf();
+    const laborMinutes = detail.locator('[data-test="repair-labor-minutes"]');
+    const saveLabor = detail.getByRole("button", { name: "Record labor", exact: true });
+    const laborRate = detail.locator('[data-test="repair-labor-rate"]');
+    await laborRate.fill("٦٢٫٥٠");
+    for (const invalid of ["٣٠٫٥", "٠", "١٠٠٨١"]) {
+      await laborMinutes.fill(invalid);
+      assert(await saveLabor.isDisabled());
+    }
+    await laborMinutes.fill("٣٠");
+    for (const invalid of ["٦٢٫٥٠٥", "٦٢٬٥٠", "٠"]) {
+      await laborRate.fill(invalid);
+      assert(await saveLabor.isDisabled());
+    }
+    await laborRate.fill("٦٢٫٥٠");
+    const sentLabor = await fixturePostReply(admin, "record_repair_labor", () => saveLabor.click(), { loseReply: true });
+    const laborPending = panel.locator('[data-test="repair-labor-pending"]');
+    await laborPending.waitFor();
+    const replayedLabor = await fixturePostReply(admin, "record_repair_labor",
+      () => laborPending.locator('[data-test="repair-labor-retry"]').click());
+    await panel.locator('[data-test="repair-labor-confirmed"]').getByText(sentLabor.data.activity_id, { exact: true }).waitFor();
+    const recordedLabor = detail.getByRole("listitem").filter({ hasText: /Labor minutes 30/ });
+    await recordedLabor.waitFor();
+    await detail.getByText(/Labor cost 31\.25 EUR/).waitFor();
+    const afterLabor = await readShelf();
+    check("real: Arabic keypad labor minutes record one exact activity without an extra charge or stock movement",
+      sentLabor.body.minutes === 30 && sentLabor.body.hourly_cost === "62.50"
+        && replayedLabor.data.activity_id === sentLabor.data.activity_id
+        && await recordedLabor.count() === 1 && beforeLabor.quantity === afterLabor.quantity);
+    assert.deepEqual(replayedLabor.body, sentLabor.body);
+    check("real: Arabic keypad hourly cost preserves cents and yields exactly 31.25 for 30 minutes",
+      sentLabor.body.hourly_cost === "62.50" && (await recordedLabor.innerText()).includes("62.5"));
+
+    await detail.getByLabel("Diagnosis and work performed", { exact: true }).fill("Completed the synthetic inspection.");
+    await detail.getByRole("button", { name: "Mark ready for pickup", exact: true }).click();
+    await detail.locator('[data-test="repair-service-fee"]').fill("٨٠٫٢٥");
+    const issueInvoice = detail.getByRole("button", { name: "Issue invoice", exact: true });
+    const invoicePending = panel.locator('[data-test="repair-invoice-pending"]');
+    let invoiceWrites = 0;
+    const observeInvoice = request => { if (isFixturePost(request, "issue_repair_invoice")) invoiceWrites++; };
+    admin.on("request", observeInvoice);
+    try {
+      const issued = await fixturePostReply(admin, "issue_repair_invoice", () => issueInvoice.click(), { loseReply: true });
+      assert.equal(issued.body.repair_id, ticket.repair_id);
+      assert.equal(issued.body.fee, "80.25");
+      assert.equal(Number(issued.data.net_total), 80.25);
+      assert.equal(issued.data.lines.length, 1);
+      assert.equal(issued.data.lines[0].item_code, "SS-BROWSER-REPAIR-SERVICE");
+      await invoicePending.getByText(ticket.repair_id, { exact: true }).waitFor();
+      assert(await issueInvoice.isDisabled());
+      const readOpaqueInvoiceVisit = () => admin.evaluate(() =>
+        Object.keys(sessionStorage).filter(key => key.startsWith("smartstock:pending-repair-invoice:"))
+          .map(key => sessionStorage.getItem(key)));
+      assert.deepEqual(await readOpaqueInvoiceVisit(), [ticket.repair_id]);
+      await admin.reload();
+      await invoicePending.getByText(ticket.repair_id, { exact: true }).waitFor();
+      const [invoiceRead] = await Promise.all([
+        admin.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && response.ok() && url.pathname.endsWith(".repair_detail")
+            && url.searchParams.get("repair_id") === ticket.repair_id && url.searchParams.get("company_id") === intake.company_id;
+        }),
+        invoicePending.locator('[data-test="repair-invoice-check"]').click(),
+      ]);
+      const { message: checkedInvoice } = await invoiceRead.json();
+      await panel.locator('[data-test="repair-invoice-confirmed"]').getByText(issued.data.invoice, { exact: true }).waitFor();
+      await invoicePending.waitFor({ state: "detached" });
+      check("real: a lost repair invoice reply survives reload with only its visit reference and one exact read",
+        checkedInvoice.repair_id === ticket.repair_id && checkedInvoice.invoice === issued.data.invoice
+          && invoiceWrites === 1 && (await readOpaqueInvoiceVisit()).length === 0 && (await readShelf()).quantity === afterLabor.quantity);
+    } finally { admin.off("request", observeInvoice); }
 
     await admin.click('[data-test="nav-catalog"]');
     await admin.click('[data-test="catalog-tab-trace"]');
@@ -2356,7 +4571,7 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     const original = catalogTrace.locator('[data-test="trace-original-assembly"]');
     assert.ok((await original.innerText()).includes(hostBuild.data.stock_entry));
     assert.ok(!(await original.innerText()).includes(stockSerial));
-    assert.deepEqual(outbound(await tracePart(stockSerial)), issued);
+    assertOriginalIssue(await tracePart(stockSerial));
     assert.equal(outbound(await tracePart("FIXTURE-BROWSER-REPAIR-A")).length, 0);
     check("real: Catalog distinguishes observed slots from original assembly and checking parts does not move stock", true);
   } catch (error) {
@@ -2365,6 +4580,188 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: repair part replay after lost reply and failed history refresh", false);
   } finally {
     await ctx.close();
+  }
+}
+
+// Direct receiving must bind captured serials to the final assigned shelf.
+{
+  const receiver = await context.newPage();
+  const tracked = "a0000000-0000-4000-8f00-000000000005";
+  const initialShelf = "a0000000-0000-4000-8003-000000000001";
+  const nextShelf = "a0000000-0000-4000-8003-000000000002";
+  let posts = 0;
+  receiver.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith(".post_receipt")) posts++;
+  });
+  try {
+    await receiver.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
+    await receiver.locator('[data-test="receiving-sku-search"]').fill("SMOKE-SERIAL-REPAIR");
+    const picker = receiver.locator('[data-test="product"]');
+    await picker.locator(`option[value="${tracked}"]`).waitFor({ state: "attached" });
+    await picker.selectOption(tracked);
+    await receiver.locator(`input[name="shelf"][value="${initialShelf}"]`).check();
+    await receiver.locator('[data-test="quantity"]').fill("1");
+    const serials = receiver.locator('[data-test="receipt-serials"]');
+    await serials.fill("FIXTURE-DIRECT-SHELF-RECHECK");
+    await receiver.locator(`input[name="shelf"][value="${nextShelf}"]`).check();
+    await receiver.locator('[data-test="review"]').click();
+    check("real: a new direct-receipt shelf requires fresh serial capture without sending stock",
+      await serials.inputValue() === "" && await receiver.locator('[data-test="quantity"]').inputValue() === "1" &&
+      await receiver.locator('[data-test="confirm"]').count() === 0 && posts === 0);
+  } finally {
+    await receiver.close();
+  }
+}
+
+// Exercise the existing real shared-receiving path with a serialized fixture SKU.
+{
+  const deliveryRead = url => url.pathname.endsWith(".delivery_lines");
+  const deliveryChange = url => url.pathname.endsWith(".change_delivery_line");
+  const scopedReads = [];
+  let recoveryWrites = 0;
+  let recoveryPassed = false;
+  let draftRecoveryPassed = false;
+  const draftProof = "real: an acknowledged shared receiving draft survives a failed refresh and retry does not resend or move stock";
+  const proof = "real: shared receiving retries the same initial ERPNext read before editing without writing a line";
+  const captureRecovery = request => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && deliveryRead(url)) scopedReads.push(url.search);
+    if (request.method() === "POST" && deliveryChange(url)) recoveryWrites++;
+  };
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const sku = "a0000000-0000-4000-8f00-000000000005";
+    const startShelf = "a0000000-0000-4000-8003-000000000001";
+    await page.goto(`${BASE}/smartstock/#/${receiptScope.company_id}/receiving`);
+    await page.reload();
+    const shared = page.locator(".delivery");
+    const summary = shared.locator("summary");
+    await summary.waitFor();
+    if ((await shared.getAttribute("open")) === null) await summary.click();
+    const shelf = shared.locator('[data-test="delivery-shelf"]');
+    await shelf.selectOption(startShelf);
+    page.on("request", captureRecovery);
+    await page.route(deliveryRead, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+    const [unavailable] = await Promise.all([
+      page.waitForResponse(response => response.status() === 503 && deliveryRead(new URL(response.url()))),
+      shared.locator("button").first().click(),
+    ]);
+    const retry = shared.locator('[data-test="delivery-read-retry"]');
+    await retry.waitFor();
+    assert.equal(await shared.locator('[data-test="delivery-product"]').count(), 0);
+    assert.equal(await shared.locator('[data-test="delivery-confirm-mine"]').count(), 0);
+    const [opened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+      retry.click(),
+    ]);
+    const url = new URL(opened.url());
+    await shared.locator('[data-test="delivery-product"]').waitFor();
+    assert.equal(await retry.count(), 0);
+    assert.equal(url.searchParams.get("company_id"), receiptScope.company_id);
+    assert.equal(url.searchParams.get("warehouse"), "a0000000-0000-4000-8001-000000000001");
+    assert.match(url.searchParams.get("delivery") ?? "", /^[0-9a-f-]{36}$/);
+    assert.equal(url.search, new URL(unavailable.url()).search);
+    assert.deepEqual(scopedReads, [url.search, url.search]);
+    assert.equal(recoveryWrites, 0);
+    page.off("request", captureRecovery);
+    recoveryPassed = true;
+    check(proof, true);
+    const nextShelf = await shelf.locator("option").filter({ hasText: / · B-03$/ }).getAttribute("value");
+    assert.ok(nextShelf && nextShelf !== startShelf);
+    const product = shared.locator('[data-test="delivery-product"]');
+    const serials = shared.locator('[data-test="delivery-serials"]');
+    const save = shared.locator('[data-test="delivery-save"]');
+    const fixtureSerial = () => "SHARED-" + randomUUID();
+    const readStock = () => page.evaluate(async ({ company_id, product_id, shelves }) => {
+      const totals = await Promise.all(shelves.map(async location_id => {
+        const params = new URLSearchParams({ company_id, product_id, location_id, page_size: "20" });
+        const response = await fetch("/api/method/smartstock.api.v1.list_movements?" + params, { cache: "no-store" });
+        if (!response.ok) throw new Error("Fixture tracking ledger read failed: " + response.status);
+        const { message } = await response.json();
+        return { total: message.total, ids: message.movements.map(row => row.movement_id) };
+      }));
+      return totals;
+    }, { company_id: receiptScope.company_id, product_id: sku, shelves: [startShelf, nextShelf] });
+    const before = await readStock();
+    await product.selectOption(sku);
+    await serials.fill(fixtureSerial());
+    assert(await save.isEnabled());
+    await product.selectOption(receiptScope.product_id);
+    await product.selectOption(sku);
+    assert.equal(await serials.inputValue(), "");
+    assert(await save.isDisabled());
+    await serials.fill(fixtureSerial());
+    await shelf.selectOption(nextShelf);
+    assert.equal(await serials.inputValue(), "");
+    assert(await save.isDisabled());
+    const observedSerial = fixtureSerial();
+    const localizedQuantity = shared.locator('[data-test="delivery-quantity"]');
+    await localizedQuantity.fill("١٫٥");
+    await serials.fill(observedSerial);
+    assert(await save.isDisabled(), "A shared-receiving quantity must be a positive whole number.");
+    await localizedQuantity.fill("١");
+    assert(await save.isEnabled());
+    let sentDrafts = 0;
+    let interruptedRead = false;
+    const postSaveReads = [];
+    const countAfterWrite = request => {
+      const requested = new URL(request.url());
+      if (request.method() === "POST" && deliveryChange(requested)) sentDrafts++;
+      if (sentDrafts && request.method() === "GET" && deliveryRead(requested)) postSaveReads.push(requested.search);
+    };
+    const interruptRead = route => {
+      if (route.request().method() === "GET" && sentDrafts === 1 && !interruptedRead) {
+        interruptedRead = true;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.continue();
+    };
+    page.on("request", countAfterWrite);
+    await page.route(deliveryRead, interruptRead);
+    let saved;
+    try {
+      saved = await fixturePostReply(page, "change_delivery_line", () => save.click());
+      const acknowledged = shared.locator('[data-test="delivery-saved-readback"]');
+      await acknowledged.getByText("The line change was saved.", { exact: false }).waitFor();
+      assert(await product.isDisabled());
+      assert(await save.isDisabled());
+      assert(await shared.locator('[data-test="delivery-confirm-mine"]').isDisabled());
+      const [refreshed] = await Promise.all([
+        page.waitForResponse(response => response.ok() && deliveryRead(new URL(response.url()))),
+        acknowledged.locator('[data-test="delivery-saved-read-retry"]').click(),
+      ]);
+      assert.equal(new URL(refreshed.url()).search, url.search);
+      await shared.locator("article").getByText(/SMOKE-SERIAL-REPAIR/).waitFor();
+      assert.equal(await shared.locator("article").count(), 1);
+      assert.equal(await acknowledged.count(), 0);
+      assert(await product.isEnabled());
+      assert.equal(sentDrafts, 1);
+      assert.deepEqual(postSaveReads, [url.search, url.search]);
+      assert(interruptedRead);
+    } finally {
+      page.off("request", countAfterWrite);
+      await page.unroute(deliveryRead, interruptRead);
+    }
+    assert.equal(saved.body.action, "add");
+    assert.equal(saved.body.delivery, url.searchParams.get("delivery"));
+    assert.equal(saved.data.request.location_id, nextShelf);
+    assert.equal(saved.data.request.product_id, sku);
+    assert.deepEqual(saved.data.request.serial_numbers, [observedSerial]);
+    assert.equal(saved.data.result, null);
+    await shared.locator("article").getByText(/SMOKE-SERIAL-REPAIR/).waitFor();
+    assert.deepEqual(await readStock(), before, "A shared receiving draft cannot post inventory");
+    check("real: Arabic digits in shared receiving produce a canonical draft quantity without posting stock",
+      saved.body.request.quantity === "1" && Number(saved.data.request.quantity) === 1);
+    draftRecoveryPassed = true;
+    check(draftProof, true);
+    check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", true);
+  } catch (error) {
+    console.log("real shared receiving tracking failed:", String(error).slice(0, 450));
+    if (!recoveryPassed) check(proof, false);
+    if (!draftRecoveryPassed) check(draftProof, false);
+    check("real: changing shared receiving SKU or shelf requires a fresh serial and saves only a draft", false);
+  } finally {
+    page.off("request", captureRecovery);
   }
 }
 
@@ -2601,7 +4998,36 @@ function setCompanyBFixtureMembership(enabled) {
     const identity = catalogTrace.locator('[data-test="trace-identifier"]');
     await identity.fill(serial);
     const find = catalogTrace.getByRole("button", { name: "Find movements", exact: true });
-    await find.click();
+    const initialTrace = url => url.pathname.endsWith(".trace_inventory") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("product_id") === product &&
+      url.searchParams.get("identifier") === serial;
+    const initialReads = [];
+    const interruptInitial = async route => {
+      assert.equal(route.request().method(), "GET");
+      initialReads.push(route.request().url());
+      if (initialReads.length === 1) return route.fulfill({ status: 503, json: {
+        error: { code: "server", message: "Interrupted fixture trace read" },
+      } });
+      await route.continue();
+    };
+    await admin.route(initialTrace, interruptInitial);
+    try {
+      await find.click();
+      const retry = catalogTrace.locator('[data-test="trace-retry-lookup"]');
+      await retry.waitFor();
+      assert.equal(await catalogTrace.locator('[data-test="trace-result"]').count(), 0);
+      await retry.click();
+      await catalogTrace.locator('[data-test="trace-result"]').filter({ hasText: serial }).waitFor();
+      assert.equal(initialReads.length, 2);
+      assert.equal(initialReads[0], initialReads[1]);
+      const args = new URL(initialReads[1]).searchParams;
+      assert.equal(args.get("kind"), "serial");
+      assert.equal(args.get("page"), "1");
+      assert.equal(await retry.count(), 0);
+      check("real: retrying an interrupted first serial lookup keeps the exact item, serial and scope", true);
+    } finally {
+      await admin.unroute(initialTrace, interruptInitial);
+    }
     const originalPanel = catalogTrace.locator('[data-test="trace-original-assembly"]');
     await originalPanel.getByRole("heading", { name: "Original assembly", exact: true }).waitFor();
     assert.match(await originalPanel.innerText(), /These may differ from the parts currently installed/);
@@ -2628,6 +5054,9 @@ function setCompanyBFixtureMembership(enabled) {
       const page = Number(url.searchParams.get("page"));
       reads.push([page, url.searchParams.get("after_movement")]);
       if (reads.length === 2) return route.abort("failed");
+      if (reads.length === 4) return route.fulfill({ status: 403, json: {
+        error: { code: "permission_denied", message: "Simulated fixture permission refusal" },
+      } });
       url.searchParams.set("page_size", "1");
       const response = await route.fetch({ url: url.href });
       if (response.ok()) {
@@ -2654,6 +5083,21 @@ function setCompanyBFixtureMembership(enabled) {
       assert.ok(resumedMovement && resumedMovement.movement_id !== firstMovement.movement_id);
       assert.equal(await catalogTrace.locator("li").getByText(resumedMovement.voucher_no, { exact: true }).count(), 1);
       check("real: inventory trace retries from the same native movement and shows the ERPNext posting time", true);
+
+      await originalPanel.waitFor();
+      await visits.waitFor();
+      await catalogTrace.getByRole("button", { name: "Previous", exact: true }).click();
+      await catalogTrace.getByRole("alert").waitFor();
+      await originalPanel.waitFor({ state: "detached" });
+      await visits.waitFor({ state: "detached" });
+      assert.equal(await catalogTrace.locator('[data-test="trace-result"]').count(), 0);
+      assert.equal(await retry.count(), 0);
+      assert.equal((await catalogTrace.locator('[data-test="trace-confirmed-page"]').textContent()).trim(), "");
+      await find.click();
+      await originalPanel.waitFor();
+      await visits.waitFor();
+      assert.deepEqual(reads.slice(3), [[1, null], [1, null]]);
+      check("real: a refused trace read clears history and requires a fresh ERPNext lookup", true);
     } finally {
       await admin.unroute(nativeTraceRequest);
     }
@@ -2746,6 +5190,244 @@ try {
     .filter(line => /Error:|Exception:|count_[a-z_]+|Expected the (exact|original)/.test(line)).slice(-8);
   console.log("real blind count failed:", String(error).slice(0, 380), diagnostics.join(" | ").slice(0, 1400));
   check("real: blind count rehearsal", false);
+}
+
+// Exercise one approval readback on a different disposable order without changing invoice assertions above.
+{
+  const buyerContext = await smokeContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 900, height: 1100 } });
+  const ownerContext = await smokeContext({ ignoreHTTPSErrors: true, serviceWorkers: "block", viewport: { width: 900, height: 1100 } });
+  try {
+    const buyer = await buyerContext.newPage();
+    await buyer.goto(BASE + "/smartstock");
+    await buyer.fill('[data-test="usr"]', process.env.SMOKE_ADMIN ?? "administrator@smartstock.example.com");
+    await buyer.fill('[data-test="pwd"]', PASSWORD);
+    await buyer.click('[data-test="signin-submit"]');
+    await buyer.click('[data-test="nav-catalog"]');
+    await verifySupplierApprovalReadback({ ownerPage: await ownerContext.newPage(), buyer, base: BASE, password: PASSWORD, check });
+  } catch (error) {
+    console.log("supplier approval readback fixture failed:", String(error).slice(0, 400));
+    check("real: supplier approval readback fixture", false);
+  } finally {
+    await Promise.all([buyerContext.close(), ownerContext.close()]);
+  }
+}
+
+// A late fixture reply must not start the next stock confirmation after closing the panel.
+{
+  const isChange = url => url.pathname.endsWith(".change_delivery_line");
+  let release;
+  let routeInstalled = false;
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const company = receiptScope.company_id;
+    const sku = "a0000000-0000-4000-8f00-000000000005"; // seeded serialized repair item
+    const shelf = "a0000000-0000-4000-8003-000000000002"; // fixture B-03
+    await page.goto(`${BASE}/smartstock/#/${company}/receiving`);
+    await page.reload();
+    const shared = page.locator(".delivery");
+    const summary = shared.locator("summary");
+    await summary.waitFor();
+    if ((await shared.getAttribute("open")) === null) await summary.click();
+    await shared.locator('[data-test="delivery-shelf"]').selectOption(shelf);
+    const [opened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith(".delivery_lines")),
+      shared.locator("button").first().click(),
+    ]);
+    const readURL = opened.url();
+    const before = await readShelfLedger();
+    const product = shared.locator('[data-test="delivery-product"]');
+    const serials = shared.locator('[data-test="delivery-serials"]');
+    const save = shared.locator('[data-test="delivery-save"]');
+    const drafts = [];
+    for (let i = 0; i < 2; i++) {
+      await product.selectOption(sku);
+      await serials.fill("SHARED-BATCH-" + randomUUID());
+      const added = await fixturePostReply(page, "change_delivery_line", () => save.click());
+      assert.equal(added.data.result, null);
+      drafts.push(added.data);
+      await shared.locator("article").nth(i).waitFor();
+    }
+    const held = new Promise(resolve => { release = resolve; });
+    let pendingReply;
+    const firstConfirmation = new Promise(resolve => { pendingReply = resolve; });
+    let sent = 0;
+    await page.route(isChange, async route => {
+      const request = route.request().postDataJSON();
+      if (request?.action !== "confirm") { await route.continue(); return; }
+      sent++;
+      try {
+        const response = await route.fetch({ timeout: 20000 });
+        const body = await response.json();
+        pendingReply({ body, status: response.status(), id: request.id });
+        await held;
+        await route.fulfill({ response });
+      } catch (error) {
+        pendingReply({ error: String(error) });
+        await route.abort().catch(() => {});
+      }
+    });
+    routeInstalled = true;
+    const confirmation = shared.locator('[data-test="delivery-confirm-mine"]');
+    page.once("dialog", dialog => dialog.accept());
+    await confirmation.click();
+    const reply = await Promise.race([firstConfirmation, new Promise(resolve => {
+      const timer = setTimeout(() => resolve({ error: "No fixture confirmation reply" }), 25000);
+      timer.unref();
+    })]);
+    assert.equal(reply.status, 200, reply.error ?? reply.body?.error?.code);
+    assert.equal(reply.body.message.id, reply.id);
+    await summary.click();
+    await confirmation.waitFor({ state: "detached" });
+    release();
+    await summary.click();
+    const openAgain = shared.locator("button").nth(1);
+    await shared.locator("input.code").fill(new URL(readURL).searchParams.get("delivery"));
+    await openAgain.waitFor({ state: "visible" });
+    await page.waitForFunction(() => !!document.querySelector(".delivery button") && !document.querySelector(".delivery button").disabled);
+    const [reopened] = await Promise.all([
+      page.waitForResponse(response => response.ok() && response.url() === readURL),
+      openAgain.click(),
+    ]);
+    const { message } = await reopened.json();
+    assert.equal(sent, 1);
+    assert.equal(message.lines.length, 2);
+    const recorded = message.lines.find(line => line.id === reply.id);
+    const waiting = message.lines.find(line => line.id !== reply.id);
+    assert.deepEqual(recorded.result, reply.body.message.result);
+    assert.equal(waiting.result, null);
+    assert.ok(drafts.some(line => line.id === waiting.id));
+    const after = await readShelfLedger();
+    assert.equal(after.total, before.total + 1);
+    // Match the operation rather than ERPNext's temporary ledger-row name.
+    assert.deepEqual(after.movements.filter(line => drafts.some(draft => draft.request.operation_ref === line.operation_ref))
+      .map(line => [line.operation_ref, line.location_id, line.quantity, line.type]),
+    [[recorded.request.operation_ref, shelf, "1", "receipt"]]);
+    check("real: closing shared receiving during the first reply leaves the second line and its stock unposted", true);
+
+    async function readShelfLedger() {
+      const query = { company_id: company, product_id: sku, location_id: shelf, page_size: "100" };
+      return page.evaluate(async filters => {
+        const url = "/api/method/smartstock.api.v1.list_movements?" + new URLSearchParams(filters);
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error("Fixture ledger read failed: HTTP " + response.status);
+        return (await response.json()).message;
+      }, query);
+    }
+  } catch (error) {
+    console.log("real shared receiving confirmation interruption failed:", String(error).slice(0, 450));
+    check("real: closing shared receiving during the first reply leaves the second line and its stock unposted", false);
+  } finally {
+    release?.();
+    if (routeInstalled) await page.unroute(isChange);
+  }
+}
+
+// The manufacturing fixture releases one work order without starting or completing production.
+{
+  const ctx = await smokeContext({ ignoreHTTPSErrors: true, locale: "en-US", viewport: { width: 900, height: 1100 } });
+  const admin = await ctx.newPage();
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    const command = ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+      "smartstock.fixtures.seed_browser_assembly", "--args", '["planning"]'];
+    const raw = execFileSync("../runtime/compose", command, { timeout: 60000, encoding: "utf8", stdio: "pipe" });
+    const bom = raw.trim().split(/\r?\n/).at(-1)?.replace(/^"|"$/g, "");
+    assert.match(bom ?? "", /^BOM-SS-BROWSER-PLAN-DEVICE-\d+$/);
+    const company = receiptScope.company_id;
+    await admin.goto(`${BASE}/smartstock/#/${company}/reports`);
+    await admin.fill('[data-test="usr"]', "administrator@smartstock.example.com");
+    await admin.fill('[data-test="pwd"]', PASSWORD);
+    await admin.click('[data-test="signin-submit"]');
+    await admin.click('[data-test="nav-reports"]');
+    const plan = admin.locator('[data-test="manufacturing-plan"]');
+    const dates = plan.locator('[data-test="planning-period-end"]');
+    await dates.waitFor();
+    await admin.waitForFunction(() => Boolean(document.querySelector('[data-test="planning-period-end"]')?.value));
+    const siteDay = await dates.inputValue();
+    const future = new Date(Date.parse(siteDay) + 86400000).toISOString().slice(0, 10);
+    await plan.locator('[data-test="planning-schedule-open"]').click();
+    await plan.locator('[data-test="planning-bom"]').selectOption(bom);
+    const planned = future + "T09:00";
+    await plan.locator('[data-test="planning-time"]').fill(planned);
+    const buildQuantity = plan.locator('[data-test="planning-quantity"]');
+    const releaseBuild = plan.locator('[data-test="planning-release"]');
+    await buildQuantity.fill("١٫٥");
+    assert(await releaseBuild.isDisabled());
+    await buildQuantity.fill("١");
+    const overview = url => url.pathname.endsWith(".manufacturing_overview");
+    let releases = 0;
+    const countRelease = request => { if (isFixturePost(request, "schedule_build")) releases++; };
+    admin.on("request", countRelease);
+    try {
+      const released = await fixturePostReply(admin, "schedule_build",
+        () => releaseBuild.click(), { failNextRead: "manufacturing_overview" });
+      assert.equal(released.data.status, "released");
+      assert.equal(released.body.bom, bom);
+      assert.equal(released.body.planned_start, planned);
+      assert.equal(released.body.quantity, 1);
+      const id = released.data.work_order;
+      assert.ok(id);
+      const retry = plan.locator('[data-test="planning-reload-released"]');
+      await retry.waitFor();
+      await plan.getByText(id, { exact: true }).waitFor();
+      assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
+      const [recovered] = await Promise.all([
+        admin.waitForResponse(response => response.ok() && response.request().method() === "GET"
+          && overview(new URL(response.url()))),
+        retry.click(),
+      ]);
+      const query = new URL(recovered.url()).searchParams;
+      assert.equal(query.get("period_start"), future);
+      assert.equal(query.get("period_end"), future);
+      const { message } = await recovered.json();
+      const rows = message.work_orders.filter(row => row.sku === "SMOKE-PLAN-DEVICE");
+      assert.deepEqual(rows.map(row => [row.work_order, Number(row.quantity), row.produced_quantity]), [[id, 1, "0"]]);
+      check("real: Arabic keypad build release schedules exactly one unit on the planned date", true);
+      await retry.waitFor({ state: "detached" });
+      await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
+      assert.equal(releases, 1);
+      check("real: a released work order survives a failed planning read and reopens without another release", true);
+
+      try {
+        // Keep the recovered native work order labelled with its exact dates if
+        // reading a different period fails. The next request is read-only.
+        const shown = plan.locator('[data-test="planning-applied-period"] bdi');
+        assert.equal(await shown.innerText(), future + " – " + future);
+        const nextDay = new Date(Date.parse(future) + 86400000).toISOString().slice(0, 10);
+        const nextPeriod = url => overview(url) && url.searchParams.get("period_start") === nextDay
+          && url.searchParams.get("period_end") === nextDay;
+        await admin.route(nextPeriod, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+        await dates.fill(nextDay);
+        await plan.locator('[data-test="planning-period-start"]').fill(nextDay);
+        const apply = plan.getByRole("button", { name: "Apply period", exact: true });
+        const [failed] = await Promise.all([
+          admin.waitForResponse(response => nextPeriod(new URL(response.url())) && response.status() === 503),
+          apply.click(),
+        ]);
+        await plan.getByRole("alert").waitFor();
+        assert.equal(failed.request().method(), "GET");
+        assert.equal(new URL(failed.url()).searchParams.get("company_id"), query.get("company_id"));
+        assert.equal(await shown.innerText(), future + " – " + future);
+        assert((await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).isVisible()));
+        const [newPeriod] = await Promise.all([
+          admin.waitForResponse(response => nextPeriod(new URL(response.url())) && response.ok()),
+          apply.click(),
+        ]);
+        assert.equal(newPeriod.request().method(), "GET");
+        await shown.filter({ hasText: nextDay + " – " + nextDay }).waitFor();
+        check("real: manufacturing results keep their last verified period until the new native read succeeds",
+          (await plan.getByText(id, { exact: true }).count()) === 1 &&
+          !(await plan.locator("button").filter({ hasText: id }).count()) &&
+          (await shown.innerText()) === nextDay + " – " + nextDay && releases === 1);
+      } catch (error) {
+        console.log("real manufacturing displayed period failed:", String(error).slice(0, 450));
+        check("real: manufacturing results keep their last verified period until the new native read succeeds", false);
+      }
+    } finally { admin.off("request", countRelease); }
+  } catch (error) {
+    console.log("real manufacturing plan readback failed:", String(error).slice(0, 450));
+    check("real: a released work order survives a failed planning read and reopens without another release", false);
+  } finally { await ctx.close(); }
 }
 
 // Leave real, linked invoice evidence in the disposable source before backup.
@@ -2850,8 +5532,148 @@ if (results.every(([, ok]) => ok)) {
       (await first.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "A-01" &&
       (await second.locator('[data-test="supplier-invoice-lot-shelf"]').allInnerTexts()).join() === "B-03" &&
       dates.length === 2 && dates.every(date => /^\d{4}-\d{2}-\d{2}$/.test(date)));
+    // Preserve the original order and its two billed receipts for the restore verification.
+    // Use an independent, unpaid supplier order to exercise the linked return credit.
+    await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
+    await finance.locator('[data-test="supplier-agreement-mode"]').check();
+    await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
+    await finance.selectOption('[data-test="order-product"]', { label: `${restoreSku} · Restore bill lot fixture` });
+    await finance.fill('[data-test="order-qty"]', "1");
+    await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const returnDraft = await fixturePostReply(finance, "create_supplier_order",
+      () => finance.click('[data-test="order-add"]'));
+    assert.notEqual(returnDraft.data.order_id, drafted.data.order_id);
+    await finance.locator('[data-test="supplier-draft-saved"]').waitFor();
+    // Use the existing read-only exact order endpoint. Other background list reads
+    // can still be finishing from the previous fixture invoice and do not prove this draft.
+    const acceptedDraft = await finance.evaluate(async ({ companyId, orderId }) => {
+      const url = new URL("/api/method/smartstock.api.v1.list_supplier_orders", window.location.origin);
+      url.searchParams.set("company_id", companyId);
+      url.searchParams.set("order_id", orderId);
+      const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error("Exact fixture supplier draft read failed: " + response.status);
+      return (await response.json()).message.orders;
+    }, { companyId: fixtureCompany, orderId: returnDraft.data.order_id });
+    assert.deepEqual(acceptedDraft.map(order => [order.order_id, order.status]), [[returnDraft.data.order_id, "draft"]]);
+    // Reopen Catalog from the persisted draft so the old invoice's list response
+    // can no longer replace this view while Playwright selects the shelf.
+    await finance.reload();
+    await finance.fill('[data-test="supplier-order-search"]', returnDraft.data.order_id);
+    const returnRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
+    const returnShelf = returnRow.locator('[data-test="order-shelf"]');
+    const firstShelf = returnShelf.locator("option").filter({ hasText: /^A-01$/ });
+    await firstShelf.waitFor({ state: "attached" });
+    const firstShelfId = await firstShelf.getAttribute("value");
+    assert.equal(firstShelfId, part.body.location_id, "The new draft must show the same fixture shelf used earlier");
+    await returnShelf.selectOption(firstShelfId);
+    const receiveReturn = returnRow.locator('[data-test="order-receive"]:enabled');
+    await receiveReturn.waitFor();
+    const receipt = await fixturePostReply(finance, "receive_supplier_order", () => receiveReturn.click());
+    assert.equal(receipt.body.order_id, returnDraft.data.order_id);
+    assert.equal(receipt.body.location_id, firstShelfId);
+    await returnRow.locator('[data-test="invoice-amount"]').fill("٥٫٠٠");
+    await returnRow.locator('[data-test="invoice-ref"]').fill("NATIVE-RETURN-BILL-1");
+    let billPosts = 0;
+    const observeBill = request => { if (isFixturePost(request, "record_supplier_invoice")) ++billPosts; };
+    finance.on("request", observeBill);
+    let returnBill;
+    try {
+      returnBill = await fixturePostReply(finance, "record_supplier_invoice",
+        () => returnRow.locator('[data-test="invoice-save"]').click(), { loseReply: true });
+      assert.ok(returnBill.data.purchase_invoice && !returnBill.data.payment_entry);
+      const heldBill = finance.locator('[data-test="supplier-bill-pending"]');
+      await heldBill.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
+      const [billLookup] = await Promise.all([
+        finance.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.request().method() === "GET" && response.ok() && url.pathname.endsWith(".list_supplier_orders")
+            && url.searchParams.get("company_id") === fixtureCompany && url.searchParams.get("order_id") === returnDraft.data.order_id;
+        }),
+        heldBill.locator('[data-test="supplier-bill-check"]').click(),
+      ]);
+      const { message: checkedBill } = await billLookup.json();
+      const confirmed = finance.locator('[data-test="supplier-bill-confirmed"]');
+      await confirmed.getByText(returnBill.data.purchase_invoice, { exact: true }).waitFor();
+      await heldBill.waitFor({ state: "detached" });
+      await returnRow.locator('[data-test="order-invoice"]').filter({ hasText: "NATIVE-RETURN-BILL-1" }).waitFor();
+      check("real: a lost supplier bill reply recovers the original ERPNext invoice without a second bill or payment",
+        returnBill.body.amount === "5.00" && billPosts === 1 && checkedBill.orders.length === 1 && checkedBill.orders[0].purchase_invoice === returnBill.data.purchase_invoice
+          && checkedBill.orders[0].invoice_reference === "NATIVE-RETURN-BILL-1" && !checkedBill.orders[0].payment_entry);
+    } finally { finance.off("request", observeBill); }
+    await returnRow.locator('[data-test="order-return"]').click();
+    const confirmReturn = returnRow.locator('[data-test="supplier-return-confirm"]');
+    await confirmReturn.waitFor();
+    let returnPosts = 0;
+    finance.on("request", request => { if (isFixturePost(request, "reverse_supplier_order")) ++returnPosts; });
+    const originalReturn = await fixturePostReply(finance, "reverse_supplier_order", () => confirmReturn.click(), { loseReply: true });
+    assert.ok(originalReturn.data.return_stock_entry && originalReturn.data.purchase_credit);
+    assert.equal(originalReturn.data.purchase_invoice, returnBill.data.purchase_invoice);
+    assert.notEqual(originalReturn.data.purchase_credit, returnBill.data.purchase_invoice);
+    const hold = finance.locator('[data-test="supplier-return-hold"]');
+    await hold.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
+    await finance.reload();
+    await hold.getByText(returnDraft.data.order_id, { exact: true }).waitFor();
+    await hold.locator('[data-test="supplier-return-check"]').click();
+    const returned = finance.locator('[data-test="supplier-return-recovered"]');
+    await returned.getByText(originalReturn.data.return_stock_entry, { exact: true }).waitFor();
+    await returned.getByText(originalReturn.data.purchase_credit, { exact: true }).waitFor();
+    await hold.waitFor({ state: "detached" });
+    assert.equal(returnPosts, 1);
+    assert.ok(!(await returned.innerText()).includes("supplier credit not verified"));
+    check("real: lost supplier return recovers the original stock issue and linked native credit without a second return", true);
+
+    // A separate, newly received order keeps the two backup evidence orders and
+    // the return rehearsal unchanged. The fixture Cash account is only a ledger.
+    await finance.selectOption('[data-test="order-supplier"]', { label: "Restore Check Supplier" });
+    await finance.locator('[data-test="supplier-agreement-mode"]').check();
+    await finance.fill('[data-test="supplier-draft-sku-search"]', restoreSku);
+    await finance.selectOption('[data-test="order-product"]', { label: restoreSku + " · Restore bill lot fixture" });
+    await finance.fill('[data-test="order-qty"]', "1");
+    await finance.fill('[data-test="supplier-agreement-rate"]', "5.00");
+    const paidDraft = await fixturePostReply(finance, "create_supplier_order", () => finance.click('[data-test="order-add"]'));
+    await finance.locator('[data-test="supplier-draft-saved"]').waitFor();
+    await finance.reload();
+    await finance.fill('[data-test="supplier-order-search"]', paidDraft.data.order_id);
+    const paidRow = finance.locator('[data-test="supplier-order"]').filter({ hasText: "Restore Check Supplier" });
+    await paidRow.locator('[data-test="order-shelf"]').selectOption(part.body.location_id);
+    const paidReceipt = await fixturePostReply(finance, "receive_supplier_order", () => paidRow.locator('[data-test="order-receive"]').click());
+    assert.equal(paidReceipt.body.order_id, paidDraft.data.order_id);
+    await paidRow.locator('[data-test="invoice-amount"]').fill("5.00");
+    await paidRow.locator('[data-test="invoice-ref"]').fill("NATIVE-PAYMENT-BILL-1");
+    const paymentBill = await fixturePostReply(finance, "record_supplier_invoice", () => paidRow.locator('[data-test="invoice-save"]').click());
+    assert.ok(paymentBill.data.purchase_invoice && !paymentBill.data.payment_entry);
+
+    let paymentPosts = 0;
+    const observePayments = request => { if (isFixturePost(request, "record_supplier_payment")) ++paymentPosts; };
+    finance.on("request", observePayments);
+    try {
+      await paidRow.locator('[data-test="supplier-payment-amount"]').fill("١٫٢٥");
+      await paidRow.locator('[data-test="supplier-payment-reference"]').fill("FIXTURE-PAYMENT-1");
+      const payment = await fixturePostReply(finance, "record_supplier_payment",
+        () => paidRow.locator('[data-test="supplier-payment-submit"]').click(), { loseReply: true });
+      const holdPayment = finance.locator('[data-test="supplier-payment-pending"]');
+      await holdPayment.getByText(paymentBill.data.purchase_invoice, { exact: true }).waitFor();
+      assert(await paidRow.locator('[data-test="order-return"]').isDisabled());
+      const [paymentRead] = await Promise.all([
+        finance.waitForResponse(response => {
+          const url = new URL(response.url());
+          return response.ok() && response.request().method() === "GET" && url.pathname.endsWith(".list_supplier_orders")
+            && url.searchParams.get("company_id") === fixtureCompany && url.searchParams.get("order_id") === paidDraft.data.order_id;
+        }),
+        holdPayment.locator('[data-test="supplier-payment-check"]').click(),
+      ]);
+      const { message: paymentEvidence } = await paymentRead.json();
+      await finance.locator('[data-test="supplier-payment-confirmed"]').getByText(payment.data.payment_entry, { exact: true }).waitFor();
+      await holdPayment.waitFor({ state: "detached" });
+      check("real: a lost supplier payment reply recovers the original exact allocation without another ledger write",
+        payment.body.amount === "1.25" && paymentPosts === 1 && paymentEvidence.orders.length === 1
+          && paymentEvidence.orders[0].purchase_invoice === paymentBill.data.purchase_invoice
+          && paymentEvidence.orders[0].payments.length === 1
+          && paymentEvidence.orders[0].payments[0].payment_entry === payment.data.payment_entry
+          && Number(paymentEvidence.orders[0].outstanding_amount) === 3.75);
+    } finally { finance.off("request", observePayments); }
   } catch (error) {
-    console.log("native backup evidence fixture failed:", String(error).slice(0, 380));
+    console.log("native backup evidence fixture failed:", String(error).slice(0, 1500));
     check("real: native supplier evidence for backup", false);
   } finally {
     await financeContext.close();

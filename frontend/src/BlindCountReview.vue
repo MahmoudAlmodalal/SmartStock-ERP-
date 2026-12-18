@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, ApiError, type BlindCountReviewLookup, type BlindCountScope } from "./api";
 import BlindCountScopeCard from "./BlindCountScopeCard.vue";
 import { numberFormat, t } from "./i18n";
@@ -24,7 +24,7 @@ function reset() {
 watch(() => [props.companyId, props.scope], reset, { flush: "sync" });
 
 async function openReview() {
-  if (!active || busy.value) return;
+  if (!active || busy.value || document.hidden) return;
   reset();
   const request = ++revision;
   const chosen = props.scope;
@@ -67,7 +67,20 @@ async function openReview() {
   }
 }
 
-onBeforeUnmount(() => { active = false; ++revision; });
+function hideWhenAway() {
+  if (document.hidden) reset();
+}
+
+onMounted(() => {
+  document.addEventListener("visibilitychange", hideWhenAway);
+  window.addEventListener("pagehide", reset);
+});
+onBeforeUnmount(() => {
+  active = false;
+  ++revision;
+  document.removeEventListener("visibilitychange", hideWhenAway);
+  window.removeEventListener("pagehide", reset);
+});
 </script>
 
 <template>

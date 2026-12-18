@@ -10,7 +10,7 @@ Pinned-main CI: [230 Frappe tests, 124/124 ERPNext browser checks and a second-s
 
 [Synthetic reference sales and expected stock](fixtures/README.md) are available for isolated walkthroughs. The description below records the original pinned-main review, not the current development branch.
 
-On the development branch, [the latest verified synthetic build](acceptance-evidence.md#latest-verified-development-build) exercises both reference sale paths, prints in Arabic, English and German, restores a disposable site, and checks selected supplier and freight workflows. These results address parts of the earlier engineering findings in the table but do not change the entry or paid-release decision. Use the retailer's observed workflows, physical printouts, accounting records and named sign-offs to close the gates on an exact approved candidate.
+On the development branch, [the recent verified synthetic builds](acceptance-evidence.md#recent-verified-development-builds) exercise both reference sale paths, verify Arabic, English and German printouts, restore a disposable site, and check selected supplier and freight workflows. These results address parts of the earlier engineering findings in the table but do not change the entry or paid-release decision. Use the retailer's observed workflows, physical printouts, accounting records and named sign-offs to close the gates on an exact approved candidate.
 
 ## Before opening customer writes: original pinned-main findings
 
@@ -25,6 +25,14 @@ On the development branch, [the latest verified synthetic build](acceptance-evid
 | Performance and supervised use | Meet agreed [p95 budgets on pinned synthetic pilot workloads](performance.md). Record an observed walkthrough. Train for no more than two hours, then demonstrate three consecutive independent error-free attempts per routine receiving, transfer, count and pick workflow, including manual entry. | Engineering + warehouse lead | Timing and representative walkthrough unverified |
 
 Use review severity independently of implementation status. P0 or missing critical evidence cannot be waived. A noncritical P1 may only support a conditional pilot with a named owner, approved workaround, risk, expiry and verification plan. No conditional paid release. Do not create follow-up defect issues until the review is approved; the checklist itself does not authorize a workaround.
+
+### Assigned staff picking: separate from the timing smoke
+
+The [warehouse decision](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/issues/16#issuecomment-7673361324) requires staff to pick on a phone within their assigned warehouse. The ten-account stock-search smoke proves read access; the pick/dispatch overlap smoke uses two explicitly authorized Administrators. Neither is floor-role sign-off. Do not promote warehouse staff to Administrator as a workaround.
+
+The [dedicated Arabic-phone fixture](acceptance-evidence.md#assigned-picking-on-an-arabic-phone-read-only-fixture) verifies a scoped preview and a time-limited supervisor code, not an employee posting a pick. It adds evidence for the read-only part of this gate; the write and actor checks below remain open.
+
+Confirm with the warehouse lead which role may pick, who may dispatch, and which warehouses each may work in. Test an ordinary assigned picker on a phone: show only the needed pick data, complete a permitted pick through staging, verify the exact native movement and actor record, and verify that retry does not repeat it. Test a different warehouse, a mixed-scope order, a revoked assignment and an unrelated tenant: no out-of-scope quantities, shelf identifiers, print data or new stock movement may be exposed. Confirm that the picker cannot dispatch merely because they can pick, and cannot manage invoices, catalog entries or membership. Exercise a separately authorized dispatch role if the duties differ. Keep this gate pending until those outcomes are independently verified; do not infer approval from the administrator timing run.
 
 ## Later decisions, kept separate
 

@@ -1,4 +1,5 @@
 import type { BlindCountStart } from "./api";
+import { normalizeUnitDigits } from "./unit-quantity";
 
 export type BlindCountDraft = {
   request: BlindCountStart;
@@ -11,7 +12,7 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isBlindCountId = (id: unknown): id is string => typeof id === "string" && UUID.test(id);
 
 export function observedUnits(text: string): number | null {
-  const normalized = text.trim().replace(/[٠-٩۰-۹]/g, char => String(char.charCodeAt(0) & 0xf));
+  const normalized = normalizeUnitDigits(text);
   if (!/^\d{1,7}$/.test(normalized)) return null;
   const units = Number(normalized);
   return units <= 1_000_000 ? units : null;

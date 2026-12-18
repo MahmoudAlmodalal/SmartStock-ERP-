@@ -62,8 +62,12 @@ async function verifyHost() {
   try {
     const response = await api.traceInventory(props.companyId, product, "serial", repair.serial_number, 1);
     if (revision !== verifyRevision) return;
-    if (response?.identifier === repair.serial_number && response.original_assembly) verifiedHost.value = product;
-    else hostRejected.value = true;
+    if (response?.identifier === repair.serial_number && response.product_id === product &&
+      response.kind === "serial" && response.page === 1 && response.original_assembly) {
+      verifiedHost.value = product;
+    } else {
+      hostRejected.value = true;
+    }
   } catch (failure) {
     if (revision === verifyRevision) apiError.value = failure instanceof ApiError ? failure.code : "unknown";
   } finally {
@@ -120,7 +124,10 @@ async function post(attempt: RepairComponentCheckRequest) {
   apiError.value = "";
   try {
     const result = await api.recordRepairComponentCheck(attempt);
-    if (!result?.component_check_id) throw new ApiError("server", 502, "Missing component check confirmation.");
+    if (typeof result?.component_check_id !== "string" || !idPattern.test(result.component_check_id)
+      || result.repair_id !== attempt.repair_id || result.operation_reference !== attempt.operation_reference) {
+      throw new ApiError("server", 502, "Missing or mismatched component check confirmation.");
+    }
     confirmed.value = result.component_check_id;
     resetRows();
     settled.value = true;

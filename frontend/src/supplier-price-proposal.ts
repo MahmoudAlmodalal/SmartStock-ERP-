@@ -1,4 +1,5 @@
 import type { SupplierPriceProposalRequest } from "./api";
+import { normalizeUnitDigits } from "./unit-quantity";
 
 export function priceProposalKey(company: string, user: string, order: string, product: string) {
   return "smartstock:supplier-price-proposal:" + JSON.stringify([company, user, order, product]);
@@ -6,6 +7,11 @@ export function priceProposalKey(company: string, user: string, order: string, p
 
 export function isUnitRate(value: unknown): value is string {
   return typeof value === "string" && /^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,4})?$/.test(value) && Number(value) > 0;
+}
+
+export function agreedRateFromKeypad(raw: string): string | null {
+  const rate = normalizeUnitDigits(raw).replace(/٫/g, ".");
+  return isUnitRate(rate) ? rate : null;
 }
 
 export function loadPriceProposal(key: string, company: string, order: string, product: string): SupplierPriceProposalRequest | null {

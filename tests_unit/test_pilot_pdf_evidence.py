@@ -35,10 +35,8 @@ class TestPilotPDFEvidence(unittest.TestCase):
         verify = VERIFIER["verify"]
         with TemporaryDirectory() as directory:
             path = Path(directory)
-            for flow, kinds in VERIFIER["KINDS"].items():
-                for language in VERIFIER["LANGUAGES"]:
-                    for kind in kinds:
-                        (path / f"{flow}-{language}-{kind}.pdf").write_bytes(b"%PDF-1.4\n%%EOF")
+            for name in VERIFIER["_expected_pdfs"]():
+                (path / name).write_bytes(b"%PDF-1.4\n%%EOF")
 
             def extract(file, mode):
                 flow, language, kind = file.stem.split("-")
@@ -55,6 +53,36 @@ class TestPilotPDFEvidence(unittest.TestCase):
                     text += f"\nPaid 0.00 EUR · Outstanding {total} EUR\n{net}  EUR\n{vat}  EUR\n{total}  EUR"
                 return text
 
-            with patch.dict(verify.__globals__, {"_extract": extract}), redirect_stdout(StringIO()):
+            with patch.dict(verify.__globals__, {"_extract": extract, "_verify_address": lambda *_: None}), redirect_stdout(StringIO()):
                 with self.assertRaisesRegex(ValueError, "assembled-ar-invoice.pdf: net, tax and total"):
                     verify(path)
+
+    def test_address_margin_uses_visual_edges_even_with_mixed_font_boxes(self):
+        edges = VERIFIER["_address_edges"]
+        base = """<html xmlns="http://www.w3.org/1999/xhtml"><body><page>
+          <word xMin="12" yMin="15" xMax="95" yMax="25">PILOT-ARABIC-LINE</word>
+          <word xMin="98" yMin="16" xMax="130" yMax="24">شارع</word>
+          <word xMin="12" yMin="30" xMax="130" yMax="40">PILOT-LATIN-LINE</word>
+          <word xMin="12" yMin="46" xMax="300" yMax="56">not-the-address</word>
+        </page></body></html>"""
+        self.assertEqual(edges(base, "ar"), (130, 130))
+        self.assertEqual(edges(base, "en"), (12, 12))
+        split = base.replace('xMin="12" yMin="30" xMax="130"', 'xMin="20" yMin="30" xMax="90"')
+        self.assertEqual(edges(split, "ar"), (130, 90))
+        self.assertEqual(edges(split, "de"), (12, 20))
+        with self.assertRaisesRegex(ValueError, "anchor is missing"):
+            edges(base.replace("PILOT-LATIN-LINE", "missing"), "ar")
+
+    def test_quoted_invoice_requires_exact_serial_quantity_rate_and_original_total(self):
+        verify = VERIFIER["_verify_quoted_invoice"]
+        serial = "DIRECT-QUOTE-PC-001"
+        english = "Fixture quoted PC\nSerial numbers DIRECT-QUOTE-PC-001  1  425.5  425.50\nTotal  EUR  425.50"
+        arabic = "425.50  425.50  1  DIRECT-QUOTE-PC-001\n425.50  EUR   الإجمالي"
+        verify(english, english)
+        verify(arabic, arabic)
+        with self.assertRaisesRegex(ValueError, "serial"):
+            verify(english.replace(serial, "DIRECT-QUOTE-PC-010"), english)
+        with self.assertRaisesRegex(ValueError, "one unit"):
+            verify(english, english.replace("  1  ", "  2  "))
+        with self.assertRaisesRegex(ValueError, "total"):
+            verify(english, english.replace("Total  EUR  425.50", "Total  EUR  499.00"))

@@ -71,6 +71,15 @@ class TestShelfView(unittest.TestCase):
         self.assertEqual([i["sku"] for i in rows[0]["items"]], ["SSD-001"])
         self.assertEqual(totals["on_hand"], "3")
 
+    def test_a_barcode_matches_exactly_without_being_returned_in_stock_rows(self):
+        tagged = {"loc-a": [dict(RAM, barcode="00012345"), dict(SSD, barcode="000123456")]}
+        rows, totals = shelf_view([SHELF_A], tagged, search=" 00012345 ")
+        self.assertEqual([i["sku"] for i in rows[0]["items"]], ["RAM-001"])
+        self.assertNotIn("barcode", rows[0]["items"][0])
+        self.assertEqual(totals["on_hand"], "5")
+        self.assertEqual(shelf_view([SHELF_A], tagged, search="0001234")[0], [])
+        self.assertEqual(shelf_view([SHELF_A], tagged, search="12345")[0], [])
+
     def test_a_product_name_search_matches_too(self):
         rows, _ = shelf_view([SHELF_A, SHELF_B], ITEMS, search="memory")
         self.assertEqual([r["location_id"] for r in rows], ["loc-a", "loc-b"])

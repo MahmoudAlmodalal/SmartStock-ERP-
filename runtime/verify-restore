@@ -62,6 +62,7 @@ with open(sys.argv[1]) as evidence:
 actual = restored["supplier_evidence"]
 print(f"PASS supplier evidence snapshot: {actual['native_bill_lots']['count']} invoice lot links, "
       f"{actual['price_proposals']['count']} price proposal records")
+print(f"PASS supplier payment allocation snapshot: {actual['native_payment_allocations']['count']} exact posted allocations")
 putaway = restored["putaway_evidence"]
 assert putaway["count"] == 1, "Missing populated put-away evidence"
 print("PASS put-away evidence snapshot: 1 register record and original transfer verified")

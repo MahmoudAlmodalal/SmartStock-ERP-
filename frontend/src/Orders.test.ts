@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type Order } from "./api";
+import { api, ApiError, type Invoice, type Order } from "./api";
 import Orders from "./Orders.vue";
-import { locale } from "./i18n";
+import { locale, t } from "./i18n";
 
 const order = (id: string): Order => ({
   order_id: id, external_order_id: id, seller_account: "Fixture Seller", marketplace: "DE",
@@ -18,9 +19,10 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount() {
+async function mount(initialOrderId?: string, attach = false) {
   root = document.createElement("div");
-  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user" });
+  if (attach) document.body.appendChild(root);
+  app = createApp(Orders, { companyId: "fixture-company", userLogin: "fixture-user", initialOrderId });
   app.mount(root);
   await flush();
 }
@@ -108,13 +110,66 @@ describe("order pick list selection", () => {
 
   beforeEach(() => {
     sessionStorage.clear();
+    const randomUUID = crypto.randomUUID.bind(crypto);
+    vi.stubGlobal("crypto", { randomUUID, subtle: { async digest(_algo: string, data: Uint8Array) {
+      return Uint8Array.from(createHash("sha256").update(data).digest()).buffer;
+    } } });
     vi.spyOn(api, "orders").mockResolvedValue({ orders: [order("A"), order("B")], total: 2 });
     vi.spyOn(api, "importReviews").mockResolvedValue({ reviews: [] });
   });
   afterEach(() => {
     app?.unmount();
+    root?.remove();
     app = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("loads and retries only the exact linked order, never the similarly named order", async () => {
+    const id = "a0000000-0000-4000-8000-000000000010";
+    const correct = { ...order(id), external_order_id: "ORDER-10" };
+    const other = { ...order("other"), external_order_id: "ORDER-100" };
+    const exact = vi.spyOn(api, "orderById")
+      .mockResolvedValueOnce({ orders: [other], total: 1 })
+      .mockResolvedValueOnce({ orders: [correct], total: 1, page: 1, page_size: 1 });
+    await mount(id);
+    expect(root.querySelector('[data-test="order"]')).toBeNull();
+    expect(root.querySelector('[data-test="orders-refresh-error"]')).not.toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-test="orders-refresh"]')!.click();
+    await flush();
+    expect(row("ORDER-10")).toBeDefined();
+    expect(row("ORDER-100")).toBeUndefined();
+    expect(root.querySelector('[data-test="orders-open-all"]')?.getAttribute("href")).toBe("#/fixture-company/orders");
+    expect(root.querySelector('[data-test="orders-search"]')).toBeNull();
+    expect(exact.mock.calls).toEqual([["fixture-company", id], ["fixture-company", id]]);
+    expect(api.orders).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("moves focus on the first confirmed link only if the user has not moved outside the orders screen (%s)", async outside => {
+    const id = "a0000000-0000-4000-8000-000000000010";
+    let open!: (value: { orders: Order[]; total: number }) => void;
+    vi.spyOn(api, "orderById").mockReturnValueOnce(new Promise(done => { open = done; }));
+    const otherControl = document.createElement("button");
+    document.body.appendChild(otherControl);
+    try {
+      await mount(id, true);
+      if (outside) otherControl.focus();
+      open({ orders: [order(id)], total: 1 });
+      await flush();
+      await nextTick();
+      expect(document.activeElement).toBe(outside ? otherControl : root.querySelector("#ordersTitle"));
+    } finally {
+      otherControl.remove();
+    }
+  });
+
+  it("keeps an unavailable linked order empty instead of falling back to all orders", async () => {
+    const id = "a0000000-0000-4000-8000-000000000010";
+    vi.spyOn(api, "orderById").mockResolvedValue({ orders: [], total: 0 });
+    await mount(id);
+    expect(root.querySelector('[data-test="orders-empty"]')?.textContent).toBe(t("ordersLinkedMissing"));
+    expect(root.querySelector('[data-test="orders-open-all"]')).not.toBeNull();
+    expect(api.orders).not.toHaveBeenCalled();
   });
 
   it("opens the matching shipment invoice from a sync alert without issuing one", async () => {
@@ -126,7 +181,7 @@ describe("order pick list selection", () => {
       { ...order("A"), display_code: "SO-123", status: "dispatched", shipments },
     ], total: 1 });
     const get = vi.spyOn(api, "getInvoice").mockResolvedValue({
-      order_id: "A", invoice: "INV-two", delivery_note: "DN-two", currency: "EUR", total: "10",
+      order_id: "A", shipment_id: "two", invoice: "INV-two", delivery_note: "DN-two", currency: "EUR", total: "10",
       synchronization: { status: "pending", destination: "default", last_failure_code: "closed_period" }, lines: [],
     });
     const issue = vi.spyOn(api, "issueInvoice");
@@ -141,13 +196,15 @@ describe("order pick list selection", () => {
   });
 
   it("requires a delivery-note choice before invoicing multiple shipments", async () => {
-    const shipments = ["one", "two"].map(id => ({
-      shipment_id: id, delivery_note: "DN-" + id, sales_invoice: null, status: "dispatched",
+    const orderId = "10000000-0000-4000-8000-0000000000aa";
+    const shipmentIds = ["10000000-0000-4000-8000-0000000000a1", "10000000-0000-4000-8000-0000000000a2"];
+    const shipments = ["one", "two"].map((id, index) => ({
+      shipment_id: shipmentIds[index], delivery_note: "DN-" + id, sales_invoice: null, status: "dispatched",
       delivery_return: null, return_id: null, lines: [],
     }));
-    vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), status: "dispatched", shipments }], total: 1 });
+    vi.mocked(api.orders).mockResolvedValue({ orders: [{ ...order("A"), order_id: orderId, status: "dispatched", shipments }], total: 1 });
     const issue = vi.spyOn(api, "issueInvoice").mockResolvedValue({
-      order_id: "A", invoice: "INV-two", delivery_note: "DN-two", currency: "EUR", total: "10",
+      order_id: orderId, shipment_id: shipmentIds[1], invoice: "INV-two", delivery_note: "DN-two", currency: "EUR", total: "10",
       synchronization: { status: "pending", destination: "default" }, lines: [],
     });
     await mount();
@@ -158,7 +215,7 @@ describe("order pick list selection", () => {
     expect([...choices].map(choice => choice.textContent)).toEqual(["DN-one", "DN-two"]);
     choices[1].click();
     await flush();
-    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ order_id: "A", shipment_id: "two" }));
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ order_id: orderId, shipment_id: shipmentIds[1] }));
   });
 
   it("keeps the newer order with its entered quantity when the older reply arrives last", async () => {
@@ -198,6 +255,76 @@ describe("order pick list selection", () => {
     action("B").click();
     expect(confirm).toHaveBeenLastCalledWith({ company_id: "fixture-company", order_id: "B" });
     await flush();
+  });
+
+  it("holds only the exact order during uncertain cancellation and checks its recorded status without resending", async () => {
+    const selected = { ...order("A"), status: "picked" };
+    const unrelated = { ...order("B"), status: "imported" };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [selected, unrelated], total: 2 });
+    const cancel = vi.spyOn(api, "cancelOrder").mockRejectedValueOnce(new ApiError("network", 0, "offline"));
+    const read = vi.spyOn(api, "cancellationOrderLookup")
+      .mockResolvedValueOnce({ orders: [{ ...selected, order_id: "OTHER", status: "cancelled" }] })
+      .mockResolvedValueOnce({ orders: [{ ...selected, status: "return_pending" }] });
+    await mount();
+    row("A").querySelector<HTMLButtonElement>('[data-test="order-cancel"]')!.click();
+    await flush();
+    expect(row("A").querySelector("fieldset")?.hasAttribute("disabled")).toBe(true);
+    expect(row("B").querySelector("fieldset")?.hasAttribute("disabled")).toBe(false);
+    expect(row("B").querySelector<HTMLButtonElement>('[data-test="order-confirm"]')?.disabled).toBe(false);
+    const check = root.querySelector<HTMLButtonElement>('[data-test="order-cancel-check"]')!;
+    check.click();
+    await flush();
+    expect(root.querySelector('[data-test="order-cancel-pending"]')).not.toBeNull();
+    check.click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A"], ["fixture-company", "A"]]);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('[data-test="order-cancel-readback"]')?.textContent).toContain(t("orderCancelStagingObserved"));
+    expect(root.querySelector('[data-test="order-cancel-pending"]')).toBeNull();
+  });
+
+  it.each([
+    ["a different invoice", { invoice: "SIN-OTHER" }],
+    ["a different destination", { destination: "other" }],
+    ["a blank posting reference", { external_reference: "   " }],
+  ])("keeps the previous state when an accounting reply contains %s", async (_label, mismatch) => {
+    const sale = { ...order("A"), status: "dispatched", sales_invoice: "SIN-1" };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [sale], total: 1 });
+    const invoice: Invoice = {
+      order_id: "A", invoice: "SIN-1", delivery_note: "DN-1", currency: "EUR", total: "20.00",
+      synchronization: { status: "needs_reconciliation", destination: "default", external_reference: null }, lines: [],
+    };
+    const confirmed = { invoice: invoice.invoice, status: "confirmed", destination: "default", external_reference: "EXT-SAVED" };
+    const read = vi.spyOn(api, "getInvoice").mockResolvedValueOnce(invoice)
+      .mockResolvedValueOnce({ ...invoice, synchronization: confirmed });
+    const retry = vi.spyOn(api, "retryTransfer").mockResolvedValueOnce({ ...confirmed, ...mismatch });
+    await mount();
+    const button = (name: string) => row("A").querySelector<HTMLButtonElement>(`[data-test="${name}"]`)!;
+    button("invoice-show").click();
+    await flush();
+    const earlier = row("A").querySelector<HTMLSelectElement>('[data-test="transfer-earlier"]')!;
+    earlier.value = "posted";
+    earlier.dispatchEvent(new Event("change"));
+    await flush();
+    const reference = row("A").querySelector<HTMLInputElement>('[data-test="transfer-reference"]')!;
+    reference.value = "EXT-REVIEWED";
+    reference.dispatchEvent(new Event("input"));
+    await flush();
+    button("transfer-retry").click();
+    await flush();
+    expect(retry).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "fixture-company", invoice: "SIN-1", earlier_posting: "posted", external_reference: "EXT-REVIEWED",
+    }));
+    expect(earlier.value).toBe("");
+    expect(button("transfer-retry").disabled).toBe(true);
+    expect(row("A").querySelector('[data-test="transfer-unverified"]')).not.toBeNull();
+    expect(row("A").querySelector('[data-test="invoice-external"]')).toBeNull();
+    button("transfer-refresh").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A", undefined], ["fixture-company", "A", undefined]]);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(row("A").querySelector('[data-test="transfer-unverified"]')).toBeNull();
+    expect(row("A").querySelector('[data-test="invoice-external"]')?.textContent).toContain("EXT-SAVED");
   });
 
   it("refreshes the list without sending an acknowledged order change again", async () => {
@@ -602,6 +729,21 @@ describe("order pick list selection", () => {
     expect(post.mock.calls.map(([payload]) => payload.dry_run)).toEqual(["0", "1"]);
     expect(post.mock.calls[1][0].file_text).toBe("same seller file");
     expect(root.querySelector('[data-test="import-unconfirmed"]')).toBeNull();
+  });
+
+  it("does not save when the tab's held import marker is corrupt", async () => {
+    sessionStorage.setItem('smartstock:pending-seller-import:["fixture-company","fixture-user"]', "invalid marker");
+    const post = vi.spyOn(api, "importOrders");
+    await mount();
+    const file = root.querySelector<HTMLTextAreaElement>('[data-test="import-file"]')!;
+    file.value = "test seller file";
+    file.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(root.querySelector('[data-test="import-hold-storage"]')).not.toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('[data-test="import-run"]')?.disabled).toBe(true);
+    file.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(post).not.toHaveBeenCalled();
   });
 
   it("shows the affected order reference only when the import preview identified it", async () => {

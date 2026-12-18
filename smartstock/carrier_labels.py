@@ -121,12 +121,20 @@ def _context(company_id, order_id, shipment_id=None, *, write=False, active=Fals
     return access, order, filters, frappe.get_doc(LABEL, name) if name else None
 
 
+def _quote_expired(label):
+    return not label.quoted_at or frappe.utils.now_datetime() > frappe.utils.add_to_date(label.quoted_at, minutes=15)
+
+
 def _view(label):
     if not label:
         return None
-    return {"reference": _metadata(label) if label.attempt else None, **{key: label.get(key) for key in (
-        "delivery_note", "carrier", "status", "rate_id", "amount", "currency", "service", "transaction_id", "tracking_number",
-    )}}
+    return {
+        "reference": _metadata(label) if label.attempt else None,
+        "quote_expired": label.status == "quoted" and _quote_expired(label),
+        **{key: label.get(key) for key in (
+            "delivery_note", "carrier", "status", "rate_id", "amount", "currency", "service", "transaction_id", "tracking_number",
+        )},
+    }
 
 
 def info(company_id, order_id, shipment_id=None):
@@ -247,8 +255,10 @@ def purchase(payload):
         raise AccessError("carrier_unavailable", 409, "Review a current shipping quote first.")
     if label.status in ("ready", "requesting", "needs_review"):
         return _view(label)
-    if label.status != "quoted" or frappe.utils.now_datetime() > frappe.utils.add_to_date(label.quoted_at, minutes=15):
+    if label.status != "quoted":
         raise AccessError("carrier_unavailable", 409, "Request a fresh shipping quote.")
+    if _quote_expired(label):
+        raise AccessError("carrier_quote_expired", 409, "Request a fresh shipping quote.")
     token = _settings(access, label, buying=True)
     frappe.db.set_value(LABEL, label.name, {"status": "requesting", "attempt": str(uuid4())})
     label.reload()

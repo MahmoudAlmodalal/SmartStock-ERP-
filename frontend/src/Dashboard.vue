@@ -23,8 +23,6 @@ const links = computed(() => {
   };
   return groups[job.value].filter(has);
 });
-const today = new Date().toISOString().slice(0,10);
-const start = today.slice(0,8) + "01";
 const summary = ref<OperationsSummary>();
 const stock = ref<ShelfTotals & { shelves: number }>();
 const rules = ref<ReorderRule[]>();
@@ -33,7 +31,7 @@ async function load(key: string) {
   failed.value.delete(key);
   try {
     if (key === "stock") stock.value = (await api.shelfContents(props.companyId)).totals;
-    if (key === "summary") summary.value = await api.operationsSummary(props.companyId, start, today);
+    if (key === "summary") summary.value = await api.operationsSummary(props.companyId);
     if (key === "rules") rules.value = (await api.reorderRules(props.companyId)).rules.filter(r => r.suggested > 0);
   } catch { failed.value.add(key); }
 }
@@ -52,20 +50,31 @@ const inventory = computed(() => ["overview","inventory"].includes(job.value));
 const financial = computed(() => has("reports") && job.value !== "inventory");
 const detail = ref("");
 const waiting = ref<Awaited<ReturnType<typeof api.orders>>>();
+const waitingPreviewSize = 5;
 const previewFailed = ref(false);
+let previewVersion = 0;
 function destination(name: string): View {
   if (name === "reportOpenOrders" && has("orders")) return "orders";
   if (name.startsWith("stat")) return "warehouse";
   return "reports";
 }
-async function preview(name: string) {
+async function loadWaitingPreview() {
+  const version = ++previewVersion;
+  previewFailed.value = false;
+  waiting.value = undefined;
+  try {
+    const result = await api.orders(props.companyId, 1, "", "", "", "waiting", waitingPreviewSize);
+    if (version === previewVersion) waiting.value = result;
+  } catch {
+    if (version === previewVersion) previewFailed.value = true;
+  }
+}
+function preview(name: string) {
+  ++previewVersion;
   detail.value = detail.value === name ? "" : name;
   previewFailed.value = false;
-  if (detail.value && destination(name) === "orders") {
-    waiting.value = undefined;
-    try { waiting.value = await api.orders(props.companyId, 1, "", "", "", "waiting"); }
-    catch { previewFailed.value = true; }
-  }
+  waiting.value = undefined;
+  if (detail.value && destination(name) === "orders") void loadWaitingPreview();
 }
 const available = computed(() => {
   const s = stock.value, o = summary.value;
@@ -90,11 +99,10 @@ const template = ref(emptyLayout());
 const personalRev = ref(0), templateRev = ref(0);
 const ready = ref(false), updating = ref(false), layoutStatus = ref("");
 let version = 0;
-watch(job,async key=>{
-  const token=++version;
-  ready.value=false;
-  layout.value=emptyLayout();
-  layoutStatus.value=detail.value="";
+const layoutReadFailed = ref(false);
+async function loadLayout(key: string) {
+  const token = ++version;
+  layoutReadFailed.value = false;
   try {
     const [p,s]=await Promise.all(["personal","template"].map(kind=>api.preference(props.companyId,kind+"-"+key)));
     if(token!==version) return;
@@ -103,8 +111,15 @@ watch(job,async key=>{
     layout.value={...emptyLayout(),...p.value};
     template.value={...emptyLayout(),...s.value};
     ready.value=true;
-  } catch { if(token===version) layoutStatus.value="syncFailed"; }
-},{immediate:true});
+  } catch { if (token === version) layoutReadFailed.value = true; }
+}
+watch(job, key => {
+  ++previewVersion;
+  ready.value = false;
+  layout.value = emptyLayout();
+  layoutStatus.value = detail.value = "";
+  void loadLayout(key);
+}, { immediate: true });
 const ordered = computed(()=>{
   const rank=(id:string)=>layout.value.order.includes(id)?layout.value.order.indexOf(id):99;
   return [...available.value].sort((a,b)=>rank(a.name)-rank(b.name));
@@ -144,6 +159,11 @@ async function persist(shared=false) {
       {{ t(part === "rules" ? "reorderTitle" : part === "stock" ? "navStock" : "navReports") }} · {{ t("loadFailed") }}
       <button class="underline" @click="load(part)">{{ t("retry") }}</button>
     </div>
+    <div v-if="layoutReadFailed" class="panel">
+      <p role="alert">{{ t("customLayout") }} · {{ t("loadFailed") }}</p>
+      <button type="button" class="action" data-test="dashboard-layout-retry"
+        @click="layoutReadFailed && loadLayout(job)">{{ t("retry") }}</button>
+    </div>
     <details v-if="ready" class="panel">
       <summary class="cursor-pointer">{{ t("customLayout") }}</summary>
       <fieldset :disabled="updating">
@@ -174,12 +194,15 @@ async function persist(shared=false) {
         <a :href="formatRoute({companyId,view:destination(detail)}) + (destination(detail) === 'orders' ? '?stage=waiting' : '')">{{ t("viewAll") }} · {{ label(destination(detail)) }}</a>
       </div>
       <template v-if="destination(detail) === 'orders'">
-        <p v-if="previewFailed" role="alert">{{ t("loadFailed") }}</p>
-        <p v-else-if="!waiting">{{ t("loading") }}</p>
+        <div v-if="previewFailed" class="space-y-2">
+          <p role="alert">{{ t("loadFailed") }}</p>
+          <button type="button" class="action" data-test="waiting-preview-retry" @click="previewFailed && loadWaitingPreview()">{{ t("retry") }}</button>
+        </div>
+        <p v-else-if="!waiting" role="status">{{ t("loading") }}</p>
         <p v-else-if="!waiting.total">{{ t("ordersEmpty") }}</p>
-        <a v-for="row in waiting?.orders.slice(0,5)" :key="row.order_id" class="dash-row"
-          :href="formatRoute({companyId,view:'orders'}) + '?q=' + encodeURIComponent(orderLabel(row))">
-          <b class="code">{{ orderLabel(row) }}</b>{{ row.marketplace }}
+        <a v-for="row in waiting?.orders.slice(0, waitingPreviewSize)" :key="row.order_id" class="dash-row"
+          :href="formatRoute({companyId,view:'orders'}) + '?record=' + encodeURIComponent(row.order_id)">
+          <b class="code">{{ orderLabel(row) }}</b><bdi>{{ [row.seller_account, row.marketplace].filter(Boolean).join(" · ") }}</bdi>
         </a>
       </template>
       <template v-else-if="destination(detail) === 'warehouse' && stock">
@@ -196,7 +219,7 @@ async function persist(shared=false) {
       </section>
       <section v-if="financial && summary" class="panel">
         <h3><Receipt :size="19"/>{{ t("navReports") }}</h3>
-        <p class="subtle" dir="ltr">{{ displayDate(start) }} – {{ displayDate(today) }}</p>
+        <p class="subtle" data-test="dashboard-report-period" dir="ltr">{{ displayDate(summary.period_start) }} – {{ displayDate(summary.period_end) }}</p>
         <dl v-for="(rows, name) in postings" :key="name" class="dash-row">
           <dt>{{ t(name) }}</dt><dd v-if="!rows.length" class="subtle">{{ t("reportNoPostings") }}</dd>
           <dd v-for="r in rows" :key="r.currency" class="num">{{ num(r.total) }} {{ r.currency }}</dd>

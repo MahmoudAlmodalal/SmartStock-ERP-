@@ -7,12 +7,17 @@ from frappe.tests import IntegrationTestCase
 
 from smartstock.fixture_data import (
     ADMINISTRATOR,
+    BOTH_RECEIVER,
     COMPANY_A,
     LOCATION_A1_A01,
+    LOCATION_A1_B03,
+    LOCATION_A2_A01,
     OWNER,
     PRODUCT_A,
     SINGLE_RECEIVER,
     VIEWER,
+    WAREHOUSE_A1,
+    WAREHOUSE_A2,
 )
 from smartstock.orders import cancel_order, confirm_order, import_orders, list_orders
 from smartstock.picking import (
@@ -103,6 +108,189 @@ class TestPicking(IntegrationTestCase):
             with signed_in_as(actor):
                 self.assertEqual(code(self, lambda: confirm_pick({"company_id": COMPANY_A, "order_id": LOCATION_A1_A01})), "permission_denied")
                 self.assertEqual(code(self, lambda: get_pick_list(COMPANY_A, LOCATION_A1_A01)), "permission_denied")
+
+    def test_assigned_employee_fixture_preview_is_read_only_and_rechecks_assignment(self):
+        from smartstock.access import get_context
+        from smartstock.assigned_pick_preview import FLAG, preview
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 0}):
+            (order,) = reserved_orders("FLOOR-PREVIEW\ti1\t2026-12-01\tRAM-001\t1")
+            before = (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"))
+            request = {"company_id": COMPANY_A, "order_id": order}
+            with acting_as(SINGLE_RECEIVER):
+                self.assertNotIn("assigned_pick_preview", get_context(COMPANY_A))
+                self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "permission_denied")
+            with patch.dict(frappe.conf, {FLAG: 1}):
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertTrue(get_context(COMPANY_A)["assigned_pick_preview"])
+                    self.assertEqual(preview(COMPANY_A, order), {"order_id": order, "lines": [
+                        {"sku": "RAM-001", "shelf": "A-01", "quantity": 1},
+                    ]})
+                    self.assertEqual(code(self, lambda: confirm_pick(request)), "permission_denied")
+                    self.assertEqual(code(self, lambda: dispatch_order(request)), "permission_denied")
+                    frappe.db.set_value("SmartStock Order", order, "marketplace_hold", "fixture hold")
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
+                    frappe.db.set_value("SmartStock Order", order, "marketplace_hold", "")
+                with acting_as(VIEWER):
+                    self.assertNotIn("assigned_pick_preview", get_context(COMPANY_A))
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "permission_denied")
+                membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
+                                                                                 "user": SINGLE_RECEIVER}, "name")
+                frappe.db.delete("SmartStock Warehouse Assignment", {"membership": membership})
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
+            self.assertEqual(before, (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note")))
+
+    def test_fixture_pick_reference_can_be_typed_but_does_not_grant_access(self):
+        from smartstock.access import get_context
+        from smartstock.assigned_pick_preview import FLAG
+        from smartstock.assigned_pick_reference import _key, _normalize, issue, read
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}):
+            self.assertTrue(get_context(COMPANY_A)["assigned_pick_reference_issuance"])
+            with patch.dict(frappe.conf, {FLAG: 0}):
+                self.assertNotIn("assigned_pick_reference_issuance", get_context(COMPANY_A))
+            (order,) = reserved_orders("FLOOR-REFERENCE\ti1\t2026-12-01\tRAM-001\t1")
+            before = (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"))
+            data = issue({"company_id": COMPANY_A, "order_id": order})
+            reference = data["reference"]
+            try:
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertNotIn("assigned_pick_reference_issuance", get_context(COMPANY_A))
+                    expected = {"reference": reference, "lines": [{"sku": "RAM-001", "shelf": "A-01", "quantity": 1}]}
+                    self.assertEqual(read(COMPANY_A, reference), expected)
+                    self.assertEqual(read(COMPANY_A, reference.lower().replace("-", "")), expected)
+                    self.assertEqual(code(self, lambda: issue({"company_id": COMPANY_A, "order_id": order})), "permission_denied")
+                with acting_as(VIEWER):
+                    self.assertNotIn("assigned_pick_reference_issuance", get_context(COMPANY_A))
+                    self.assertEqual(code(self, lambda: read(COMPANY_A, reference)), "permission_denied")
+                membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
+                                                                                 "user": SINGLE_RECEIVER}, "name")
+                frappe.db.delete("SmartStock Warehouse Assignment", {"membership": membership})
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(code(self, lambda: read(COMPANY_A, reference)), "not_found")
+                self.assertEqual(before, (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note")))
+            finally:
+                frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
+
+    def test_fixture_phone_preview_accepts_two_shelves_in_one_warehouse(self):
+        from smartstock.assigned_pick_preview import FLAG, preview
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            put_stock(1, LOCATION_A1_B03)
+            run("FLOOR-SAME-PARENT\ti1\t2026-12-01\tRAM-001\t2")
+            order = next(row["order_id"] for row in list_orders(COMPANY_A)["orders"]
+                         if row["external_order_id"] == "FLOOR-SAME-PARENT")
+            self.assertEqual(confirm_order({"company_id": COMPANY_A, "order_id": order})["status"], "confirmed")
+            with acting_as(SINGLE_RECEIVER):
+                expected = [{"sku": "RAM-001", "shelf": shelf, "quantity": 1} for shelf in ("A-01", "B-03")]
+                received = preview(COMPANY_A, order)
+                self.assertEqual(received["order_id"], order)
+                self.assertCountEqual(received["lines"], expected)
+
+    def test_fixture_phone_preview_does_not_mix_parent_warehouses(self):
+        from smartstock.assigned_pick_preview import FLAG, preview
+        from smartstock.assigned_pick_reference import _key, _normalize, issue, read
+        from smartstock.test_invitations import acting_as
+
+        with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}):
+            frappe.db.set_single_value("Stock Settings", "enable_stock_reservation", 1)
+            put_stock(1)
+            put_stock(1, LOCATION_A2_A01)
+            run("FLOOR-MIXED-PARENT\ti1\t2026-12-01\tRAM-001\t2")
+            order = next(row["order_id"] for row in list_orders(COMPANY_A)["orders"]
+                         if row["external_order_id"] == "FLOOR-MIXED-PARENT")
+            base = {"company_id": COMPANY_A, "order_id": order}
+            self.assertEqual(confirm_order(base)["status"], "confirmed")
+            lines = get_pick_list(COMPANY_A, order)["lines"]
+            expected = {(LOCATION_A1_A01, "A-01", "RAM-001", 1), (LOCATION_A2_A01, "A-01", "RAM-001", 1)}
+
+            def allocations():
+                return {(line["location_id"], line["location_code"], line["sku"], line["quantity"])
+                        for line in get_pick_list(COMPANY_A, order)["lines"]}
+
+            def balances_and_documents():
+                return (balance(), balance(LOCATION_A2_A01), staging_bin(),
+                        *(frappe.db.count(dt) for dt in ("Stock Entry", "Delivery Note", "Stock Reservation Entry")))
+
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(allocations(), expected)
+            membership = frappe.db.get_value("SmartStock Company Membership",
+                                             {"company": COMPANY_A, "user": BOTH_RECEIVER, "active": 1}, "name")
+            assigned = set(frappe.get_all("SmartStock Warehouse Assignment", {"membership": membership}, pluck="warehouse"))
+            self.assertTrue({WAREHOUSE_A1, WAREHOUSE_A2} <= assigned)
+            before = balances_and_documents()
+            reference = issue(base)["reference"]
+            try:
+                with acting_as(BOTH_RECEIVER):
+                    self.assertEqual(code(self, lambda: preview(COMPANY_A, order)), "not_found")
+                    self.assertEqual(code(self, lambda: read(COMPANY_A, reference)), "not_found")
+                self.assertEqual(balances_and_documents(), before)
+                self.assertEqual(allocations(), expected)
+                self.assertEqual(frappe.db.get_value("SmartStock Order", order, "status"), "confirmed")
+            finally:
+                frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
+
+    def test_fixture_expired_pick_code_requires_a_fresh_scoped_reference(self):
+        from smartstock.access import AccessError
+        from smartstock.assigned_pick_preview import FLAG
+        from smartstock.assigned_pick_reference import TTL_SECONDS, _key, _normalize, issue, read
+        from smartstock.test_invitations import acting_as
+
+        def rejected(action):
+            with self.assertRaises(AccessError) as denied:
+                action()
+            error = denied.exception
+            return error.code, error.status, str(error)
+
+        with (
+            signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {FLAG: 1}),
+            patch("smartstock.assigned_pick_reference.time") as clock,
+        ):
+            (order,) = reserved_orders("FLOOR-EXPIRED\ti1\t2026-12-01\tRAM-001\t1")
+            run("FLOOR-NOT-RESERVED\ti1\t2026-12-01\tRAM-001\t1")
+            draft = next(o["order_id"] for o in list_orders(COMPANY_A)["orders"]
+                         if o["external_order_id"] == "FLOOR-NOT-RESERVED")
+            body = {"company_id": COMPANY_A, "order_id": order}
+
+            def snapshot():
+                return (balance(), frappe.db.count("Stock Entry"), frappe.db.count("Delivery Note"),
+                        frappe.db.get_value("SmartStock Order", order, "status"))
+
+            before = snapshot()
+            clock.time.return_value = 1000
+            issued = issue(body)
+            old, replacement = issued["reference"], None
+            try:
+                self.assertEqual(issued["expires_in"], TTL_SECONDS)
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(read(COMPANY_A, old)["lines"], [{"sku": "RAM-001", "shelf": "A-01", "quantity": 1}])
+                    clock.time.return_value += TTL_SECONDS
+                    expired = rejected(lambda: read(COMPANY_A, old))
+                    self.assertEqual(expired[:2], ("not_found", 404))
+                    unissued = ("B" if old[0] == "A" else "A") + old[1:]
+                    self.assertEqual(expired, rejected(lambda: read(COMPANY_A, unissued)))
+                self.assertEqual(rejected(lambda: issue({**body, "order_id": draft}))[:2], ("not_found", 404))
+                replacement = issue(body)["reference"]
+                self.assertNotEqual(replacement, old)
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(expired, rejected(lambda: read(COMPANY_A, old)))
+                    self.assertEqual(read(COMPANY_A, replacement), {"reference": replacement,
+                        "lines": [{"sku": "RAM-001", "shelf": "A-01", "quantity": 1}]})
+                membership = frappe.db.get_value("SmartStock Company Membership", {"company": COMPANY_A,
+                                                                                   "user": SINGLE_RECEIVER}, "name")
+                frappe.db.delete("SmartStock Warehouse Assignment", {"membership": membership})
+                with acting_as(SINGLE_RECEIVER):
+                    self.assertEqual(expired, rejected(lambda: read(COMPANY_A, replacement)))
+                self.assertEqual(before, snapshot())
+            finally:
+                for reference in filter(None, (old, replacement)):
+                    frappe.cache.delete_value(_key(COMPANY_A, _normalize(reference)))
 
     def test_dispatch_takes_the_staged_piece_out_and_a_repeat_changes_nothing(self):
         with signed_in_as(ADMINISTRATOR), patch.dict(frappe.conf, {"smartstock_require_assembly_inspection": {COMPANY_A: True}}):

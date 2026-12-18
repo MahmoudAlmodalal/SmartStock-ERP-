@@ -2,18 +2,22 @@
 import WhatsAppShare from "./WhatsAppShare.vue";
 import { repairSummary } from "./whatsapp";
 import { useDraft } from "./useDraft";
-import { computed, onMounted, ref, watch } from "vue";
+import { wholeUnitQuantity } from "./unit-quantity";
+import { positiveRepairCharge, repairHourlyRate } from "./repair-hourly-rate";
+import { repairApprovalAmount } from "./repair-approval-amount";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import RepairComponentCheck from "./RepairComponentCheck.vue";
 import SerialLookup from "./SerialLookup.vue";
 import RepairReplacementPreview from "./RepairReplacementPreview.vue";
 import { api, ApiError, type BillingDetails, type Product, type Repair, type RepairApprovalRequest, type RepairDetail, type RepairInstallationRequest, type RepairReplacementRequest, type SalesCustomer } from "./api";
-import { displayDate, t } from "./i18n";
+import { displayDate, locale, t } from "./i18n";
 
-const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean }>();
+const props = defineProps<{ companyId: string; initial?:string; userLogin?: string; billingRequired?: boolean; printingAllowed?: boolean }>();
 const input = "field";
 const button = "action";
-const term=ref(props.initial??"");
+const recordSearch = ref(props.initial ?? "");
+const appliedRecordSearch = ref(recordSearch.value.trim());
 const card = "panel";
 const company = { company_id: props.companyId };
 const rows = ref<Awaited<ReturnType<typeof api.repairs>> | null>(null);
@@ -21,14 +25,25 @@ const canPostRepair = computed(() => rows.value?.diagnosis_only === false);
 const serialSearch = ref("");
 const appliedSerial = ref("");
 const detail = ref<RepairDetail | null>(null);
+const printing = ref(false);
+let printRevision = 0;
+function invalidatePrint() { ++printRevision; printing.value = false; }
+watch([() => props.companyId, () => props.userLogin, () => props.printingAllowed, () => detail.value?.repair_id, locale],
+  invalidatePrint, { flush: "sync" });
+onMounted(() => window.addEventListener("pagehide", invalidatePrint));
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", invalidatePrint);
+  invalidatePrint();
+});
 const customers = ref<SalesCustomer[]>([]);
 const products = ref<Product[]>([]);
 const shelves = ref<Awaited<ReturnType<typeof api.returnLocations>>["locations"]>([]);
 const error = ref<ApiError | null>(null);
 const busy = ref(false);
+watch(busy, (active) => { if (active) invalidatePrint(); }, { flush: "sync" });
 const confirmedIntake = ref<{ repairId: string; serial: string; code?: string } | null>(null);
 const intake = ref({ customer_id: "", device: "", serial_number: "", intake_condition: "" });
-const part = ref({ location_id: "", quantity: 1 });
+const part = ref({ location_id: "", quantity: "1" });
 const selectedPart = ref<SkuSelection | null>(null);
 const partSerial = ref("");
 const partSerialPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
@@ -36,7 +51,7 @@ const serialPart = computed(() => selectedPart.value?.tracking === "serial");
 const unsupportedSerialPart = computed(() => selectedPart.value?.tracking === "serial_batch");
 watch(() => selectedPart.value?.product_id, () => {
   partSerial.value = "";
-  if (serialPart.value) part.value.quantity = 1;
+  if (serialPart.value) part.value.quantity = "1";
 }, { flush: "sync" });
 watch(() => part.value.location_id, () => { partSerial.value = ""; }, { flush: "sync" });
 const currentApproval = computed(() => detail.value?.current_approval ?? null);
@@ -51,17 +66,25 @@ const selectedPartRemaining = computed(() => {
   return approved ? approvedRemaining(approved.product_id, approved.quantity) : 0;
 });
 const approvalUnconfirmed = computed(() => !!pendingApproval.value && pendingApproval.value.repair_id === detail.value?.repair_id);
+const issueQuantity = computed(() => wholeUnitQuantity(part.value.quantity));
+const validIssueQuantity = computed(() => issueQuantity.value !== null && issueQuantity.value >= 1
+  && issueQuantity.value <= selectedPartRemaining.value);
 const canIssuePart = computed(() => canPostRepair.value && !approvalUnconfirmed.value
-  && !unsupportedSerialPart.value
+  && !unsupportedSerialPart.value && validIssueQuantity.value
   && (!serialPart.value || (detail.value?.requires_approval && !!currentApproval.value
-    && part.value.quantity === 1 && partSerialPattern.test(partSerial.value)))
-  && Number.isInteger(part.value.quantity) && part.value.quantity >= 1 && part.value.quantity <= selectedPartRemaining.value);
+    && issueQuantity.value === 1 && partSerialPattern.test(partSerial.value))));
 const canIssueInvoice = computed(() => canPostRepair.value && !approvalUnconfirmed.value
   && (!detail.value?.requires_approval || Number(currentApproval.value?.max_gross) > 0));
-const intakeDraft=useDraft(props.companyId,"repair",{intake});
-const labor = ref({ minutes: 30, hourly_cost: "" });
+const { status: intakeDraft, canRetryRead: canRetryIntakeDraft, retryRead: retryIntakeDraft }=useDraft(props.companyId,"repair",{intake});
+const labor = ref({ minutes: "30", hourly_cost: "" });
+const laborRate = computed(() => repairHourlyRate(labor.value.hourly_cost));
+const laborMinutes = computed(() => {
+  const minutes = wholeUnitQuantity(labor.value.minutes);
+  return minutes !== null && minutes >= 1 && minutes <= 10080 ? minutes : null;
+});
 const diagnosis = ref("");
 const fee = ref("");
+const serviceFee = computed(() => positiveRepairCharge(fee.value));
 const billing = ref<BillingDetails>({ name: "", country: "", buyer_type: "b2c" });
 // The tab keeps only the opaque reference, not customer, device, or condition details.
 const intakeKey = `smartstock:pending-repair-intake:${props.companyId}:${props.userLogin ?? ""}`;
@@ -86,21 +109,25 @@ const pendingLabor = computed(() => pendingActivity.value && isLabor(pendingActi
 const emptyApproval = () => ({ approved_at: "", channel: "" as RepairApprovalRequest["channel"] | "",
   evidence_reference: "", max_gross: "", confirmed: false });
 const approvalDraft = ref(emptyApproval());
+const approvedAmount = computed(() => repairApprovalAmount(approvalDraft.value.max_gross));
 const approvalSku = ref<SkuSelection | null>(null);
-const approvalQty = ref(1);
+const approvalQty = ref("1");
+const approvalQuantity = computed(() => wholeUnitQuantity(approvalQty.value));
+const validApprovalQuantity = computed(() => approvalQuantity.value !== null && approvalQuantity.value >= 1
+  && approvalQuantity.value <= 10000);
 const approvalParts = ref<{ product_id: string; sku: string; quantity: number }[]>([]);
 const pendingApproval = ref<RepairApprovalRequest | null>(null);
 const savedApproval = ref("");
-const validApprovalPart = computed(() => approvalSku.value && Number.isInteger(approvalQty.value)
-  && approvalQty.value >= 1 && approvalQty.value <= 10000 && approvalParts.value.length < 50
+const validApprovalPart = computed(() => approvalSku.value && validApprovalQuantity.value
+  && approvalParts.value.length < 50
   && !approvalParts.value.some(part => part.product_id === approvalSku.value?.product_id));
 const validApproval = computed(() => {
   const draft = approvalDraft.value;
   return !!draft.channel && draft.confirmed && !approvalSku.value
     && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(draft.approved_at)
     && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(draft.evidence_reference)
-    && /^[0-9]{1,9}(?:\.[0-9]{1,6})?$/.test(draft.max_gross)
-    && (Number(draft.max_gross) > 0 || approvalParts.value.length > 0);
+    && approvedAmount.value !== null
+    && (Number(approvedAmount.value) > 0 || approvalParts.value.length > 0);
 });
 const confirmedPart = ref<{ repairId: string; stockEntry: string; sku: string; quantity: number; serial?: string } | null>(null);
 const confirmedLabor = ref<{ minutes: number; activityId: string } | null>(null);
@@ -256,7 +283,11 @@ function recordReplacement(installationId: string, evidence: ReplacementEvidence
 const sendReplacement = (attempt: RepairReplacementRequest) => run(async () => {
   try {
     const result = await api.recordRepairReplacement(attempt);
-    if (!result?.replacement_id) throw new ApiError("server", 502, "Missing replacement confirmation.");
+    if (typeof result?.replacement_id !== "string" || !replacementIdPattern.test(result.replacement_id)
+      || result.repair_id !== attempt.repair_id || result.installation_id !== attempt.installation_id
+      || result.operation_reference !== attempt.operation_reference) {
+      throw new ApiError("server", 502, "Missing or mismatched replacement confirmation.");
+    }
     replacementConfirmed.value = result.replacement_id;
   } catch (failure) {
     if (failure instanceof ApiError && ["validation_error", "repair_state", "idempotency_conflict"].includes(failure.code)) {
@@ -277,6 +308,29 @@ function retryReplacement() {
 
 const confirmedInvoices = ref<Record<string, string>>({});
 const lastInvoice = ref("");
+type RepairInvoiceRequest = Parameters<typeof api.issueRepairInvoice>[0];
+// The request is kept only in the open view. The tab stores the opaque visit ID, never billing details or amount.
+const pendingInvoice = ref<RepairInvoiceRequest | null>(null);
+const invoiceVisitKey = "smartstock:pending-repair-invoice:" + JSON.stringify([props.companyId, props.userLogin]);
+const pendingInvoiceVisit = ref("");
+const invoiceNotFound = ref(false);
+const invoiceStorageIssue = ref<"blocked" | "cleanup" | null>(null);
+const visitReference = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function readInvoiceVisit() {
+  const visit = sessionStorage.getItem(invoiceVisitKey) ?? "";
+  if (visit && !visitReference.test(visit)) throw new Error("Invalid repair invoice visit reference.");
+  return visit;
+}
+
+function clearInvoiceVisit(visit: string) {
+  try {
+    const current = readInvoiceVisit();
+    if (current === visit) sessionStorage.removeItem(invoiceVisitKey);
+    pendingInvoiceVisit.value = current === visit ? "" : current;
+    invoiceStorageIssue.value = null;
+  } catch { invoiceStorageIssue.value = "cleanup"; }
+}
 const invoiceNumber = computed(() => detail.value
   ? (detail.value.invoice || confirmedInvoices.value[detail.value.repair_id] || "") : "");
 
@@ -351,8 +405,12 @@ function clearIntakeReference() {
   } catch { intakeStorageIssue.value = "cleanup"; }
 }
 
+function loadRepairs(page: number, serial = appliedSerial.value, search = appliedRecordSearch.value) {
+  return api.repairs(props.companyId, page, serial, search || undefined);
+}
+
 async function refresh(repairId?: string) {
-  rows.value = await api.repairs(props.companyId, rows.value?.page ?? 1, appliedSerial.value, term.value || undefined);
+  rows.value = await loadRepairs(rows.value?.page ?? 1);
   if (repairId) {
     const loaded = await api.repairDetail(props.companyId, repairId);
     if (detail.value?.repair_id === loaded.repair_id) detail.value = loaded;
@@ -365,6 +423,8 @@ async function refresh(repairId?: string) {
 }
 
 onMounted(() => run(async () => {
+  try { pendingInvoiceVisit.value = readInvoiceVisit(); }
+  catch { invoiceStorageIssue.value = "blocked"; }
   try { pendingIntake.value = readIntakeReference(); }
   catch { intakeStorageIssue.value = "blocked"; }
   try { pendingActivity.value = readPendingActivity(); }
@@ -447,14 +507,15 @@ function resetApprovalDraft() {
   approvalDraft.value = emptyApproval();
   approvalParts.value = [];
   approvalSku.value = null;
-  approvalQty.value = 1;
+  approvalQty.value = "1";
 }
 
 function stageApprovalPart() {
-  if (busy.value || pendingApproval.value || !approvalSku.value || !validApprovalPart.value) return;
-  approvalParts.value.push({ ...approvalSku.value, quantity: approvalQty.value });
+  const quantity = approvalQuantity.value;
+  if (busy.value || pendingApproval.value || !approvalSku.value || !validApprovalPart.value || quantity === null) return;
+  approvalParts.value.push({ ...approvalSku.value, quantity });
   approvalSku.value = null;
-  approvalQty.value = 1;
+  approvalQty.value = "1";
 }
 
 function sendApproval(attempt: RepairApprovalRequest) {
@@ -480,8 +541,9 @@ function retryApproval() {
 
 function recordApproval() {
   const repair = detail.value;
-  const { approved_at, channel, evidence_reference, max_gross } = approvalDraft.value;
-  if (!repair?.requires_approval || repair.status === "returned" || repair.invoice || !channel || busy.value
+  const { approved_at, channel, evidence_reference } = approvalDraft.value;
+  const max_gross = approvedAmount.value;
+  if (max_gross === null || !repair?.requires_approval || repair.status === "returned" || repair.invoice || !channel || busy.value
     || historyNeedsRefresh.value || pendingApproval.value || !validApproval.value) return;
   const attempt = { ...company, repair_id: repair.repair_id, currency: repair.currency,
     operation_reference: crypto.randomUUID(), channel, approved_at, evidence_reference, max_gross,
@@ -500,8 +562,8 @@ function selectRepair(repair: RepairDetail) {
   detail.value = repair;
   diagnosis.value = repair.diagnosis ?? "";
   selectedPart.value = null;
-  part.value = { location_id: "", quantity: 1 };
-  labor.value = { minutes: 30, hourly_cost: "" };
+  part.value = { location_id: "", quantity: "1" };
+  labor.value = { minutes: "30", hourly_cost: "" };
   fee.value = "";
   const customer = customers.value.find((record) => record.customer_id === repair.customer_id);
   billing.value = { name: customer?.display_name ?? "", country: customer?.destination_country ?? "", buyer_type: "b2c" };
@@ -534,7 +596,7 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       const posted = await api.recordRepairLabor(attempt.request);
       if (!posted?.activity_id) throw new ApiError("server", 502, "Missing labor confirmation.");
       confirmedLabor.value = { minutes: attempt.request.minutes, activityId: posted.activity_id };
-      labor.value = { minutes: 30, hourly_cost: "" };
+      labor.value = { minutes: "30", hourly_cost: "" };
     } else {
       const posted = await api.issueRepairPart(attempt.request);
       if (!posted?.stock_entry || !posted.activity_id ||
@@ -544,12 +606,12 @@ const sendActivity = (attempt: ActivityAttempt) => run(async () => {
       confirmedPart.value = { repairId: attempt.request.repair_id, stockEntry: posted.stock_entry,
         sku: attempt.sku, quantity: attempt.request.quantity, serial: posted.part_serial };
       selectedPart.value = null;
-      part.value = { location_id: "", quantity: 1 };
+      part.value = { location_id: "", quantity: "1" };
     }
   } catch (failure) {
     if (failure instanceof ApiError && !failure.uncertain
       && !["authentication_required", "permission_denied", "idempotency_conflict"].includes(failure.code)) {
-      if (isLabor(attempt)) labor.value = { minutes: attempt.request.minutes, hourly_cost: attempt.request.hourly_cost };
+      if (isLabor(attempt)) labor.value = { minutes: String(attempt.request.minutes), hourly_cost: attempt.request.hourly_cost };
       activitySettled.value = true;
       clearPendingActivity(attempt);
     }
@@ -577,22 +639,24 @@ function startActivity(attempt: ActivityAttempt) {
 }
 
 function addPart() {
-  if (!canIssuePart.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
+  const quantity = issueQuantity.value;
+  if (quantity === null || !canIssuePart.value || busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
     || !selectedPart.value || !part.value.location_id) return;
   return startActivity({
     sku: selectedPart.value.sku,
-    request: { ...company, repair_id: detail.value.repair_id, ...part.value,
+    request: { ...company, repair_id: detail.value.repair_id, location_id: part.value.location_id, quantity,
       product_id: selectedPart.value.product_id, operation_reference: crypto.randomUUID(),
       ...(serialPart.value ? { part_serial: partSerial.value } : {}) },
   });
 }
 
 function addLabor() {
+  const minutes = laborMinutes.value;
+  const hourlyCost = laborRate.value;
   if (busy.value || pendingActivity.value || historyNeedsRefresh.value || detail.value?.status !== "in_repair"
-    || !Number.isInteger(labor.value.minutes) || labor.value.minutes < 1 || labor.value.minutes > 10080
-    || !(Number(labor.value.hourly_cost) > 0)) return;
+    || minutes === null || hourlyCost === null) return;
   return startActivity({ kind: "labor", request: { ...company, repair_id: detail.value.repair_id,
-    minutes: labor.value.minutes, hourly_cost: String(labor.value.hourly_cost), operation_reference: crypto.randomUUID() } });
+    minutes, hourly_cost: hourlyCost, operation_reference: crypto.randomUUID() } });
 }
 function retryActivity() {
   if (busy.value || !pendingActivity.value) return;
@@ -605,42 +669,120 @@ function retryActivityHistory() {
   const repairId = historyNeedsRefresh.value;
   return run(() => refreshActivityHistory(repairId));
 }
+function confirmRepairInvoice(repairId: string, invoiceId: string) {
+  confirmedInvoices.value[repairId] = invoiceId;
+  lastInvoice.value = invoiceId;
+  if (detail.value?.repair_id === repairId) fee.value = "";
+  pendingInvoice.value = null;
+  invoiceNotFound.value = false;
+  clearInvoiceVisit(repairId);
+}
+
+const issueRepairInvoice = (request: RepairInvoiceRequest, retry: boolean) => run(async () => {
+  invoiceNotFound.value = false;
+  let posted;
+  try {
+    posted = await api.issueRepairInvoice(request);
+    if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
+  } catch (failure) {
+    if (!retry && failure instanceof ApiError && !failure.uncertain && failure.code !== "idempotency_conflict") {
+      pendingInvoice.value = null;
+      clearInvoiceVisit(request.repair_id);
+    }
+    throw failure;
+  }
+  confirmRepairInvoice(request.repair_id, posted.invoice);
+  if (detail.value?.repair_id === request.repair_id) await refreshActivityHistory(request.repair_id);
+});
+
 function invoice() {
   const repair = detail.value;
-  if (!repair || !canIssueInvoice.value || busy.value || invoiceNumber.value || historyNeedsRefresh.value === repair.repair_id
-    || pendingActivity.value?.request.repair_id === repair.repair_id || !["ready", "returned"].includes(repair.status)) return;
+  const amount = serviceFee.value;
+  if (amount === null || !repair || !canIssueInvoice.value || busy.value || pendingInvoiceVisit.value || invoiceNumber.value
+    || historyNeedsRefresh.value === repair.repair_id || pendingActivity.value?.request.repair_id === repair.repair_id
+    || !["ready", "returned"].includes(repair.status)) return;
+  try {
+    const current = readInvoiceVisit();
+    if (current) { pendingInvoiceVisit.value = current; return; }
+    if (!visitReference.test(repair.repair_id)) throw new Error("Invalid repair invoice visit.");
+    sessionStorage.setItem(invoiceVisitKey, repair.repair_id);
+  } catch { invoiceStorageIssue.value = "blocked"; return; }
+  invoiceStorageIssue.value = null;
+  pendingInvoiceVisit.value = repair.repair_id;
+  const { name, buyer_type, country } = billing.value;
+  const details = buyer_type === "b2b" ? { ...billing.value } : { name, buyer_type, country };
+  const request = { ...company, repair_id: repair.repair_id, fee: amount, billing: props.billingRequired ? details : undefined };
+  pendingInvoice.value = request;
+  return issueRepairInvoice(request, false);
+}
+
+function checkRepairInvoice() {
+  const visit = pendingInvoiceVisit.value;
+  if (!visit || busy.value) return;
+  if (invoiceStorageIssue.value === "cleanup") { clearInvoiceVisit(visit); return; }
   return run(async () => {
-    const { name, buyer_type, country } = billing.value;
-    const details = buyer_type === "b2b" ? billing.value : { name, buyer_type, country };
-    const posted = await api.issueRepairInvoice({
-      ...company, repair_id: repair.repair_id, fee: String(fee.value), billing: props.billingRequired ? details : undefined,
-    });
-    if (!posted?.invoice) throw new ApiError("server", 502, "Missing repair invoice confirmation.");
-    confirmedInvoices.value[repair.repair_id] = posted.invoice;
-    lastInvoice.value = posted.invoice;
-    fee.value = "";
-    await refreshActivityHistory(repair.repair_id);
+    invoiceNotFound.value = false;
+    const result = await api.repairDetail(props.companyId, visit);
+    if (result?.repair_id !== visit || (result.invoice !== null && !result.invoice?.trim())) {
+      throw new ApiError("server", 502, "Missing exact repair invoice status.");
+    }
+    if (result.invoice) {
+      if (!detail.value) selectRepair(result);
+      else if (detail.value.repair_id === visit) detail.value = result;
+      confirmRepairInvoice(visit, result.invoice);
+    } else {
+      // An absent result does not prove the first request could not still finish.
+      if (!detail.value) selectRepair(result);
+      invoiceNotFound.value = true;
+    }
   });
 }
-const print = (repairId: string) => run(async () => {
-  const html = await api.printRepairInvoice(props.companyId, repairId);
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-  window.open(url, "_blank", "noopener,noreferrer");
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+
+function retryExactRepairInvoice() {
+  if (busy.value || !pendingInvoice.value || !invoiceNotFound.value || invoiceStorageIssue.value === "cleanup") return;
+  return issueRepairInvoice(pendingInvoice.value, true);
+}
+
+function reviewInvoiceDraftAgain() {
+  if (busy.value || pendingInvoice.value || !pendingInvoiceVisit.value || !invoiceNotFound.value) return;
+  clearInvoiceVisit(pendingInvoiceVisit.value);
+  invoiceNotFound.value = false;
+}
+async function print(repairId: string) {
+  if (busy.value || printing.value || props.printingAllowed === false || detail.value?.repair_id !== repairId) return;
+  const revision = ++printRevision;
+  printing.value = true;
+  error.value = null;
+  try {
+    const html = await api.printRepairInvoice(props.companyId, repairId);
+    if (revision !== printRevision) return;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    try {
+      window.open(url, "_blank", "noopener,noreferrer");
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+  } catch (e) {
+    if (revision === printRevision) error.value = e as ApiError;
+  } finally {
+    if (revision === printRevision) printing.value = false;
+  }
+}
 const page = (number: number) => run(async () => {
-  rows.value = await api.repairs(props.companyId, number, appliedSerial.value, term.value || undefined);
+  rows.value = await loadRepairs(number);
 });
-function searchRepairs(clear = false) {
+function applyFilters({ serial, search }: { serial?: string; search?: string }) {
   if (busy.value) return;
-  const serial = clear ? "" : serialSearch.value.trim();
   return run(async () => {
-    const result = await api.repairs(props.companyId, 1, serial);
+    const result = await loadRepairs(1, serial, search);
     rows.value = result;
-    appliedSerial.value = serialSearch.value = serial;
+    if (serial !== undefined) appliedSerial.value = serialSearch.value = serial;
+    if (search !== undefined) appliedRecordSearch.value = recordSearch.value = search;
     if (detail.value && !result.repairs.some(row => row.repair_id === detail.value?.repair_id)) detail.value = null;
   });
 }
+const searchRepairs = (clear = false) => applyFilters({ serial: clear ? "" : serialSearch.value.trim() });
+const searchRecords = () => applyFilters({ search: recordSearch.value.trim() });
 </script>
 
 <template>
@@ -709,6 +851,18 @@ function searchRepairs(clear = false) {
       <button type="button" :class="button" @click="retryApproval" data-test="repair-approval-retry">{{ t("repairApprovalRetry") }}</button>
     </div>
     <p v-if="savedApproval" role="status" data-test="repair-approval-saved">{{ t("repairApprovalSaved") }} <bdi>{{ savedApproval }}</bdi></p>
+    <p v-if="invoiceStorageIssue" role="alert" data-test="repair-invoice-storage-error">
+      {{ t(invoiceStorageIssue === "cleanup" ? "repairActivityCleanupError" : "repairInvoiceStorageBlocked") }}
+    </p>
+    <div v-if="pendingInvoiceVisit && !busy" :class="[card, 'space-y-2']" data-test="repair-invoice-pending">
+      <p v-if="invoiceStorageIssue !== 'cleanup'" role="status">
+        {{ t(invoiceNotFound ? (pendingInvoice ? "repairInvoiceNotFound" : "repairInvoiceMissingAfterReload") : "repairInvoicePending") }}
+        <bdi>{{ pendingInvoiceVisit }}</bdi>
+      </p>
+      <button type="button" :class="button" @click="checkRepairInvoice" data-test="repair-invoice-check">{{ t(invoiceStorageIssue === "cleanup" ? "quoteRetryCleanup" : "repairInvoiceCheck") }}</button>
+      <button v-if="invoiceNotFound && pendingInvoice" type="button" :class="button" @click="retryExactRepairInvoice" data-test="repair-invoice-exact-retry">{{ t("repairInvoiceExactRetry") }}</button>
+      <button v-else-if="invoiceNotFound" type="button" :class="button" @click="reviewInvoiceDraftAgain" data-test="repair-invoice-review-draft">{{ t("repairInvoiceReviewDraft") }}</button>
+    </div>
     <p v-if="lastInvoice" role="status" data-test="repair-invoice-confirmed">
       {{ t("repairInvoiceConfirmed") }} <bdi>{{ lastInvoice }}</bdi>
     </p>
@@ -719,6 +873,7 @@ function searchRepairs(clear = false) {
     <form :class="[card, 'grid gap-2 sm:grid-cols-2']" @submit.prevent="receive">
       <h3 class="font-medium sm:col-span-2">{{ t("repairIntake") }}</h3>
       <small class="sm:col-span-2" role="status">{{ t("draftTeam") }} {{ intakeDraft?t(intakeDraft):"" }}</small>
+        <button v-if="canRetryIntakeDraft" type="button" :class="button" data-test="intakeDraft-read-retry" @click="retryIntakeDraft">{{ t("draftReloadSaved") }}</button>
       <label>{{ t("quoteCustomer") }}
         <select v-model="intake.customer_id" :class="input" :disabled="intakeLocked" required>
           <option value="">–</option>
@@ -743,9 +898,10 @@ function searchRepairs(clear = false) {
     </form>
     <SerialLookup v-if="appliedSerial" :company="companyId" :scanned="appliedSerial" />
     <p v-if="appliedSerial && !rows?.repairs.length" role="status" data-test="repair-search-empty">{{ t("repairSerialEmpty") }}</p>
-    <form class="flex flex-wrap gap-2" @submit.prevent="page(1)">
-      <input class="field flex-1 basis-40" type="search" :aria-label="t('recordSearch')" v-model="term" :placeholder="t('recordSearch')"/>
-      <button class="action" :disabled="busy">{{ t("manufacturingSearch") }}</button>
+    <form class="flex flex-wrap gap-2" @submit.prevent="searchRecords">
+      <input class="field flex-1 basis-40" type="search" :aria-label="t('recordSearch')" v-model="recordSearch"
+        :placeholder="t('recordSearch')" :disabled="busy" maxlength="140"/>
+        :placeholder="t('recordSearch')" :disabled="busy" maxlength="140"/>
     </form>
     <p v-if="rows && !rows.repairs.length" class="panel subtle">{{ t("noRecords") }}</p>
     <ul v-if="rows?.repairs.length" :class="[card, 'space-y-2']">
@@ -804,14 +960,17 @@ function searchRepairs(clear = false) {
                   data-test="repair-approval-evidence">
               </label>
               <label>{{ t("repairApprovalAmount") }} ({{ detail.currency }})
-                <input v-model.trim="approvalDraft.max_gross" :class="input" inputmode="decimal" required maxlength="16"
-                  data-test="repair-approval-amount">
+                <input v-model.trim="approvalDraft.max_gross" :class="input" inputmode="decimal" dir="ltr" required maxlength="16"
+                  :aria-invalid="approvalDraft.max_gross !== '' && approvedAmount === null" data-test="repair-approval-amount">
+                <span v-if="approvalDraft.max_gross !== '' && approvedAmount === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairApprovalInvalidAmount") }}</span>
               </label>
             </div>
             <ActiveSkuPicker :key="detail.repair_id + '-approval'" v-model="approvalSku" :company-id="companyId" :products="products"
               search-test="repair-approval-part" select-test="repair-approval-product" :input-class="input" :button-class="button" />
-            <label>{{ t("quantity") }}<input v-model.number="approvalQty" :class="input" type="number" min="1" max="10000"
-              data-test="repair-approval-quantity"></label>
+            <label>{{ t("quantity") }}<input v-model="approvalQty" :class="input" type="text" inputmode="numeric"
+              dir="ltr" :aria-invalid="!validApprovalQuantity" data-test="repair-approval-quantity">
+              <span v-if="!validApprovalQuantity" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairWholePartQuantity", { maximum: 10000 }) }}</span>
+            </label>
             <button type="button" :disabled="!validApprovalPart" :class="button" data-test="repair-approval-add-part"
               @click="stageApprovalPart">{{ t("repairApprovalAddPart") }}</button>
             <ul v-if="approvalParts.length">
@@ -906,9 +1065,13 @@ function searchRepairs(clear = false) {
                 <option v-for="shelf in shelves" :key="shelf.location_id" :value="shelf.location_id">{{ shelf.warehouse_name }} · {{ shelf.location_code }}</option>
               </select>
             </label>
-            <label>{{ t("quantity") }}<input v-model.number="part.quantity" type="number" min="1"
-              :max="serialPart ? 1 : Math.max(1, selectedPartRemaining)" :readonly="serialPart"
-              :class="input" required data-test="repair-part-quantity"></label>
+            <label>{{ t("quantity") }}<input v-model="part.quantity" type="text" inputmode="numeric" dir="ltr" :readonly="serialPart"
+              :aria-invalid="!serialPart && selectedPartRemaining > 0 && !validIssueQuantity"
+              :class="input" required data-test="repair-part-quantity">
+              <span v-if="!serialPart && selectedPartRemaining > 0 && !validIssueQuantity" class="block text-sm text-red-800 dark:text-red-300">
+                {{ t("repairWholePartQuantity", { maximum: selectedPartRemaining }) }}
+              </span>
+            </label>
             <label v-if="serialPart && detail.requires_approval">{{ t("repairScannedPart") }}
               <input v-model.trim="partSerial" :class="input" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || !part.location_id"
                 dir="ltr" autocomplete="off" maxlength="80" required data-test="repair-part-serial">
@@ -919,9 +1082,17 @@ function searchRepairs(clear = false) {
           <p v-else-if="serialPart && !detail.requires_approval" role="status">{{ t("repairScannedApprovalProfile") }}</p>
         </form>
         <form class="flex flex-wrap items-end gap-2" @submit.prevent="addLabor">
-          <label>{{ t("repairMinutes") }}<input v-model.number="labor.minutes" type="number" min="1" max="10080" :class="input" required></label>
-          <label>{{ t("repairHourlyCost") }}<input v-model="labor.hourly_cost" type="number" min="0.01" step="0.01" :class="input" required></label>
-          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh">{{ t("repairRecordLabor") }}</button>
+          <label>{{ t("repairMinutes") }}
+            <input v-model="labor.minutes" type="text" inputmode="numeric" dir="ltr" :class="input" required
+              :aria-invalid="laborMinutes === null" data-test="repair-labor-minutes">
+            <span v-if="laborMinutes === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidMinutes") }}</span>
+          </label>
+          <label>{{ t("repairHourlyCost") }}
+            <input v-model="labor.hourly_cost" type="text" inputmode="decimal" dir="ltr" :class="input" required
+              :aria-invalid="labor.hourly_cost !== '' && laborRate === null" data-test="repair-labor-rate">
+            <span v-if="labor.hourly_cost !== '' && laborRate === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidHourlyCost") }}</span>
+          </label>
+          <button :class="button" :disabled="busy || !!pendingActivity || !!historyNeedsRefresh || laborMinutes === null || laborRate === null">{{ t("repairRecordLabor") }}</button>
         </form>
         <form class="space-y-2" @submit.prevent="advance('ready')">
           <label>{{ t("repairDiagnosis") }}<textarea v-model="diagnosis" maxlength="1000" :class="input" required></textarea></label>
@@ -933,9 +1104,13 @@ function searchRepairs(clear = false) {
         @click="advance('returned')">{{ t("repairHandOver") }}</button>
       <WhatsAppShare :phone="detail.customer_phone" :summary="repairSummary(detail)"
         :disabled="busy || historyNeedsRefresh === detail.repair_id" />
-      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
+      <button v-if="invoiceNumber" type="button" :class="button" :disabled="busy || printing || printingAllowed === false" :aria-busy="printing" data-test="repair-invoice-print" @click="print(detail.repair_id)">{{ t("invoicePrint") }} · {{ invoiceNumber }}</button>
       <form v-else-if="canIssueInvoice && ['ready', 'returned'].includes(detail.status)" class="grid gap-2 sm:grid-cols-2" @submit.prevent="invoice">
-        <label>{{ t("repairFee") }}<input v-model="fee" type="number" min="0.01" step="0.01" :class="input" required></label>
+        <label>{{ t("repairFee") }}
+          <input v-model="fee" type="text" inputmode="decimal" dir="ltr" :class="input" required
+            :aria-invalid="fee !== '' && serviceFee === null" data-test="repair-service-fee">
+          <span v-if="fee !== '' && serviceFee === null" class="block text-sm text-red-800 dark:text-red-300">{{ t("repairInvalidFee") }}</span>
+        </label>
         <template v-if="billingRequired">
           <label>{{ t("billingName") }}<input v-model="billing.name" :class="input" maxlength="140" required></label>
           <label>{{ t("billingCountry") }}<input v-model="billing.country" :class="input" maxlength="2" minlength="2" required></label>
@@ -950,7 +1125,7 @@ function searchRepairs(clear = false) {
             <label>{{ t("billingVerification") }}<input v-model="billing.verification_reference" maxlength="140" :class="input"></label>
           </template>
         </template>
-        <button :class="button" :disabled="busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
+        <button :class="button" :disabled="serviceFee === null || !!pendingInvoiceVisit || busy || historyNeedsRefresh === detail.repair_id || pendingActivity?.request.repair_id === detail.repair_id">{{ t("invoiceIssue") }}</button>
       </form>
     </article>
     <RepairComponentCheck :company-id="companyId" :user-login="userLogin" :repair="detail" :products="products"

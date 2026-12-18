@@ -88,7 +88,7 @@ class PrintoutTests(unittest.TestCase):
             company="company",
             delivery_note="DN-1",
             external_order_id="SO-1", portal_reference="SO-2026-0001",
-            shipping_address="عميل <name>\nVia 5",
+            shipping_address="عميل <name> PILOT-ARABIC-LINE\nPILOT-LATIN-LINE",
         )
         note = Record(
             name="DN-1", company="Co", posting_date="2026-12-13", items=[Record(name="line", item_code="gpu", qty=2, item_name=name)]
@@ -147,6 +147,20 @@ class PrintoutTests(unittest.TestCase):
                 self.assertIn("09-GPU-2", delivery)
                 self.assertIn(serials, delivery)
                 bill = invoice.render_invoice(data, None, "html", locale=locale)["html"]
+                repair_bill = invoice.render_invoice({**data, "delivery_note": "REPAIR-009"}, None, "html",
+                                                     locale=locale, reference_kind="repair")["html"]
+                repair_label = {"ar": "الصيانة", "en": "Repair", "de": "Reparatur"}[locale]
+                self.assertIn(f'lang="{locale}" dir="{direction}"', repair_bill)
+                for value in (repair_label, "INV-1", "REPAIR-009", "23.80", "09-GPU-1"):
+                    self.assertIn(value, repair_bill)
+                self.assertNotIn("DN-1", repair_bill)
+                align = "right" if locale == "ar" else "left"
+                self.assertIn(
+                    f'<div style="text-align:{align};margin-bottom:0.6em">'
+                    '<div dir="auto">عميل &lt;name&gt; PILOT-ARABIC-LINE</div>'
+                    '<div dir="auto">PILOT-LATIN-LINE</div></div>',
+                    delivery,
+                )
                 for kind, doc, title in zip(
                     ("pick", "parts", "delivery", "invoice"), (pick, parts, delivery, bill), titles
                 ):

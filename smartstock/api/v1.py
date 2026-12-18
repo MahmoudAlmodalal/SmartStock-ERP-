@@ -75,10 +75,11 @@ def list_shelf_contents(
     search=None,
     page=None,
     page_size=None,
+    location_id=None,
 ):
     return _guard(
         lambda: reads.list_shelf_contents(
-            company_id, warehouse_id, search, page, page_size
+            company_id, warehouse_id, search, page, page_size, location_id
         )
     )
 
@@ -171,8 +172,8 @@ def create_accounting_batch():
 
 
 @frappe.whitelist(methods=["GET"])
-def list_accounting_batches(company_id):
-    return _guard(lambda: exports.list_batches(company_id))
+def list_accounting_batches(company_id, batch_id=None):
+    return _guard(lambda: exports.list_batches(company_id, batch_id))
 
 
 @frappe.whitelist(methods=["GET"])
@@ -270,8 +271,8 @@ def portal_repairs(account_id: str, page=None, search=None):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def portal_repair_invoice(account_id: str, repair_id: str):
-    return _guard(lambda: customer_portal.repair_invoice(account_id, repair_id))
+def portal_repair_invoice(account_id: str, repair_id: str, locale: str = "de"):
+    return _guard(lambda: customer_portal.repair_invoice(account_id, repair_id, locale=locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -371,8 +372,8 @@ def issue_repair_invoice():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def print_repair_invoice(company_id: str, repair_id: str, format="html"):
-    return _guard(lambda: repairs.print_invoice(company_id, repair_id, format))
+def print_repair_invoice(company_id: str, repair_id: str, format="html", locale: str = "de"):
+    return _guard(lambda: repairs.print_invoice(company_id, repair_id, format, locale))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -411,8 +412,8 @@ def import_orders():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None):
-    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status, search, stage))
+def list_orders(company_id: str, page=None, page_size=None, order_reference=None, status=None, search=None, stage=None, order_id=None):
+    return _guard(lambda: orders.list_orders(company_id, page, page_size, order_reference, status, search, stage, order_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -438,6 +439,25 @@ def cancel_order():
 @frappe.whitelist(methods=["GET"])
 def assigned_pick_list(company_id: str, reference: str):
     return _guard(lambda: picking.assigned_pick_list(company_id, reference))
+@frappe.whitelist(methods=["POST"])
+def issue_assigned_pick_reference():
+    from smartstock.assigned_pick_reference import issue
+
+    return _guard(lambda: issue(_body()))
+
+
+@frappe.whitelist(methods=["GET"])
+def assigned_pick_by_reference(company_id: str, reference: str):
+    from smartstock.assigned_pick_reference import read
+
+    return _guard(lambda: read(company_id, reference))
+
+
+@frappe.whitelist(methods=["GET"])
+def assigned_pick_preview(company_id: str, order_id: str):
+    from smartstock.assigned_pick_preview import preview
+
+    return _guard(lambda: preview(company_id, order_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -614,8 +634,8 @@ def return_locations(company_id: str):
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_datev_batches(company_id: str):
-    return _guard(lambda: datev.list_batches(company_id))
+def list_datev_batches(company_id: str, batch_id=None):
+    return _guard(lambda: datev.list_batches(company_id, batch_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -641,6 +661,11 @@ def operations_summary(company_id: str, period_start: str | None = None, period_
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_sales(company_id: str, search=None):
     return _guard(lambda: quotes.list_sales(company_id, search))
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def get_sales_price_list(company_id: str, price_list_id: str):
+    return _guard(lambda: quotes.get_price_list(company_id, price_list_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -814,8 +839,8 @@ def add_supplier():
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
-def list_supplier_orders(company_id: str):
-    return _guard(lambda: suppliers.list_supplier_orders(company_id))
+def list_supplier_orders(company_id: str, order_id: str | None = None):
+    return _guard(lambda: suppliers.list_supplier_orders(company_id, order_id))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
