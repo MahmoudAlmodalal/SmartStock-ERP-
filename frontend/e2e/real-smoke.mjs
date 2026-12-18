@@ -193,7 +193,16 @@ await shot("real-balances-after-reload");
 
 // Let an older successful read arrive while a newer real stock search is pending.
 {
+  const initialStock = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === BASE && url.pathname.endsWith(".list_balances") && response.ok() &&
+      url.searchParams.get("company_id") === receiptScope.company_id &&
+      url.searchParams.get("page") === "1" && !url.searchParams.has("search");
+  });
   await page.click('[data-test="nav-stock"]');
+  await page.locator('[data-view="stock"]').waitFor();
+  await initialStock;
+  await page.locator('[data-test="stock-updating"]').waitFor({ state: "hidden" });
   await page.locator('[data-test="balance"]').first().waitFor();
   const isBalanceSearch = term => url => url.origin === BASE && url.pathname.endsWith(".list_balances")
     && url.searchParams.get("company_id") === receiptScope.company_id && url.searchParams.get("search") === term;

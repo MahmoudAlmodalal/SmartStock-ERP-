@@ -4301,24 +4301,31 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   await page.click("[data-test=nav-stock]");
   const filter=page.locator("[data-test=stock-filter]");
   const row=page.locator("[data-test=balance]").filter({hasText:"DEMO-101"});
-  const pageReads = [];
-  const capture = request => {
-    const url = new URL(request.url());
-    if (url.pathname.endsWith(".list_balances") && url.searchParams.get("search") === "DEMO") {
-      pageReads.push(url.searchParams.get("page"));
-    }
+  // Complete the initial Stock navigation before opening a separate saved URL.
+  await page.locator("[data-test=balance]").first().waitFor();
+  const company = new URL(page.url()).hash.split("/")[1];
+  const read = (response, requestedPage) => {
+    const url = new URL(response.url());
+    return response.ok() && url.pathname.endsWith(".list_balances") &&
+      url.searchParams.get("company_id") === company && url.searchParams.get("search") === "DEMO" &&
+      url.searchParams.get("page") === requestedPage;
   };
-  page.on("request", capture);
-  try {
-    await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=DEMO&page=3"; });
-    await row.waitFor();
-    check("stock recovers the last available page of a saved search on an Arabic phone",
-      JSON.stringify(pageReads) === JSON.stringify(["3", "2"]) &&
-      new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("page") === "2" &&
-      await filter.inputValue() === "DEMO" && await page.locator("[data-test=balance]").count() === 1);
-  } finally {
-    page.off("request", capture);
-  }
+  const missing = page.waitForResponse(response => read(response, "3"));
+  const corrected = page.waitForResponse(response => read(response, "2"));
+  await page.evaluate(() => { location.hash = location.hash.split("?")[0] + "?q=DEMO&page=3"; });
+  const before = (await (await missing).json()).message;
+  assert.deepEqual(before.balances, [], "page 3 is outside the saved search results");
+  const available = (await (await corrected).json()).message;
+  assert.equal(available.page, 2);
+  assert.equal(available.total, 101);
+  assert.deepEqual(available.balances.map(balance => balance.sku), ["DEMO-101"]);
+  await row.waitFor();
+  await page.waitForFunction(() => {
+    const params = new URLSearchParams(location.hash.split("?")[1]);
+    return params.get("q") === "DEMO" && params.get("page") === "2";
+  });
+  check("stock recovers the last available page of a saved search on an Arabic phone",
+    await filter.inputValue() === "DEMO" && await page.locator("[data-test=balance]").count() === 1);
   await filter.fill("DEMO-101");
   await row.waitFor();
   check("Arabic phone finds product 101",await row.count()===1);
