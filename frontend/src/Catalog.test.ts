@@ -260,6 +260,75 @@ describe("catalog product editor", () => {
     expect(panel.textContent).toContain(translate(locale.value, "supplierPaymentOutstanding", { amount: "440.00 EUR" }));
     expect(panel.textContent).toContain(translate(locale.value, "partialBillFixtureLot", { received: 6, billed: 6, unbilled: 0 }));
     expect(panel.textContent).toContain("SKU-A");
+    expect(panel.querySelector('[data-test="partial-bill-native-controls"]')).toBeNull();
+    expect(pay).not.toHaveBeenCalled();
+    expect(bill).not.toHaveBeenCalled();
+  });
+
+  it("previews only valid unbilled lots and drops a late native result after editing", async () => {
+    const order: SupplierOrder = {
+      order_id: "partial-native-order", supplier_id: "supplier", supplier: "Synthetic supplier", product_id: "A",
+      quantity: 10, status: "partial", lines: [{ product_id: "A", quantity: 10, received_quantity: 8, sku: "SKU-A" }],
+      location_id: null, stock_entry: "RECEIPT-2", invoice_amount: null, invoice_reference: null,
+      partial_bill_review_available: true,
+    };
+    vi.mocked(api.supplierOrders).mockResolvedValue({ orders: [order] });
+    vi.spyOn(api, "reviewPartialSupplierBills").mockResolvedValue({
+      order_id: order.order_id, currency: "EUR", invoices: [], native_preview_available: true,
+      receipt_lines: [
+        { receipt_line_id: "EXHAUSTED", stock_entry: "RECEIPT-1", product_id: "A", received_quantity: 6,
+          billed_quantity: 6, unbilled_quantity: 0, unit_rate: "100" },
+        { receipt_line_id: "UNBILLED", stock_entry: "RECEIPT-2", product_id: "A", received_quantity: 2,
+          billed_quantity: 0, unbilled_quantity: 2, unit_rate: "10.0000" },
+      ],
+    });
+    const data = { order_id: order.order_id, currency: "EUR", posted: false as const,
+      receipt_subtotal: "20.00", native_grand_total: "22.00",
+      lines: [{ receipt_line_id: "UNBILLED", stock_entry: "RECEIPT-2", quantity: 2, unit_rate: "10", subtotal: "20.00" }],
+    };
+    let deliver!: (value: typeof data) => void;
+    const preview = vi.spyOn(api, "previewPartialSupplierBill")
+      .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
+      .mockResolvedValueOnce({ ...data, lines: [{ ...data.lines[0], stock_entry: "ANOTHER-RECEIPT" }] })
+      .mockResolvedValue(data);
+    const pay = vi.spyOn(api, "recordSupplierPayment");
+    const bill = vi.spyOn(api, "recordSupplierInvoice");
+    app.unmount();
+    app = createApp(Catalog, { companyId: "company", userLogin: "admin" });
+    app.mount(root);
+    await flush();
+    const click = (test: string) => root.querySelector<HTMLButtonElement>(`[data-test="${test}"]`)!.click();
+    const set = (test: string, value: string) => {
+      const field = root.querySelector<HTMLInputElement>(`[data-test="${test}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    click("partial-bill-review-open");
+    await flush();
+    expect(root.querySelectorAll('[data-test="partial-bill-native-qty"]')).toHaveLength(1);
+    set("partial-bill-native-reference", " BILL-1 ");
+    set("partial-bill-native-qty", "3");
+    click("partial-bill-native-preview");
+    await flush();
+    expect(preview).not.toHaveBeenCalled();
+    set("partial-bill-native-qty", "٢");
+    click("partial-bill-native-preview");
+    await flush();
+    expect(preview).toHaveBeenCalledExactlyOnceWith({ company_id: "company", order_id: order.order_id,
+      reference: "BILL-1", lines: [{ receipt_line_id: "UNBILLED", quantity: 2 }] });
+    set("partial-bill-native-reference", "BILL-2");
+    deliver(data);
+    await flush();
+    expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    click("partial-bill-native-preview");
+    await flush();
+    expect(root.querySelector('[data-test="partial-bill-native-result"]')).toBeNull();
+    click("partial-bill-native-preview");
+    await flush();
+    const result = root.querySelector('[data-test="partial-bill-native-result"]')!;
+    expect(result.textContent).toContain("20.00 EUR");
+    expect(result.textContent).toContain("22.00 EUR");
+    expect(result.textContent).toContain(translate(locale.value, "partialBillNativeEstimated"));
     expect(pay).not.toHaveBeenCalled();
     expect(bill).not.toHaveBeenCalled();
   });

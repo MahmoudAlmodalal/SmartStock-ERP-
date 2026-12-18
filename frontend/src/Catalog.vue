@@ -12,7 +12,7 @@ import Pager from "./Pager.vue";
 import { useListing } from "./useListing";
 import SectionLinks from "./SectionLinks.vue";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierInvoiceLotEvidence, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
+import { api, ApiError, type Product, type ShelfRow, type StockCount, type Supplier, type SupplierOrder, type SupplierBillPreview, type SupplierInvoiceLotEvidence, type SupplierNativeBillPreview, type SupplierReceipt, type TrackingMode, type Warehouse } from "./api";
 import ActiveSkuPicker, { type SkuSelection } from "./ActiveSkuPicker.vue";
 import InventoryTrace from "./InventoryTrace.vue";
 import Replenishment from "./Replenishment.vue";
@@ -136,9 +136,78 @@ async function toggleInvoiceEvidence(order: SupplierOrder) {
 }
 const partialBillReview = shallowRef<{ orderId: string; loading: boolean; data?: Awaited<ReturnType<typeof api.reviewPartialSupplierBills>> } | null>(null);
 let partialBillReviewRevision = 0;
-onBeforeUnmount(() => { partialBillReviewRevision++; });
+let partialNativePreviewRevision = 0;
+const partialNativeReference = ref("");
+const partialNativeQuantities = ref(new Map<string, string>());
+const partialNativePreview = shallowRef<{ state: "invalid" | "pending" | "error" | "ready"; data?: SupplierNativeBillPreview } | null>(null);
+function invalidatePartialNativePreview() {
+  partialNativePreviewRevision++;
+  partialNativePreview.value = null;
+}
+function resetPartialNativePreview() {
+  invalidatePartialNativePreview();
+  partialNativeReference.value = "";
+  partialNativeQuantities.value.clear();
+}
+watch(() => props.companyId, () => {
+  partialBillReviewRevision++;
+  partialBillReview.value = null;
+  resetPartialNativePreview();
+}, { flush: "sync" });
+onBeforeUnmount(() => {
+  partialBillReviewRevision++;
+  invalidatePartialNativePreview();
+});
+const validPartialMoney = (value: unknown): value is string => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
+const canonicalPartialMoney = (value: string) => value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
+function setPartialNativeQuantity(lot: string, event: Event) {
+  partialNativeQuantities.value.set(lot, (event.target as HTMLInputElement).value);
+  invalidatePartialNativePreview();
+}
+async function previewPartialNativeBill(order: SupplierOrder) {
+  const panel = partialBillReview.value;
+  const evidence = panel?.data;
+  if (panel?.orderId !== order.order_id || evidence?.native_preview_available !== true ||
+      partialNativePreview.value?.state === "pending") return;
+  const reference = partialNativeReference.value.trim();
+  const selected = new Map<string, { quantity: number; stockEntry: string; unitRate: string }>();
+  let invalid = !reference || reference.length > 64;
+  for (const lot of evidence.receipt_lines) {
+    const value = normalizeUnitDigits(partialNativeQuantities.value.get(lot.receipt_line_id) ?? "").trim();
+    if (!value || value === "0") continue;
+    const quantity = wholeUnitQuantity(value);
+    if (quantity == null || quantity <= 0 || quantity > lot.unbilled_quantity) invalid = true;
+    else selected.set(lot.receipt_line_id, { quantity, stockEntry: lot.stock_entry, unitRate: lot.unit_rate });
+  }
+  if (invalid || !selected.size || selected.size > 100) {
+    partialNativePreview.value = { state: "invalid" };
+    return;
+  }
+  const company_id = props.companyId, revision = ++partialNativePreviewRevision;
+  const current = () => revision === partialNativePreviewRevision && props.companyId === company_id;
+  partialNativePreview.value = { state: "pending" };
+  try {
+    const data = await api.previewPartialSupplierBill({ company_id, order_id: order.order_id, reference,
+      lines: [...selected].map(([receipt_line_id, row]) => ({ receipt_line_id, quantity: row.quantity })) });
+    if (!current()) return;
+    if (data.order_id !== order.order_id || data.currency !== evidence.currency || data.posted !== false ||
+        !validPartialMoney(data.receipt_subtotal) || !validPartialMoney(data.native_grand_total) ||
+        !Array.isArray(data.lines) || data.lines.length !== selected.size ||
+        new Set(data.lines.map(line => line.receipt_line_id)).size !== selected.size ||
+        data.lines.some(line => {
+          const expected = selected.get(line.receipt_line_id);
+          return !expected || line.stock_entry !== expected.stockEntry || line.quantity !== expected.quantity ||
+            !validPartialMoney(line.unit_rate) || canonicalPartialMoney(line.unit_rate) !== canonicalPartialMoney(expected.unitRate) ||
+            !validPartialMoney(line.subtotal);
+        })) throw new Error("Unverified preview");
+    partialNativePreview.value = { state: "ready", data };
+  } catch {
+    if (current()) partialNativePreview.value = { state: "error" };
+  }
+}
 async function togglePartialBillReview(order: SupplierOrder) {
   if (!order.partial_bill_review_available) return;
+  resetPartialNativePreview();
   const revision = ++partialBillReviewRevision;
   if (partialBillReview.value?.orderId === order.order_id && (partialBillReview.value.loading || partialBillReview.value.data)) {
     partialBillReview.value = null;
@@ -150,13 +219,13 @@ async function togglePartialBillReview(order: SupplierOrder) {
   try {
     const data = await api.reviewPartialSupplierBills(company, order.order_id);
     if (!current()) return;
-    const money = (value: unknown) => typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value);
     if (data.order_id !== order.order_id || !/^[A-Z]{3}$/.test(data.currency) || !Array.isArray(data.invoices) ||
         !Array.isArray(data.receipt_lines) ||
-        data.invoices.some(row => !row.purchase_invoice || !row.reference || !money(row.amount) || !money(row.outstanding_amount)) ||
+        new Set(data.receipt_lines.map(row => row.receipt_line_id)).size !== data.receipt_lines.length ||
+        data.invoices.some(row => !row.purchase_invoice || !row.reference || !validPartialMoney(row.amount) || !validPartialMoney(row.outstanding_amount)) ||
         data.receipt_lines.some(row => !row.receipt_line_id || !row.product_id || !row.stock_entry ||
           ![row.received_quantity, row.billed_quantity, row.unbilled_quantity].every(q => Number.isSafeInteger(q) && q >= 0) ||
-          row.billed_quantity + row.unbilled_quantity !== row.received_quantity || !money(row.unit_rate))) throw new Error("Unverified summary");
+          row.billed_quantity + row.unbilled_quantity !== row.received_quantity || !validPartialMoney(row.unit_rate))) throw new Error("Unverified summary");
     partialBillReview.value = { orderId: order.order_id, loading: false, data };
   } catch {
     if (current()) partialBillReview.value = { orderId: order.order_id, loading: false };
@@ -1386,8 +1455,29 @@ const catalogColumns=computed(()=>[
                     <li v-for="line in partialBillReview.data.receipt_lines" :key="line.receipt_line_id" data-test="partial-bill-reviewed-lot">
                       <bdi>{{ line.stock_entry }}</bdi> · <bdi>{{ o.lines.find(row => row.product_id === line.product_id)?.sku || line.product_id }}</bdi> ·
                       {{ t("partialBillFixtureLot", { received: line.received_quantity, billed: line.billed_quantity, unbilled: line.unbilled_quantity }) }}
+                      <label v-if="partialBillReview.data.native_preview_available === true && line.unbilled_quantity > 0" class="block break-words">
+                        {{ t("partialBillNativeUnits", { sku: o.lines.find(row => row.product_id === line.product_id)?.sku || line.product_id,
+                                                       receipt: line.stock_entry, quantity: line.unbilled_quantity }) }}
+                        <input :value="partialNativeQuantities.get(line.receipt_line_id) ?? ''" @input="setPartialNativeQuantity(line.receipt_line_id, $event)"
+                          dir="ltr" inputmode="numeric" autocomplete="off" maxlength="10" :class="[input, 'w-24']" data-test="partial-bill-native-qty" />
+                      </label>
                     </li>
                   </ul>
+                  <div v-if="partialBillReview.data.native_preview_available === true" class="mt-2 space-y-2" data-test="partial-bill-native-controls">
+                    <label class="block">{{ t("supplierInvoiceRef") }}
+                      <input v-model="partialNativeReference" @input="invalidatePartialNativePreview" maxlength="64"
+                        autocomplete="off" :class="input" data-test="partial-bill-native-reference" />
+                    </label>
+                    <button type="button" :class="button" @click="previewPartialNativeBill(o)"
+                      :disabled="partialNativePreview?.state === 'pending'" data-test="partial-bill-native-preview">{{ t("supplierBillPreviewSelected") }}</button>
+                    <p v-if="partialNativePreview?.state === 'invalid'" role="alert">{{ t("partialBillNativeInvalid") }}</p>
+                    <p v-else-if="partialNativePreview?.state === 'pending'" role="status">{{ t("loading") }}</p>
+                    <p v-else-if="partialNativePreview?.state === 'error'" role="alert">{{ t("supplierBillPreviewFailed") }}</p>
+                    <div v-else-if="partialNativePreview?.data" role="status" data-test="partial-bill-native-result">
+                      <p>{{ t("supplierBillPreviewSubtotal") }}: <bdi>{{ partialNativePreview.data.receipt_subtotal }} {{ partialNativePreview.data.currency }}</bdi></p>
+                      <p>{{ t("partialBillNativeEstimated") }}: <bdi>{{ partialNativePreview.data.native_grand_total }} {{ partialNativePreview.data.currency }}</bdi></p>
+                    </div>
+                  </div>
                 </template>
               </div>
             </div>
