@@ -497,6 +497,9 @@ async function downloadReport() {
   try {
     const r = await api.stockReport(id);
     if (!current() || expired.value) return;
+    if (r?.company_id !== id || r.filename !== "stock-report.csv" || typeof r.csv !== "string" || !r.csv.trim()) {
+      throw new ApiError("server", 502, "Stock report did not match the requested company and format.");
+    }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\ufeff" + r.csv], { type: "text/csv" }));
     link.download = r.filename;

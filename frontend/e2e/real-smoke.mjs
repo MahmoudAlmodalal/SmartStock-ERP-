@@ -528,6 +528,29 @@ async function shot(name) { await page.screenshot({ path: `${SHOTS}/${name}.png`
     check("real: reopening Stock in the same company allows a fresh CSV and discards the previous request",
       reportRequests === 2 && (await owner.evaluate(() => window.stockExportClicks)) === 2);
     await owner.unroute(next, holdFirst);
+
+    const labelWrongCompany = async route => {
+      const reply = await route.fetch();
+      assert.ok(reply.ok());
+      const received = await reply.json();
+      assert.equal(received.message.company_id, companyB);
+      await route.fulfill({ response: reply, json: {
+        ...received, message: { ...received.message, company_id: companyA },
+      } });
+    };
+    await owner.route(next, labelWrongCompany);
+    try {
+      await owner.click(button);
+      await owner.locator('[data-test="report-error"]').waitFor();
+      assert.equal(await owner.evaluate(() => window.stockExportClicks), 2);
+    } finally {
+      await owner.unroute(next, labelWrongCompany);
+    }
+    const [matching] = await Promise.all([owner.waitForEvent("download"), owner.click(button)]);
+    check("real: a mismatched CSV company is discarded and an exact-company retry can download",
+      matching.suggestedFilename() === "stock-report.csv" &&
+      (await owner.evaluate(() => window.stockExportClicks)) === 3 &&
+      await owner.locator('[data-test="report-error"]').count() === 0);
   } catch (error) {
     console.log("stock export flow failed:", String(error).slice(0, 400));
     check("real: stock export flow", false);

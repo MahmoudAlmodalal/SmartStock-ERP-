@@ -535,6 +535,21 @@ async function receive(page, shelfSearch, shelfText, qty) {
     (await page.locator('[data-test="report-error"]').count()) === 0);
 
   const before = await page.evaluate(() => window.stockDownloads.length);
+  const incorrectCompany = route => route.fulfill({ status: 200, json: { message: {
+    company_id: companyA, filename: "stock-report.csv", rows: 0,
+    csv: "warehouse,shelf,sku,unit,on_hand,reserved,available,unavailable,stock_value,currency\n",
+  } } });
+  await page.route(reportB, incorrectCompany);
+  try {
+    await page.click('[data-test="report-download"]');
+    await page.locator('[data-test="report-error"]').waitFor();
+    check("a CSV reply labelled with another company cannot start a Stock download",
+      await page.evaluate(() => window.stockDownloads.length) === before &&
+      await page.locator('[data-test="report-download"]').isEnabled());
+  } finally {
+    await page.unroute(reportB, incorrectCompany);
+  }
+
   let resumeOldView;
   const oldViewGate = new Promise(resolve => { resumeOldView = resolve; });
   let reportRequests = 0;

@@ -63,6 +63,7 @@ def stock_report(company_id: str) -> dict[str, Any]:
         ])
     totals = {"on_hand": sum((r[4] for r in lines), Decimal(0)), "reserved": sum((r[5] for r in lines), Decimal(0))}
     return {
+        "company_id": company.company_id,
         "filename": "stock-report.csv",
         "content_type": "text/csv",
         "rows": len(lines),

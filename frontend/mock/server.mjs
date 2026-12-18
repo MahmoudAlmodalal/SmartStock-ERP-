@@ -894,7 +894,7 @@ createServer(async (req, res) => {
           if (q) lines.push(`${WAREHOUSES[l.wh].name},${l.code},${p.sku},${p.unit},${q},0,${q},0,,`);
         }
       }
-      return send(res, 200, { message: { filename: "stock-report.csv", content_type: "text/csv", rows: lines.length - 1, csv: lines.join("\n") + "\n" } });
+      return send(res, 200, { message: { company_id: companyId, filename: "stock-report.csv", content_type: "text/csv", rows: lines.length - 1, csv: lines.join("\n") + "\n" } });
     }
     case "count_stock": {
       if (company(body.company_id) !== true) return;
