@@ -322,6 +322,13 @@ jobs:
           name: pilot-read-timing-smoke-only
           path: ${{ runner.temp }}/pilot-read-smoke.json
           if-no-files-found: error
+      - name: Race two authorized put-away requests on a dedicated synthetic site
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[putaway-race-ci]') }}
+        timeout-minutes: 10
+        run: |
+          runtime/setup-tenant-fixtures putaway-race-ci
+          runtime/compose exec -T backend bench --site fixture-putaway-race-ci-a.smartstock.localhost \
+            execute smartstock.putaway_concurrency_fixture.verify | tee /tmp/verify-putaway-race.log
       - name: Collect logs on failure
         if: failure()
         run: |
@@ -336,6 +343,7 @@ jobs:
             /tmp/frappe-tests.log
             /tmp/verify-receiving.log
             /tmp/verify-restore.log
+            /tmp/verify-putaway-race.log
             /tmp/compose-ps.log
             /tmp/compose-logs.log
           if-no-files-found: ignore
