@@ -927,10 +927,11 @@ class TestSupplierInvoice(IntegrationTestCase):
         from smartstock.restore_fixture import FIXTURE_SITE
         from smartstock.supplier_amendment_requests import PROPOSAL_PROFILE, propose_outstanding_price
         from smartstock.supplier_amendment_reviews import APPROVED_PRICE_PROFILE, approve_supplier_proposal
-        from smartstock.supplier_partial_bills import (BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, confirm_reviewed_partial_bill_fixture,
-                                                        record_partial_bill_fixture,
-                                                        preview_partial_bill_native_total_fixture, preview_partial_bill_selection_fixture,
-                                                        record_partial_bill_payment_fixture, review_partial_bill_fixture)
+        from smartstock.supplier_partial_bills import (
+            BROWSER_NATIVE_PREVIEW_PROFILE, BROWSER_REVIEW_PROFILE, DOCTYPE, PROFILE, confirm_reviewed_partial_bill_fixture,
+            preview_partial_bill_for_browser_fixture, preview_partial_bill_native_total_fixture, preview_partial_bill_selection_fixture,
+            record_partial_bill_fixture, record_partial_bill_payment_fixture, review_partial_bill_fixture,
+        )
 
         if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
             self.skipTest("Partial supplier billing is a disposable rehearsal only.")
@@ -1171,6 +1172,42 @@ class TestSupplierInvoice(IntegrationTestCase):
                 self.assertEqual((native_tax["currency"], native_tax["receipt_subtotal"],
                                   native_tax["native_grand_total"], native_tax["posted"]), ("EUR", "20.00", "22.00", False))
                 self.assertEqual(preview_side_effects(), before_preview)
+                from smartstock.api import v1
+                from smartstock import supplier_partial_bills as partial
+
+                browser_flags = {BROWSER_REVIEW_PROFILE: {COMPANY_A: True},
+                                 BROWSER_NATIVE_PREVIEW_PROFILE: {COMPANY_A: True}}
+                self.assertEqual(code(self, lambda: preview_partial_bill_for_browser_fixture(preview_request)), "permission_denied")
+                with patch.dict(frappe.conf, browser_flags):
+                    with patch.object(partial, "BROWSER_NATIVE_PREVIEW_SITE", "fixture-not-this-run-a.smartstock.localhost"):
+                        self.assertEqual(code(self, lambda: preview_partial_bill_for_browser_fixture(preview_request)),
+                                         "permission_denied")
+                    with patch.object(partial, "BROWSER_NATIVE_PREVIEW_SITE", frappe.local.site):
+                        with patch.dict(frappe.conf, {BROWSER_NATIVE_PREVIEW_PROFILE: {}}):
+                            self.assertEqual(code(self, lambda: preview_partial_bill_for_browser_fixture(preview_request)),
+                                             "permission_denied")
+                        with acting_as(VIEWER):
+                            self.assertEqual(code(self, lambda: preview_partial_bill_for_browser_fixture(preview_request)),
+                                             "permission_denied")
+                        self.assertTrue(review_partial_bill_fixture(COMPANY_A, taxed_order, browser_read=True)["native_preview_available"])
+                        self.assertNotIn("native_preview_available", review_partial_bill_fixture(COMPANY_A, order, browser_read=True))
+                        self.assertNotIn("native_preview_available", review_partial_bill_fixture(COMPANY_A, taxed_order))
+                        with patch.object(v1, "_body", return_value=preview_request):
+                            browser_preview = v1.preview_partial_supplier_bill()
+                        self.assertEqual(browser_preview, {k: v for k, v in native_tax.items() if k != "confirmation"})
+                        real_preview = partial._preview_native_total
+
+                        def preview_with_fixture_write(access, native_order, *args):
+                            total = real_preview(access, native_order, *args)
+                            frappe.db.set_value("SmartStock Supplier Order", native_order.name,
+                                                "invoice_reference", "SYNTHETIC-ROLLBACK-CANARY")
+                            return total
+
+                        with patch.object(partial, "_preview_native_total", side_effect=preview_with_fixture_write):
+                            self.assertEqual(preview_partial_bill_for_browser_fixture(preview_request), browser_preview)
+                        self.assertFalse(frappe.db.get_value("SmartStock Supplier Order", taxed_order, "invoice_reference"))
+                self.assertEqual(preview_side_effects(), before_preview)
+                print("PASS fixture HTTP partial bill preview is gated and rolls back without exposing confirmation", flush=True)
                 reviewed_tax = {**tax_bill, "confirmation": native_tax["confirmation"]}
                 with acting_as(SINGLE_RECEIVER):
                     self.assertEqual(code(self, lambda: confirm_reviewed_partial_bill_fixture(reviewed_tax)), "permission_denied")

@@ -25,6 +25,8 @@ def _unverified():
 
 
 BROWSER_REVIEW_PROFILE = "smartstock_partial_bill_browser_review"
+BROWSER_NATIVE_PREVIEW_PROFILE = "smartstock_partial_bill_browser_native_preview"
+BROWSER_NATIVE_PREVIEW_SITE = "fixture-partial-bill-preview-ci-a.smartstock.localhost"
 
 
 def _disposable_site():
@@ -37,6 +39,12 @@ def browser_review_enabled(access):
     return ("manage_invoices" in access.capabilities and access.erpnext_company == "Fixture Company A"
             and isinstance(profile, dict) and profile.get(access.company_id) is True
             and isinstance(browser, dict) and browser.get(access.company_id) is True and _disposable_site())
+
+
+def browser_native_preview_enabled(access):
+    profile = frappe.conf.get(BROWSER_NATIVE_PREVIEW_PROFILE)
+    return (frappe.local.site == BROWSER_NATIVE_PREVIEW_SITE and browser_review_enabled(access)
+            and isinstance(profile, dict) and profile.get(access.company_id) is True)
 
 
 def _fixture_access(company_id, *, browser_read=False):
@@ -139,11 +147,13 @@ def _selected_lines(raw):
     return [BillSelection(row["receipt_line_id"], row["quantity"]) for row in raw]
 
 
-def _preview_selection(payload, *, native_total=False):
+def _preview_selection(payload, *, native_total=False, browser_read=False):
     expected = {"company_id", "order_id", "lines"} | ({"reference"} if native_total else set())
     if not isinstance(payload, dict) or set(payload) != expected:
         raise _invalid("lines", "Select exact posted receipt lines for the order.")
-    access = _fixture_access(payload["company_id"])
+    access = _fixture_access(payload["company_id"], browser_read=browser_read)
+    if browser_read and not browser_native_preview_enabled(access):
+        raise AccessError("permission_denied", 403, "Native bill preview is not enabled on this disposable fixture.")
     selected = _selected_lines(payload["lines"])
     order, review, lots = _review_partial_bill(access, payload["order_id"])
     posted = [ReceiptLotLine(key, int(row["qty"]), row["rate"]) for key, row in lots.items()]
@@ -182,6 +192,19 @@ def _bill_confirmation(access, order, supplier, currency, reference, rows, total
         "lines": [{"receipt_line_id": row["receipt_line_id"], "stock_entry": row["stock_entry"],
                    "quantity": int(row["qty"]), "unit_rate": format(row["rate"], "f")} for row in rows],
     }
+
+
+def preview_partial_bill_for_browser_fixture(payload):
+    """Read-only HTTP backing calculation; never expose the private posting confirmation."""
+    stage = "partial_bill_preview_" + uuid4().hex
+    frappe.db.savepoint(stage)
+    try:
+        result = _preview_selection(payload, native_total=True, browser_read=True)
+        result.pop("confirmation", None)
+        return result
+    finally:
+        # POST carries a bounded selection in its body, but does not persist any draft or ledger.
+        frappe.db.rollback(save_point=stage)
 
 
 def _preview_native_total(access, order, rows, reference, currency):
@@ -391,7 +414,11 @@ def record_partial_bill_payment_fixture(payload):
 def review_partial_bill_fixture(company_id, order_id, *, browser_read=False):
     """Read exact invoice balances and quantities for a single disposable order."""
     access = _fixture_access(company_id, browser_read=browser_read)
-    return _review_partial_bill(access, order_id)[1]
+    result = _review_partial_bill(access, order_id)[1]
+    if (browser_read and browser_native_preview_enabled(access)
+        and any(row["unbilled_quantity"] > 0 for row in result["receipt_lines"])):
+        result["native_preview_available"] = True
+    return result
 
 
 def _review_partial_bill(access, order_id):

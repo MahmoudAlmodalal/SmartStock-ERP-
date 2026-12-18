@@ -855,6 +855,13 @@ def review_partial_supplier_bills(company_id: str, order_id: str):
     return _guard(lambda: review_partial_bill_fixture(company_id, order_id, browser_read=True))
 
 
+@frappe.whitelist(methods=["POST"])
+def preview_partial_supplier_bill():
+    from smartstock.supplier_partial_bills import preview_partial_bill_for_browser_fixture
+
+    return _guard(lambda: preview_partial_bill_for_browser_fixture(_body()))
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def record_supplier_payment():
     return _guard(lambda: suppliers.record_supplier_payment(_body()))
