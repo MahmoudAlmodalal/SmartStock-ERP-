@@ -1368,6 +1368,7 @@ class TestSupplierInvoice(IntegrationTestCase):
             self.assertEqual(code(self, lambda: record_supplier_invoice({"company_id": COMPANY_A, "order_id": self.order, "amount": "40", "reference": "INV-1"})), "permission_denied")
 
     def test_native_purchase_invoice_payment_and_return_link_to_a_fully_received_order(self):
+        from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
         from smartstock.payables import LOT_EVIDENCE_PROFILE, SUPPLIER_BILL_LOT
         from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
         from smartstock.supplier_bill_readback import invoice_lot_evidence
@@ -1438,10 +1439,25 @@ class TestSupplierInvoice(IntegrationTestCase):
             with acting_as(SINGLE_RECEIVER):
                 self.assertEqual(code(self, lambda: invoice_lot_evidence(COMPANY_A, self.order)), "permission_denied")
             payment = {**order, "amount": "15", "reference": "FIXTURE-BANK-1"}
+            original_payment_count = frappe.db.count("Payment Entry", {"company": company})
+
+            def misdirected_draft(*args, **kwargs):
+                draft = get_payment_entry(*args, **kwargs)
+                self.assertEqual(draft.references[0].reference_name, invoice.name)
+                draft.references[0].reference_name = "UNRELATED-FIXTURE-INVOICE"
+                return draft
+
+            with patch("erpnext.accounts.doctype.payment_entry.payment_entry.get_payment_entry", side_effect=misdirected_draft):
+                self.assertEqual(code(self, lambda: record_supplier_payment(payment)), "supplier_payment_draft_mismatch")
+            self.assertEqual(frappe.db.count("Payment Entry", {"company": company}), original_payment_count)
+            self.assertEqual(Decimal(str(frappe.db.get_value("Purchase Invoice", invoice.name, "outstanding_amount"))),
+                             Decimal(40))
+            self.assertEqual(supplier_evidence_snapshot(COMPANY_A)["native_payment_allocations"]["count"], 0)
             paid = record_supplier_payment(payment)
             self.assertEqual(record_supplier_payment(payment)["payment_entry"], paid["payment_entry"])
             self.assertEqual(frappe.db.get_value("Payment Entry", paid["payment_entry"], "docstatus"), 1)
             self.assertEqual(float(paid["outstanding_amount"]), 25)
+            print("PASS supplier payment draft: unrelated invoice blocked before any payment or ledger change", flush=True)
             self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "amount": "14"})), "idempotency_conflict")
             self.assertEqual(code(self, lambda: record_supplier_payment({**payment, "amount": "26", "reference": "FIXTURE-BANK-2"})), "validation_error")
             fully_paid = record_supplier_payment({**payment, "amount": "25", "reference": "FIXTURE-BANK-2"})

@@ -5,7 +5,7 @@ from types import SimpleNamespace as Row
 import conftest  # noqa: F401
 
 from smartstock.access import AccessError
-from smartstock.payables import _bill_lot_records
+from smartstock.payables import _bill_lot_records, _payment_draft_matches
 
 
 class TestNativeBillLots(unittest.TestCase):
@@ -42,3 +42,28 @@ class TestNativeBillLots(unittest.TestCase):
             has_issue = Row(**{**vars(self.bill), field: value})
             with self.subTest(field=field), self.assertRaises(AccessError):
                 _bill_lot_records(self.access, self.order, has_issue, self.paired, "EUR", "Native supplier")
+
+
+class TestSupplierPaymentDraftLink(unittest.TestCase):
+    def test_multiple_positive_allocations_must_all_reference_the_exact_bill(self):
+        from types import SimpleNamespace
+
+        invoice = SimpleNamespace(supplier="Supplier-A", currency="EUR")
+        entry = SimpleNamespace(payment_type="Pay", company="Company-A", party_type="Supplier", party="Supplier-A",
+                                paid_from="Cash-A", paid_from_account_currency="EUR", paid_to_account_currency="EUR",
+                                paid_amount=15, references=[])
+        args = ("Invoice-A", invoice, "Company-A", "Cash-A", Decimal(15))
+
+        def row(amount, bill="Invoice-A", kind="Purchase Invoice"):
+            return SimpleNamespace(reference_doctype=kind, reference_name=bill, allocated_amount=amount)
+
+        entry.references = [row(10), row(5)]
+        self.assertTrue(_payment_draft_matches(entry, *args))
+        for invalid in ([], [row(15, "Invoice-B")], [row(10), row(5, "Invoice-B")],
+                        [row(15, kind="Journal Entry")], [row(20), row(-5)], [row("NaN")], [row(0), row(15)]):
+            with self.subTest(references=invalid):
+                entry.references = invalid
+                self.assertFalse(_payment_draft_matches(entry, *args))
+        entry.references = [row(15)]
+        entry.party = "Supplier-B"
+        self.assertFalse(_payment_draft_matches(entry, *args))

@@ -7,6 +7,10 @@ describe("API error normalization", () => {
     expect([error.code, error.status, error.uncertain]).toEqual(["receipt_rate_missing", 400, false]);
     expect(error.fields).toEqual({ product_id: "no_rate" });
   });
+  it("treats a supplier payment draft mismatch as a known refusal before posting", () => {
+    const error = toApiError(409, { error: { code: "supplier_payment_draft_mismatch" } });
+    expect([error.code, error.status, error.uncertain]).toEqual(["supplier_payment_draft_mismatch", 409, false]);
+  });
   it("maps framework auth and CSRF errors to sign-in", () => {
     expect(toApiError(401, null).code).toBe("authentication_required");
     expect(toApiError(403, "<html>CSRF</html>").code).toBe("authentication_required");

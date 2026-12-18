@@ -88,6 +88,7 @@ export type ApiErrorCode =
   | "datev_empty"
   | "return_quarantine_unavailable"
   | "payables_configuration"
+  | "supplier_payment_draft_mismatch"
   | "server"
   | "unknown";
 
@@ -169,6 +170,7 @@ const KNOWN: ApiErrorCode[] = [
   "datev_empty",
   "return_quarantine_unavailable",
   "payables_configuration",
+  "supplier_payment_draft_mismatch",
   "authentication_required",
   "permission_denied",
   "company_inactive",

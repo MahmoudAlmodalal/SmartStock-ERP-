@@ -171,23 +171,38 @@ def invoice_payments(invoice, company):
     )
 
 
+def _payment_draft_matches(entry, invoice_name, invoice, company, account, amount):
+    if (entry.payment_type != "Pay" or entry.company != company or entry.party_type != "Supplier"
+        or entry.party != invoice.supplier or entry.paid_from != account or entry.paid_from_account_currency != invoice.currency
+        or entry.paid_to_account_currency != invoice.currency or not entry.references):
+        return False
+    if any(row.reference_doctype != "Purchase Invoice" or row.reference_name != invoice_name for row in entry.references):
+        return False
+    try:
+        parts = [Decimal(str(row.allocated_amount)) for row in entry.references]
+        paid = Decimal(str(entry.paid_amount))
+        return (all(part.is_finite() and part > 0 for part in parts) and paid.is_finite()
+                and paid.quantize(CENT) == sum(parts, Decimal(0)).quantize(CENT) == amount)
+    except (InvalidOperation, ValueError):
+        return False
+
+
 def post_payment(access, order, reference, amount):
     settings = profile(access.company_id) or {}
     account = _account(settings.get("payment_account"), access.erpnext_company, account_type=["in", ["Bank", "Cash"]])
     from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 
     with _as_erpnext():
-        invoice = frappe.db.get_value("Purchase Invoice", order.purchase_invoice, ["company", "docstatus", "outstanding_amount", "currency"], as_dict=True, for_update=True)
+        invoice = frappe.db.get_value("Purchase Invoice", order.purchase_invoice,
+                                      ["company", "supplier", "docstatus", "outstanding_amount", "currency"], as_dict=True, for_update=True)
         if not invoice or invoice.company != access.erpnext_company or invoice.docstatus != 1:
             raise AccessError("order_state", 409, "The supplier invoice is not posted in this company.")
         if amount > Decimal(str(invoice.outstanding_amount)).quantize(CENT):
             raise _invalid("amount", "The recorded payment cannot exceed the outstanding amount.")
         entry = get_payment_entry("Purchase Invoice", order.purchase_invoice, bank_account=account, party_amount=float(amount))
-        allocated = sum((Decimal(str(row.allocated_amount)) for row in entry.references), Decimal(0)).quantize(CENT)
-        if (entry.paid_from != account or entry.paid_from_account_currency != invoice.currency
-                or entry.paid_to_account_currency != invoice.currency
-                or Decimal(str(entry.paid_amount)).quantize(CENT) != amount or allocated != amount):
-            raise AccessError("payables_configuration", 409, "The payment account must match the invoice currency and the recorded amount.")
+        if not _payment_draft_matches(entry, order.purchase_invoice, invoice, access.erpnext_company, account, amount):
+            raise AccessError("supplier_payment_draft_mismatch", 409,
+                              "The draft did not match the approved invoice and payment details. This attempt posted no payment.")
         entry.reference_no = reference
         entry.reference_date = frappe.utils.nowdate()
         entry.flags.ignore_permissions = True

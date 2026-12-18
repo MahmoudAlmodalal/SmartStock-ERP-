@@ -5753,6 +5753,21 @@ if (results.every(([, ok]) => ok)) {
     const paymentBill = await fixturePostReply(finance, "record_supplier_invoice", () => paidRow.locator('[data-test="invoice-save"]').click());
     assert.ok(paymentBill.data.purchase_invoice && !paymentBill.data.payment_entry);
 
+    // Simulate the explicit pre-post refusal; this intercepted request must not reach ERPNext.
+    const refuseDraft = url => url.pathname.endsWith(".record_supplier_payment");
+    await finance.route(refuseDraft, route => route.fulfill({
+      status: 409, json: { error: { code: "supplier_payment_draft_mismatch" } },
+    }), { times: 1 });
+    await paidRow.locator('[data-test="supplier-payment-amount"]').fill("١٫٢٥");
+    await paidRow.locator('[data-test="supplier-payment-reference"]').fill("FIXTURE-REFUSED-PAYMENT");
+    await paidRow.locator('[data-test="supplier-payment-submit"]').click();
+    const draftAlert = finance.locator('[data-test="catalog-error"]');
+    await draftAlert.getByText(/This attempt posted no payment/).waitFor();
+    check("real: an explicit supplier payment draft refusal is explained without a pending or confirmed entry",
+      await finance.locator('[data-test="supplier-payment-pending"],[data-test="supplier-payment-confirmed"]').count() === 0 &&
+      await paidRow.locator('[data-test="supplier-payment-submit"]').isEnabled() &&
+      (await paidRow.locator('[data-test="supplier-outstanding"]').innerText()).includes("5"));
+
     let paymentPosts = 0;
     const observePayments = request => { if (isFixturePost(request, "record_supplier_payment")) ++paymentPosts; };
     finance.on("request", observePayments);
