@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, type Order } from "./api";
+import { api, ApiError, type Invoice, type Order } from "./api";
 import Orders from "./Orders.vue";
 import { t } from "./i18n";
 
@@ -163,6 +163,50 @@ describe("order pick list selection", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(root.querySelector('[data-test="order-cancel-readback"]')?.textContent).toContain(t("orderCancelStagingObserved"));
     expect(root.querySelector('[data-test="order-cancel-pending"]')).toBeNull();
+  });
+
+  it.each([
+    ["a different invoice", { invoice: "SIN-OTHER" }],
+    ["a different destination", { destination: "other" }],
+    ["a blank posting reference", { external_reference: "   " }],
+  ])("keeps the previous state when an accounting reply contains %s", async (_label, mismatch) => {
+    const sale = { ...order("A"), status: "dispatched", sales_invoice: "SIN-1" };
+    vi.spyOn(api, "orders").mockResolvedValue({ orders: [sale], total: 1 });
+    const invoice: Invoice = {
+      order_id: "A", invoice: "SIN-1", delivery_note: "DN-1", currency: "EUR", total: "20.00",
+      synchronization: { status: "needs_reconciliation", destination: "default", external_reference: null }, lines: [],
+    };
+    const confirmed = { invoice: invoice.invoice, status: "confirmed", destination: "default", external_reference: "EXT-SAVED" };
+    const read = vi.spyOn(api, "getInvoice").mockResolvedValueOnce(invoice)
+      .mockResolvedValueOnce({ ...invoice, synchronization: confirmed });
+    const retry = vi.spyOn(api, "retryTransfer").mockResolvedValueOnce({ ...confirmed, ...mismatch });
+    await mount();
+    const button = (name: string) => row("A").querySelector<HTMLButtonElement>(`[data-test="${name}"]`)!;
+    button("invoice-show").click();
+    await flush();
+    const earlier = row("A").querySelector<HTMLSelectElement>('[data-test="transfer-earlier"]')!;
+    earlier.value = "posted";
+    earlier.dispatchEvent(new Event("change"));
+    await flush();
+    const reference = row("A").querySelector<HTMLInputElement>('[data-test="transfer-reference"]')!;
+    reference.value = "EXT-REVIEWED";
+    reference.dispatchEvent(new Event("input"));
+    await flush();
+    button("transfer-retry").click();
+    await flush();
+    expect(retry).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      company_id: "fixture-company", invoice: "SIN-1", earlier_posting: "posted", external_reference: "EXT-REVIEWED",
+    }));
+    expect(earlier.value).toBe("");
+    expect(button("transfer-retry").disabled).toBe(true);
+    expect(row("A").querySelector('[data-test="transfer-unverified"]')).not.toBeNull();
+    expect(row("A").querySelector('[data-test="invoice-external"]')).toBeNull();
+    button("transfer-refresh").click();
+    await flush();
+    expect(read.mock.calls).toEqual([["fixture-company", "A", undefined], ["fixture-company", "A", undefined]]);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(row("A").querySelector('[data-test="transfer-unverified"]')).toBeNull();
+    expect(row("A").querySelector('[data-test="invoice-external"]')?.textContent).toContain("EXT-SAVED");
   });
 
   it("refreshes the list without sending an acknowledged order change again", async () => {
