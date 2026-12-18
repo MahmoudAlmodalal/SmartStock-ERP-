@@ -810,6 +810,7 @@ function viewRecordedReceipt() {
 }
 
 function retryPending() {
+  if (receiptResultBusy.value || busy.value || expired.value || offline.value) return;
   receiptDiscardError.value = false;
   if (pending.value) return send(pending.value);
 }
@@ -1019,7 +1020,7 @@ const movementColumns=computed(()=>[
               data-test="receipt-check-result" @click="checkPendingReceipt">{{ t(receiptResultBusy ? "loading" : "pendingCheckResult") }}</button>
             <button v-if="receiptResultCheck?.status === 'recorded'" :class="[button, 'border border-slate-500']"
               :disabled="busy || expired || receiptResultBusy" data-test="view-recorded-receipt" @click="viewRecordedReceipt">{{ t("viewRecordedReceipt") }}</button>
-            <button :class="[button, 'bg-blue-700 text-white']" :disabled="busy || expired" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
+            <button :class="[button, 'bg-blue-700 text-white']" :disabled="receiptResultBusy || busy || expired || offline" data-test="retry-pending" @click="retryPending">{{ t("pendingRetry") }}</button>
             <button :class="[button, 'border border-slate-500']" :disabled="busy || receiptResultBusy"
               data-test="discard-pending-receipt" @click="discardPending">{{ t("pendingDiscard") }}</button>
           </div>
