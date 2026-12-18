@@ -232,8 +232,42 @@ check("real: the new receipt stays blocked after reloading an unresolved referen
     check("real: check a lost receipt acknowledgment without replaying or clearing the pending operation",
       writes === 0 && await page.locator('[data-test="pending"]').isVisible() &&
       await page.locator('[data-test="retry-pending"]').isEnabled());
+    let warned = false;
+    page.once("dialog", async dialog => {
+      warned = /does not reverse any stock/i.test(dialog.message());
+      await dialog.dismiss();
+    });
+    await page.locator('[data-test="discard-pending-receipt"]').click();
+    assert.ok(warned);
+    check("real: cancelling discard keeps the original receipt reference available without a stock write",
+      writes === 0 && await page.locator('[data-test="pending"]').isVisible());
   } finally {
     page.off("request", tally);
+  }
+}
+
+// Verify that the read-only recovery works independently of the original tab's retry.
+{
+  const viewer = await context.newPage();
+  let writes = 0;
+  viewer.on("request", request => { if (isFixturePost(request, "post_receipt")) writes++; });
+  try {
+    await viewer.goto(page.url());
+    const pending = viewer.locator('[data-test="pending"]');
+    await pending.locator('[data-test="receipt-check-result"]').click();
+    await pending.locator('[data-test="view-recorded-receipt"]').click();
+    const receipt = viewer.locator('[data-test="done"]');
+    await receipt.locator('[data-test="receipt-read-only"]').waitFor();
+    assert.ok((await receipt.innerText()).includes(sent.data.movement_id));
+    await viewer.reload();
+    await viewer.locator('[data-test="review"]').waitFor();
+    const recoveryShelf = await readShelf();
+    check("real: opening a recorded receipt releases the pending reference without sending a stock write",
+      await pending.count() === 0 && writes === 0 &&
+      recoveryShelf.quantity === beforeReceipt.quantity + 3 &&
+      recoveryShelf.movements.filter(row => row.operation_ref === sent.body.operation_ref).length === 1);
+  } finally {
+    await viewer.close();
   }
 }
 const replay = await fixturePostReply(page, "post_receipt", () => page.click('[data-test="retry-pending"]'));
