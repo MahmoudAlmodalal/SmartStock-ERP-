@@ -4717,6 +4717,30 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         await rows.nth(1).getByText("0", { exact: true }).isVisible() &&
         (await rows.first().getByText("North Receiving · A-01", { exact: true }).count()) === 1 &&
         !(await rows.first().innerText()).includes("+-"));
+      const movementReads = [];
+      const record = request => {
+        const url = new URL(request.url());
+        const endpoint = url.pathname.split(".").at(-1);
+        if (["list_movements", "list_balances", "list_locations", "list_products"].includes(endpoint)) {
+          movementReads.push([request.method(), endpoint, url.searchParams.get("page")]);
+        }
+      };
+      const hash = new URL(page.url()).hash;
+      page.on("request", record);
+      try {
+        const latest = history.getByRole("button", { name: "Refresh latest movements", exact: true });
+        await Promise.all([
+          page.waitForResponse(response => isHistoryPage(new URL(response.url()), "1") && response.ok()),
+          latest.evaluate(button => { button.click(); button.click(); }),
+        ]);
+        await rows.first().getByText("+12", { exact: true }).waitFor();
+        check("reloading the latest movement page from older history makes one read and leaves Stock filters unchanged",
+          JSON.stringify(movementReads) === JSON.stringify([["GET", "list_movements", "1"]]) &&
+          new URL(page.url()).hash === hash &&
+          await history.getByRole("heading", { name: "Stock movement history" }).isVisible());
+      } finally {
+        page.off("request", record);
+      }
     } finally {
       await page.unroute(secondPage, mixedDirectionFixture);
     }

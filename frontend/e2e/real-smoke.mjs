@@ -334,6 +334,40 @@ await shot("real-balances-after-reload");
     page.off("request", trackRefresh);
   }
 
+  {
+    const latest = page.locator('[data-test="movement-latest"]');
+    await latest.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-test="movement-latest"]')?.disabled);
+    const requests = [];
+    const track = request => {
+      const url = new URL(request.url());
+      const endpoint = url.pathname.split(".").at(-1);
+      if (url.origin === BASE && ["list_movements", "list_balances", "list_locations", "list_products"].includes(endpoint)) {
+        requests.push([request.method(), endpoint, url.searchParams.get("page")]);
+      }
+    };
+    const selectedRoute = new URL(page.url()).hash;
+    page.on("request", track);
+    try {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.origin === BASE && url.pathname.endsWith(".list_movements") &&
+            url.searchParams.get("company_id") === receiptScope.company_id &&
+            url.searchParams.get("page") === "1" && response.ok();
+        }),
+        latest.evaluate(button => { button.click(); button.click(); }),
+      ]);
+      assert.equal((await response.json()).message.page, 1);
+      await page.waitForFunction(() => !document.querySelector('[data-test="movement-latest"]')?.disabled);
+      assert.deepEqual(requests, [["GET", "list_movements", "1"]]);
+      assert.equal(new URL(page.url()).hash, selectedRoute);
+      check("real: refreshing latest Stock movements sends one isolated read despite two clicks", true);
+    } finally {
+      page.off("request", track);
+    }
+  }
+
   const transientSearch = isBalanceSearch("RAM-001");
   const reads = [];
   const record = request => {

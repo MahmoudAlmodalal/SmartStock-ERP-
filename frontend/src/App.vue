@@ -975,7 +975,11 @@ const movementColumns=computed(()=>[
         </section>
 
         <section v-if="view === 'receiving' || view === 'stock'" class="rounded border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" data-test="movement-history">
-          <h2 class="mb-2 text-lg font-semibold">{{ t("movements") }}</h2>
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-lg font-semibold">{{ t(view === "stock" ? "stockMovements" : "movements") }}</h2>
+            <button v-if="view === 'stock'" type="button" class="action" :disabled="movementBusy || expired || offline"
+              data-test="movement-latest" @click="refreshStockMovements(1)">{{ t("refreshLatestMovements") }}</button>
+          </div>
           <template v-if="view === 'stock'">
             <p v-if="movementBusy" role="status" class="text-sm">{{ t("loading") }}</p>
             <div v-else-if="movementFailed" role="alert">{{ t("loadFailed") }}
@@ -985,7 +989,7 @@ const movementColumns=computed(()=>[
               :disabled="movementBusy || expired || offline" @change="refreshStockMovements" />
           </template>
           <div v-show="view !== 'stock' || (!movementBusy && !movementFailed)">
-            <p v-if="!movements.length" class="text-sm">{{ t("noMovements") }}</p>
+            <p v-if="!movements.length" class="text-sm">{{ t(view === "stock" ? "noStockMovements" : "noMovements") }}</p>
             <RecordTable v-else :key="companyId" :company="companyId" category="movements-table" :rows="movements"
               :columns="movementColumns" :identify="m=>m.movement_id" test="movement"/>
           </div>
