@@ -184,6 +184,7 @@ const de: typeof en = {
   total: "Gesamt",
   noBalances: "Noch kein Bestand.",
   movements: "Letzte Wareneingänge",
+  recentStockMovements: "Letzte Bestandsbewegungen",
   stockMovements: "Bestandsbewegungen",
   viewMovements: "Bewegungen",
   viewProductMovements: "Bewegungen für {sku} anzeigen",

@@ -147,6 +147,14 @@ On the shipment's quote form, enter the measured weight in kilograms and the thr
 
 On the correct supplier order, open the preview for selected received lines. Choose the original receipt row and enter the number of units to review. For example, `١` previews one unit at the original receipt rate. An empty, zero, fractional, or over-remaining quantity cannot produce a selected-line preview. Check the SKU, quantity, original rate and subtotal shown. The preview does not post a supplier invoice, make a payment, or change inventory.
 
+## Check a recent stock movement from Home
+
+In **Home**, check **Recent stock movements** for the SKU, warehouse, shelf, unit and signed quantity. A plus means stock was added at that shelf; a minus means it was removed. The cards are a short list, not your full movement history. For older entries, use **Stock** and open the movement history.
+
+If the warehouse and shelf are shown as a link, use it to open that exact shelf in the current company. This reads the shelf as it is now, not its historical balance when the movement posted. Two warehouses can both have an A-01, so check the warehouse name as well as the code. While the list is loading, wait for the read to finish. An empty result means that no movements were returned for the current company and assigned warehouses. A failed read is not an empty result; use **Retry** to reload the records you can see.
+
+The [isolated ERPNext shelf exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50453669795) followed the assigned receiver's posted movement to the exact shelf without changing the receiver's permissions.
+
 ## Enter a direct stock count on an Arabic keyboard
 
 Only use the direct entry where company policy permits it. Select the exact SKU and shelf, then type the physically observed whole number from 0 to 1,000,000. `٤٩٩` means 499; an explicit `٠` means zero stock observed. A blank field, fraction, thousands separator, or above-limit number cannot be submitted. If a reply is interrupted, retry the existing count rather than creating another. The supervised blind-count and recount requirements do not change.

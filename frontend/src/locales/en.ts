@@ -182,6 +182,7 @@ export default {
   total: "Total",
   noBalances: "No stock yet.",
   movements: "Recent receipts",
+  recentStockMovements: "Recent stock movements",
   stockMovements: "Stock movement history",
   viewMovements: "Movements",
   viewProductMovements: "View movements for {sku}",

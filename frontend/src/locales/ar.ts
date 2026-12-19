@@ -184,6 +184,7 @@ const ar: typeof en = {
   total: "الإجمالي",
   noBalances: "لا يوجد مخزون بعد.",
   movements: "آخر عمليات الاستلام",
+  recentStockMovements: "أحدث حركات المخزون",
   stockMovements: "سجل حركات المخزون",
   viewMovements: "الحركات",
   viewProductMovements: "عرض حركات الصنف {sku}",

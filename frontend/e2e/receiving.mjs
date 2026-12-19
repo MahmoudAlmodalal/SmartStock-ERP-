@@ -4660,7 +4660,7 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await movementPage.click('[data-test="nav-home"]');
     await request;
     const busy = movementSection.getByRole("status");
-    const empty = movementSection.getByText("No receipts yet.", { exact: true });
+    const empty = movementSection.getByText("No stock movements yet.", { exact: true });
     await busy.waitFor();
     assert.equal(await empty.count(), 0);
     assert.equal(await movementSection.locator('[data-test="dashboard-movement"]').count(), 0);
@@ -4669,6 +4669,56 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("Dashboard movements distinguish a delayed read from a verified empty result", await busy.count() === 0);
   } finally {
     release();
+    await movementPage.close();
+  }
+}
+
+// Recent movement cards must stay scoped to the selected company.
+{
+  const movementPage = await open("both");
+  const companies = movementPage.locator('[data-test="company"]');
+  const [companyA, companyB] = await companies.locator("option").evaluateAll(options => options.map(option => option.value));
+  assert.ok(companyA && companyB && companyA !== companyB);
+  const movementUrl = company => url => url.pathname.endsWith(".list_movements") &&
+    url.searchParams.get("company_id") === company && !url.searchParams.has("product_id");
+  const movementSection = movementPage.locator('[data-test="dashboard-movements"]');
+  const fixture = (sku, warehouse) => ({ message: {
+    total: 1, page: 1, page_size: 10, movements: [
+      { movement_id: sku, product_id: sku, sku, warehouse_id: warehouse, warehouse_name: warehouse,
+        location_id: sku, location_code: "A-01", posted_at: "2027-01-01T02:00:00Z", type: "receipt",
+        operation_ref: null, actor: null, unit: "pcs", quantity: "3" },
+    ],
+  } });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let stockWrites = 0;
+  const trackWrites = request => { if (isFixturePost(request, "post_receipt")) stockWrites++; };
+  movementPage.on("request", trackWrites);
+  try {
+    await movementPage.route(movementUrl(companyA), async route => {
+      await held;
+      await route.fulfill({ status: 200, json: fixture("OLD-SYNTHETIC-SKU", "Old company fixture warehouse") });
+    }, { times: 1 });
+    await movementPage.route(movementUrl(companyB), route => route.fulfill({
+      status: 200, json: fixture("CURRENT-SYNTHETIC-SKU", "Current company fixture warehouse"),
+    }), { times: 1 });
+    const requested = movementPage.waitForRequest(r => movementUrl(companyA)(new URL(r.url())), { timeout: 15000 });
+    await movementPage.click('[data-test="nav-home"]');
+    await requested;
+    await movementSection.getByRole("status").waitFor();
+    await companies.selectOption(companyB);
+    const current = movementSection.getByText("CURRENT-SYNTHETIC-SKU", { exact: true });
+    await current.waitFor();
+    const oldReply = movementPage.waitForResponse(r => movementUrl(companyA)(new URL(r.url())), { timeout: 15000 });
+    release();
+    await (await oldReply).finished();
+    await movementPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("Dashboard recent movements ignore late results from the previous company",
+      (await companies.inputValue()) === companyB && await current.isVisible() &&
+      await movementSection.getByText("OLD-SYNTHETIC-SKU", { exact: true }).count() === 0 && stockWrites === 0);
+  } finally {
+    release();
+    movementPage.off("request", trackWrites);
     await movementPage.close();
   }
 }

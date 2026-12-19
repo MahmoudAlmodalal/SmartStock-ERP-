@@ -231,10 +231,10 @@ async function persist(shared=false) {
         </dl>
       </section>
       <section v-if="inventory" class="panel" data-test="dashboard-movements">
-        <h3><Clock :size="19"/>{{ t("movements") }}</h3>
+        <h3><Clock :size="19"/>{{ t("recentStockMovements") }}</h3>
         <p v-if="movementBusy" role="status" class="subtle">{{ t("loading") }}</p>
         <button v-else-if="stockFailed" @click="$emit('retry')">{{ t("loadFailed") }} {{ t("retry") }}</button>
-        <p v-else-if="!movements.length" class="subtle">{{ t("noMovements") }}</p>
+        <p v-else-if="!movements.length" class="subtle">{{ t("noStockMovements") }}</p>
         <template v-else>
           <div v-for="m in movements.slice(0,5)" :key="m.movement_id" class="dash-row flex-wrap" data-test="dashboard-movement">
             <span class="min-w-0 break-words">

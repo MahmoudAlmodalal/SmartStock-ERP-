@@ -46,6 +46,7 @@ describe("dashboard recent stock movements", () => {
     await flush();
     const section = root.querySelector('[data-test="dashboard-movements"]')!;
     const cards = () => [...section.querySelectorAll('[data-test="dashboard-movement"]')];
+    expect(section.querySelector("h3")?.textContent).toBe(t("recentStockMovements"));
     expect(cards()).toHaveLength(5);
     expect(cards()[0].textContent).toContain("RAM-0");
     expect(cards()[0].textContent).toContain("North Receiving · A-01");
@@ -78,7 +79,7 @@ describe("dashboard recent stock movements", () => {
     reading.value = true;
     await flush();
     expect(section.querySelector('[role="status"]')?.textContent).toBe(t("loading"));
-    expect(section.textContent).not.toContain(t("noMovements"));
+    expect(section.textContent).not.toContain(t("noStockMovements"));
     expect(section.querySelector("button")).toBeNull();
     expect(cards()).toHaveLength(0);
     movements.value = [movements.value[1]];

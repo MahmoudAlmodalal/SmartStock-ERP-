@@ -51,6 +51,10 @@ A separate local Arabic-phone browser test simulated an empty second page of rep
 
 [The disposable ERPNext check](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50031204092) rejected a fractional Arabic keypad entry, then read **١** as one whole unit for the selected serialized item. Saving recorded one draft line, not a stock movement. All 253 browser checks and the second-site restore passed. See [how to enter a quantity with an Arabic keyboard](runbook.md#enter-a-shared-receiving-quantity-on-an-arabic-keyboard).
 
+### Recent stock movements on the Dashboard
+
+The [isolated ERPNext movement exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50452028008) used the assigned receiver's posted receipt to verify the Dashboard SKU, warehouse, shelf and signed quantity against the ledger response. The [follow-up shelf exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50453669795) opened exactly one shelf in the same company and its matching warehouse, using the same assigned actor. It passed 369 Frappe tests, 316 browser checks and the second-site restore. A [455-check mock browser run](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50456467050) held the movement read and confirmed that the Dashboard shows loading until an empty result is returned. These checks neither broadened the receiver's permissions nor used live warehouse data. See [checking a recent stock movement](runbook.md#check-a-recent-stock-movement-from-home).
+
 ### Arabic keypad quantities in a direct shelf receipt
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50033972999) rejected **٣٫٥** before confirmation, then posted **٣** as three whole units after explicit review and confirmation. After a lost reply and page reload, retry returned the original movement. The ledger gained one movement and the selected shelf gained three units. All 254 browser checks and the second-site restore passed. See [the direct receiving steps](runbook.md#enter-a-direct-receiving-quantity-on-an-arabic-keyboard).
