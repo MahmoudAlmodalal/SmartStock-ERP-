@@ -68,7 +68,7 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(print_invoice(COMPANY_A, order, "pdf")["document"], "invoice")
 
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
-        """Prove #20's COGS inputs without treating illustrative revenue or freight as recorded."""
+        """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
         from datetime import timedelta
 
@@ -159,14 +159,83 @@ class TestInvoice(IntegrationTestCase):
                 returned_value = movement("Delivery Note", returned.name, 1, 60)
                 self.assertEqual([expense(doc) for doc in (first, second, returned)],
                                  [money(120), money(60), money(-60)])
+                from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return as invoice_return
+
+                tax_parent = frappe.db.get_value("Account", {"company": company, "root_type": "Liability",
+                    "parent_account": ["is", "not set"], "is_group": 1}, "name")
+                income = frappe.db.get_value("Company", company, "default_income_account")
+                self.assertTrue(tax_parent and income)
+                tax_account = frappe.get_doc({"doctype": "Account", "account_name": f"Synthetic order tax {seed}",
+                    "company": company, "parent_account": tax_parent, "account_type": "Tax", "is_group": 0
+                }).insert(ignore_permissions=True).name
+                freight_item = frappe.get_doc({"doctype": "Item", "item_code": f"SYNTH-BILLED-FREIGHT-{seed}",
+                    "item_name": "Synthetic billed freight", "item_group": frappe.db.get_value("Item", item, "item_group"),
+                    "stock_uom": unit, "is_stock_item": 0, "is_sales_item": 1,
+                }).insert(ignore_permissions=True).name
+                taxes = [{"charge_type": "On Net Total", "account_head": tax_account, "rate": 10,
+                          "description": "Synthetic demonstration tax", "cost_center": center}]
+                stock_before_invoice = ledger()
+
+                def bill(shipment):
+                    sold = shipment.items[0]
+                    return submit({"doctype": "Sales Invoice", "company": company, "customer": customer,
+                                   "currency": currency, "conversion_rate": 1, "update_stock": 0,
+                                   **stamp(4), "due_date": stamp(4)["posting_date"], "taxes": taxes,
+                                   "items": [{"item_code": item, "qty": sold.qty, "rate": sold.rate,
+                                              "delivery_note": shipment.name, "dn_detail": sold.name,
+                                              "income_account": income, "cost_center": center, "warehouse": warehouse},
+                                             {"item_code": freight_item, "qty": 1, "rate": 10,
+                                              "income_account": income, "cost_center": center}]})
+
+                a_bill, b_bill = bill(first), bill(second)
+                self.assertEqual([(doc.items[0].delivery_note, doc.items[0].dn_detail, doc.items[0].qty, doc.update_stock)
+                                  for doc in (a_bill, b_bill)],
+                                 [(first.name, first.items[0].name, 2, 0), (second.name, second.items[0].name, 1, 0)])
+                self.assertEqual([tuple(map(money, (doc.net_total, doc.total_taxes_and_charges, doc.grand_total)))
+                                  for doc in (a_bill, b_bill)], [(money(210), money(21), money(231)),
+                                                               (money(110), money(11), money(121))])
+                credit = invoice_return(a_bill.name)
+                goods = [line for line in credit.items if line.item_code == item]
+                self.assertEqual(len(goods), 1)
+                self.assertEqual(goods[0].sales_invoice_item, a_bill.items[0].name)
+                credit.set("items", goods)
+                credit.items[0].qty = returned.items[0].qty
+                credit.update({**stamp(4), "update_stock": 0})
+                credit.flags.ignore_permissions = True
+                credit.insert()
+                credit.submit()
+                self.assertEqual((credit.return_against, credit.update_stock, credit.docstatus), (a_bill.name, 0, 1))
+                self.assertEqual(tuple(map(money, (credit.net_total, credit.total_taxes_and_charges, credit.grand_total))),
+                                 (money(-100), money(-10), money(-110)))
+                self.assertEqual(ledger(), stock_before_invoice)
+
+                def posted(doc, account):
+                    gl = frappe.get_all("GL Entry", filters={"company": company, "account": account,
+                        "voucher_type": "Sales Invoice", "voucher_no": doc.name, "is_cancelled": 0},
+                        fields=["credit", "debit"])
+                    self.assertTrue(gl)
+                    return sum((money(line.credit) - money(line.debit) for line in gl), Decimal("0.00"))
+
+                self.assertEqual([posted(doc, income) for doc in (a_bill, b_bill, credit)],
+                                 [money(210), money(110), money(-100)])
+                self.assertEqual([posted(doc, tax_account) for doc in (a_bill, b_bill, credit)],
+                                 [money(21), money(11), money(-10)])
+                self.assertEqual([expense(doc) for doc in (first, second, returned)],
+                                 [money(120), money(60), money(-60)])
+                goods_total = sum(money(doc.items[0].net_amount) for doc in (a_bill, b_bill))
+                freight_billed = sum(money(doc.items[1].net_amount) for doc in (a_bill, b_bill))
+                issued = -money(credit.net_total)
             calculation = order_profitability(
-                currency, billed_goods="300.00", billed_freight="20.00", issued_credits="100.00",
+                currency, billed_goods=str(goods_total), billed_freight=str(freight_billed), issued_credits=str(issued),
                 shipped_cogs=str(sent_value), returned_cogs=str(returned_value),
             )
+            self.assertEqual(calculation["net_revenue"], money(220))
             self.assertEqual((calculation["net_cogs"], calculation["gross_profit"]), (money(120), money(100)))
             self.assertTrue(calculation["provisional"])
             self.assertIsNone(calculation["contribution_after_freight"])
         print("PASS split delivery and linked physical return reconcile 180 shipped and 60 returned across Stock Ledger and COGS",
+              flush=True)
+        print("PASS split invoices and linked credit reconcile net revenue 220 and tax 22 without changing stock or cost",
               flush=True)
 
     def test_native_receivables_cutoff_survives_next_day_customer_payment(self):
