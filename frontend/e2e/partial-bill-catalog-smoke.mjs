@@ -100,6 +100,15 @@ async function checkNativePreview(finance, viewer, panel, reviewResponse) {
     lines: [{ receipt_line_id: lot.receipt_line_id, quantity: 4 }] }]);
   const output = panel.locator('[data-test="partial-bill-native-result"]');
   await output.waitFor();
+  const displayed = output.locator('[data-test="partial-bill-native-result-line"]');
+  assert.equal(await displayed.count(), 1);
+  const details = await displayed.innerText();
+  assert.ok(details.includes(lot.stock_entry), "The verified receipt movement must remain identifiable.");
+  assert.ok(details.includes("SYNTH-NATIVE-BILL-PREVIEW"), "The selected item SKU must be visible.");
+  assert.match(details, /Quantity:\s*4(?![0-9])/);
+  assert.match(details, /Original unit rate:\s*10(?:\.0+)? EUR/);
+  assert.match(details, /Line subtotal:\s*40\.00 EUR/);
+  assert.doesNotMatch(details, /44\.00 EUR/);
   assert.match(await output.innerText(), /Subtotal before tax and charges:.*40\.00 EUR.*ERPNext estimated total including tax:.*44\.00 EUR/s);
   assert.equal(await finance.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
@@ -115,6 +124,7 @@ async function checkNativePreview(finance, viewer, panel, reviewResponse) {
   assert.equal(viewer.previewRequests.length, 1);
   assert.deepEqual([...finance.blocked, ...viewer.blocked], []);
   console.log("PASS dedicated Catalog shows exact native preview total only for authorized fixture Finance");
+  console.log("PASS native Catalog preview shows exact receipt SKU quantity original rate and subtotal separately from tax");
 }
 
 try {
