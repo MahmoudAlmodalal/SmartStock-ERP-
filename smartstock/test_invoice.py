@@ -67,6 +67,108 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(ledger(), moves)
             self.assertEqual(print_invoice(COMPANY_A, order, "pdf")["document"], "invoice")
 
+    def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
+        """Prove #20's COGS inputs without treating illustrative revenue or freight as recorded."""
+        import re
+        from datetime import timedelta
+
+        from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
+        from smartstock.orders import _as_erpnext
+        from smartstock.profitability import order_profitability
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Split cost rehearsal requires a disposable fixture site.")
+
+        def money(value):
+            return Decimal(str(value)).quantize(Decimal("0.01"))
+
+        clock = frappe.utils.now_datetime().replace(microsecond=0) - timedelta(minutes=4)
+
+        def stamp(offset):
+            when = clock + timedelta(minutes=offset)
+            return {"posting_date": when.date(), "posting_time": when.time().isoformat(), "set_posting_time": 1}
+
+        def submit(values):
+            doc = frappe.get_doc(values)
+            doc.flags.ignore_permissions = True
+            doc.insert()
+            doc.submit()
+            self.assertEqual(doc.docstatus, 1)
+            return doc
+
+        with signed_in_as(ADMINISTRATOR):
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            self.assertEqual(company, "Fixture Company A")
+            currency, center = frappe.db.get_value("Company", company, ["default_currency", "cost_center"])
+            self.assertEqual(currency, "EUR")
+            cogs_account = frappe.db.get_value("Account", {"company": company, "account_type": "Cost of Goods Sold",
+                                                          "is_group": 0}, "name")
+            warehouse = frappe.db.get_value("SmartStock Location", LOCATION_A1_A01, "erpnext_warehouse")
+            seed = uuid4().hex[:10]
+            product = create_product({"company_id": COMPANY_A, "sku": f"SYNTH-COGS-{seed}", "approved_rate": "100",
+                                      "name": "Synthetic split margin item", "unit_code": "pcs"})["product_id"]
+            item = frappe.db.get_value("SmartStock Company Product", {"name": product, "company": COMPANY_A}, "item")
+            unit = frappe.db.get_value("Item", item, "stock_uom")
+            customer_id = create_customer({"company_id": COMPANY_A, "display_name": f"Synthetic margins {seed}",
+                                           "shipping_address": "Fixture address", "destination_country": "DE"})["customer_id"]
+            customer = frappe.db.get_value(CUSTOMER, customer_id, "erp_customer")
+            self.assertTrue(center and cogs_account and warehouse and item and unit and customer)
+            with _as_erpnext():
+                receipt = submit({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt",
+                                  "company": company, "to_warehouse": warehouse, "posting_date": stamp(0)["posting_date"],
+                                  "posting_time": stamp(0)["posting_time"], "set_posting_time": 1,
+                                  "items": [{"item_code": item, "qty": 3, "basic_rate": 60,
+                                             "set_basic_rate_manually": 1, "t_warehouse": warehouse}]})
+
+                def ship(quantity, offset):
+                    return submit({"doctype": "Delivery Note", "company": company, "customer": customer,
+                                   "currency": currency, "conversion_rate": 1, **stamp(offset),
+                                   "items": [{"item_code": item, "qty": quantity, "rate": 100, "warehouse": warehouse,
+                                              "uom": unit, "stock_uom": unit, "conversion_factor": 1,
+                                              "expense_account": cogs_account, "cost_center": center}]})
+
+                first, second = ship(2, 1), ship(1, 2)
+                returned = make_sales_return(first.name)
+                self.assertEqual((returned.return_against, len(returned.items)), (first.name, 1))
+                self.assertEqual(returned.items[0].dn_detail, first.items[0].name)
+                returned.items[0].qty = -1
+                returned.update(stamp(3))
+                returned.flags.ignore_permissions = True
+                returned.insert()
+                returned.submit()
+                self.assertEqual((returned.docstatus, returned.customer), (1, customer))
+                self.assertEqual(frappe.db.get_value("Bin", {"item_code": item, "warehouse": warehouse}, "actual_qty"), 1)
+
+                def movement(doctype, name, qty, value):
+                    rows = frappe.get_all("Stock Ledger Entry", filters={"company": company, "item_code": item,
+                        "warehouse": warehouse, "voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
+                        fields=["actual_qty", "stock_value_difference"])
+                    self.assertEqual([(row.actual_qty, money(row.stock_value_difference)) for row in rows],
+                                     [(qty, money(value))])
+                    return money(rows[0].stock_value_difference)
+
+                def expense(note):
+                    postings = frappe.get_all("GL Entry", filters={"company": company, "voucher_type": "Delivery Note",
+                        "voucher_no": note.name, "account": cogs_account, "is_cancelled": 0}, fields=["debit", "credit"])
+                    self.assertTrue(postings)
+                    return sum((money(row.debit) - money(row.credit) for row in postings), Decimal("0.00"))
+
+                movement("Stock Entry", receipt.name, 3, 180)
+                sent_value = -(movement("Delivery Note", first.name, -2, -120) + movement("Delivery Note", second.name, -1, -60))
+                returned_value = movement("Delivery Note", returned.name, 1, 60)
+                self.assertEqual([expense(doc) for doc in (first, second, returned)],
+                                 [money(120), money(60), money(-60)])
+            calculation = order_profitability(
+                currency, billed_goods="300.00", billed_freight="20.00", issued_credits="100.00",
+                shipped_cogs=str(sent_value), returned_cogs=str(returned_value),
+            )
+            self.assertEqual((calculation["net_cogs"], calculation["gross_profit"]), (money(120), money(100)))
+            self.assertTrue(calculation["provisional"])
+            self.assertIsNone(calculation["contribution_after_freight"])
+        print("PASS split delivery and linked physical return reconcile 180 shipped and 60 returned across Stock Ledger and COGS",
+              flush=True)
+
     def test_native_receivables_cutoff_survives_next_day_customer_payment(self):
         """Read-back proof for #20; native settlement only, no external accounting transfer."""
         import re
