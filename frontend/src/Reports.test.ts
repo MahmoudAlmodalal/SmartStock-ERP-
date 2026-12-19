@@ -1,7 +1,7 @@
 import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./api";
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 import Reports from "./Reports.vue";
 
 let root: HTMLDivElement;
@@ -170,6 +170,51 @@ describe("stock ageing report download", () => {
     expect(load).toHaveBeenLastCalledWith("company-a", "2027-01-01", "2027-01-02");
     expect(dates.map(input => input.value)).toEqual(["2027-01-01", "2027-01-02"]);
     expect(download().disabled).toBe(false);
+  });
+
+  it.each([
+    { site: "Asia/Jerusalem", initial: "de", next: "ar", expected: "2026-12-20" },
+    { site: "Europe/Berlin", initial: "ar", next: "de", expected: "2026-12-19" },
+  ] as const)("keeps the $site cutoff independent of the operator language", async ({ site, initial, next, expected }) => {
+    const instant = new Date("2026-12-19T22:30:00Z");
+    vi.setSystemTime(instant);
+    const parts = new Intl.DateTimeFormat("en", {
+      timeZone: site, year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(instant);
+    const businessDate = ["year", "month", "day"].map(type => parts.find(part => part.type === type)!.value).join("-");
+    expect(businessDate).toBe(expected);
+    vi.mocked(api.operationsSummary).mockResolvedValue({
+      business_date: businessDate, period_start: "2026-12-01", period_end: businessDate,
+      sales: [], purchases: [], orders_waiting: 0, supplier_orders_waiting: 0,
+      stock: { on_hand: "3", reserved: "0", unavailable: "0", value: null, currency: "" },
+    });
+    const request = vi.spyOn(api, "stockAgeing").mockResolvedValue(report);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const previousLocale = locale.value;
+    try {
+      locale.value = initial;
+      await mount();
+      const dates = [...root.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+      expect(dates.map(input => input.value)).toEqual(["2026-12-01", expected]);
+      download().click();
+      await flush();
+      expect(request).toHaveBeenLastCalledWith("company-a", expected);
+
+      dates[1].value = "2026-12-18";
+      dates[1].dispatchEvent(new Event("input"));
+      await flush();
+      for (const language of [next, "en", initial] as const) {
+        locale.value = language;
+        await flush();
+        expect(dates.map(input => input.value)).toEqual(["2026-12-01", "2026-12-18"]);
+        expect(vi.mocked(api.operationsSummary)).toHaveBeenCalledTimes(1);
+      }
+      download().click();
+      await flush();
+      expect(request.mock.calls).toEqual([["company-a", expected], ["company-a", "2026-12-18"]]);
+    } finally {
+      locale.value = previousLocale;
+    }
   });
 
   it("starts manufacturing on the site month and preserves a manually chosen period", async () => {

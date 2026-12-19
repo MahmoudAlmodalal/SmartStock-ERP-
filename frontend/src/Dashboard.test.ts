@@ -1,7 +1,7 @@
 import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Movement } from "./api";
-import { movementQuantityFormat, t } from "./i18n";
+import { locale, movementQuantityFormat, t } from "./i18n";
 import Dashboard from "./Dashboard.vue";
 
 type Waiting = Awaited<ReturnType<typeof api.orders>>;
@@ -22,6 +22,42 @@ const rows = (reference: string): Waiting => ({
 
 describe("dashboard recent stock movements", () => {
   afterEach(() => { app?.unmount(); app = undefined; vi.restoreAllMocks(); });
+
+  it.each([
+    ["2026-12-20T00:30:00+02:00", "2026-12-19T23:59:00+02:00", "2026-12-20 00:30 +02:00"],
+    ["2026-12-19T23:30:00+01:00", "2026-12-19T22:59:00+01:00", "2026-12-19 23:30 +01:00"],
+  ])("keeps the underlying UTC order when displaying site time %s", async (laterSite, earlierSite, siteLabel) => {
+    vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not needed for these two movement rows"));
+    vi.spyOn(api, "preference").mockResolvedValue({ revision: 0, value: {} });
+    const latest = "2026-12-19T22:30:00Z";
+    const prior = "2026-12-19T21:59:00Z";
+    const entry = (id: string, utc: string, local: string): Movement => ({
+      movement_id: id, posted_at: utc, posted_at_site: local, type: "receipt", operation_ref: null,
+      actor: "", product_id: "fixture-product", sku: id, warehouse_id: "fixture-warehouse", warehouse_name: "Fixture",
+      location_id: "fixture-shelf", location_code: "A-01", unit: "Nos", quantity: "1",
+    });
+    const host = document.createElement("div");
+    app = createApp(Dashboard, { companyId: "company-a", role: "Owner", views: ["stock"], selected: "inventory",
+      movements: [entry("later", latest, laterSite), entry("earlier", prior, earlierSite)],
+      movementFailed: false, saving: false, saveFailed: false });
+    const previous = locale.value;
+    try {
+      locale.value = "ar";
+      app.mount(host);
+      await flush();
+      const times = () => [...host.querySelectorAll('[data-test="dashboard-movement"] time')];
+      expect(times().map(time => time.getAttribute("datetime"))).toEqual([latest, prior]);
+      expect(times()[0].textContent).toBe(siteLabel);
+      for (const language of ["en", "de"] as const) {
+        locale.value = language;
+        await flush();
+        expect(times().map(time => time.getAttribute("datetime"))).toEqual([latest, prior]);
+        expect(times()[0].textContent).toBe(siteLabel);
+      }
+    } finally {
+      locale.value = previous;
+    }
+  });
 
   it("shows exact movement quantity, item and shelf with no stale rows while a refresh has failed", async () => {
     vi.spyOn(api, "shelfContents").mockRejectedValue(new Error("Not relevant to movement rows"));

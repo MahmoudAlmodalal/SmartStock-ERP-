@@ -1,6 +1,7 @@
 import { createApp, h, nextTick, ref, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type DatevBatch, type ReceivablesRehearsal, type SupplierPayableSnapshot, toApiError } from "./api";
+import { locale } from "./i18n";
 import Finance from "./Finance.vue";
 
 vi.mock("./useDraft", () => ({ useDraft: () => ({ status: null, canRetryRead: false }) }));
@@ -401,6 +402,59 @@ describe("fixture-only supplier payable panel", () => {
     enabled.value = false;
     await flush();
     expect(field("result")).toBeNull();
+  });
+
+  it.each([
+    { timeZone: "Asia/Jerusalem", start: "de", next: "ar", expected: "2026-12-20" },
+    { timeZone: "Europe/Berlin", start: "ar", next: "de", expected: "2026-12-19" },
+  ] as const)("preserves the $timeZone supplier cutoff across languages", async ({ timeZone, start, next, expected }) => {
+    const instant = new Date("2026-12-19T22:30:00Z");
+    const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+      .formatToParts(instant);
+    const date = ["year", "month", "day"].map(type => parts.find(part => part.type === type)!.value).join("-");
+    expect(date).toBe(expected);
+    const names = vi.spyOn(api, "supplierPayablesChoices").mockResolvedValue({ ...choices, business_date: date });
+    const request = vi.spyOn(api, "supplierPayablesSnapshot")
+      .mockImplementation(async (_company, supplier, as_of) => ({ ...amounts(supplier), as_of }));
+    const previousLocale = locale.value;
+    try {
+      locale.value = start;
+      enabled.value = true;
+      page.mount(host);
+      await flush();
+      const fieldDate = field<HTMLInputElement>("cutoff")!;
+      expect(fieldDate.value).toBe(expected);
+      expect(fieldDate.max).toBe(expected);
+      await select("S1");
+      field("read")!.click();
+      await flush();
+      expect(request).toHaveBeenCalledExactlyOnceWith(company, "S1", expected);
+      expect(field("result")?.textContent).toContain(expected);
+
+      locale.value = next;
+      await flush();
+      expect(fieldDate.value).toBe(expected);
+      expect(fieldDate.max).toBe(expected);
+      expect(field("result")?.textContent).toContain(expected);
+      expect(request).toHaveBeenCalledTimes(1);
+
+      fieldDate.value = "2026-12-18";
+      fieldDate.dispatchEvent(new Event("input"));
+      await flush();
+      locale.value = "en";
+      await flush();
+      expect(fieldDate.value).toBe("2026-12-18");
+      expect(fieldDate.max).toBe(expected);
+      expect(field("result")).toBeNull();
+      expect(request).toHaveBeenCalledTimes(1);
+      field("read")!.click();
+      await flush();
+      expect(request.mock.calls).toEqual([[company, "S1", expected], [company, "S1", "2026-12-18"]]);
+      expect(names).toHaveBeenCalledExactlyOnceWith(company, "");
+      expect(field("result")?.textContent).toContain("2026-12-18");
+    } finally {
+      locale.value = previousLocale;
+    }
   });
 
   it("rejects a late older supplier result and does not read a new supplier implicitly", async () => {
