@@ -128,6 +128,7 @@ jobs:
         timeout-minutes: 10
         env:
           SMARTSTOCK_REQUIRE_RECEIVABLES: ${{ steps.real_browser.outcome == 'success' && '1' || '0' }}
+          SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT: ${{ steps.real_browser.outcome == 'success' && '1' || '0' }}
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
       - name: Verify synthetic pilot PDF identifiers and amounts
         if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}

@@ -207,7 +207,51 @@ def _receivables_evidence():
     return {"invoice": fingerprint_rows(invoices), "ledger": fingerprint_rows(ledger), "preview_disabled": True}
 
 
-def snapshot(include_receivables=False):
+def _supplier_credit_evidence():
+    """Verify the exact synthetic purchase bill, credit and payable links."""
+    from smartstock.operations_report import PAYABLES_CUTOFF_REHEARSAL_PROFILE
+
+    if frappe.conf.get(PAYABLES_CUTOFF_REHEARSAL_PROFILE):
+        raise ValueError("Supplier payables preview must be disabled during backup and restore verification.")
+    company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+    if company != "Fixture Company A":
+        raise ValueError("Supplier credit restore requires the exact synthetic fixture company.")
+    invoices = frappe.get_all("Purchase Invoice", filters={
+        "company": company, "currency": "EUR", "docstatus": 1, "update_stock": 0,
+        "bill_no": ["in", ["RESTORE-NATIVE-LOT-1", "RESTORE-UNUSED-CREDIT-2"]],
+    }, fields=["name", "supplier", "currency", "credit_to", "posting_date", "bill_no", "is_return", "return_against",
+               "update_outstanding_for_self", "grand_total", "outstanding_amount"])
+    by_ref = {row.bill_no: row for row in invoices}
+    if len(invoices) != 2 or set(by_ref) != {"RESTORE-NATIVE-LOT-1", "RESTORE-UNUSED-CREDIT-2"}:
+        raise ValueError("Missing exact synthetic supplier bill or independent credit.")
+    bill, credit = by_ref["RESTORE-NATIVE-LOT-1"], by_ref["RESTORE-UNUSED-CREDIT-2"]
+    vendor = frappe.db.get_value("Supplier", bill.supplier, "supplier_name")
+    if (vendor != "SmartStock restore rehearsal native supplier" or not bill.credit_to or bill.is_return
+            or not credit.is_return or not credit.update_outstanding_for_self or credit.return_against != bill.name
+            or (credit.supplier, credit.credit_to, credit.posting_date) != (bill.supplier, bill.credit_to, bill.posting_date)
+            or tuple(Decimal(str(value)) for value in (bill.grand_total, bill.outstanding_amount,
+                                                       credit.grand_total, credit.outstanding_amount))
+            != (Decimal("10"), Decimal("10"), Decimal("-2"), Decimal("-2"))):
+        raise ValueError("Supplier credit does not preserve the exact original outstanding, date and scope.")
+
+    ledger = frappe.get_all("Payment Ledger Entry", filters={
+        "company": company, "party_type": "Supplier", "party": bill.supplier, "delinked": 0,
+        "voucher_type": "Purchase Invoice", "voucher_no": ["in", [bill.name, credit.name]],
+    }, fields=["voucher_type", "voucher_no", "against_voucher_type", "against_voucher_no", "posting_date",
+               "account", "account_currency", "amount_in_account_currency"])
+    balances = {}
+    for row in ledger:
+        if (row.against_voucher_type != "Purchase Invoice" or row.against_voucher_no != row.voucher_no
+                or row.posting_date != bill.posting_date or row.account != bill.credit_to or row.account_currency != "EUR"):
+            raise ValueError("Supplier credit ledger must point to its exact own voucher and date.")
+        balances[row.voucher_no] = balances.get(row.voucher_no, Decimal(0)) + Decimal(str(row.amount_in_account_currency))
+    if (set(balances) != {bill.name, credit.name} or abs(balances[bill.name]) != Decimal("10")
+            or abs(balances[credit.name]) != Decimal("2") or balances[bill.name] * balances[credit.name] >= 0):
+        raise ValueError("The original supplier payable and independent credit amounts do not match.")
+    return {"invoices": fingerprint_rows(invoices), "ledger": fingerprint_rows(ledger), "preview_disabled": True}
+
+
+def snapshot(include_receivables=False, include_supplier_credit=False):
     if not re.fullmatch(f"{FIXTURE_SITE}|{RESTORE_SITE}", frappe.local.site):
         raise ValueError("Restore checks require a disposable site.")
     attachments = {}
@@ -250,6 +294,8 @@ def snapshot(include_receivables=False):
         if receivables is None:
             raise ValueError("Missing required native receivables restore evidence.")
         snapshot["receivable_evidence"] = receivables
+    if include_supplier_credit is True:
+        snapshot["supplier_credit_evidence"] = _supplier_credit_evidence()
     race = putaway_race_snapshot()
     if race is not None:
         snapshot["putaway_race_evidence"] = race

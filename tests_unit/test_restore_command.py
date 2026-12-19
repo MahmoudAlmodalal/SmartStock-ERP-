@@ -39,11 +39,15 @@ case "$1" in
             allocation_hash=original-allocation
             receivable_hash=original-receivables
             preview_disabled=true
+            supplier_credit_hash=original-credit-ledger
+            supplier_preview_disabled=true
             if [[ $site == restore-* ]]; then
                 linked_hash=${RESTORED_LINKS_HASH:-$linked_hash}
                 allocation_hash=${RESTORED_ALLOCATION_HASH:-$allocation_hash}
                 receivable_hash=${RESTORED_RECEIVABLE_HASH:-$receivable_hash}
                 preview_disabled=${RESTORED_PREVIEW_DISABLED:-$preview_disabled}
+                supplier_credit_hash=${RESTORED_SUPPLIER_CREDIT_HASH:-$supplier_credit_hash}
+                supplier_preview_disabled=${RESTORED_SUPPLIER_PREVIEW_DISABLED:-$supplier_preview_disabled}
             fi
             receivable=""
             [[ $3 == --kwargs ]]
@@ -53,7 +57,12 @@ case "$1" in
             if [[ $include_receivables == 1 && ${INCLUDE_RECEIVABLE_EVIDENCE:-1} == 1 ]]; then
                 printf -v receivable ',"receivable_evidence":{"invoice":{"count":1},"ledger":{"count":4,"sha256":"%s"},"preview_disabled":%s}' "$receivable_hash" "$preview_disabled"
             fi
-            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}%s}\\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash" "$receivable"
+            supplier_credit=""
+            include_supplier_credit=$(python3 -c 'import ast,sys; value=ast.literal_eval(sys.argv[1])["include_supplier_credit"]; assert isinstance(value, bool); print(int(value))' "$4")
+            if [[ $include_supplier_credit == 1 && ${INCLUDE_SUPPLIER_CREDIT_EVIDENCE:-1} == 1 ]]; then
+                printf -v supplier_credit ',"supplier_credit_evidence":{"invoices":{"count":2},"ledger":{"count":2,"sha256":"%s"},"preview_disabled":%s}' "$supplier_credit_hash" "$supplier_preview_disabled"
+            fi
+            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}%s%s}\\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash" "$receivable" "$supplier_credit"
         fi
         ;;
     backup)
@@ -74,11 +83,14 @@ esac
             compose.chmod(0o700)
             bench.chmod(0o700)
             completed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
-                                       env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1"})
+                                       env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1",
+                                            "SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT": "1"})
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertIn("PASS restored site has an empty background queue", completed.stdout)
             self.assertIn("2 invoice lot links, 1 price proposal records", completed.stdout)
             self.assertIn("PASS supplier payment allocation snapshot: 1 exact posted allocations", completed.stdout)
+            self.assertIn("PASS supplier credit restore preserves the original bill and independent ledger while preview stays disabled",
+                          completed.stdout)
             self.assertNotIn("-qsynthetic-test-key==", completed.stdout + completed.stderr)
             self.assertIn("PASS put-away evidence snapshot: 1 register record", completed.stdout)
             empty = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
@@ -99,16 +111,25 @@ esac
             self.assertNotEqual(required.returncode, 0)
             self.assertIn("Missing required native receivables restore evidence", required.stderr)
             self.assertNotIn("PASS restored site has an empty background queue", required.stdout)
+            no_credit = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
+                                       env={**os.environ, "INCLUDE_SUPPLIER_CREDIT_EVIDENCE": "0",
+                                            "SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT": "1"})
+            self.assertNotEqual(no_credit.returncode, 0)
+            self.assertIn("Missing required native supplier credit restore evidence", no_credit.stderr)
+            self.assertNotIn("PASS restored site has an empty background queue", no_credit.stdout)
             for overrides, reason in (
                 ({"TRACKED_ROWS": "0"}, "Missing restored native serial–lot links"),
                 ({"RESTORED_LINKS_HASH": "different-links"}, "different-links"),
                 ({"RESTORED_ALLOCATION_HASH": "same-count-different-payment"}, "same-count-different-payment"),
                 ({"RESTORED_RECEIVABLE_HASH": "same-count-different-receivable"}, "same-count-different-receivable"),
                 ({"RESTORED_PREVIEW_DISABLED": "false"}, '"preview_disabled":false'),
+                ({"RESTORED_SUPPLIER_CREDIT_HASH": "same-count-wrong-credit"}, "same-count-wrong-credit"),
+                ({"RESTORED_SUPPLIER_PREVIEW_DISABLED": "false"}, '"preview_disabled":false'),
             ):
                 with self.subTest(overrides=overrides):
                     failed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True,
-                                            text=True, timeout=15, env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1", **overrides})
+                                            text=True, timeout=15, env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1",
+                                                 "SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT": "1", **overrides})
                     self.assertNotEqual(failed.returncode, 0)
                     self.assertIn(reason, failed.stderr + failed.stdout)
                     self.assertNotIn("PASS tracked evidence snapshot", failed.stdout)

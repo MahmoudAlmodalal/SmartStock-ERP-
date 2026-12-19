@@ -11,11 +11,17 @@ if [[ $require_receivables != 0 && $require_receivables != 1 ]]; then
     echo 'SMARTSTOCK_REQUIRE_RECEIVABLES must be 0 or 1' >&2
     exit 2
 fi
+require_supplier_credit=${SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT:-0}
+if [[ $require_supplier_credit != 0 && $require_supplier_credit != 1 ]]; then
+    echo 'SMARTSTOCK_REQUIRE_SUPPLIER_CREDIT must be 0 or 1' >&2
+    exit 2
+fi
 cd -- "$(dirname -- "$0")"
-exec ./compose run --rm -T bench bash -se -- "$1" "$require_receivables" <<'BENCH'
+exec ./compose run --rm -T bench bash -se -- "$1" "$require_receivables" "$require_supplier_credit" <<'BENCH'
 set -euo pipefail
 run=$1
 require_receivables=$2
+require_supplier_credit=$3
 src="fixture-$run-a.smartstock.localhost"
 scratch=$(mktemp -d)
 dst="restore-$run-${scratch##*.}.smartstock.localhost"
@@ -30,9 +36,10 @@ cleanup() {
 trap cleanup EXIT
 snapshot() {
     # bench execute reads --kwargs as a Python literal, not JSON.
-    local include_receivables=False
+    local include_receivables=False include_supplier_credit=False
     if [[ $require_receivables == 1 ]]; then include_receivables=True; fi
-    bench --site "$1" execute smartstock.restore_fixture.snapshot --kwargs "{\"include_receivables\": $include_receivables}" > "$2" || {
+    if [[ $require_supplier_credit == 1 ]]; then include_supplier_credit=True; fi
+    bench --site "$1" execute smartstock.restore_fixture.snapshot --kwargs "{\"include_receivables\": $include_receivables, \"include_supplier_credit\": $include_supplier_credit}" > "$2" || {
         cat "$2" >&2
         return 1
     }
@@ -62,7 +69,7 @@ bench --site "$dst" migrate --skip-search-index
 snapshot "$dst" "$scratch/restored.json"
 diff -u "$scratch/source.json" "$scratch/restored.json"
 echo "PASS memberships, companies, stock ledger, audit, public and private attachments, and pending work match"
-python3 - "$scratch/restored.json" "$require_receivables" <<'PROCUREMENT'
+python3 - "$scratch/restored.json" "$require_receivables" "$require_supplier_credit" <<'PROCUREMENT'
 import json
 import sys
 
@@ -86,6 +93,14 @@ if receivables is not None:
     assert receivables["ledger"]["count"] in (4, 5), "Missing restored receivables ledger rows"
     assert receivables["preview_disabled"] is True, "Receivables preview was enabled during restore verification"
     print("PASS receivables restore preserves invoice and exact dated allocations while preview stays disabled")
+supplier_credit = restored.get("supplier_credit_evidence")
+if sys.argv[3] == "1":
+    assert supplier_credit is not None, "Missing required native supplier credit restore evidence"
+if supplier_credit is not None:
+    assert supplier_credit["invoices"]["count"] == 2, "Missing original supplier bill or independent credit"
+    assert supplier_credit["ledger"]["count"] >= 2, "Missing exact supplier credit ledger links"
+    assert supplier_credit["preview_disabled"] is True, "Supplier preview was enabled during restore verification"
+    print("PASS supplier credit restore preserves the original bill and independent ledger while preview stays disabled")
 PROCUREMENT
 echo "PASS restored site has an empty background queue"
 echo "Restore and verification took $((SECONDS - seconds_before)) seconds"
