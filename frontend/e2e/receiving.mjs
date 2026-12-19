@@ -4689,35 +4689,49 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         operation_ref: null, actor: null, unit: "pcs", quantity: "3" },
     ],
   } });
-  let release;
-  const held = new Promise(resolve => { release = resolve; });
   let stockWrites = 0;
   const trackWrites = request => { if (isFixturePost(request, "post_receipt")) stockWrites++; };
   movementPage.on("request", trackWrites);
   try {
-    await movementPage.route(movementUrl(companyA), async route => {
-      await held;
-      await route.fulfill({ status: 200, json: fixture("OLD-SYNTHETIC-SKU", "Old company fixture warehouse") });
-    }, { times: 1 });
+    await movementPage.route(movementUrl(companyA), route => route.fulfill({
+      status: 200, json: fixture("OLD-SYNTHETIC-SKU", "Old company fixture warehouse"),
+    }), { times: 1 });
+    // Let Chromium finish the request normally. Delay only delivery of its
+    // completed A response to the page, so the switch cannot cancel a route.
+    await movementPage.evaluate(company => {
+      const original = window.fetch;
+      let release;
+      const hold = new Promise(resolve => { release = resolve; });
+      const state = window.__dashboardMovementFixture = { waiting: false, delivered: false, release };
+      window.fetch = async function (input, init) {
+        const target = new URL(input instanceof Request ? input.url : input, location.href);
+        const response = await original.call(window, input, init);
+        if (!state.waiting && target.pathname.endsWith(".list_movements") && target.searchParams.get("company_id") === company) {
+          if (!response.ok) throw new Error("Expected a successful fixture movement response.");
+          state.waiting = true;
+          await hold;
+          state.delivered = true;
+        }
+        return response;
+      };
+    }, companyA);
     await movementPage.route(movementUrl(companyB), route => route.fulfill({
       status: 200, json: fixture("CURRENT-SYNTHETIC-SKU", "Current company fixture warehouse"),
     }), { times: 1 });
-    const requested = movementPage.waitForRequest(r => movementUrl(companyA)(new URL(r.url())), { timeout: 15000 });
     await movementPage.click('[data-test="nav-home"]');
-    await requested;
+    await movementPage.waitForFunction(() => window.__dashboardMovementFixture?.waiting, null, { timeout: 15000 });
     await movementSection.getByRole("status").waitFor();
     await companies.selectOption(companyB);
     const current = movementSection.getByText("CURRENT-SYNTHETIC-SKU", { exact: true });
     await current.waitFor();
-    const oldReply = movementPage.waitForResponse(r => movementUrl(companyA)(new URL(r.url())), { timeout: 15000 });
-    release();
-    await (await oldReply).finished();
+    await movementPage.evaluate(() => window.__dashboardMovementFixture.release());
+    await movementPage.waitForFunction(() => window.__dashboardMovementFixture?.delivered, null, { timeout: 15000 });
     await movementPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     check("Dashboard recent movements ignore late results from the previous company",
       (await companies.inputValue()) === companyB && await current.isVisible() &&
       await movementSection.getByText("OLD-SYNTHETIC-SKU", { exact: true }).count() === 0 && stockWrites === 0);
   } finally {
-    release();
+    await movementPage.evaluate(() => window.__dashboardMovementFixture?.release()).catch(() => {});
     movementPage.off("request", trackWrites);
     await movementPage.close();
   }
