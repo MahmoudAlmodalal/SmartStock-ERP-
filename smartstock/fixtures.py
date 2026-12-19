@@ -1133,3 +1133,9 @@ def verify_native_partial_preview_distinct_lot_rates(order_id: str, verify_only:
     print("PASS native combined preview retains two posted rates and EUR 70.40 without changing the bill or stock", flush=True)
     if verify_only:
         print("PASS after browser multi-rate preview one existing invoice eight units and no payments stay unchanged", flush=True)
+
+
+
+def verify_native_partial_preview_distinct_lot_rates_after_browser(order_id: str):
+    """Read back the fixture without passing a JSON boolean to Bench's Python CLI parser."""
+    return verify_native_partial_preview_distinct_lot_rates(order_id, verify_only=True)

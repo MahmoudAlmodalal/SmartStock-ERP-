@@ -405,9 +405,9 @@ jobs:
           export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
           export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-preview-ci/password
           PARTIAL_CATALOG_CASE=multi-rate-preview node frontend/e2e/partial-bill-catalog-smoke.mjs
-          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1])),"verify_only":True}))' "$PARTIAL_CATALOG_ORDER")
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$PARTIAL_CATALOG_ORDER")
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
-            execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates --kwargs "$args"
+            execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates_after_browser --kwargs "$args"
       - name: Collect logs on failure
         if: failure()
         run: |
