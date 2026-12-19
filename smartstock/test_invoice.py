@@ -499,6 +499,65 @@ class TestInvoice(IntegrationTestCase):
         print("PASS native accepted return reverses 10 COGS from its own posted ledgers, not its restock or price credit", flush=True)
         print("PASS native split order nets 30 outbound and 10 returned to 20, withholding all totals when return GL is missing", flush=True)
 
+    def test_internal_buyer_invoice_scope_matches_exact_split_quantities_and_nonstock_credit(self):
+        import re
+
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _split_buyer_invoice_scope
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Buyer invoice provenance requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-BUYER-INVOICE-SOURCE-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                    "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+            second = dispatch_order({**params, "operation_reference": str(uuid4())})
+            first_args = {**params, "shipment_id": first["shipment_id"]}
+            first_bill = issue_invoice({**first_args, "operation_reference": "buyer-scope-invoice-a"})["invoice"]
+            second_bill = issue_invoice({**params, "shipment_id": second["shipment_id"],
+                                         "operation_reference": "buyer-scope-invoice-b"})["invoice"]
+            received = return_shipment({**first_args, "operation_reference": "buyer-scope-return",
+                                        "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            inspection = inspect_return({**first_args, "return_id": received["return_id"], "operation_reference": "buyer-scope-approve",
+                                         "disposition": "restock", "location_id": LOCATION_A1_A01})
+            credit = inspection["credit_note"]
+            kinds = ("Sales Invoice", "Delivery Note", "Stock Ledger Entry", "GL Entry")
+            before = tuple(frappe.db.count(kind) for kind in kinds)
+            real = frappe.get_all
+
+            def prohibit_money(kind, *args, **kwargs):
+                self.assertNotEqual(kind, "GL Entry")
+                if kind == "Sales Invoice Item":
+                    self.assertTrue({"amount", "net_amount", "rate", "base_net_amount"}.isdisjoint(args[1]))
+                return real(kind, *args, **kwargs)
+
+            def read():
+                return _split_buyer_invoice_scope(COMPANY_A, order, received["return_id"])
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                with patch.object(frappe, "get_all", side_effect=prohibit_money):
+                    scope = read()
+                    self.assertEqual(scope["invoice_by_delivery"],
+                                     {first["delivery_note"]: first_bill, second["delivery_note"]: second_bill})
+                    self.assertEqual(scope["original_by_credit"], {credit: first_bill})
+                    with acting_as(VIEWER):
+                        self.assertEqual(code(self, read), "permission_denied")
+
+                def mislinked_credit(kind, *args, **kwargs):
+                    rows = real(kind, *args, **kwargs)
+                    if kind == "Sales Invoice Item" and args[0]["parent"] == credit and rows:
+                        rows[0].sales_invoice_item = "not-a-line-from-this-invoice"
+                    return rows
+
+                with patch.object(frappe, "get_all", side_effect=mislinked_credit):
+                    self.assertEqual(code(self, read), "buyer_invoice_scope_unverified")
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS buyer scope matches both posted invoices and the linked non-stock credit without reading money", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re

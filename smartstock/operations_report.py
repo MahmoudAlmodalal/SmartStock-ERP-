@@ -991,6 +991,113 @@ def _stocked_split_net_cogs(company_id, order_id, return_id):
                 "net_cogs": format(gross - credit, "f"), "return_voucher": return_voucher, "missing_vouchers": ()}
 
 
+def _split_buyer_invoice_scope(company_id, order_id, return_id):
+    """Verify goods-only split invoice and approved buyer credit sources, not amounts."""
+    from smartstock.shipment_returns import SHIPMENT_RETURN
+    from smartstock.shipments import SHIPMENT
+
+    accepted = _restocked_installment_sources(company_id, order_id, return_id)
+    outbound = _split_dispatch_sources(company_id, order_id, approved_return=accepted)
+    tenant, company = outbound["company_id"], outbound["native_company"]
+    currency, order_id = outbound["currency"], outbound["order_id"]
+    ((return_note, original_delivery),) = accepted["return_to_original"].items()
+    deliveries = outbound["deliveries"]
+
+    def unverified():
+        return AccessError("buyer_invoice_scope_unverified", 409, "Review the shipment invoices and linked buyer credit.")
+
+    if currency != accepted["currency"] or not 2 <= len(deliveries) <= 10:
+        raise unverified()
+    records = frappe.get_all(SHIPMENT, {"company": tenant, "order": order_id},
+                            ["delivery_note", "sales_invoice"], order_by="name asc", limit_page_length=11)
+    invoices = {}
+    for row in records:
+        if row.delivery_note not in deliveries or row.delivery_note in invoices or not row.sales_invoice:
+            raise unverified()
+        invoices[row.delivery_note] = row.sales_invoice
+    if set(invoices) != set(deliveries) or len(set(invoices.values())) != len(invoices):
+        raise unverified()
+    credit_note = frappe.db.get_value(SHIPMENT_RETURN, {"company": tenant, "order": order_id, "name": accepted["return_id"],
+                                                        "delivery_return": return_note, "disposition": "restock"}, "credit_note")
+    if not credit_note or credit_note in invoices.values():
+        raise unverified()
+    original_invoice = invoices[original_delivery]
+    original_docs = sorted(invoices.values())
+    if frappe.db.exists("Sales Invoice", {"company": company, "docstatus": 1, "is_return": 1,
+                                          "return_against": ["in", original_docs], "name": ["!=", credit_note]}):
+        raise unverified()
+    if frappe.db.exists("Sales Invoice Item", {"parenttype": "Sales Invoice", "docstatus": 1,
+                                              "delivery_note": ["in", sorted(deliveries)],
+                                              "parent": ["not in", [*original_docs, credit_note]]}):
+        raise unverified()
+
+    def units(row):
+        try:
+            qty, factor = Decimal(str(row.qty)), Decimal(str(row.conversion_factor))
+        except (InvalidOperation, ValueError) as error:
+            raise unverified() from error
+        if not qty.is_finite() or not factor.is_finite() or factor != 1 or qty != qty.to_integral_value() or qty == 0:
+            raise unverified()
+        return int(qty)
+
+    def invoice_items(voucher):
+        return frappe.get_all("Sales Invoice Item", {"parenttype": "Sales Invoice", "parent": voucher, "docstatus": 1},
+                              ["name", "item_code", "qty", "conversion_factor", "delivery_note", "dn_detail",
+                               "sales_invoice_item"], order_by="idx asc, name asc", limit_page_length=101)
+
+    shared_customer = None
+    original_lines = {}
+    for delivery, voucher in invoices.items():
+        customer = frappe.db.get_value("Delivery Note", {"name": delivery, "company": company,
+                                                         "currency": currency, "docstatus": 1}, "customer")
+        if not customer or (shared_customer and customer != shared_customer):
+            raise unverified()
+        shared_customer = customer
+        scope = {"name": voucher, "company": company, "customer": customer, "currency": currency,
+                 "docstatus": 1, "is_return": 0, "update_stock": 0}
+        if not frappe.db.exists("Sales Invoice", scope):
+            raise unverified()
+        expected = {line["detail"]: (line["item"], int(Decimal(line["quantity"]))) for line in deliveries[delivery]}
+        lines = invoice_items(voucher)
+        if not lines or len(lines) != len(expected):
+            raise unverified()
+        seen = set()
+        for row in lines:
+            if (not row.name or row.dn_detail in seen or row.delivery_note != delivery
+                    or expected.get(row.dn_detail) != (row.item_code, units(row))):
+                raise unverified()
+            seen.add(row.dn_detail)
+            if voucher == original_invoice:
+                original_lines[row.name] = (row.item_code, row.dn_detail)
+        if set(expected) != seen:
+            raise unverified()
+
+    if not frappe.db.exists("Sales Invoice", {"name": credit_note, "company": company, "customer": shared_customer,
+                                              "currency": currency, "docstatus": 1, "is_return": 1, "update_stock": 0,
+                                              "return_against": original_invoice}):
+        raise unverified()
+    returned = defaultdict(int)
+    for row in accepted["return_sources"]:
+        returned[(row.item, row.original_detail)] -= int(row.quantity)
+    credit_lines = invoice_items(credit_note)
+    if not 1 <= len(credit_lines) <= 100:
+        raise unverified()
+    seen = set()
+    for row in credit_lines:
+        link = original_lines.get(row.sales_invoice_item)
+        quantity = units(row)
+        if (not row.name or row.name in seen or not link or link[0] != row.item_code
+                or (row.delivery_note and row.delivery_note != original_delivery)
+                or (row.dn_detail and row.dn_detail != link[1]) or quantity >= 0 or -quantity > returned.get(link, 0)):
+            raise unverified()
+        returned[link] += quantity
+        seen.add(row.name)
+    if any(returned.values()):
+        raise unverified()
+    return {"company_id": tenant, "native_company": company, "order_id": order_id, "currency": currency,
+            "invoice_by_delivery": dict(sorted(invoices.items())), "original_by_credit": {credit_note: original_invoice}}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)
