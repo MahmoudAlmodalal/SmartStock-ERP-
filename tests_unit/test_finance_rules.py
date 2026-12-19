@@ -364,3 +364,58 @@ class DeliveryCostReconciliationTests(unittest.TestCase):
                                    (("SHIP-A",), {"RETURN-A": "UNRELATED"}), ((), {})):
             with self.subTest(shipments=shipments, returns=returns), self.assertRaises(ValueError):
                 self._match([], shipments, returns)
+
+class SingleDispatchStockValueTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import PostedDispatchStockRow, StockDispatchLine
+
+        # The same SKU can leave two different shelves on different details.
+        self.first = StockDispatchLine("LINE-1", "RAM", "A-01", "2")
+        self.second = StockDispatchLine("LINE-2", "RAM", "A-02", "1")
+        self.move1 = PostedDispatchStockRow("Company A", "SYNTH-DN", "LINE-1", "RAM", "A-01", "-2", "-120.00")
+        self.move2 = PostedDispatchStockRow("Company A", "SYNTH-DN", "LINE-2", "RAM", "A-02", "-1", "-60.01")
+
+    def match(self, rows, *, lines=None):
+        from smartstock.profitability import match_dispatch_stock_value
+
+        return match_dispatch_stock_value("Company A", "SYNTH-DN",
+                                          lines=(self.first, self.second) if lines is None else lines, rows=rows)
+
+    def test_exact_ordered_or_unordered_rows_keep_values_and_quantities_per_detail(self):
+        self.assertEqual(self.match([self.move2, self.move1]),
+                         {"stock_value_difference": "-180.01", "missing_details": ()})
+
+    def test_missing_rows_leave_the_entire_value_unknown_not_zero_or_partial(self):
+        self.assertEqual(self.match([self.move1]), {"stock_value_difference": None, "missing_details": ("LINE-2",)})
+        self.assertEqual(self.match([]), {"stock_value_difference": None, "missing_details": ("LINE-1", "LINE-2")})
+
+    def test_only_a_posted_exact_zero_cost_movement_can_contribute_zero(self):
+        from dataclasses import replace
+
+        self.assertEqual(self.match([replace(self.move1, value_change="-0.00")], lines=[self.first]),
+                         {"stock_value_difference": "0.00", "missing_details": ()})
+
+    def test_mixed_contents_including_repeated_sku_on_wrong_shelf_are_rejected(self):
+        from dataclasses import replace
+
+        for change in (
+            {"company": "Company B"}, {"voucher": "OTHER-DN"}, {"detail": "OTHER-LINE"}, {"warehouse": "A-01"},
+            {"item": "OTHER-ITEM"}, {"quantity_change": "-2"}, {"quantity_change": "1"},
+            {"quantity_change": "-0.5"}, {"value_change": "60.01"}, {"value_change": "NaN"},
+            {"value_change": None},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match([self.move1, replace(self.move2, **change)])
+
+    def test_duplicate_rows_or_expected_details_and_unsupported_units_are_rejected(self):
+        from dataclasses import replace
+
+        for lines, rows in (
+            ([self.first, self.second], [self.move1, self.move1, self.move2]),
+            ([self.first, self.first], [self.move1]), ([replace(self.first, quantity="0")], []),
+            ([replace(self.first, quantity="1.5")], []), ([replace(self.first, quantity="NaN")], []),
+            ([replace(self.first, detail="")], []), ([], []), ([self.first] * 101, []),
+            ([self.first, self.second], [self.move1] * 101),
+        ):
+            with self.subTest(lines=len(lines), rows=len(rows)), self.assertRaises(ValueError):
+                self.match(rows, lines=lines)

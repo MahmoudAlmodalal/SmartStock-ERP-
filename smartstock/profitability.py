@@ -124,3 +124,68 @@ def match_delivery_costs(company, order, currency, *, shipments, original_by_ret
         if seen != set(expected):
             return {"shipped_cogs": None, "returned_cogs": None, "missing_vouchers": tuple(sorted(set(expected) - seen))}
         return {"shipped_cogs": format(shipped_cogs, "f"), "returned_cogs": format(returned_cogs, "f"), "missing_vouchers": ()}
+
+
+@dataclass(frozen=True)
+class StockDispatchLine:
+    """One verified delivery detail in the native stock unit."""
+
+    detail: str
+    item: str
+    warehouse: str
+    quantity: str
+
+
+@dataclass(frozen=True)
+class PostedDispatchStockRow:
+    """A non-cancelled Stock Ledger row selected by the calling service."""
+
+    company: str
+    voucher: str
+    detail: str
+    item: str
+    warehouse: str
+    quantity_change: str
+    value_change: str
+
+
+def match_dispatch_stock_value(company, voucher, *, lines, rows):
+    """Return signed stock value from every exact outbound delivery line.
+
+    Intended for a single straightforward dispatch. The caller must establish
+    company access and enumerate all posted rows for this voucher; a missing
+    detail produces no total and an unexpected detail fails closed. ERPNext
+    can use different movement structures for bundles, serial transfers or
+    returns; those must be handled separately before this calculation is used.
+    """
+    if (not isinstance(company, str) or not company or not isinstance(voucher, str) or not voucher
+            or not isinstance(lines, (tuple, list)) or not 1 <= len(lines) <= 100
+            or not isinstance(rows, (tuple, list)) or len(rows) > 100):
+        raise ValueError("An exact outbound company, delivery and bounded line scope are required.")
+    expected = {}
+    for line in lines:
+        if (not isinstance(line, StockDispatchLine)
+                or any(not isinstance(key, str) or not key for key in (line.detail, line.item, line.warehouse))
+                or line.detail in expected):
+            raise ValueError("Every expected stock line must have a distinct exact delivery detail.")
+        quantity = _amount(line.quantity)
+        if quantity <= 0 or quantity != quantity.to_integral_value():
+            raise ValueError("An expected stock line requires a positive whole quantity.")
+        expected[line.detail] = (line.item, line.warehouse, quantity)
+
+    seen = set()
+    with localcontext() as ctx:
+        ctx.prec = 80
+        total = Decimal(0)
+        for row in rows:
+            if (not isinstance(row, PostedDispatchStockRow) or (row.company, row.voucher) != (company, voucher)
+                    or not isinstance(row.detail, str) or row.detail not in expected or row.detail in seen):
+                raise ValueError("A posted movement does not match the exact outbound delivery details.")
+            item, warehouse, quantity = expected[row.detail]
+            quantity_change, value_change = _signed_amount(row.quantity_change), _signed_amount(row.value_change)
+            if (row.item, row.warehouse) != (item, warehouse) or quantity_change != -quantity or value_change > 0:
+                raise ValueError("Posted stock movement does not match the item, shelf, outbound quantity or value direction.")
+            seen.add(row.detail)
+            total += value_change
+        missing = tuple(sorted(set(expected) - seen))
+        return {"stock_value_difference": None if missing else format(total, "f"), "missing_details": missing}
