@@ -543,3 +543,87 @@ def match_restocked_return_cogs(company, order, currency, original_voucher, retu
         if expense_credit != inventory_debit or expense_credit != stock:
             raise ValueError("Posted return cost and inbound inventory value do not match.")
         return {"returned_cogs": format(expense_credit, "f"), "missing_vouchers": ()}
+
+
+@dataclass(frozen=True)
+class PostedOrderRevenueEvidence:
+    """Amounts from one known posted invoice or linked non-stock customer credit."""
+
+    company: str
+    order: str
+    currency: str
+    voucher: str
+    delivery: str
+    credit_against: str | None
+    goods_net: str
+    billed_freight: str
+    sales_tax: str
+    posted_revenue: str
+    posted_tax: str
+    posted_receivable: str
+
+
+def match_order_revenue(company, order, currency, *, invoice_by_delivery, original_by_credit, entries):
+    """Reconcile authorized, posted revenue and tax without using cash collection.
+
+    The caller proves the exact invoices and their delivered quantities, and
+    obtains line values and the persisted GL independently. All amounts are
+    signed in one company currency, excluding any quote, settlement or COGS.
+    This initial scope requires one invoice per known delivery and only
+    exact linked buyer credits without additional rounding/foreign currency.
+    """
+    def identifier(value):
+        return isinstance(value, str) and bool(value.strip()) and value.strip() == value
+
+    if (not identifier(company) or not identifier(order) or not isinstance(currency, str)
+            or re.fullmatch(r"[A-Z]{3}", currency) is None or not isinstance(invoice_by_delivery, dict)
+            or not 1 <= len(invoice_by_delivery) <= 50 or not isinstance(original_by_credit, dict)
+            or len(original_by_credit) > 50 or not isinstance(entries, (tuple, list)) or len(entries) > 100):
+        raise ValueError("An exact bounded order revenue scope is required.")
+
+    expected = {}
+    for delivery, voucher in invoice_by_delivery.items():
+        if not identifier(delivery) or not identifier(voucher) or voucher in expected:
+            raise ValueError("Each delivered shipment must link to a distinct exact posted invoice.")
+        expected[voucher] = delivery, None
+    for voucher, original in original_by_credit.items():
+        if (not identifier(voucher) or voucher in expected or not identifier(original)
+                or original not in expected or expected[original][1] is not None):
+            raise ValueError("A buyer credit must have its own voucher and link to an expected original invoice.")
+        expected[voucher] = expected[original][0], original
+
+    verified, offsets = {}, {}
+    with localcontext() as ctx:
+        ctx.prec = 80
+        for row in entries:
+            if (not isinstance(row, PostedOrderRevenueEvidence)
+                    or (row.company, row.order, row.currency) != (company, order, currency)
+                    or not identifier(row.voucher) or row.voucher not in expected or row.voucher in verified
+                    or (row.delivery, row.credit_against) != expected[row.voucher]):
+                raise ValueError("A posted revenue row does not match the exact authorized order voucher.")
+            goods, freight, tax = (_signed_amount(x) for x in (row.goods_net, row.billed_freight, row.sales_tax))
+            revenue, tax_ledger, receivable = (
+                _signed_amount(x) for x in (row.posted_revenue, row.posted_tax, row.posted_receivable)
+            )
+            if ((revenue, tax_ledger, receivable) != (goods + freight, tax, goods + freight + tax)
+                    or any(v < 0 if row.credit_against is None else v > 0 for v in (goods, freight, tax))):
+                raise ValueError("Posted revenue, sales tax and receivable must match the exact invoice or credit lines.")
+            verified[row.voucher] = goods, freight, tax
+            if row.credit_against is not None:
+                previous = offsets.get(row.credit_against, (Decimal(0), Decimal(0), Decimal(0)))
+                offsets[row.credit_against] = tuple(i - j for i, j in zip(previous, (goods, freight, tax), strict=True))
+
+        for original, credited in offsets.items():
+            if original in verified and any(
+                credit > invoiced for credit, invoiced in zip(credited, verified[original], strict=True)
+            ):
+                raise ValueError("A linked buyer credit exceeds the original invoice component.")
+        missing = tuple(sorted(set(expected) - set(verified)))
+        if missing:
+            return {"net_revenue": None, "net_goods": None, "net_billed_freight": None, "sales_tax": None,
+                    "missing_vouchers": missing}
+        goods = sum((row[0] for row in verified.values()), Decimal(0))
+        freight = sum((row[1] for row in verified.values()), Decimal(0))
+        tax = sum((row[2] for row in verified.values()), Decimal(0))
+        return {"net_revenue": format(goods + freight, "f"), "net_goods": format(goods, "f"),
+                "net_billed_freight": format(freight, "f"), "sales_tax": format(tax, "f"), "missing_vouchers": ()}

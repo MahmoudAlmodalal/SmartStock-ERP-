@@ -630,3 +630,59 @@ class RestockedReturnCOGSProjectionTests(unittest.TestCase):
             self.match(entries=[self.expense, replace(self.inventory, debit="59")])
         with self.assertRaises(ValueError):
             self.match(inventory_accounts=["COST"])
+
+class OrderRevenueProjectionTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import PostedOrderRevenueEvidence
+
+        self.a = PostedOrderRevenueEvidence("ERP", "ORD", "EUR", "INV-A", "DN-A", None,
+                                            "200.00", "10.00", "21.00", "210.00", "21.00", "231.00")
+        self.b = PostedOrderRevenueEvidence("ERP", "ORD", "EUR", "INV-B", "DN-B", None,
+                                            "100.00", "10.00", "11.00", "110.00", "11.00", "121.00")
+        self.credit = PostedOrderRevenueEvidence("ERP", "ORD", "EUR", "CREDIT-A", "DN-A", "INV-A",
+                                                 "-100.00", "0.00", "-10.00", "-100.00", "-10.00", "-110.00")
+        self.entries = [self.a, self.b, self.credit]
+
+    def match(self, **changes):
+        from smartstock.profitability import match_order_revenue
+
+        defaults = {"invoice_by_delivery":{"DN-A":"INV-A","DN-B":"INV-B"},
+                    "original_by_credit":{"CREDIT-A":"INV-A"}, "entries":self.entries}
+        return match_order_revenue("ERP", "ORD", "EUR", **{**defaults, **changes})
+
+    def test_retained_billed_freight_after_buyer_credit_is_included_but_tax_is_not(self):
+        self.assertEqual(self.match(entries=self.entries[::-1]),
+                         {"net_revenue":"220.00", "net_goods":"200.00", "net_billed_freight":"20.00",
+                          "sales_tax":"22.00", "missing_vouchers":()})
+
+    def test_no_partial_net_revenue_when_exact_credit_or_invoice_is_missing(self):
+        for entries, missing in (([self.a,self.b], ("CREDIT-A",)), ([self.a,self.credit], ("INV-B",)),
+                                 ([self.credit], ("INV-A","INV-B"))):
+            with self.subTest(missing=missing):
+                self.assertEqual(self.match(entries=entries), {"net_revenue":None,"net_goods":None,
+                    "net_billed_freight":None,"sales_tax":None,"missing_vouchers":missing})
+
+    def test_other_delivery_company_order_credit_link_or_duplicate_is_rejected(self):
+        from dataclasses import replace
+
+        for change in ({"company":"OTHER"},{"order":"OTHER"},{"currency":"USD"},{"delivery":"DN-B"},
+                       {"credit_against":"INV-B"},{"voucher":"PAYMENT"},{"voucher":"INV-A"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match(entries=[self.a, self.b, replace(self.credit, **change)])
+        with self.assertRaises(ValueError):
+            self.match(entries=[self.a,self.b,self.credit,self.credit])
+
+    def test_independent_revenue_tax_and_receivable_each_must_match_invoice_amounts(self):
+        from dataclasses import replace
+
+        for change in ({"posted_revenue":"220"},{"posted_tax":"20"},{"posted_receivable":"230"},{"billed_freight":"-10"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.match(entries=[replace(self.a, **change),self.b,self.credit])
+
+    def test_linked_credits_cannot_in_total_exceed_one_original_component(self):
+        from dataclasses import replace
+
+        extra = replace(self.credit, voucher="CREDIT-A2", goods_net="-100.01",
+                        posted_revenue="-100.01", posted_receivable="-110.01")
+        with self.assertRaises(ValueError):
+            self.match(entries=[*self.entries,extra], original_by_credit={"CREDIT-A":"INV-A","CREDIT-A2":"INV-A"})
