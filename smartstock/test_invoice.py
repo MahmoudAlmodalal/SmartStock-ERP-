@@ -16,7 +16,7 @@ from smartstock.accounting import DeliveryRejected, DeliveryUnknown, deliver, en
 from smartstock.catalog import create_product, update_product
 from smartstock.datev import create_batch, decide_batch, download_batch, list_batches
 from smartstock.members import AUDIT
-from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, LOCATION_A1_A01, OWNER, VIEWER
+from smartstock.fixture_data import ADMINISTRATOR, COMPANY_A, COMPANY_B, LOCATION_A1_A01, OWNER, VIEWER
 from smartstock.invoice import QUARANTINE, get_invoice, inspect_return, issue_invoice, print_invoice, return_history, return_shipment, returnable_items
 from smartstock.operations_report import summary
 from smartstock.orders import cancel_order
@@ -206,7 +206,41 @@ class TestInvoice(IntegrationTestCase):
                     [(payment_a, a, str(day_one), currency, money(-150)), (payment_b, a, str(day_two), currency, money(-81)),
                      (payment_b, b, str(day_two), currency, money(-121))],
                 )
+            from smartstock.operations_report import _customer_receivables_preview
+
+            historical = _customer_receivables_preview(COMPANY_A, customer_id, str(day_one))
+            current = _customer_receivables_preview(COMPANY_A, customer_id, str(day_two))
+            self.assertEqual(historical["as_of"], str(day_one))
+            self.assertEqual(historical["unallocated_receipts"], [])
+            self.assertEqual({
+                row["voucher"]: (row["currency"], row["due_date"], money(row["billed"]),
+                                 money(row["allocated_payments"]), money(row["outstanding"]))
+                for row in historical["invoices"]
+            }, {a: (currency, str(day_one), money(231), money(150), money(81)),
+                b: (currency, str(day_one), money(121), money(0), money(121))})
+            self.assertEqual(current["invoices"], [])
+            self.assertEqual([(row["voucher"], row["currency"], money(row["unused"])) for row in current["unallocated_receipts"]],
+                             [(advance.name, currency, money(25))])
+            second_membership = frappe.db.exists("SmartStock Company Membership", {"company": COMPANY_B, "user": ADMINISTRATOR})
+            if second_membership:
+                frappe.db.set_value("SmartStock Company Membership", second_membership, {"role": "Administrator", "active": 1})
+            else:
+                frappe.get_doc({"doctype": "SmartStock Company Membership", "company": COMPANY_B, "user": ADMINISTRATOR,
+                                "role": "Administrator", "active": 1, "can_receive": 0}).insert(ignore_permissions=True)
+            with patch("erpnext.accounts.report.accounts_receivable.accounts_receivable.execute") as ledger_read:
+                self.assertEqual(code(self, lambda: _customer_receivables_preview(COMPANY_B, customer_id, str(day_one))),
+                                 "customer_not_found")
+                self.assertEqual(code(self, lambda: _customer_receivables_preview(COMPANY_A, str(uuid4()), str(day_one))),
+                                 "customer_not_found")
+                self.assertEqual(code(self, lambda: _customer_receivables_preview(
+                    COMPANY_A, customer_id, str(add_days(day_two, 1)))), "validation_error")
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: _customer_receivables_preview(COMPANY_A, customer_id, str(day_one))),
+                                     "permission_denied")
+                ledger_read.assert_not_called()
             self.assertEqual(ledger(), before_stock)
+            print("PASS internal receivables preview: authorized dated invoices and separate receipts, warehouse viewer denied",
+                  flush=True)
             print("PASS native dated customer receivables: 81 and 121 stay outstanding at day-one cutoff after later settlement",
                   flush=True)
             print("PASS native customer advance: unapplied 25 is a separate day-two entry without reducing either invoice",

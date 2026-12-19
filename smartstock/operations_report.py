@@ -3,14 +3,15 @@
 import csv
 import io
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import frappe
 
 from smartstock.access import AccessError, public_uuid, require_company_access
 from smartstock.datev import _date
 from smartstock.members import AUDIT
-from smartstock.orders import ORDER, WAITING, _invalid
+from smartstock.quotes import CUSTOMER
+from smartstock.orders import ORDER, WAITING, _as_erpnext, _invalid
 from smartstock.receipt_rules import page_window
 from smartstock.shipment_returns import credit_notes
 from smartstock.shipments import financial_rows
@@ -65,6 +66,75 @@ def summary(company_id, period_start=None, period_end=None):
         "stock": {"on_hand": inventory["total_on_hand"], "reserved": inventory["total_reserved"], "unavailable": inventory["total_unavailable"],
                   "value": inventory["stock_value"], "currency": inventory["currency"]},
     }
+
+
+def _receivables_unverified():
+    return AccessError("receivables_unverified", 409, "Use the ERPNext receivables report to review unsupported or incomplete entries.")
+
+
+def _receivables_amount(row, field):
+    try:
+        amount = Decimal(str(row.get(field)))
+    except (InvalidOperation, ValueError) as error:
+        raise _receivables_unverified() from error
+    if not amount.is_finite():
+        raise _receivables_unverified()
+    return amount
+
+
+def _customer_receivables_preview(company_id, customer_id, as_of):
+    """Internal, single-customer ledger projection. Not a published API or a full Finance report."""
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Receivables require invoice access.")
+    customer_id = public_uuid(customer_id, "customer_id")
+    cutoff = _date(as_of, "as_of")
+    if cutoff > frappe.utils.getdate():
+        raise _invalid("as_of", "Choose today or an earlier date.")
+    customer = frappe.db.get_value(CUSTOMER, {"company": access.company_id, "name": customer_id}, "erp_customer")
+    if not customer:
+        raise AccessError("customer_not_found", 404, "The sales customer was not found in this company.")
+
+    from erpnext.accounts.report.accounts_receivable.accounts_receivable import execute
+
+    with _as_erpnext():
+        _, rows, *_ = execute({"company": access.erpnext_company, "party_type": "Customer", "party": [customer],
+                                "report_date": str(cutoff), "ageing_based_on": "Due Date", "age_as_on": "Report Date",
+                                "show_future_payments": 0, "in_party_currency": 1})
+    invoices, advances, seen = [], [], set()
+    for row in rows:
+        if not row:
+            continue
+        doctype, voucher, currency = (row.get(field) for field in ("voucher_type", "voucher_no", "account_currency"))
+        if (row.get("party") != customer or doctype not in ("Sales Invoice", "Payment Entry")
+                or not isinstance(voucher, str) or not voucher or not isinstance(currency, str) or not currency
+                or (doctype, voucher) in seen):
+            raise _receivables_unverified()
+        seen.add((doctype, voucher))
+        billed = _receivables_amount(row, "invoiced")
+        paid = _receivables_amount(row, "paid")
+        credits = _receivables_amount(row, "credit_note")
+        outstanding = _receivables_amount(row, "outstanding")
+        scope = {"name": voucher, "company": access.erpnext_company, "docstatus": 1}
+        if doctype == "Sales Invoice" and billed > 0 and paid >= 0 and credits >= 0 and outstanding > 0:
+            scope.update({"customer": customer, "is_return": 0})
+            due = frappe.db.get_value(doctype, scope, "due_date")
+            if not due:
+                raise _receivables_unverified()
+            invoices.append({"voucher": voucher, "currency": currency, "due_date": str(due),
+                             "billed": format(billed, "f"), "allocated_payments": format(paid, "f"),
+                             "allocated_credits": format(credits, "f"), "outstanding": format(outstanding, "f")})
+        elif doctype == "Payment Entry" and billed == credits == 0 and paid > 0 and outstanding == -paid:
+            scope.update({"party_type": "Customer", "party": customer, "payment_type": "Receive"})
+            if not frappe.db.exists(doctype, scope):
+                raise _receivables_unverified()
+            advances.append({"voucher": voucher, "currency": currency, "unused": format(-outstanding, "f")})
+        else:
+            raise _receivables_unverified()
+
+    return {"as_of": str(cutoff), "customer_id": customer_id,
+            "invoices": sorted(invoices, key=lambda row: (row["currency"], row["due_date"], row["voucher"])),
+            "unallocated_receipts": sorted(advances, key=lambda row: (row["currency"], row["voucher"]))}
 
 
 def audit(company_id, page=None, page_size=None):
