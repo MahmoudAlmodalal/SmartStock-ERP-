@@ -615,6 +615,16 @@ def customer_receivables_rehearsal(company_id: str, customer_id: str, as_of: str
     ))
 
 
+@frappe.whitelist(methods=["GET"])
+def supplier_payables_rehearsal_options(company_id: str, search: str = ""):
+    return _guard(lambda: operations_report._supplier_payables_rehearsal_options(company_id, search))
+
+
+@frappe.whitelist(methods=["GET"])
+def supplier_payables_rehearsal(company_id: str, supplier_id: str, as_of: str):
+    return _guard(lambda: operations_report._supplier_payables_cutoff_preview(company_id, supplier_id, as_of))
+
+
 @frappe.whitelist(allow_guest=True, methods=["GET"])
 def list_sales(company_id: str, search=None):
     return _guard(lambda: quotes.list_sales(company_id, search))

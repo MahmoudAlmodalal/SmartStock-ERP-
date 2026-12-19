@@ -151,6 +151,37 @@ class PayablesCutoffRehearsalTests(unittest.TestCase):
         self.assertEqual(payment["company"], "Fixture ERPNext A")
         self.assertEqual(payment["payment_type"], "Pay")
 
+    def test_signed_zero_is_canonical_without_muting_negative_allocations(self):
+        self.execute.return_value = ([], [{**self.invoice, "invoiced": "60.00",
+                                           "paid": "-0.00", "credit_note": "-0.000"},
+                                          {**self.advance, "invoiced": "-0.00", "credit_note": "-0.0"}], None)
+        result = self.read()
+        self.assertEqual(result["invoices"][0]["allocated_payments"], "0.00")
+        self.assertEqual(result["invoices"][0]["allocated_credits"], "0.000")
+        self.assertEqual(result["unallocated_advances"][0]["unused"], "15")
+
+        self.execute.return_value = ([], [{**self.invoice, "paid": "-0.01"}], None)
+        self.assert_code("payables_cutoff_unverified")
+
+    def test_supplier_options_exclude_unmapped_rows_and_return_no_contact_data(self):
+        from unittest.mock import Mock, patch
+
+        import frappe
+
+        self.config["smartstock_supplier_payables"][self.company]["suppliers"]["alias-a"] = "Ambiguous"
+        self.config["smartstock_supplier_payables"][self.company]["suppliers"]["alias-b"] = "Ambiguous"
+        allowed = SimpleNamespace(name=self.supplier, supplier_name="Synthetic Supplier", email="never-export")
+        get_all = Mock(side_effect=[[self.vendor], [allowed]])
+        with patch.object(frappe, "get_all", get_all, create=True):
+            result = self.report._supplier_payables_rehearsal_options(self.company, " Synthetic ")
+        get_all.assert_any_call("Supplier", {"name": ["in", [self.vendor]]}, pluck="name")
+        self.assertEqual(get_all.call_args.kwargs["filters"], {
+            "company": self.company, "name": ["in", [self.supplier]], "supplier_name": ["like", "%Synthetic%"],
+        })
+        self.assertEqual(result, {"company_id": self.company, "business_date": self.today, "search": "Synthetic",
+                                  "has_more": False, "suppliers": [{"supplier_id": self.supplier, "display_name": "Synthetic Supplier"}]})
+        self.execute.assert_not_called()
+
     def test_invalid_supplier_mapping_never_opens_the_native_report(self):
         for invalid in (["not a profile"], {self.company: {"suppliers": [self.vendor]}}):
             with self.subTest(invalid=invalid):

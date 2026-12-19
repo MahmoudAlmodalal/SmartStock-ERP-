@@ -188,6 +188,59 @@ def _customer_receivables_preview(company_id, customer_id, as_of, *, rehearsal_o
 PAYABLES_CUTOFF_REHEARSAL_PROFILE = "smartstock_payables_cutoff_rehearsal"
 
 
+def _payables_cutoff_rehearsal_enabled(company_id, site):
+    profile = frappe.conf.get(PAYABLES_CUTOFF_REHEARSAL_PROFILE)
+    return (
+        isinstance(site, str)
+        and re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site) is not None
+        and isinstance(profile, dict)
+        and profile.get(company_id) is True
+    )
+
+
+def _payables_cutoff_access(company_id):
+    access = require_company_access(public_uuid(company_id, "company_id"))
+    if "manage_invoices" not in access.capabilities:
+        raise AccessError("permission_denied", 403, "Supplier payable rehearsals require invoice access.")
+    if not _payables_cutoff_rehearsal_enabled(access.company_id, getattr(frappe.local, "site", None)):
+        raise AccessError("payables_cutoff_unavailable", 404, "The supplier payable rehearsal is not enabled here.")
+    return access
+
+
+def _payables_cutoff_mappings(company_id):
+    profiles = frappe.conf.get("smartstock_supplier_payables")
+    settings = profiles.get(company_id) if isinstance(profiles, dict) else None
+    suppliers = settings.get("suppliers") if isinstance(settings, dict) else None
+    return suppliers if isinstance(suppliers, dict) else {}
+
+
+def _supplier_payables_rehearsal_options(company_id, search=""):
+    from collections import Counter
+
+    from smartstock.suppliers import SUPPLIER
+
+    access = _payables_cutoff_access(company_id)
+    if not isinstance(search, str) or len(search.strip()) > 80:
+        raise _invalid("search", "Enter up to 80 characters for a supplier name.")
+    term = search.strip()
+    mappings = _payables_cutoff_mappings(access.company_id)
+    aliases = Counter(value for value in mappings.values() if isinstance(value, str) and value)
+    names = sorted(name for name, count in aliases.items() if count == 1)
+    live_names = set(frappe.get_all("Supplier", {"name": ["in", names]}, pluck="name")) if names else set()
+    ids = sorted(key for key, value in mappings.items() if isinstance(key, str) and isinstance(value, str)
+                 and value in live_names)
+    filters = {"company": access.company_id, "name": ["in", ids]}
+    if term:
+        literal = term.translate(str.maketrans({'\\': '\\\\', '%': '\\%', '_': '\\_'}))
+        filters["supplier_name"] = ["like", f"%{literal}%"]
+    limit = 50
+    rows = frappe.get_all(SUPPLIER, filters=filters, fields=["name", "supplier_name"],
+                          order_by="supplier_name asc, name asc", limit_page_length=limit + 1) if ids else []
+    return {"company_id": access.company_id, "search": term, "business_date": str(frappe.utils.getdate()),
+            "has_more": len(rows) > limit,
+            "suppliers": [{"supplier_id": row.name, "display_name": row.supplier_name} for row in rows[:limit]]}
+
+
 def _payables_cutoff_unverified():
     return AccessError("payables_cutoff_unverified", 409,
                        "Review unsupported or incomplete entries in ERPNext Accounts Payable.")
@@ -200,30 +253,22 @@ def _payables_cutoff_amount(row, field):
         raise _payables_cutoff_unverified() from error
     if not amount.is_finite():
         raise _payables_cutoff_unverified()
-    return amount
+    # Report arithmetic can yield signed zero. Preserve its precision without
+    # returning a negative-looking allocation to the read-only client.
+    return amount.copy_abs() if amount.is_zero() else amount
 
 
 def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of):
-    """Internal read-only rehearsal for submitted invoices and independent advances; no HTTP route."""
+    """Read-only rehearsal for submitted invoices and independent advances."""
     from smartstock.suppliers import SUPPLIER
 
-    access = require_company_access(public_uuid(company_id, "company_id"))
-    if "manage_invoices" not in access.capabilities:
-        raise AccessError("permission_denied", 403, "Supplier payable rehearsals require invoice access.")
-    site = getattr(frappe.local, "site", None)
-    enabled = frappe.conf.get(PAYABLES_CUTOFF_REHEARSAL_PROFILE)
-    if (not isinstance(site, str) or not re.fullmatch(r"fixture-[a-z0-9-]+-a\.smartstock\.localhost", site)
-            or not isinstance(enabled, dict) or enabled.get(access.company_id) is not True):
-        raise AccessError("payables_cutoff_unavailable", 404, "The supplier payable rehearsal is not enabled here.")
-
+    access = _payables_cutoff_access(company_id)
     supplier_id = public_uuid(supplier_id, "supplier_id")
     cutoff = _date(as_of, "as_of")
     if cutoff > frappe.utils.getdate():
         raise _invalid("as_of", "Choose today or an earlier date.")
-    profiles = frappe.conf.get("smartstock_supplier_payables")
-    settings = profiles.get(access.company_id) if isinstance(profiles, dict) else None
-    suppliers = settings.get("suppliers") if isinstance(settings, dict) else None
-    native = suppliers.get(supplier_id) if isinstance(suppliers, dict) else None
+    suppliers = _payables_cutoff_mappings(access.company_id)
+    native = suppliers.get(supplier_id)
     if (not isinstance(native, str) or not native
             or not frappe.db.exists(SUPPLIER, {"company": access.company_id, "name": supplier_id})
             or not frappe.db.exists("Supplier", native)):

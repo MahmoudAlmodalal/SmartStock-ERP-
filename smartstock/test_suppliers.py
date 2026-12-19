@@ -155,9 +155,20 @@ class TestSuppliers(IntegrationTestCase):
             PAYABLES_CUTOFF_REHEARSAL_PROFILE: {COMPANY_A: True},
             "smartstock_supplier_payables": {COMPANY_A: {"suppliers": {internal: supplier.name}}},
         }
+        from smartstock.access import get_context
+        from smartstock.api.v1 import supplier_payables_rehearsal, supplier_payables_rehearsal_options
+
+        self.assertNotIn("payables_cutoff_rehearsal", get_context(COMPANY_A))
         with patch.dict(frappe.conf, config):
+            self.assertIs(get_context(COMPANY_A)["payables_cutoff_rehearsal"], True)
+            choices = supplier_payables_rehearsal_options(COMPANY_A, f"Synthetic mapped payable {seed}")
+            self.assertEqual(choices, {"company_id": COMPANY_A, "business_date": str(later),
+                                      "search": f"Synthetic mapped payable {seed}", "has_more": False,
+                                      "suppliers": [{"supplier_id": internal, "display_name": f"Synthetic mapped payable {seed}"}]})
+            self.assertEqual(supplier_payables_rehearsal_options(COMPANY_A, "Synthetic unmapped payable")["suppliers"], [])
             with acting_as(VIEWER):
                 self.assertEqual(code(self, lambda: preview(later)), "permission_denied")
+                self.assertNotIn("payables_cutoff_rehearsal", get_context(COMPANY_A))
             self.assertEqual(code(self, lambda: preview(later, other)), "supplier_not_found")
 
             def amounts(result):
@@ -176,11 +187,13 @@ class TestSuppliers(IntegrationTestCase):
             self.assertEqual([(row["voucher"], row["currency"], money(row["unused"])) for row in after["unallocated_advances"]],
                              [(advance.name, currency, money(15))])
             self.assertEqual(preview(earlier), before)
+            self.assertEqual(supplier_payables_rehearsal(COMPANY_A, internal, str(later)), after)
             alias_config = {"smartstock_supplier_payables": {COMPANY_A: {"suppliers": {internal: supplier.name, other: supplier.name}}}}
             with patch.dict(frappe.conf, alias_config):
                 self.assertEqual(code(self, lambda: preview(later)), "payables_cutoff_unverified")
 
         print("PASS guarded internal supplier payables: 90 and 60 before, 60 and 60 later, independent advance 15", flush=True)
+        print("PASS fixture supplier payable GETs expose mapped names only and use the same guarded cutoff", flush=True)
         self.assertEqual(tuple(frappe.db.count(doctype, {"company": company})
                                for doctype in ("Stock Entry", "Stock Ledger Entry")), stock_before)
         print("PASS dated native payables: original invoices 90 and 60 remain reproducible after a later 30 payment and a separate 15 advance",
