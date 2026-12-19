@@ -386,8 +386,9 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
         print("SMARTSTOCK_RECEIVABLES_HTTPS " + json.dumps(result), flush=True)
 
 
-def post_browser_receivables_fixture_payment(invoice_id: str, customer_id: str) -> None:
-    """Record one receipt only against the opted-in disposable synthetic invoice."""
+def post_browser_receivables_fixture_payments(invoice_id: str, customer_id: str) -> None:
+    """Seed one allocated receipt and one independent advance on the disposable fixture."""
+    import json
     from decimal import Decimal
 
     from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
@@ -422,9 +423,21 @@ def post_browser_receivables_fixture_payment(invoice_id: str, customer_id: str) 
         entry.flags.ignore_permissions = True
         entry.insert()
         entry.submit()
+        advance = get_payment_entry("Sales Invoice", invoice.name, bank_account=cash, party_amount=25, reference_date=today)
+        advance.set("references", [])
+        advance.update({"posting_date": today, "reference_date": today, "reference_no": "SYNTH-HTTPS-RECEIVABLES-ADVANCE-25",
+                        "paid_amount": 25, "received_amount": 25})
+        if advance.payment_type != "Receive" or advance.party != customer or advance.references:
+            raise ValueError("The 25 advance must be unallocated and belong to the exact synthetic customer.")
+        advance.flags.ignore_permissions = True
+        advance.insert()
+        advance.submit()
+        if advance.docstatus != 1 or advance.references or Decimal(str(advance.unallocated_amount)) != Decimal(25):
+            raise ValueError("The posted synthetic advance must retain all 25 without any allocations.")
         if Decimal(str(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"))) != Decimal(45):
-            raise ValueError("The fixture invoice must retain 45 outstanding today.")
+            raise ValueError("The fixture invoice must retain 45 outstanding after the independent advance.")
     frappe.db.commit()
+    print("SMARTSTOCK_RECEIVABLES_ADVANCE " + json.dumps({"advance": advance.name}), flush=True)
 
 
 def enable_browser_blind_count():

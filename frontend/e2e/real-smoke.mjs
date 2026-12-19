@@ -6075,13 +6075,29 @@ if (results.every(([, ok]) => ok)) {
       };
       const earlierBefore = await readSnapshot(sample.earlier);
       assert.deepEqual(earlierBefore, [80, 0, 0, 80].map(value => [value, sample.currency]));
-      execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
-        "smartstock.fixtures.post_browser_receivables_fixture_payment", "--args", JSON.stringify([sample.invoice,sample.customer_id])],
-        { encoding: "utf8", timeout: 60000 });
+      const advanceMarker = "SMARTSTOCK_RECEIVABLES_ADVANCE ";
+      const posted = execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.post_browser_receivables_fixture_payments", "--args", JSON.stringify([sample.invoice, sample.customer_id])],
+        { encoding: "utf8", timeout: 60000 }).split(/\r?\n/).find(line => line.startsWith(advanceMarker));
+      assert.ok(posted, "Expected the exact separately posted synthetic advance");
+      const { advance } = JSON.parse(posted.slice(advanceMarker.length));
+      assert.ok(typeof advance === "string" && advance);
       const today = await readSnapshot(sample.cutoff);
       assert.deepEqual(today, [80, 35, 0, 45].map(value => [value, sample.currency]));
       const earlierAfter = await readSnapshot(sample.earlier);
       assert.deepEqual(earlierAfter, earlierBefore);
+      check(receivablesProof, true);
+
+      receivablesProof = "real: an unallocated customer advance appears separately without reducing the invoice or changing the earlier cutoff";
+      const unapplied = financeTrial.locator('[data-test="receivables-rehearsal-receipt"]');
+      assert.equal(await unapplied.count(), 0);
+      assert.deepEqual(await readSnapshot(sample.cutoff), today);
+      await unapplied.getByText(advance, { exact: true }).waitFor();
+      assert.equal(await unapplied.count(), 1);
+      const unused = (await unapplied.locator("bdi").nth(1).innerText()).trim().match(/^(\d+(?:\.\d+)?)\s+([A-Z]{3})$/);
+      assert.ok(unused, "Expected the unused amount and original currency for the exact advance");
+      assert.deepEqual([Number(unused[1]), unused[2]], [25, sample.currency]);
+      assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count(), 0);
       check(receivablesProof, true);
     } catch (error) {
       console.log("real receivables HTTPS fixture check failed:", String(error).slice(0, 350));
