@@ -494,6 +494,62 @@ def post_browser_receivables_fixture_credit(invoice_id: str, customer_id: str, a
     print("SMARTSTOCK_RECEIVABLES_CREDIT " + json.dumps({"credit": credit.name}), flush=True)
 
 
+
+def post_browser_receivables_fixture_review_entry(invoice_id: str, customer_id: str) -> None:
+    """Seed one legitimate but unsupported Journal Entry for the isolated Finance browser's fail-closed check."""
+    from decimal import Decimal
+
+    from erpnext.accounts.report.accounts_receivable.accounts_receivable import execute
+
+    from smartstock.access import COMPANY, public_uuid
+    from smartstock.operations_report import _receivables_rehearsal_enabled
+    from smartstock.orders import _as_erpnext
+    from smartstock.quotes import CUSTOMER
+
+    _require_browser_fixture()
+    if not _receivables_rehearsal_enabled(data.COMPANY_A, frappe.local.site):
+        raise ValueError("Enable the exact disposable company before seeding a review-only receivable.")
+    company = frappe.db.get_value(COMPANY, data.COMPANY_A, "company")
+    customer = frappe.db.get_value(CUSTOMER, {"name": public_uuid(customer_id, "customer_id"), "company": data.COMPANY_A}, "erp_customer")
+    if not customer or not isinstance(invoice_id, str) or not invoice_id:
+        raise ValueError("Expected the fixture customer and its exact invoice.")
+    today = frappe.utils.nowdate()
+    with _as_erpnext():
+        invoice = frappe.get_doc("Sales Invoice", invoice_id)
+        if (invoice.company != company or invoice.customer != customer or invoice.docstatus != 1 or invoice.update_stock
+                or invoice.is_return or invoice.remarks != "Synthetic HTTPS receivables rehearsal invoice"
+                or Decimal(str(invoice.grand_total)) != Decimal(80) or Decimal(str(invoice.outstanding_amount)) != Decimal(45)
+                or len(invoice.items) != 1):
+            raise ValueError("Refusing to create a review-only receivable outside the exact synthetic invoice.")
+        remark = f"Synthetic receivables review only for {invoice.name}"
+        if frappe.db.exists("Journal Entry", {"company": company, "user_remark": remark, "docstatus": ["!=", 2]}):
+            raise ValueError("A review-only entry already exists for the fixture invoice.")
+        account = invoice.items[0].income_account
+        cost_center = invoice.items[0].cost_center
+        if not all((invoice.debit_to, account, cost_center)) or invoice.debit_to == account:
+            raise ValueError("The synthetic invoice needs separate receivable and income accounts.")
+        entry = frappe.get_doc({
+            "doctype": "Journal Entry", "voucher_type": "Journal Entry", "company": company, "posting_date": today,
+            "user_remark": remark, "accounts": [
+                {"account": invoice.debit_to, "party_type": "Customer", "party": customer, "debit_in_account_currency": 5},
+                {"account": account, "cost_center": cost_center, "credit_in_account_currency": 5},
+            ],
+        })
+        entry.flags.ignore_permissions = True
+        entry.insert()
+        entry.submit()
+        self_contained = {"company": company, "party_type": "Customer", "party": [customer],
+                          "report_date": today, "ageing_based_on": "Due Date", "age_as_on": "Report Date",
+                          "show_future_payments": 0, "in_party_currency": 1}
+        _, rows, *_ = execute(self_contained)
+        journal = [(row.get("party"), row.get("account_currency"), Decimal(str(row.get("outstanding"))))
+                   for row in rows if row and row.get("voucher_type") == "Journal Entry" and row.get("voucher_no") == entry.name]
+        if (entry.docstatus != 1 or journal != [(customer, invoice.currency, Decimal(5))]
+                or Decimal(str(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"))) != Decimal(45)):
+            raise ValueError("Native ERPNext must see exactly the independent review entry without altering the original invoice.")
+    frappe.db.commit()
+
+
 def enable_browser_blind_count():
     """Enable the workspace and read-only reservation context on the isolated browser fixture."""
     import json

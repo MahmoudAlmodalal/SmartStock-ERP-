@@ -6123,6 +6123,35 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(await creditRows.count(), 0);
       assert.equal(await unapplied.count(), 0);
       check(receivablesProof, true);
+
+      receivablesProof = "real: an unsupported receivable directs Finance to ERPNext without showing a partial snapshot";
+      execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.post_browser_receivables_fixture_review_entry", "--args", JSON.stringify([sample.invoice, sample.customer_id])],
+        { encoding: "utf8", timeout: 60000 });
+      await cutoffField.fill(sample.cutoff);
+      const [reviewResponse] = await Promise.all([
+        finance.waitForResponse(result => {
+          const url = new URL(result.url());
+          return url.pathname.endsWith(".customer_receivables_rehearsal")
+            && url.searchParams.get("company_id") === fixtureCompany
+            && url.searchParams.get("customer_id") === sample.customer_id && url.searchParams.get("as_of") === sample.cutoff;
+        }),
+        financeTrial.locator('[data-test="receivables-rehearsal-read"]').click(),
+      ]);
+      assert.equal(reviewResponse.status(), 409);
+      assert.match(reviewResponse.headers()["cache-control"] ?? "", /no-store/i);
+      const reviewBody = await reviewResponse.json();
+      assert.equal(reviewBody.error?.code, "receivables_unverified");
+      for (const field of ["invoices", "unallocated_receipts", "unallocated_credit_notes"]) {
+        assert.ok(!Object.hasOwn(reviewBody, field) && !Object.hasOwn(reviewBody.message ?? {}, field));
+      }
+      const notice = financeTrial.locator('[data-test="receivables-rehearsal-error"]');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /ERPNext/);
+      assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-result"]').count(), 0);
+      assert.deepEqual(await readSnapshot(sample.earlier), earlierBefore);
+      assert.equal(await notice.count(), 0);
+      check(receivablesProof, true);
     } catch (error) {
       console.log("real receivables HTTPS fixture check failed:", String(error).slice(0, 350));
       check(receivablesProof, false);
