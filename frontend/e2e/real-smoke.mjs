@@ -6012,10 +6012,19 @@ if (results.every(([, ok]) => ok)) {
       await financeTrial.locator('[data-test="receivables-rehearsal-read"]').click();
       const shownInvoice = financeTrial.locator('[data-test="receivables-rehearsal-invoice"]');
       await shownInvoice.getByText(sample.invoice, { exact: true }).waitFor();
-      check("real: opted-in Finance panel shows the selected synthetic invoice at the site cutoff",
-        (await shownInvoice.count()) === 1 && (await shownInvoice.innerText()).includes("80 " + sample.currency) &&
-        await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count() === 0 &&
-        await financeTrial.locator('[data-test="receivables-rehearsal-receipt"]').count() === 0);
+      const invoiceAmounts = async () => {
+        const rendered = await shownInvoice.locator("dd bdi").allTextContents();
+        return rendered.map(value => {
+          const fields = value.trim().match(/^(\d+(?:\.\d+)?)\s+([A-Z]{3})$/);
+          assert.ok(fields, `Expected one monetary amount and currency, got ${JSON.stringify(value)}`);
+          return [Number(fields[1]), fields[2]];
+        });
+      };
+      assert.equal(await shownInvoice.count(), 1);
+      assert.deepEqual(await invoiceAmounts(), [80, 0, 0, 80].map(value => [value, sample.currency]));
+      assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count(), 0);
+      assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-receipt"]').count(), 0);
+      check("real: opted-in Finance panel shows the selected synthetic invoice at the site cutoff", true);
     } catch (error) {
       console.log("real receivables HTTPS fixture read failed:", String(error).slice(0, 350));
       check("real: opted-in Finance reads exactly one authorized synthetic invoice through the receivables HTTPS route", false);
