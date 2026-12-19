@@ -4693,6 +4693,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   const trackWrites = request => { if (isFixturePost(request, "post_receipt")) stockWrites++; };
   movementPage.on("request", trackWrites);
   try {
+    // Start outside Receiving, which has its own unrelated movement read.
+    await movementPage.click('[data-test="nav-warehouse"]');
+    await movementPage.locator('[data-test="warehouse-shelf"]').first().waitFor({ timeout: 15000 });
     await movementPage.route(movementUrl(companyA), route => route.fulfill({
       status: 200, json: fixture("OLD-SYNTHETIC-SKU", "Old company fixture warehouse"),
     }), { times: 1 });
@@ -4708,6 +4711,8 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
         const response = await original.call(window, input, init);
         if (!state.waiting && target.pathname.endsWith(".list_movements") && target.searchParams.get("company_id") === company) {
           if (!response.ok) throw new Error("Expected a successful fixture movement response.");
+          const data = await response.clone().json();
+          state.hasOldMovement = data.message?.movements.some(row => row.sku === "OLD-SYNTHETIC-SKU");
           state.waiting = true;
           await hold;
           state.delivered = true;
@@ -4720,7 +4725,9 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     }), { times: 1 });
     await movementPage.click('[data-test="nav-home"]');
     await movementPage.waitForFunction(() => window.__dashboardMovementFixture?.waiting, null, { timeout: 15000 });
-    await movementSection.getByRole("status").waitFor();
+    assert(await movementPage.evaluate(() => window.__dashboardMovementFixture.hasOldMovement),
+      "The deferred response must contain the previous company's fixture movement.");
+    await movementSection.waitFor({ timeout: 15000 });
     await companies.selectOption(companyB);
     const current = movementSection.getByText("CURRENT-SYNTHETIC-SKU", { exact: true });
     await current.waitFor();
