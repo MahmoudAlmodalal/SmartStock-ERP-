@@ -489,9 +489,13 @@ def _stock_value_for_dispatch_scope(scope):
 
 def _stocked_dispatch_cogs(company_id, order_id):
     """Independently reconcile posted inventory and GL on one disposable delivery."""
+    return _cogs_for_dispatch_scope(_stocked_dispatch_cost_scope(company_id, order_id))
+
+
+def _cogs_for_dispatch_scope(scope):
+    """Read both ledgers for one independently verified fixture delivery scope."""
     from smartstock.profitability import PostedDispatchGLRow, match_stocked_dispatch_cogs
 
-    scope = _stocked_dispatch_cost_scope(company_id, order_id)
     stock = _stock_value_for_dispatch_scope(scope)
     company, voucher, currency = scope["native_company"], scope["delivery_note"], scope["currency"]
     result = {"company_id": scope["company_id"], "order_id": scope["order_id"], "currency": currency,
@@ -658,10 +662,36 @@ def _stocked_split_dispatch_scope(company_id, order_id):
                                 pluck="name")
     if set(plain) != item_ids or set(warehouses) != warehouse_ids:
         raise unverified()
-    return {"company_id": access.company_id, "order_id": order_id, "currency": currency,
+    return {"company_id": access.company_id, "native_company": company, "order_id": order_id, "currency": currency,
             "deliveries": {voucher: [{"detail": line.detail, "item": line.item, "warehouse": line.warehouse,
                                       "quantity": line.quantity} for line in lines]
                            for voucher, lines in matched.items()}}
+
+
+def _stocked_split_dispatch_cogs(company_id, order_id):
+    """Reconcile each verified outbound fixture voucher, never a partial total."""
+    from decimal import localcontext
+
+    scope = _stocked_split_dispatch_scope(company_id, order_id)
+    deliveries = scope["deliveries"]
+    if len(deliveries) > 10:
+        raise AccessError("split_cogs_scope_unverified", 409, "Too many deliveries for this exact rehearsal.")
+    base = {key: scope[key] for key in ("company_id", "order_id", "currency")}
+    ledger_scope = {**base, "native_company": scope["native_company"]}
+    by_delivery, missing = {}, []
+    with localcontext() as ctx:
+        ctx.prec = 80
+        for voucher, source_rows in deliveries.items():
+            result = _cogs_for_dispatch_scope({**ledger_scope, "delivery_note": voucher, "source_rows": source_rows})
+            if result["shipped_cogs"] is None:
+                missing.append(voucher)
+            else:
+                by_delivery[voucher] = Decimal(result["shipped_cogs"])
+        if missing:
+            return {**base, "shipped_cogs": None, "returned_cogs": None, "missing_vouchers": tuple(sorted(missing)),
+                    "shipped_cogs_by_delivery": {}}
+        return {**base, "shipped_cogs": format(sum(by_delivery.values(), Decimal(0)), "f"), "returned_cogs": "0",
+                "missing_vouchers": (), "shipped_cogs_by_delivery": {key: format(v, "f") for key, v in by_delivery.items()}}
 
 
 def audit(company_id, page=None, page_size=None):

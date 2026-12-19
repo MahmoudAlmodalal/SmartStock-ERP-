@@ -307,6 +307,62 @@ class TestInvoice(IntegrationTestCase):
                                  before)
         print("PASS internal split scope reconciles both posted deliveries and all three units without reading cost", flush=True)
 
+    def test_internal_split_cogs_reconciles_each_voucher_and_refuses_partial_amount(self):
+        import re
+
+        from erpnext.selling.doctype.sales_order import sales_order
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _stocked_split_dispatch_cogs
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Split dispatch COGS verification requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-SPLIT-COST-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            expense = frappe.db.get_value("Account", {"company": company, "account_type": "Cost of Goods Sold",
+                                                      "account_currency": "EUR", "disabled": 0, "is_group": 0}, "name")
+            self.assertTrue(expense)
+            real_make = sales_order.make_delivery_note
+
+            def fixture_expense(*args, **kwargs):
+                draft = real_make(*args, **kwargs)
+                for row in draft.items:
+                    row.expense_account = expense
+                return draft
+
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            with patch.object(sales_order, "make_delivery_note", side_effect=fixture_expense):
+                first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                        "lines": [{"item_code": line["item_code"], "quantity": 2}]})["delivery_note"]
+                second = dispatch_order({**params, "operation_reference": str(uuid4())})["delivery_note"]
+            kinds = ("Delivery Note", "Stock Ledger Entry", "GL Entry")
+            before = tuple(frappe.db.count(kind) for kind in kinds)
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                exact = _stocked_split_dispatch_cogs(COMPANY_A, order)
+                self.assertEqual((exact["company_id"], exact["order_id"], exact["currency"]), (COMPANY_A, order, "EUR"))
+                self.assertEqual((Decimal(exact["shipped_cogs"]), exact["returned_cogs"], exact["missing_vouchers"]),
+                                 (Decimal("30"), "0", ()))
+                self.assertEqual({key: Decimal(value) for key, value in exact["shipped_cogs_by_delivery"].items()},
+                                 {first: Decimal("20"), second: Decimal("10")})
+                original_get_all = frappe.get_all
+
+                def omit_second_gl(doctype, *args, **kwargs):
+                    if doctype == "GL Entry" and args[0].get("voucher_no") == second:
+                        self.assertEqual(args[0]["company"], company)
+                        return []
+                    return original_get_all(doctype, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=omit_second_gl):
+                    incomplete = _stocked_split_dispatch_cogs(COMPANY_A, order)
+                    self.assertIsNone(incomplete["shipped_cogs"])
+                    self.assertIsNone(incomplete["returned_cogs"])
+                    self.assertEqual((incomplete["missing_vouchers"], incomplete["shipped_cogs_by_delivery"]), ((second,), {}))
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS split native COGS reconciles 20 and 10, never publishing a partial total when one GL is missing", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
