@@ -101,7 +101,7 @@ def _customer_receivables_preview(company_id, customer_id, as_of):
         _, rows, *_ = execute({"company": access.erpnext_company, "party_type": "Customer", "party": [customer],
                                 "report_date": str(cutoff), "ageing_based_on": "Due Date", "age_as_on": "Report Date",
                                 "show_future_payments": 0, "in_party_currency": 1})
-    invoices, advances, seen = [], [], set()
+    invoices, advances, credit_notes_open, seen = [], [], [], set()
     for row in rows:
         if not row:
             continue
@@ -124,6 +124,14 @@ def _customer_receivables_preview(company_id, customer_id, as_of):
             invoices.append({"voucher": voucher, "currency": currency, "due_date": str(due),
                              "billed": format(billed, "f"), "allocated_payments": format(paid, "f"),
                              "allocated_credits": format(credits, "f"), "outstanding": format(outstanding, "f")})
+        elif doctype == "Sales Invoice" and billed == paid == 0 and credits > 0 and -credits <= outstanding < 0:
+            scope.update({"customer": customer, "is_return": 1, "update_stock": 0, "update_outstanding_for_self": 1})
+            original = frappe.db.get_value(doctype, scope, "return_against")
+            if not original or not frappe.db.exists(doctype, {"name": original, "company": access.erpnext_company,
+                                                              "customer": customer, "docstatus": 1, "is_return": 0}):
+                raise _receivables_unverified()
+            credit_notes_open.append({"voucher": voucher, "invoice": original, "currency": currency,
+                                      "unused": format(-outstanding, "f")})
         elif doctype == "Payment Entry" and billed == credits == 0 and paid > 0 and outstanding == -paid:
             scope.update({"party_type": "Customer", "party": customer, "payment_type": "Receive"})
             if not frappe.db.exists(doctype, scope):
@@ -134,7 +142,8 @@ def _customer_receivables_preview(company_id, customer_id, as_of):
 
     return {"as_of": str(cutoff), "customer_id": customer_id,
             "invoices": sorted(invoices, key=lambda row: (row["currency"], row["due_date"], row["voucher"])),
-            "unallocated_receipts": sorted(advances, key=lambda row: (row["currency"], row["voucher"]))}
+            "unallocated_receipts": sorted(advances, key=lambda row: (row["currency"], row["voucher"])),
+            "unallocated_credit_notes": sorted(credit_notes_open, key=lambda row: (row["currency"], row["voucher"]))}
 
 
 def audit(company_id, page=None, page_size=None):

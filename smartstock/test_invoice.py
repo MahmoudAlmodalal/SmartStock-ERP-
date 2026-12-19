@@ -219,8 +219,35 @@ class TestInvoice(IntegrationTestCase):
             }, {a: (currency, str(day_one), money(231), money(150), money(81)),
                 b: (currency, str(day_one), money(121), money(0), money(121))})
             self.assertEqual(current["invoices"], [])
+            self.assertEqual(historical["unallocated_credit_notes"], [])
+            self.assertEqual(current["unallocated_credit_notes"], [])
             self.assertEqual([(row["voucher"], row["currency"], money(row["unused"])) for row in current["unallocated_receipts"]],
                              [(advance.name, currency, money(25))])
+
+            from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+            with _as_erpnext():
+                credit = make_sales_return(a)
+                credit.update({"posting_date": day_two, "set_posting_time": 1, "update_stock": 0,
+                               "update_outstanding_for_self": 1, "ignore_pricing_rule": 1})
+                self.assertEqual(len(credit.items), 1)
+                credit.items[0].rate = 110
+                credit.items[0].price_list_rate = 110
+                credit.flags.ignore_permissions = True
+                credit.insert()
+                credit.submit()
+                self.assertEqual((credit.docstatus, credit.return_against, money(credit.grand_total)), (1, a, money(-110)))
+                self.assertEqual(current_invoice_amounts([a, b]), [money(0), money(0)])
+
+            with_credit = _customer_receivables_preview(COMPANY_A, customer_id, str(day_two))
+            self.assertEqual(_customer_receivables_preview(COMPANY_A, customer_id, str(day_one)), historical)
+            self.assertEqual(with_credit["invoices"], [])
+            self.assertEqual(with_credit["unallocated_receipts"], current["unallocated_receipts"])
+            self.assertEqual([(row["voucher"], row["invoice"], row["currency"], money(row["unused"]))
+                              for row in with_credit["unallocated_credit_notes"]],
+                             [(credit.name, a, currency, money(110))])
+            print("PASS internal receivables preview: 110 unused credit remains distinct from the 25 unallocated receipt",
+                  flush=True)
             second_membership = frappe.db.exists("SmartStock Company Membership", {"company": COMPANY_B, "user": ADMINISTRATOR})
             if second_membership:
                 frappe.db.set_value("SmartStock Company Membership", second_membership, {"role": "Administrator", "active": 1})
