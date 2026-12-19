@@ -5548,7 +5548,9 @@ try {
         oldBomDeadline = setTimeout(() => resolve(null), 18000);
       })]);
       assert.ok(selected?.item_name, "The original ERPNext query must contain the synthetic BOM.");
-      await bomQuery.fill(selected.item_name);
+      const searchTerm = "assembled device";
+      assert.ok(selected.item_name.toLowerCase().includes(searchTerm));
+      await bomQuery.fill(searchTerm);
       releaseBom();
       await admin.waitForFunction(() => {
         const input = document.querySelector('[data-test="planning-bom-query"]');
@@ -5556,17 +5558,18 @@ try {
         return button && !button.disabled;
       }, null, { timeout: 15000 });
       const ignored = await bomSelect.locator("option").count() === 1;
+      assert.ok(await searchButton.isEnabled());
       const [fresh] = await Promise.all([
-        admin.waitForResponse(response => {
-          const url = new URL(response.url());
-          return response.ok() && bomsMethod(url) && url.searchParams.get("search") === selected.item_name;
-        }, { timeout: 30000 }),
-        searchButton.click(),
+        admin.waitForResponse(response => bomsMethod(new URL(response.url())) &&
+          response.request().method() === "GET", { timeout: 15000 }),
+        bomQuery.press("Enter"),
       ]);
+      assert.equal(new URL(fresh.url()).searchParams.get("search"), searchTerm);
+      assert.ok(fresh.ok(), `Searched BOM read returned HTTP ${fresh.status()}`);
       assert.ok((await fresh.json()).message.boms.some(row => row.name === bom));
       await bomSelect.selectOption(bom);
       check("real: manufacturing planning ignores the older BOM response and uses the searched ERPNext option",
-        ignored && await bomQuery.inputValue() === selected.item_name && await bomSelect.inputValue() === bom);
+        ignored && await bomQuery.inputValue() === searchTerm && await bomSelect.inputValue() === bom);
     } finally {
       clearTimeout(oldBomDeadline);
       releaseBom();
