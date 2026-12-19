@@ -507,6 +507,8 @@ const ar: typeof en = {
   manufacturingTitle: "جدول التصنيع وتكاليفه",
   manufacturingDisplayedPeriod: "الفترة المعروضة",
   manufacturingEmpty: "ما في أوامر تصنيع ضمن هالفترة.",
+  manufacturingWorkFilter: "فلتر أوامر هالفترة برقم الأمر أو رمز المنتج",
+  manufacturingWorkNoMatches: "ما في أمر تصنيع مطابق للبحث بهالفترة.",
   manufacturingCapacity: "طاقة محطات العمل وحملها",
   manufacturingLoad: "مجدول {planned} من {capacity} دقيقة",
   manufacturingOverDailyCapacity: "الشغل المجدول أكثر من طاقة المحطة اليومية.",

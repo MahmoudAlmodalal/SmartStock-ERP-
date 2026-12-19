@@ -505,6 +505,8 @@ export default {
   manufacturingTitle: "Manufacturing schedule and costs",
   manufacturingDisplayedPeriod: "Displayed period",
   manufacturingEmpty: "No work orders in this period.",
+  manufacturingWorkFilter: "Filter this period by work order number or SKU",
+  manufacturingWorkNoMatches: "No displayed work orders match your search.",
   manufacturingCapacity: "Workstation capacity and load",
   manufacturingLoad: "{planned} of {capacity} minutes scheduled",
   manufacturingOverDailyCapacity: "Scheduled work exceeds daily capacity.",

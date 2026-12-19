@@ -4594,7 +4594,31 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     (await warn("Overloaded test bench").innerText()) === "Scheduled work exceeds daily capacity." &&
     (await warn("No-capacity test bench").innerText()) === "Work is scheduled with no daily capacity recorded." &&
     await warn("Exactly full test bench").count() === 0 && releasePosts === 1);
-  admin.off("request", countBuildPost);
+
+  let filterReads = 0;
+  const countFilterRead = request => { if (planningOverview(new URL(request.url()))) filterReads++; };
+  admin.on("request", countFilterRead);
+  try {
+    const filter = planning.locator('[data-test="planning-work-filter"]');
+    const emptyFilter = planning.locator('[data-test="planning-work-filter-empty"]');
+    const workRow = planning.getByRole("button").filter({ hasText: retriedBuild.data.work_order });
+    const capacityBefore = await capacity.allTextContents();
+    await filter.fill("not a displayed order");
+    await emptyFilter.waitFor();
+    await workRow.waitFor({ state: "detached" });
+    await filter.fill(" dev-mock ");
+    await workRow.waitFor();
+    await filter.fill(retriedBuild.data.work_order.toLowerCase());
+    await workRow.waitFor();
+    await emptyFilter.waitFor({ state: "detached" });
+    assert.deepEqual(await capacity.allTextContents(), capacityBefore);
+    check("manufacturing filters displayed work orders without changing the period or workstation load",
+      filterReads === 0 && releasePosts === 1 &&
+      (await planning.locator('[data-test="planning-applied-period"] bdi').innerText()) === "2027-01-02 – 2027-01-02");
+  } finally {
+    admin.off("request", countFilterRead);
+    admin.off("request", countBuildPost);
+  }
 }
 
 // A large set of stored review rows is independently pageable.

@@ -507,6 +507,8 @@ const de: typeof en = {
   manufacturingTitle: "Fertigungsplan und Kosten",
   manufacturingDisplayedPeriod: "Angezeigter Zeitraum",
   manufacturingEmpty: "Keine Fertigungsaufträge in diesem Zeitraum.",
+  manufacturingWorkFilter: "Diesen Zeitraum nach Auftragsnummer oder Artikelnummer filtern",
+  manufacturingWorkNoMatches: "Kein angezeigter Fertigungsauftrag entspricht der Suche.",
   manufacturingCapacity: "Arbeitsplatzkapazität und Auslastung",
   manufacturingLoad: "{planned} von {capacity} Minuten eingeplant",
   manufacturingOverDailyCapacity: "Die eingeplante Arbeit überschreitet die Tageskapazität.",

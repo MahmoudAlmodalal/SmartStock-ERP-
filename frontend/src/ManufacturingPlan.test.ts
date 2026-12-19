@@ -52,6 +52,37 @@ describe("manufacturing planning", () => {
     expect(release).not.toHaveBeenCalled();
   });
 
+  it("filters only the displayed period by order or SKU and leaves the workstation totals unchanged", async () => {
+    const other = { ...work, work_order: "WO-SECOND", sku: "PC-DESK" };
+    const overview = vi.spyOn(api, "manufacturingOverview").mockResolvedValue({ ...report, work_orders: [work, other],
+      capacity: [{ workstation: "Shared bench", date: "2027-01-15", scheduled_minutes: "90", capacity_minutes: "60" }] });
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    field("period-end").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    expect(host.textContent).toContain(other.work_order);
+    const capacity = field("capacity-row").textContent;
+    set("work-filter", "  pc-desk ");
+    await flush();
+    expect(host.textContent).toContain(other.work_order);
+    expect(host.textContent).not.toContain(work.work_order);
+    set("work-filter", "wo-fix");
+    await flush();
+    expect(host.textContent).toContain(work.work_order);
+    expect(host.textContent).not.toContain(other.work_order);
+    set("work-filter", "no matching row");
+    await flush();
+    expect(field("work-filter-empty")?.textContent).toBe(t("manufacturingWorkNoMatches"));
+    expect(field("capacity-row").textContent).toBe(capacity);
+    expect(field("applied-period").textContent).toContain("2027-01-01 – 2027-01-15");
+    set("work-filter", "");
+    await flush();
+    expect(field("work-filter-empty")).toBeNull();
+    expect(host.textContent).toContain(other.work_order);
+    expect(overview).toHaveBeenCalledExactlyOnceWith("company", "2027-01-01", "2027-01-15");
+    expect(release).not.toHaveBeenCalled();
+  });
+
   it("keeps the acknowledgement, requires the exact work order, and retries only the correct date read", async () => {
     vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });
     const release = vi.spyOn(api, "scheduleBuild").mockResolvedValue({ work_order: work.work_order, status: "released", shortages: [] });

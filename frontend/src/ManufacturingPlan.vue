@@ -15,6 +15,12 @@ watch(() => props.businessDate, (day) => {
 }, { immediate: true });
 const displayed = ref<{ start: string; end: string; report: ManufacturingOverview } | null>(null);
 const report = computed(() => displayed.value?.report ?? null);
+const workQuery = ref("");
+const visibleWorkOrders = computed(() => {
+  const rows = report.value?.work_orders ?? [];
+  const term = workQuery.value.trim().toLowerCase();
+  return term ? rows.filter(row => [row.work_order, row.sku].some(value => value.toLowerCase().includes(term))) : rows;
+});
 const capacityRows = computed(() => (report.value?.capacity ?? []).map(slot => {
   const scheduled = Number(slot.scheduled_minutes), available = Number(slot.capacity_minutes);
   const warning = scheduled > available
@@ -162,6 +168,7 @@ async function refreshReleased() {
     throw new ApiError("server", 502, "Released work order not yet visible in the plan.");
   }
   displayed.value = { start: lookup.start, end: lookup.end, report: updated };
+  workQuery.value = "";
   selected.value = lookup.work;
   clearBuild(lookup.build);
   if (storageIssue.value !== "cleanup") releasedRefresh.value = null;
@@ -301,8 +308,14 @@ function retryBuild() {
         </li>
       </ul>
     </template>
-    <ul v-if="!releasedRefresh && report?.work_orders.length" class="space-y-2">
-      <li v-for="work in report.work_orders" :key="work.work_order" class="rounded border border-slate-300 p-3 dark:border-slate-600">
+    <template v-if="!releasedRefresh && report?.work_orders.length">
+      <label class="block">{{ t("manufacturingWorkFilter") }}
+        <input v-model="workQuery" :class="input" type="search" maxlength="140" data-test="planning-work-filter">
+      </label>
+      <p v-if="!visibleWorkOrders.length" class="subtle" role="status" data-test="planning-work-filter-empty">{{ t("manufacturingWorkNoMatches") }}</p>
+    </template>
+    <ul v-if="!releasedRefresh && visibleWorkOrders.length" class="space-y-2">
+      <li v-for="work in visibleWorkOrders" :key="work.work_order" class="rounded border border-slate-300 p-3 dark:border-slate-600">
         <button type="button" :class="button" :aria-expanded="selected === work.work_order" @click="selected = selected === work.work_order ? '' : work.work_order">
           <span class="code">{{ work.work_order }}</span> · {{ work.sku }} · {{ t("manufacturingProduced", { actual: value(work.produced_quantity), planned: value(work.quantity) }) }}
         </button>
