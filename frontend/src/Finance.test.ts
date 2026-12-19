@@ -571,6 +571,48 @@ describe("fixture-only supplier payable panel", () => {
     },
   );
 
+  it("ages open supplier bills at the chosen cutoff and leaves advances outside every band", async () => {
+    const dateAt = (days: number, base: string) =>
+      new Date(Date.parse(base + "T00:00:00Z") - days * 86400000).toISOString().slice(0, 10);
+    const expected = [["current", [0, 0]], ["days1to30", [1, 30]], ["days31to60", [31, 60]],
+      ["days61to90", [61, 90]], ["daysOver90", [91]]] as const;
+    const response = amounts("S1");
+    const baseBill = response.invoices[0];
+    const examples = [-3, 0, 1, 30, 31, 60, 61, 90, 91];
+    const invoiceRows = examples.map(age => ({ ...baseBill, voucher: "INVOICE-" + age, due_date: dateAt(age, cutoff) }));
+    vi.spyOn(api, "supplierPayablesChoices").mockResolvedValue(choices);
+    const request = vi.spyOn(api, "supplierPayablesSnapshot")
+      .mockImplementation(async (_company, _supplier, as_of) => ({ ...response, as_of, invoices: invoiceRows }));
+    const bands = () => Array.from(host.querySelectorAll<HTMLElement>('[data-test="payables-band"]'))
+      .map(band => [band.dataset.band, Array.from(band.querySelectorAll<HTMLElement>('[data-test="payables-days-overdue"]'))
+        .map(label => Number(label.dataset.days))]);
+    enabled.value = true;
+    page.mount(host);
+    await flush();
+    await select("S1");
+    field("read")!.click();
+    await flush();
+    expect(bands()).toEqual(expected);
+    expect(host.querySelector('[data-test="payables-band"] [data-test="payables-advance"]')).toBeNull();
+    expect(field("advance")?.textContent).toContain("15 EUR");
+    expect(field("advance")?.querySelector('[data-test="payables-days-overdue"]')).toBeNull();
+
+    const input = field<HTMLInputElement>("cutoff")!;
+    const earlier = dateAt(1, cutoff);
+    input.value = earlier;
+    input.dispatchEvent(new Event("input"));
+    await flush();
+    expect(bands()).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    field("read")!.click();
+    await flush();
+    expect(request.mock.calls).toEqual([[company, "S1", cutoff], [company, "S1", earlier]]);
+    expect(bands()).toEqual([["current", [0, 0, 0]], ["days1to30", [29, 30]],
+      ["days31to60", [59, 60]], ["days61to90", [89, 90]]]);
+    expect(field("advance")?.textContent).toContain("15 EUR");
+  });
+
   it("never presents wrong-company figures and directs Finance to ERPNext for unsupported rows", async () => {
     vi.spyOn(api, "supplierPayablesChoices").mockResolvedValueOnce(choices).mockResolvedValueOnce({
       ...choices, search: "Fixture", suppliers: choices.suppliers.slice(0, 1),

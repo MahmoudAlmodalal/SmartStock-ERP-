@@ -6314,6 +6314,19 @@ if (results.every(([, ok]) => ok)) {
         .map(value => [Number(value.split(" ")[0]), value.split(" ")[1]]), [[10, "EUR"], [0, "EUR"], [0, "EUR"], [10, "EUR"]]);
       assert.equal(await panel.locator('[data-test="payables-advance"]').count(), 0);
       check(payableCheck, true);
+      payableCheck = "real: supplier invoice age uses the ERPNext due date at the selected cutoff";
+      const [nativeBill] = snapshot.invoices;
+      const days = Math.max(0, (Date.parse(choice.business_date + "T00:00:00Z")
+        - Date.parse(nativeBill.due_date + "T00:00:00Z")) / 86400000);
+      assert.ok(Number.isInteger(days));
+      const band = days === 0 ? "current" : days <= 30 ? "days1to30" : days <= 60 ? "days31to60"
+        : days <= 90 ? "days61to90" : "daysOver90";
+      const age = shown.locator('[data-test="payables-days-overdue"]');
+      assert.equal(await age.getAttribute("data-days"), String(days));
+      assert.match(await age.innerText(), new RegExp(`\\b${days}\\b`));
+      assert.equal(await panel.locator(`[data-test="payables-band"][data-band="${band}"]`)
+        .getByText(bill.data.purchase_invoice, { exact: true }).count(), 1);
+      check(payableCheck, true);
       payableCheck = "real: an earlier supplier date excludes the later invoice without posting anything";
       // Anchor the earlier cutoff before posting this invoice. This remains
       // before the bill if the fixture crosses midnight during the test.

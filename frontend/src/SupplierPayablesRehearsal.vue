@@ -29,6 +29,24 @@ function validDay(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+const ageBandOrder = ["current", "days1to30", "days31to60", "days61to90", "daysOver90"] as const;
+const dayStamp = (day: string) => Date.parse(day + "T00:00:00Z");
+const invoiceBands = computed(() => {
+  const value = snapshot.value;
+  if (!value) return [];
+  const end = dayStamp(value.as_of);
+  const groups = ageBandOrder.map(band => ({
+    band, rows: [] as { bill: SupplierPayableSnapshot["invoices"][number]; days: number }[],
+  }));
+  for (const bill of value.invoices) {
+    // These are verified site calendar dates, not client instants.
+    const days = Math.max(0, (end - dayStamp(bill.due_date)) / 86400000);
+    const band = days === 0 ? 0 : days <= 30 ? 1 : days <= 60 ? 2 : days <= 90 ? 3 : 4;
+    groups[band].rows.push({ bill, days });
+  }
+  return groups.filter(group => group.rows.length);
+});
+
 const canRead = computed(() => !unavailable.value && !listing.value && !reading.value &&
   choices.value.some(row => row.supplier_id === supplier.value) && validDay(cutoff.value) && cutoff.value <= siteDay.value);
 
@@ -159,17 +177,26 @@ onBeforeUnmount(() => { active = false; });
         <section>
           <h4 class="font-medium">{{ t("payablesRehearsal.bills") }}</h4>
           <p v-if="!snapshot.invoices.length">{{ t("receivablesRehearsal.none") }}</p>
-          <ul v-else class="space-y-2">
-            <li v-for="bill in snapshot.invoices" :key="bill.voucher" data-test="payables-invoice">
-              <p><bdi class="break-all">{{ bill.voucher }}</bdi> · {{ t("receivablesRehearsal.due") }} <bdi dir="ltr">{{ bill.due_date }}</bdi></p>
-              <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-                <div><dt>{{ t("receivablesRehearsal.billed") }}</dt><dd><bdi dir="ltr">{{ bill.billed }} {{ bill.currency }}</bdi></dd></div>
-                <div><dt>{{ t("receivablesRehearsal.appliedPayments") }}</dt><dd><bdi dir="ltr">{{ bill.allocated_payments }} {{ bill.currency }}</bdi></dd></div>
-                <div><dt>{{ t("receivablesRehearsal.appliedCredits") }}</dt><dd><bdi dir="ltr">{{ bill.allocated_credits }} {{ bill.currency }}</bdi></dd></div>
-                <div><dt>{{ t("receivablesRehearsal.outstanding") }}</dt><dd><bdi dir="ltr">{{ bill.outstanding }} {{ bill.currency }}</bdi></dd></div>
-              </dl>
-            </li>
-          </ul>
+          <div v-else class="space-y-3">
+            <section v-for="group in invoiceBands" :key="group.band" data-test="payables-band" :data-band="group.band">
+              <h5 class="font-medium">{{ t("receivablesRehearsal." + group.band) }}</h5>
+              <ul class="space-y-2">
+                <li v-for="{ bill, days } in group.rows" :key="bill.voucher" data-test="payables-invoice">
+                  <p class="flex flex-wrap gap-x-2">
+                    <bdi class="break-all">{{ bill.voucher }}</bdi>
+                    <span>{{ t("receivablesRehearsal.due") }} <bdi dir="ltr">{{ bill.due_date }}</bdi></span>
+                    <span data-test="payables-days-overdue" :data-days="days">{{ t("receivablesRehearsal.daysOverdue", { days }) }}</span>
+                  </p>
+                  <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                    <div><dt>{{ t("receivablesRehearsal.billed") }}</dt><dd><bdi dir="ltr">{{ bill.billed }} {{ bill.currency }}</bdi></dd></div>
+                    <div><dt>{{ t("receivablesRehearsal.appliedPayments") }}</dt><dd><bdi dir="ltr">{{ bill.allocated_payments }} {{ bill.currency }}</bdi></dd></div>
+                    <div><dt>{{ t("receivablesRehearsal.appliedCredits") }}</dt><dd><bdi dir="ltr">{{ bill.allocated_credits }} {{ bill.currency }}</bdi></dd></div>
+                    <div><dt>{{ t("receivablesRehearsal.outstanding") }}</dt><dd><bdi dir="ltr">{{ bill.outstanding }} {{ bill.currency }}</bdi></dd></div>
+                  </dl>
+                </li>
+              </ul>
+            </section>
+          </div>
         </section>
         <section>
           <h4 class="font-medium">{{ t("payablesRehearsal.advances") }}</h4>
