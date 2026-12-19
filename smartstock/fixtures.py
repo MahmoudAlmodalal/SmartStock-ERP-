@@ -613,6 +613,38 @@ def seed_browser_assembly(profile="untracked") -> str:
     return bom.name
 
 
+def seed_browser_planning_capacity(work_order: str, day: str) -> None:
+    """Add report-only workstation data to the exact disposable planning work order."""
+    from datetime import datetime, time, timedelta
+
+    _require_browser_fixture()
+    schedule_day = date.fromisoformat(day)
+    work = frappe.db.get_value("Work Order", work_order, [
+        "company", "production_item", "docstatus", "planned_start_date", "produced_qty",
+    ], as_dict=True)
+    if (not work or work.company != "Fixture Company A" or work.production_item != "SS-BROWSER-PLAN-DEVICE"
+            or work.docstatus != 1 or work.produced_qty or not work.planned_start_date
+            or frappe.utils.getdate(work.planned_start_date) != schedule_day):
+        raise ValueError("The exact unproduced browser planning fixture is required.")
+    start = datetime.combine(schedule_day, time(9))
+    for tag, label, hours, minutes in (
+        ("OVER", "Synthetic overloaded station", 1, 90),
+        ("ZERO", "Synthetic zero-capacity station", 0, 30),
+        ("FULL", "Synthetic full station", 1, 60),
+    ):
+        job_name = f"FIXTURE-BROWSER-PLAN-{tag}"
+        if frappe.db.exists("Workstation", label) or frappe.db.exists("Job Card", job_name):
+            raise ValueError("Use a fresh browser planning capacity fixture.")
+        frappe.get_doc({"doctype": "Workstation", "name": label, "workstation_name": label,
+                        "total_working_hours": hours, "production_capacity": 1}).db_insert()
+        job = frappe.get_doc({"doctype": "Job Card", "name": job_name, "company": work.company,
+                              "work_order": work_order, "workstation": label, "operation": "Synthetic planning slot"})
+        job.db_insert()
+        job.append("scheduled_time_logs", {"name": frappe.generate_hash(length=12), "from_time": start,
+                                            "to_time": start + timedelta(minutes=minutes)}).db_insert()
+    frappe.db.commit()
+
+
 def seed_browser_repair_invoice_item() -> str:
     """Create a non-stock service item only on the isolated browser fixture."""
     _require_browser_fixture()

@@ -5611,6 +5611,9 @@ try {
       await retry.waitFor();
       await plan.getByText(id, { exact: true }).waitFor();
       assert(await plan.locator('[data-test="planning-schedule-open"]').isDisabled());
+      execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.seed_browser_planning_capacity", "--args", JSON.stringify([id, future])],
+      { timeout: 60000, encoding: "utf8", stdio: "pipe" });
       // The release was acknowledged before the planning read failed. Reload
       // the same operator tab, then read the saved work order without a POST.
       const planningReads = [];
@@ -5649,6 +5652,23 @@ try {
       await plan.locator('button[aria-expanded="true"]').filter({ hasText: id }).waitFor();
       assert.equal(releases, 1);
       check("real: an acknowledged work order survives tab reload and reopens with one explicit read and no second release", true);
+      const capacityByStation = new Map(message.capacity.map(slot => [slot.workstation, slot]));
+      const nativeWarning = station => plan.locator('[data-test="planning-capacity-row"]')
+        .filter({ hasText: station }).locator('[data-test="planning-capacity-warning"]');
+      for (const [station, minutes, capacity] of [
+        ["Synthetic overloaded station", "90", "60"],
+        ["Synthetic zero-capacity station", "30", "0"],
+        ["Synthetic full station", "60", "60"],
+      ]) {
+        const slot = capacityByStation.get(station);
+        assert.deepEqual([slot?.date, slot?.scheduled_minutes, slot?.capacity_minutes], [future, minutes, capacity]);
+      }
+      assert.equal(await nativeWarning("Synthetic overloaded station").innerText(), "Scheduled work exceeds daily capacity.");
+      assert.equal(await nativeWarning("Synthetic zero-capacity station").innerText(), "Work is scheduled with no daily capacity recorded.");
+      assert.equal(await nativeWarning("Synthetic full station").count(), 0);
+      assert.equal(releases, 1);
+      check("real: manufacturing distinguishes overloaded and zero-capacity native workstation days without another release", true);
+
 
       try {
         // Keep the recovered native work order labelled with its exact dates if
