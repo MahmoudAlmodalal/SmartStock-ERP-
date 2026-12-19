@@ -373,6 +373,7 @@ export interface SupplierPayableSnapshot {
   invoices: { voucher: string; currency: string; due_date: string; billed: string;
     allocated_payments: string; allocated_credits: string; outstanding: string }[];
   unallocated_advances: { voucher: string; currency: string; unused: string }[];
+  unallocated_credit_notes: { voucher: string; invoice: string; currency: string; unused: string }[];
 }
 
 export interface ReceivablesRehearsal {
@@ -713,7 +714,8 @@ export const api = {
   supplierPayablesChoices: (company_id: string, search = "") =>
     call<SupplierPayableChoices>("GET", "supplier_payables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),
   supplierPayablesSnapshot: (company_id: string, supplier_id: string, as_of: string) =>
-    call<SupplierPayableSnapshot>("GET", "supplier_payables_rehearsal", { company_id, supplier_id, as_of }, "no-store").then(r => r.data),
+    call<SupplierPayableSnapshot>("GET", "supplier_payables_rehearsal",
+      { company_id, supplier_id, as_of, credit_view: "1" }, "no-store").then(r => r.data),
   receivablesRehearsalOptions: (company_id: string, search = "") =>
     call<{ company_id: string; search: string; business_date: string; has_more: boolean; customers: Pick<SalesCustomer, "customer_id" | "display_name">[] }>(
       "GET", "customer_receivables_rehearsal_options", { company_id, search }, "no-store").then(r => r.data),

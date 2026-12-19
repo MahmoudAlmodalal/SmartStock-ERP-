@@ -10,6 +10,7 @@ const de: typeof en = {
     choose: "Lieferanten auswählen",
     read: "Verbindlichkeiten abrufen",
     bills: "Offene Lieferantenrechnungen",
+    unusedCredits: "Nicht verwendete Lieferantengutschriften",
     advances: "Nicht zugeordnete Lieferantenvorauszahlungen",
     unavailable: "Die Testansicht für Verbindlichkeiten ist nicht verfügbar.",
     reviewNative: "Einige Einträge für diesen Lieferanten und Stichtag müssen in der Kreditorenbuchhaltung von ERPNext geprüft werden.",

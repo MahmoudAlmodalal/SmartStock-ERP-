@@ -406,6 +406,7 @@ describe("fixture-only supplier payable panel", () => {
     invoices: [{ voucher: "PINV-" + supplier_id, currency: "EUR", due_date: cutoff, billed,
       allocated_payments: "30", allocated_credits: "0", outstanding }],
     unallocated_advances: [{ voucher: "ADV-" + supplier_id, currency: "EUR", unused: "15" }],
+    unallocated_credit_notes: [],
   });
 
   let host: HTMLDivElement;
@@ -503,6 +504,51 @@ describe("fixture-only supplier payable panel", () => {
     } finally {
       locale.value = previousLocale;
     }
+  });
+
+  it("shows an unused credit with the original bill without changing the balance or advance", async () => {
+    const older = "2026-12-18";
+    const usable = amounts("S1");
+    const credit = { voucher: "DEBIT-1", invoice: "PINV-S1", currency: "EUR", unused: "20" };
+    const noCreditField = { ...usable } as Partial<SupplierPayableSnapshot>;
+    delete noCreditField.unallocated_credit_notes;
+    vi.spyOn(api, "supplierPayablesChoices").mockResolvedValue(choices);
+    const request = vi.spyOn(api, "supplierPayablesSnapshot")
+      .mockResolvedValueOnce(noCreditField as SupplierPayableSnapshot)
+      .mockResolvedValueOnce({ ...usable, unallocated_credit_notes: [credit, credit] })
+      .mockResolvedValueOnce({ ...usable, unallocated_credit_notes: [credit] })
+      .mockResolvedValueOnce({ ...usable, as_of: older });
+    enabled.value = true;
+    page.mount(host);
+    await flush();
+    await select("S1");
+    for (let i = 0; i < 2; i++) {
+      field("read")!.click();
+      await flush();
+      expect(field("result")).toBeNull();
+      expect(field("read-error")).not.toBeNull();
+    }
+    field("read")!.click();
+    await flush();
+    expect(field("credit")?.textContent).toContain("DEBIT-1");
+    expect(field("credit")?.textContent).toContain("PINV-S1");
+    expect(field("credit")?.textContent).toContain("20 EUR");
+    expect(field("invoice")?.textContent).toContain("60 EUR");
+    expect(field("invoice")?.textContent).not.toContain("20 EUR");
+    expect(field("advance")?.textContent).toContain("15 EUR");
+    expect(host.querySelector('[data-test="payables-band"] [data-test="payables-credit"]')).toBeNull();
+
+    const date = field<HTMLInputElement>("cutoff")!;
+    date.value = older;
+    date.dispatchEvent(new Event("input"));
+    await flush();
+    expect(field("result")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(3);
+    field("read")!.click();
+    await flush();
+    expect(request).toHaveBeenLastCalledWith(company, "S1", older);
+    expect(field("credit")).toBeNull();
+    expect(field("invoice")?.textContent).toContain("60 EUR");
   });
 
   it("rejects a late older supplier result and does not read a new supplier implicitly", async () => {

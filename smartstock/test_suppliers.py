@@ -254,9 +254,20 @@ class TestSuppliers(IntegrationTestCase):
             self.assertEqual(shown, after)
             self.assertEqual([(row["voucher"], row["invoice"], row["currency"], money(row["unused"])) for row in credits],
                              [(debit.name, first, currency, money(20))])
+            self.assertEqual(supplier_payables_rehearsal(COMPANY_A, internal, str(earlier), credit_view="1"),
+                             {**before, "unallocated_credit_notes": []})
+            self.assertEqual(supplier_payables_rehearsal(COMPANY_A, internal, str(later), credit_view="1"),
+                             {**after, "unallocated_credit_notes": credits})
+            from smartstock.operations_report import supplier_payables_rehearsal_snapshot
+
+            with acting_as(VIEWER):
+                self.assertEqual(code(self, lambda: supplier_payables_rehearsal_snapshot(
+                    COMPANY_A, internal, str(later), credit_view="1")), "permission_denied")
         print("PASS an unused supplier credit stays separate on native Accounts Payable and sends SmartStock to review",
               flush=True)
         print("PASS internal supplier credit verification links the exact original invoice and keeps both bills and advance unchanged",
+              flush=True)
+        print("PASS explicit supplier credit GET preserves the exact linked note and leaves the earlier cutoff unchanged",
               flush=True)
 
 

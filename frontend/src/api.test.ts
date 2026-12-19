@@ -62,6 +62,23 @@ describe("order list page sizes", () => {
 });
 
 describe("live verification reads", () => {
+  it("opts in to unused supplier credits only by an authenticated no-store GET", async () => {
+    const get = vi.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ message: { unallocated_credit_notes: [] } }),
+    });
+    vi.stubGlobal("fetch", get);
+    try {
+      await expect(api.supplierPayablesSnapshot("company", "supplier", "2026-12-19"))
+        .resolves.toEqual({ unallocated_credit_notes: [] });
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        "/api/method/smartstock.api.v1.supplier_payables_rehearsal?company_id=company&supplier_id=supplier&as_of=2026-12-19&credit_view=1",
+        expect.objectContaining({ method: "GET", cache: "no-store", body: undefined }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("requests one opted-in partial bill review without caching or a write", async () => {
     const get = vi.fn().mockResolvedValue({
       ok: true, status: 200, json: async () => ({ message: { order_id: "order", currency: "EUR", invoices: [], receipt_lines: [] } }),

@@ -116,7 +116,12 @@ async function read() {
     if (value?.company_id !== company || value.supplier_id !== id || value.as_of !== day
       || !Array.isArray(value.invoices) || !value.invoices.every(row => validRow(row) && validDay(row.due_date)
         && [row.billed, row.allocated_payments, row.allocated_credits, row.outstanding].every(validMoney))
-      || !Array.isArray(value.unallocated_advances) || !value.unallocated_advances.every(row => validRow(row) && validMoney(row.unused))) {
+      || !Array.isArray(value.unallocated_advances) || !value.unallocated_advances.every(row => validRow(row) && validMoney(row.unused))
+      || !Array.isArray(value.unallocated_credit_notes)
+      || !value.unallocated_credit_notes.every(row => validRow(row) && validText(row.invoice)
+        && row.invoice !== row.voucher && validMoney(row.unused) && /[1-9]/.test(row.unused))
+      || new Set(value.unallocated_credit_notes.map(row => row.voucher)).size !== value.unallocated_credit_notes.length
+      || value.unallocated_credit_notes.some(row => value.invoices.some(bill => bill.voucher === row.voucher))) {
       throw Error("Mismatched fixture supplier snapshot");
     }
     snapshot.value = value;
@@ -197,6 +202,19 @@ onBeforeUnmount(() => { active = false; });
               </ul>
             </section>
           </div>
+        </section>
+        <section data-test="payables-unused-credits">
+          <h4 class="font-medium">{{ t("payablesRehearsal.unusedCredits") }}</h4>
+          <p v-if="!snapshot.unallocated_credit_notes.length">{{ t("receivablesRehearsal.none") }}</p>
+          <ul v-else class="space-y-2">
+            <li v-for="credit in snapshot.unallocated_credit_notes" :key="credit.voucher" data-test="payables-credit">
+              <p class="flex flex-wrap gap-x-2">
+                <bdi class="break-all">{{ credit.voucher }}</bdi>
+                <span>{{ t("receivablesRehearsal.originalInvoice") }} <bdi class="break-all">{{ credit.invoice }}</bdi></span>
+                <bdi dir="ltr">{{ credit.unused }} {{ credit.currency }}</bdi>
+              </p>
+            </li>
+          </ul>
         </section>
         <section>
           <h4 class="font-medium">{{ t("payablesRehearsal.advances") }}</h4>

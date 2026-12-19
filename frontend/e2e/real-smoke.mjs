@@ -6293,7 +6293,8 @@ if (results.every(([, ok]) => ok)) {
             const url = new URL(result.url());
             return result.request().method() === "GET" && url.pathname.endsWith(".supplier_payables_rehearsal")
               && url.searchParams.get("company_id") === fixtureCompany
-              && url.searchParams.get("supplier_id") === added.data.supplier_id && url.searchParams.get("as_of") === date;
+              && url.searchParams.get("supplier_id") === added.data.supplier_id && url.searchParams.get("as_of") === date
+              && url.searchParams.get("credit_view") === "1";
           }, { timeout: 15000 }),
           panel.locator('[data-test="payables-read"]').click(),
         ]);
@@ -6308,6 +6309,7 @@ if (results.every(([, ok]) => ok)) {
         Number(row.allocated_payments), Number(row.allocated_credits), Number(row.outstanding)]),
       [[bill.data.purchase_invoice, "EUR", 10, 0, 0, 10]]);
       assert.deepEqual(snapshot.unallocated_advances, []);
+      assert.deepEqual(snapshot.unallocated_credit_notes, []);
       const shown = panel.locator('[data-test="payables-invoice"]');
       await shown.getByText(bill.data.purchase_invoice, { exact: true }).waitFor();
       assert.deepEqual((await shown.locator("dd bdi").allTextContents())
@@ -6335,6 +6337,7 @@ if (results.every(([, ok]) => ok)) {
       const earlier = await read(previousDay);
       assert.deepEqual(earlier.invoices, []);
       assert.deepEqual(earlier.unallocated_advances, []);
+      assert.deepEqual(earlier.unallocated_credit_notes, []);
       const result = panel.locator('[data-test="payables-result"]');
       await result.getByText(previousDay, { exact: true }).waitFor();
       assert.equal(await shown.count(), 0);

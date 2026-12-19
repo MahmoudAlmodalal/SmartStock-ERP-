@@ -8,6 +8,7 @@ export default {
     choose: "Select a supplier",
     read: "Read payables",
     bills: "Open supplier bills",
+    unusedCredits: "Unused supplier credits",
     advances: "Unallocated supplier advances",
     unavailable: "Supplier payables rehearsal is unavailable.",
     reviewNative: "Some entries need review in ERPNext Accounts Payable for this supplier and date.",

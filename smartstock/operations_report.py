@@ -258,6 +258,14 @@ def _payables_cutoff_amount(row, field):
     return amount.copy_abs() if amount.is_zero() else amount
 
 
+def supplier_payables_rehearsal_snapshot(company_id, supplier_id, as_of, credit_view="0"):
+    # Older Finance clients must not get a successful view that omits a credit.
+    if credit_view not in ("0", "1"):
+        raise _invalid("credit_view", "Choose 0 or 1.")
+    return _supplier_payables_cutoff_preview(company_id, supplier_id, as_of,
+                                             include_unused_credit_notes=credit_view == "1")
+
+
 def _supplier_payables_cutoff_preview(company_id, supplier_id, as_of, *, include_unused_credit_notes=False):
     """Read-only rehearsal; unused supplier credits require an internal opt-in."""
     from smartstock.suppliers import SUPPLIER

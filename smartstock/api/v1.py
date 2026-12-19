@@ -621,8 +621,8 @@ def supplier_payables_rehearsal_options(company_id: str, search: str = ""):
 
 
 @frappe.whitelist(methods=["GET"])
-def supplier_payables_rehearsal(company_id: str, supplier_id: str, as_of: str):
-    return _guard(lambda: operations_report._supplier_payables_cutoff_preview(company_id, supplier_id, as_of))
+def supplier_payables_rehearsal(company_id: str, supplier_id: str, as_of: str, credit_view: str = "0"):
+    return _guard(lambda: operations_report.supplier_payables_rehearsal_snapshot(company_id, supplier_id, as_of, credit_view))
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])

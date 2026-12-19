@@ -4925,14 +4925,16 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await finance.route(url => url.pathname.endsWith(".supplier_payables_rehearsal"), route => {
       const request = route.request();
       const query = new URL(request.url()).searchParams;
-      assert.deepEqual([request.method(), query.get("company_id"), query.get("supplier_id"), query.get("as_of")],
-        ["GET", company, supplier, cutoff]);
+      assert.deepEqual([request.method(), query.get("company_id"), query.get("supplier_id"), query.get("as_of"), query.get("credit_view")],
+        ["GET", company, supplier, cutoff, "1"]);
       reads++;
       return route.fulfill({ json: { message: {
         company_id: company, supplier_id: supplier, as_of: cutoff,
         invoices: [{ voucher: "SYNTH-SUPPLIER-INV", currency: "EUR", due_date: cutoff, billed: "90.00",
           allocated_payments: "30.00", allocated_credits: "0.00", outstanding: "60.00" }],
         unallocated_advances: [{ voucher: "SYNTH-SUPPLIER-ADV", currency: "EUR", unused: "15.00" }],
+        unallocated_credit_notes: [{ voucher: "SYNTH-SUPPLIER-DEBIT", invoice: "SYNTH-SUPPLIER-INV",
+          currency: "EUR", unused: "20.00" }],
       } } });
     });
     finance.on("request", request => {
@@ -4953,9 +4955,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     await invoice.waitFor();
     assert.deepEqual(await invoice.locator("dd").allTextContents(), ["90.00 EUR", "30.00 EUR", "0.00 EUR", "60.00 EUR"]);
     assert.match(await panel.locator('[data-test="payables-advance"]').innerText(), /15[.]00 EUR/);
+    const credit = panel.locator('[data-test="payables-credit"]');
+    assert.match(await credit.innerText(), /SYNTH-SUPPLIER-INV/);
+    assert.match(await credit.innerText(), /20[.]00 EUR/);
+    assert.match(await panel.locator('[data-test="payables-unused-credits"] h4').innerText(), /الدائنة/);
+    assert.equal(await invoice.getByText("20.00 EUR", { exact: true }).count(), 0);
     const fits = await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1 &&
       document.documentElement.scrollWidth <= window.innerWidth + 1);
-    check("Supplier payable fixture is read-only on Arabic mobile and shows the advance separately",
+    check("Supplier payable fixture is read-only on Arabic mobile and separates the advance and unused credit",
       fits && reads === 1 && posts === 0 && await finance.locator("html").getAttribute("dir") === "rtl");
   } finally {
     await finance.context().close();

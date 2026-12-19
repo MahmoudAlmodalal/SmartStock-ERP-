@@ -233,6 +233,21 @@ class PayablesCutoffRehearsalTests(unittest.TestCase):
                         self.company, self.supplier, self.cutoff, include_unused_credit_notes=True)
                 self.assertEqual(failure.exception.code, "payables_cutoff_unverified")
 
+    def test_only_explicit_supplier_credit_view_opts_in(self):
+        from unittest.mock import patch
+
+        from smartstock.access import AccessError
+
+        with patch.object(self.report, "_supplier_payables_cutoff_preview") as project:
+            self.report.supplier_payables_rehearsal_snapshot(self.company, self.supplier, self.cutoff)
+            project.assert_called_once_with(self.company, self.supplier, self.cutoff, include_unused_credit_notes=False)
+            self.report.supplier_payables_rehearsal_snapshot(self.company, self.supplier, self.cutoff, credit_view="1")
+            project.assert_called_with(self.company, self.supplier, self.cutoff, include_unused_credit_notes=True)
+            for invalid in ("", "2", "true", True, None):
+                with self.subTest(invalid=invalid), self.assertRaises(AccessError):
+                    self.report.supplier_payables_rehearsal_snapshot(self.company, self.supplier, self.cutoff, invalid)
+            self.assertEqual(project.call_count, 2)
+
     def test_invalid_supplier_mapping_never_opens_the_native_report(self):
         for invalid in (["not a profile"], {self.company: {"suppliers": [self.vendor]}}):
             with self.subTest(invalid=invalid):
