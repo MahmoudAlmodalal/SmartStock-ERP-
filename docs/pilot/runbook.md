@@ -119,6 +119,16 @@ During a disposable-site exercise, interrupt the first planning read after ERPNe
 
 The [isolated ERPNext browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50440907327) verified same-tab reload, one explicit planning read and no second release. It also checked that a failed read for a different period leaves the last verified period visible.
 
+## Review manufacturing station capacity
+
+Open **Reports** and apply the manufacturing dates you want to review. For each workstation and site day, SmartStock shows the scheduled minutes and the capacity recorded in ERPNext. A warning distinguishes a day that exceeds the recorded capacity from a day with scheduled work but no recorded capacity. A day at capacity is not over capacity.
+
+To find a work order, filter the displayed period by work-order number or SKU. The filter changes only the list below the workstation figures. Apply a new period if you need to search a different date range.
+
+Check the workstation hours, capacity and scheduled operations in ERPNext before deciding what to move. A warning does not change the schedule, reserve materials or release another work order. Do not treat the warning as proof that a specific operator is available.
+
+The [isolated ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50445451390) recorded 90 of 60 minutes, 30 of zero minutes, and 60 of 60 minutes on three stations. Only the first two produced warnings. The browser did not issue another work order.
+
 ## Recover an unconfirmed customer return receipt
 
 Use the same signed-in company and browser tab. If the receipt response is lost, keep the tab open and choose **Retry this return receipt**, even after refreshing the page. Do not start another return or change the serials, lots or quantities. The retry keeps the original reference and selection. Record the exact quarantine voucher shown under **Return received into quarantine** and compare it with the shipment's return history.

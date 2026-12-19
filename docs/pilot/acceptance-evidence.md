@@ -119,6 +119,14 @@ The local mock browser sent exactly 80.25 when the user entered Arabic keypad di
 
 The [disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50440907327) interrupted the planning read after one confirmed release, then refreshed the same browser tab. The same work-order reference and dates reappeared. Choosing **Reload the plan** sent one read and no second release; the original order still had zero units produced. A failed read for another period kept the verified order and its dates visible until a new read succeeded. All 369 Frappe tests, 311 browser checks and the second-site restore passed. A separate local test verifies that blocked browser storage retains the original request reference for an explicit retry. See [manufacturing plan recovery](runbook.md#manufacturing-plan-after-a-confirmed-release).
 
+### Workstation capacity warnings in manufacturing planning
+
+[The isolated ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50445451390) read 90 scheduled minutes against 60 recorded minutes, 30 scheduled minutes against zero, and an exactly full station at 60 of 60 minutes on the same site day. The first two displayed different warnings and the exactly full station did not. The browser did not issue another work order and the original work order remained unproduced. All 369 Frappe tests, 313 browser checks and the second-site restore passed. This validates the display of fixture data, not a live staffing schedule. See [reviewing manufacturing station capacity](runbook.md#review-manufacturing-station-capacity).
+
+### Filter manufacturing work orders within the displayed period
+
+The [mock browser exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50447360656) searched the same plan by SKU and work-order number without a new read or release. The displayed period and workstation totals remained unchanged. All 453 mock-browser checks passed.
+
 ### Arabic keypad values in a replenishment rule
 
 [The disposable ERPNext exercise](https://github.com/MahmoudAlmodalal/SmartStock-ERP-/actions/runs/50043442421) blocked a stock target equal to the minimum, then saved **١١**, **٢٣** and **۴** as a minimum of 11, a target of 23 and four supplier lead days. The rule was read back for the same SKU outside the first Catalog page. All 256 browser checks and the second-site restore passed. See [the replenishment rule steps](runbook.md#enter-a-replenishment-rule-on-an-arabic-keyboard).
