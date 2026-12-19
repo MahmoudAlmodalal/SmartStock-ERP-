@@ -5663,10 +5663,12 @@ try {
         ]);
         assert.equal(newPeriod.request().method(), "GET");
         await shown.filter({ hasText: nextDay + " – " + nextDay }).waitFor();
-        check("real: manufacturing results keep their last verified period until the new native read succeeds",
-          (await plan.getByText(id, { exact: true }).count()) === 1 &&
-          !(await plan.locator("button").filter({ hasText: id }).count()) &&
-          (await shown.innerText()) === nextDay + " – " + nextDay && releases === 1);
+        // A full reload removes the in-memory release banner. After changing
+        // the applied period, the old work order must not be in this plan.
+        assert.equal(await plan.getByText(id, { exact: true }).count(), 0, "The prior work order must not be shown in the new period.");
+        assert.equal(await shown.innerText(), nextDay + " – " + nextDay);
+        assert.equal(releases, 1);
+        check("real: manufacturing results keep their last verified period until the new native read succeeds", true);
       } catch (error) {
         console.log("real manufacturing displayed period failed:", String(error).slice(0, 450));
         check("real: manufacturing results keep their last verified period until the new native read succeeds", false);
