@@ -481,6 +481,73 @@ await shot("real-receipt-done");
 }
 
 
+// The fixture Owner can read assigned movements in Company A but has no
+// warehouse assignment in Company B. Keep A's genuine reply in flight.
+{
+  const scopedContext = await smokeContext({ ignoreHTTPSErrors: true, viewport: { width: 900, height: 1100 }, locale: "en-US" });
+  const ownerDashboard = await scopedContext.newPage();
+  const companyA = receiptScope.company_id;
+  const companyB = "a0000000-0000-4000-8000-000000000002";
+  const movementUrl = company => url => url.pathname.endsWith(".list_movements") &&
+    url.searchParams.get("company_id") === company && !url.searchParams.has("product_id");
+  let receiptWrites = 0;
+  const trackWrites = request => { if (isFixturePost(request, "post_receipt")) receiptWrites++; };
+  try {
+    assert.match(SITE, /^fixture-[a-z0-9-]+-a\.smartstock\.localhost$/);
+    await ownerDashboard.goto(`${BASE}/smartstock/#/${companyA}/warehouse`);
+    await ownerDashboard.fill('[data-test="usr"]', "owner@smartstock.example.com");
+    await ownerDashboard.fill('[data-test="pwd"]', PASSWORD);
+    await ownerDashboard.click('[data-test="signin-submit"]');
+    const nav = ownerDashboard.locator('[data-test="nav-home"]');
+    await nav.waitFor();
+    await ownerDashboard.click('[data-test="nav-warehouse"]');
+    await ownerDashboard.locator('[data-test="warehouse-shelf"]').first().waitFor();
+    ownerDashboard.on("request", trackWrites);
+    await ownerDashboard.evaluate(({ company, receipt }) => {
+      const original = window.fetch;
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      const state = window.__nativeDashboardMovement = { waiting: false, delivered: false, release };
+      window.fetch = async function (input, init) {
+        const url = new URL(input instanceof Request ? input.url : input, location.href);
+        const response = await original.call(window, input, init);
+        if (!state.waiting && url.pathname.endsWith(".list_movements") && url.searchParams.get("company_id") === company) {
+          const reply = await response.clone().json();
+          state.hasReceipt = response.ok && reply.message.movements.slice(0, 5).some(row => row.movement_id === receipt);
+          state.waiting = true;
+          await held;
+          state.delivered = true;
+        }
+        return response;
+      };
+    }, { company: companyA, receipt: sent.data.movement_id });
+    await nav.click();
+    await ownerDashboard.waitForFunction(() => window.__nativeDashboardMovement?.waiting, null, { timeout: 15000 });
+    assert(await ownerDashboard.evaluate(() => window.__nativeDashboardMovement.hasReceipt),
+      "The earlier assigned ERPNext response must contain the known fixture receipt.");
+    const section = ownerDashboard.locator('[data-test="dashboard-movements"]');
+    await section.waitFor({ timeout: 15000 });
+    const companies = ownerDashboard.locator('[data-test="company"]');
+    const [responseB] = await Promise.all([
+      ownerDashboard.waitForResponse(r => r.ok() && movementUrl(companyB)(new URL(r.url())), { timeout: 30000 }),
+      companies.selectOption(companyB),
+    ]);
+    assert.deepEqual((await responseB.json()).message.movements, []);
+    const empty = section.getByText("No stock movements yet.", { exact: true });
+    await empty.waitFor();
+    await ownerDashboard.evaluate(() => window.__nativeDashboardMovement.release());
+    await ownerDashboard.waitForFunction(() => window.__nativeDashboardMovement?.delivered, null, { timeout: 15000 });
+    await ownerDashboard.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    check("real: a delayed Dashboard movement from an assigned warehouse is not shown in another company",
+      (await companies.inputValue()) === companyB && await empty.isVisible() &&
+      await section.locator('[data-test="dashboard-movement"]').count() === 0 && receiptWrites === 0);
+  } finally {
+    await ownerDashboard.evaluate(() => window.__nativeDashboardMovement?.release()).catch(() => {});
+    ownerDashboard.off("request", trackWrites);
+    await scopedContext.close();
+  }
+}
+
 try {
   assert.equal(Number(await observedTotal.innerText()), warehouseBeforeReceipt);
   const requests = [];
