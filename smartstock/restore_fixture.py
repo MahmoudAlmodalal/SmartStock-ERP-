@@ -1,6 +1,7 @@
 """Synthetic data and assertions for the backup and restore rehearsal."""
 
 import hashlib
+import json
 import re
 from decimal import Decimal
 
@@ -67,6 +68,57 @@ def native_payables_profile(supplier_id):
         frappe.db.commit()
     return {COMPANY_A: {"suppliers": {supplier_id: native}, "receipt_clearing_account": accounts.stock_adjustment_account,
                         "payable_account": accounts.default_payable_account, "payment_account": accounts.default_cash_account}}
+
+
+def post_browser_supplier_unused_credit(invoice_id, supplier_id):
+    """Seed an independent debit note for one exact disposable browser invoice."""
+    from erpnext.accounts.doctype.purchase_invoice.purchase_invoice import make_debit_note
+
+    from smartstock.access import public_uuid
+    from smartstock.operations_report import _payables_cutoff_rehearsal_enabled
+    from smartstock.orders import _as_erpnext
+    from smartstock.suppliers import SUPPLIER
+
+    if not re.fullmatch(FIXTURE_SITE, frappe.local.site) or not _payables_cutoff_rehearsal_enabled(COMPANY_A, frappe.local.site):
+        raise ValueError("Supplier credit rehearsal requires the enabled disposable fixture site.")
+    supplier_id = public_uuid(supplier_id, "supplier_id")
+    supplier_name = frappe.db.get_value(SUPPLIER, {"name": supplier_id, "company": COMPANY_A, "active": 1}, "supplier_name")
+    company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+    mapping = frappe.conf.get("smartstock_supplier_payables", {}).get(COMPANY_A, {}).get("suppliers", {})
+    native = mapping.get(supplier_id)
+    if (company != "Fixture Company A" or supplier_name != "Restore Check Supplier" or not native
+            or not isinstance(invoice_id, str) or not invoice_id):
+        raise ValueError("Exact synthetic supplier and original bill are required.")
+    original = frappe.get_doc("Purchase Invoice", invoice_id)
+    if (original.company != company or original.supplier != native or original.docstatus != 1
+            or original.is_return or original.update_stock or original.currency != "EUR"
+            or original.bill_no != "RESTORE-NATIVE-LOT-1" or Decimal(str(original.outstanding_amount)) != Decimal("10")
+            or not original.posting_date or frappe.db.exists("Purchase Invoice", {"company": company,
+               "supplier": native, "is_return": 1, "return_against": invoice_id, "docstatus": 1})):
+        raise ValueError("Original fixture bill differs or has already been used for this credit.")
+    ledger_types = ("Stock Entry", "Stock Ledger Entry")
+    stock_before = tuple(frappe.db.count(kind, {"company": company}) for kind in ledger_types)
+    day = str(original.posting_date)
+    with _as_erpnext():
+        credit = make_debit_note(invoice_id)
+        if not credit.items or credit.items[0].qty > -1:
+            raise ValueError("One eligible synthetic return unit is required.")
+        credit.set("items", [credit.items[0]])
+        credit.items[0].qty = -1
+        credit.items[0].rate = credit.items[0].price_list_rate = 2
+        credit.update({"posting_date": day, "bill_date": day, "bill_no": "RESTORE-UNUSED-CREDIT-2",
+                       "due_date": day, "set_posting_time": 1, "update_stock": 0,
+                       "update_outstanding_for_self": 1, "ignore_pricing_rule": 1})
+        credit.flags.ignore_permissions = True
+        credit.insert()
+        credit.submit()
+    if ((credit.docstatus, credit.update_stock, credit.return_against) != (1, 0, invoice_id)
+            or Decimal(str(credit.grand_total)) != Decimal("-2")
+            or Decimal(str(frappe.db.get_value("Purchase Invoice", invoice_id, "outstanding_amount"))) != Decimal("10")
+            or tuple(frappe.db.count(kind, {"company": company}) for kind in ledger_types) != stock_before):
+        raise ValueError("Synthetic credit did not preserve the invoice and stock evidence.")
+    frappe.db.commit()
+    print("SMARTSTOCK_SUPPLIER_CREDIT " + json.dumps({"credit": credit.name, "invoice": invoice_id}), flush=True)
 
 
 def _attachment_filter(private, content):

@@ -6343,6 +6343,38 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(await shown.count(), 0);
       assert.deepEqual(unexpectedWrites, []);
       check(payableCheck, true);
+
+      payableCheck = "real: Finance shows the native unused supplier credit with its original invoice, without a write";
+      const creditMark = "SMARTSTOCK_SUPPLIER_CREDIT ";
+      const creditOutput = bench("execute", "smartstock.restore_fixture.post_browser_supplier_unused_credit",
+        "--args", JSON.stringify([bill.data.purchase_invoice, added.data.supplier_id]));
+      const recorded = creditOutput.split(/\r?\n/).find(line => line.startsWith(creditMark));
+      assert.ok(recorded, "Expected exact synthetic supplier credit evidence");
+      const credit = JSON.parse(recorded.slice(creditMark.length));
+      assert.equal(credit.invoice, bill.data.purchase_invoice);
+      assert.notEqual(credit.credit, credit.invoice);
+      await cutoff.fill(choice.business_date);
+      const withCredit = await read(choice.business_date);
+      assert.deepEqual(withCredit.invoices, snapshot.invoices);
+      assert.deepEqual(withCredit.unallocated_advances, snapshot.unallocated_advances);
+      assert.deepEqual(withCredit.unallocated_credit_notes.map(note => [note.voucher, note.invoice, note.currency, Number(note.unused)]),
+        [[credit.credit, credit.invoice, "EUR", 2]]);
+      const openCredit = panel.locator('[data-test="payables-credit"]');
+      await openCredit.getByText(credit.credit, { exact: true }).waitFor();
+      await openCredit.getByText(credit.invoice, { exact: true }).waitFor();
+      assert.deepEqual((await openCredit.locator("bdi").allTextContents()).slice(0, 2), [credit.credit, credit.invoice]);
+      assert.match(await openCredit.innerText(), /2(?:[.]0+)? EUR/);
+      assert.equal(await shown.getByText(credit.credit, { exact: true }).count(), 0);
+      assert.deepEqual(unexpectedWrites, []);
+      check(payableCheck, true);
+      payableCheck = "real: reopening the earlier supplier date still excludes the later unused credit";
+      await cutoff.fill(previousDay);
+      const unchanged = await read(previousDay);
+      assert.deepEqual(unchanged, earlier);
+      await result.getByText(previousDay, { exact: true }).waitFor();
+      assert.equal(await openCredit.count(), 0);
+      assert.deepEqual(unexpectedWrites, []);
+      check(payableCheck, true);
     } catch (error) {
       console.log("real supplier payables HTTPS fixture failed:", String(error).slice(0, 500));
       check(payableCheck, false);
