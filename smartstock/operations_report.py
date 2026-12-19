@@ -441,9 +441,13 @@ def _stocked_dispatch_stock_value(company_id, order_id):
 
     This is not a GL projection or a verified expense. No endpoint exposes it.
     """
+    return _stock_value_for_dispatch_scope(_stocked_dispatch_cost_scope(company_id, order_id))
+
+
+def _stock_value_for_dispatch_scope(scope):
+    """Read stock entries for an already authorized internal scope."""
     from smartstock.profitability import PostedDispatchStockRow, StockDispatchLine, match_dispatch_stock_value
 
-    scope = _stocked_dispatch_cost_scope(company_id, order_id)
     company, note = scope["native_company"], scope["delivery_note"]
 
     def unverified():
@@ -476,6 +480,75 @@ def _stocked_dispatch_stock_value(company_id, order_id):
     return {"company_id": scope["company_id"], "order_id": scope["order_id"], "currency": scope["currency"],
             "delivery_note": note, "stock_value_difference": matched["stock_value_difference"],
             "missing_details": matched["missing_details"]}
+
+
+def _stocked_dispatch_cogs(company_id, order_id):
+    """Independently reconcile posted inventory and GL on one disposable delivery."""
+    from smartstock.profitability import PostedDispatchGLRow, match_stocked_dispatch_cogs
+
+    scope = _stocked_dispatch_cost_scope(company_id, order_id)
+    stock = _stock_value_for_dispatch_scope(scope)
+    company, voucher, currency = scope["native_company"], scope["delivery_note"], scope["currency"]
+    result = {"company_id": scope["company_id"], "order_id": scope["order_id"], "currency": currency,
+              "delivery_note": voucher}
+    if stock["stock_value_difference"] is None:
+        return {**result, "shipped_cogs": None, "returned_cogs": None, "missing_vouchers": (voucher,)}
+
+    def unverified():
+        return AccessError("order_cogs_unverified", 409, "The order's posted cost of goods needs review.")
+
+    note = frappe.get_doc("Delivery Note", voucher)
+    if (note.company != company or note.currency != currency or note.docstatus != 1
+            or note.is_return or note.get("is_internal_customer") or note.packed_items):
+        raise unverified()
+
+    expected = {(row["detail"], row["item"], row["warehouse"]) for row in scope["source_rows"]}
+    actual = {(row.name, row.item_code, row.warehouse) for row in note.items}
+    if len(note.items) != len(expected) or actual != expected:
+        raise unverified()
+    warehouses = {row.warehouse for row in note.items}
+    if set(frappe.get_all("Warehouse", {"name": ["in", sorted(warehouses)], "company": company, "is_group": 0},
+                          pluck="name")) != warehouses:
+        raise unverified()
+
+    expense_accounts, inventory_accounts = set(), set()
+    account_map = note.get_inventory_account_map()
+    for row in note.items:
+        if (row.get("target_warehouse") or row.get("serial_and_batch_bundle")
+                or row.get("serial_no") or row.get("batch_no") or not row.expense_account):
+            raise unverified()
+        inventory = note.get_inventory_account_dict(row, account_map, raise_error=False) or {}
+        if not inventory.get("account") or inventory.get("account_currency") != currency:
+            raise unverified()
+        inventory_accounts.add(inventory["account"])
+        expense_accounts.add(row.expense_account)
+
+    for accounts, account_type in ((expense_accounts, "Cost of Goods Sold"), (inventory_accounts, "Stock")):
+        enabled = frappe.get_all("Account", {"name": ["in", sorted(accounts)], "company": company,
+                                              "account_type": account_type, "account_currency": currency,
+                                              "disabled": 0, "is_group": 0}, pluck="name")
+        if set(enabled) != accounts:
+            raise unverified()
+
+    native = frappe.get_all("GL Entry", {"company": company, "voucher_type": "Delivery Note",
+                                         "voucher_no": voucher, "is_cancelled": 0},
+                            ["name", "company", "voucher_no", "account", "account_currency", "debit", "credit"],
+                            order_by="name asc", limit_page_length=401)
+
+    def decimal_string(value):
+        amount = Decimal(str(value))
+        return format(amount.copy_abs() if amount.is_zero() else amount, "f")
+
+    try:
+        matching = match_stocked_dispatch_cogs(
+            company, scope["order_id"], currency, voucher, stock_value_difference=stock["stock_value_difference"],
+            expense_accounts=sorted(expense_accounts), inventory_accounts=sorted(inventory_accounts),
+            entries=[PostedDispatchGLRow(row.name, row.company, row.voucher_no, row.account, row.account_currency,
+                                         decimal_string(row.debit), decimal_string(row.credit)) for row in native],
+        )
+    except (InvalidOperation, ValueError) as error:
+        raise unverified() from error
+    return {**result, **matching}
 
 
 def audit(company_id, page=None, page_size=None):

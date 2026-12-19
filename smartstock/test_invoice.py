@@ -191,6 +191,72 @@ class TestInvoice(IntegrationTestCase):
                              before)
         print("PASS internal stock value reads exact posted minus 20 for two units without write or GL inference", flush=True)
 
+    def test_internal_dispatch_cogs_compares_posted_stock_and_gl_without_writing(self):
+        import re
+
+        from erpnext.selling.doctype.sales_order import sales_order
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _stocked_dispatch_cogs
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Order COGS verification requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-COST-GL-{seed}\ti1\t2026-12-01\tRAM-001\t2")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+            expense = frappe.db.get_value("Account", {"company": company, "account_type": "Cost of Goods Sold",
+                                                      "account_currency": "EUR", "disabled": 0, "is_group": 0}, "name")
+            self.assertTrue(expense)
+            real_make = sales_order.make_delivery_note
+
+            def fixture_expense(*args, **kwargs):
+                draft = real_make(*args, **kwargs)
+                for row in draft.items:
+                    row.expense_account = expense
+                return draft
+
+            confirm_pick(params)
+            with patch.object(sales_order, "make_delivery_note", side_effect=fixture_expense):
+                voucher = dispatch_order(params)["delivery_note"]
+            kinds = ("Delivery Note", "Stock Ledger Entry", "GL Entry")
+            before = tuple(frappe.db.count(kind) for kind in kinds)
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                verified = _stocked_dispatch_cogs(COMPANY_A, order)
+                self.assertEqual((verified["company_id"], verified["delivery_note"], verified["currency"]),
+                                 (COMPANY_A, voucher, "EUR"))
+                self.assertEqual((Decimal(verified["shipped_cogs"]), verified["returned_cogs"], verified["missing_vouchers"]),
+                                 (Decimal("20"), "0", ()))
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_cogs(COMPANY_A, order)), "permission_denied")
+
+                query = frappe.get_all
+
+                def change_ledger(omit):
+                    def filtered(doctype, *args, **kwargs):
+                        records = query(doctype, *args, **kwargs)
+                        if doctype != "GL Entry":
+                            return records
+                        self.assertEqual(args[0], {"company": company, "voucher_type": "Delivery Note",
+                                                   "voucher_no": voucher, "is_cancelled": 0})
+                        self.assertTrue(any(row.account == expense for row in records))
+                        if omit:
+                            return [row for row in records if row.account != expense]
+                        for row in records:
+                            if row.account == expense:
+                                row.debit = Decimal(str(row.debit)) + 1
+                        return records
+                    return filtered
+
+                with patch.object(frappe, "get_all", side_effect=change_ledger(omit=True)):
+                    unknown = _stocked_dispatch_cogs(COMPANY_A, order)
+                    self.assertIsNone(unknown["shipped_cogs"])
+                    self.assertEqual(unknown["missing_vouchers"], (voucher,))
+                with patch.object(frappe, "get_all", side_effect=change_ledger(omit=False)):
+                    self.assertEqual(code(self, lambda: _stocked_dispatch_cogs(COMPANY_A, order)), "order_cogs_unverified")
+            self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS internal dispatch reconciles exactly 20 COGS against both posted ledgers without writing", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
