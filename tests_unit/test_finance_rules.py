@@ -321,3 +321,46 @@ class OrderProfitabilityRulesTests(unittest.TestCase):
                        {"billed_goods": None}, {"carrier_credits": "1e3"}, {"billed_goods": "NaN"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self._project(**change)
+
+
+class DeliveryCostReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        from smartstock.profitability import DeliveryCostEvidence
+
+        self.ship_one = DeliveryCostEvidence("company", "order", "EUR", "SHIP-A", None, "-120.00", "120.00")
+        self.ship_two = DeliveryCostEvidence("company", "order", "EUR", "SHIP-B", None, "-60.00", "60.00")
+        self.returned = DeliveryCostEvidence("company", "order", "EUR", "RETURN-A", "SHIP-A", "60.00", "-60.00")
+
+    def _match(self, evidence, shipments=("SHIP-A", "SHIP-B"), returns=None):
+        from smartstock.profitability import match_delivery_costs
+
+        return match_delivery_costs("company", "order", "EUR", shipments=shipments,
+                                    original_by_return={"RETURN-A": "SHIP-A"} if returns is None else returns,
+                                    evidence=evidence)
+
+    def test_reconciles_exact_costs_independent_of_row_order(self):
+        self.assertEqual(self._match([self.returned, self.ship_two, self.ship_one]),
+                         {"shipped_cogs": "180.00", "returned_cogs": "60.00", "missing_vouchers": ()})
+        verified_no_returns = self._match([self.ship_one, self.ship_two], returns={})
+        self.assertEqual(verified_no_returns["returned_cogs"], "0")
+
+    def test_missing_expected_return_does_not_expose_partial_shipment_cost(self):
+        self.assertEqual(self._match([self.ship_one, self.ship_two]),
+                         {"shipped_cogs": None, "returned_cogs": None, "missing_vouchers": ("RETURN-A",)})
+
+    def test_out_of_scope_duplicate_or_wrong_direction_is_refused(self):
+        from dataclasses import replace
+
+        for changed in (replace(self.ship_two, company="other"), replace(self.ship_two, order="other"),
+                        replace(self.ship_two, currency="USD"), replace(self.ship_two, voucher="UNRELATED"),
+                        replace(self.ship_two, voucher="SHIP-A"), replace(self.returned, return_against="SHIP-B"),
+                        replace(self.returned, cogs_debit_less_credit="-59.99"),
+                        replace(self.returned, stock_value_difference="-60.00", cogs_debit_less_credit="60.00")):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self._match([self.ship_one, changed])
+
+    def test_refuses_invalid_expected_scope(self):
+        for shipments, returns in ((("SHIP-A", "SHIP-A"), {}), (("SHIP-A",), {"SHIP-A": "SHIP-A"}),
+                                   (("SHIP-A",), {"RETURN-A": "UNRELATED"}), ((), {})):
+            with self.subTest(shipments=shipments, returns=returns), self.assertRaises(ValueError):
+                self._match([], shipments, returns)

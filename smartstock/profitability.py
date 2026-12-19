@@ -1,6 +1,7 @@
 """Read-only order margin arithmetic over independently verified source totals."""
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 _MONEY = re.compile(r"(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,8})?")
@@ -51,3 +52,75 @@ def order_profitability(
             "contribution_after_freight": contribution, "contribution_pct": _percentage(contribution, revenue),
             "provisional": bool(missing), "missing_cost_evidence": missing,
         }
+
+
+@dataclass(frozen=True)
+class DeliveryCostEvidence:
+    """An internal projection of posted value and expense for one exact native note."""
+
+    company: str
+    order: str
+    currency: str
+    voucher: str
+    return_against: str | None
+    stock_value_difference: str
+    cogs_debit_less_credit: str
+
+
+def _signed_amount(value):
+    if not isinstance(value, str):
+        raise ValueError("Provide a verified fixed-point ledger amount.")
+    sign = -1 if value.startswith("-") else 1
+    amount = _amount(value[1:] if sign < 0 else value)
+    # copy_negate is exact even under a narrower caller Decimal context.
+    return amount.copy_negate() if sign < 0 else amount
+
+
+def match_delivery_costs(company, order, currency, *, shipments, original_by_return, evidence):
+    """Reconcile only exact, transaction-scoped inventory and cost evidence.
+
+    `shipments` lists the intended outbound vouchers; `original_by_return`
+    maps each intended accepted return voucher to its original outbound one.
+    The calling service must establish the authorized order and enumerate all
+    eligible vouchers; this helper neither reads the ledger nor grants access.
+    An omitted voucher leaves the full cost result provisional, not a partial
+    sum, and an unexpected or inconsistent row is refused.
+    """
+    if (not isinstance(company, str) or not company or not isinstance(order, str) or not order
+            or not isinstance(currency, str) or re.fullmatch(r"[A-Z]{3}", currency) is None):
+        raise ValueError("An exact company, order and currency are required.")
+    if (not isinstance(shipments, (list, tuple)) or not shipments or not isinstance(original_by_return, dict)
+            or not isinstance(evidence, (list, tuple))):
+        raise ValueError("An exact expected delivery, return and evidence scope is required.")
+    if any(not isinstance(voucher, str) or not voucher for voucher in shipments):
+        raise ValueError("Every delivery must have an exact voucher reference.")
+    expected = dict.fromkeys(shipments)
+    if len(expected) != len(shipments):
+        raise ValueError("Each expected outbound voucher must be distinct.")
+    for voucher, original in original_by_return.items():
+        if (not isinstance(voucher, str) or not voucher or voucher in expected
+                or not isinstance(original, str) or original not in shipments):
+            raise ValueError("Each return must link to a distinct voucher for an expected outbound delivery.")
+        expected[voucher] = original
+
+    seen = set()
+    with localcontext() as ctx:
+        ctx.prec = 80
+        shipped_cogs = returned_cogs = Decimal(0)
+        for row in evidence:
+            if (not isinstance(row, DeliveryCostEvidence) or (row.company, row.order, row.currency) != (company, order, currency)
+                    or not isinstance(row.voucher, str) or row.voucher not in expected or row.voucher in seen
+                    or row.return_against != expected[row.voucher]):
+                raise ValueError("Cost evidence does not match the exact expected order vouchers.")
+            seen.add(row.voucher)
+            cost = _signed_amount(row.cogs_debit_less_credit)
+            stock = _signed_amount(row.stock_value_difference)
+            if cost != -stock or (cost < 0 if row.return_against is None else cost > 0):
+                raise ValueError("Posted cost and stock value must agree with the direction of the movement.")
+            if row.return_against is None:
+                shipped_cogs += cost
+            else:
+                returned_cogs -= cost
+        if seen != set(expected):
+            return {"shipped_cogs": None, "returned_cogs": None, "missing_vouchers": tuple(sorted(set(expected) - seen))}
+        return {"shipped_cogs": format(shipped_cogs, "f"), "returned_cogs": format(returned_cogs, "f"), "missing_vouchers": ()}
