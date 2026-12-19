@@ -1095,6 +1095,7 @@ const movementColumns=computed(()=>[
         </aside>
         <Dashboard v-if="view === 'home'" :key="companyId" :company-id="companyId" :role="current?.role ?? ''" :views="views" :selected="dashboard"
           :movements="dashboardMovements" :movement-busy="dashboardMovementBusy" :movement-failed="dashboardMovementFailed"
+          :movement-refresh-disabled="expired || offline"
           :saving="saving" :save-failed="saveFailed" @select="selectDashboard" @retry="refreshDashboardMovements" />
         <div v-if="stockFailed && ['stock','receiving'].includes(view)" role="alert">{{ t("loadFailed") }}
           <button type="button" class="underline" data-test="stock-read-retry" :disabled="expired || offline" @click="retryStockRead">{{ t("retry") }}</button>

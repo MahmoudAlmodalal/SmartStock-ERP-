@@ -4777,6 +4777,14 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
     check("Dashboard movement recovery reads only the movement list without reloading other figures",
       requests.length === 1 && requests[0][0] === "GET" && movementUrl(requests[0][1]) &&
       await retry.count() === 0);
+    requests.length = 0;
+    const [latest] = await Promise.all([
+      dashboardPage.waitForResponse(response => response.ok() && movementUrl(new URL(response.url()))),
+      section.locator('[data-test="dashboard-movement-refresh"]').click(),
+    ]);
+    await section.getByRole("status").waitFor({ state: "detached" });
+    check("Dashboard manual refresh loads only the latest stock movements",
+      latest.request().method() === "GET" && requests.length === 1 && movementUrl(requests[0][1]));
   } finally {
     dashboardPage.off("request", count);
     await dashboardPage.close();

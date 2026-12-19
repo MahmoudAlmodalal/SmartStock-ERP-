@@ -35,13 +35,14 @@ describe("dashboard recent stock movements", () => {
     })));
     const failed = ref(false);
     const reading = ref(false);
+    const offline = ref(false);
     const canOpenWarehouse = ref(false);
     const retry = vi.fn();
     const root = document.createElement("div");
     app = createApp({ render: () => h(Dashboard, { companyId: "company-a", role: "Owner",
       views: canOpenWarehouse.value ? ["stock", "warehouse"] : ["stock"],
       selected: "inventory", movements: movements.value, movementBusy: reading.value, movementFailed: failed.value,
-      saving: false, saveFailed: false, onRetry: retry }) });
+      movementRefreshDisabled: offline.value, saving: false, saveFailed: false, onRetry: retry }) });
     app.mount(root);
     await flush();
     const section = root.querySelector('[data-test="dashboard-movements"]')!;
@@ -80,13 +81,22 @@ describe("dashboard recent stock movements", () => {
     await flush();
     expect(section.querySelector('[role="status"]')?.textContent).toBe(t("loading"));
     expect(section.textContent).not.toContain(t("noStockMovements"));
-    expect(section.querySelector("button")).toBeNull();
+    expect(section.querySelector('[data-test="dashboard-movement-retry"]')).toBeNull();
     expect(cards()).toHaveLength(0);
     movements.value = [movements.value[1]];
     failed.value = reading.value = false;
     await flush();
     expect(cards()).toHaveLength(1);
     expect(cards()[0].textContent).toContain("RAM-1");
+    const refresh = section.querySelector<HTMLButtonElement>('[data-test="dashboard-movement-refresh"]')!;
+    expect(refresh.disabled).toBe(false);
+    refresh.click();
+    expect(retry).toHaveBeenCalledTimes(2);
+    offline.value = true;
+    await flush();
+    expect(refresh.disabled).toBe(true);
+    refresh.click();
+    expect(retry).toHaveBeenCalledTimes(2);
   });
 });
 

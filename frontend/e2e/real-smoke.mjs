@@ -500,6 +500,23 @@ await shot("real-receipt-done");
     } finally {
       movementDashboard.off("request", recordRetry);
     }
+
+    const refresh = dashboard.locator('[data-test="dashboard-movement-refresh"]');
+    await refresh.waitFor();
+    appReads.length = 0;
+    movementDashboard.on("request", recordRetry);
+    try {
+      const [refreshed] = await Promise.all([
+        movementDashboard.waitForResponse(r => r.ok() && valueRead(new URL(r.url())), { timeout: 15000 }),
+        refresh.click(),
+      ]);
+      assert((await refreshed.json()).message.movements.some(row => row.movement_id === nativeMovement.movement_id));
+      await display.getByText(nativeMovement.sku, { exact: true }).waitFor();
+      check("real: Dashboard manual refresh reads only recent stock movements from ERPNext",
+        appReads.length === 1 && appReads[0].method() === "GET" && valueRead(new URL(appReads[0].url())));
+    } finally {
+      movementDashboard.off("request", recordRetry);
+    }
   } finally {
     await movementDashboard.close();
   }
