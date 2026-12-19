@@ -101,6 +101,7 @@ jobs:
           runtime/compose exec -T backend bench --site "fixture-$RUN_ID-a.smartstock.localhost" \
             execute smartstock.fixtures.reset_browser_memberships
       - name: Browser smoke against the real backend
+        id: real_browser
         timeout-minutes: 15
         working-directory: frontend
         env:
@@ -125,6 +126,8 @@ jobs:
         # A browser failure still fails the job, but it must not hide whether restore works.
         if: ${{ !cancelled() && steps.fixtures.outcome == 'success' && steps.receiving.outcome == 'success' }}
         timeout-minutes: 10
+        env:
+          SMARTSTOCK_REQUIRE_RECEIVABLES: ${{ steps.real_browser.outcome == 'success' && '1' || '0' }}
         run: runtime/verify-restore "$RUN_ID" 2>&1 | tee /tmp/verify-restore.log
       - name: Verify synthetic pilot PDF identifiers and amounts
         if: ${{ !cancelled() && steps.frappe-tests.outcome == 'success' }}

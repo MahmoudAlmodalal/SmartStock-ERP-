@@ -47,3 +47,88 @@ class TestSupplierRestoreEvidence(unittest.TestCase):
                                                                  {**b, "amount": a["amount"]}]))
         self.assertNotEqual(original, restore.fingerprint_rows([{**a, "purchase_invoice": "P2"}, b]))
         self.assertNotEqual(original, restore.fingerprint_rows([a]))
+
+
+class TestReceivableRestoreEvidence(unittest.TestCase):
+    @staticmethod
+    def _load_fixture():
+        import importlib
+        import sys
+        from types import ModuleType
+
+        names = ("frappe.utils", "frappe.utils.background_jobs", "frappe.utils.file_manager")
+        modules = {name: ModuleType(name) for name in names}
+        modules["frappe.utils.background_jobs"].get_jobs = lambda **_: {}
+        modules["frappe.utils.file_manager"].get_content_hash = lambda content: content.hex()
+        modules["frappe.utils.file_manager"].save_file = Mock()
+        with patch.dict(sys.modules, {name: sys.modules.get(name, module) for name, module in modules.items()}):
+            return importlib.import_module("smartstock.restore_fixture")
+
+    @staticmethod
+    def _schema():
+        import sys
+        from types import SimpleNamespace
+
+        # The isolate reads only schema constants; native report/quote imports require bench.
+        return patch.dict(sys.modules, {
+            "smartstock.operations_report": SimpleNamespace(RECEIVABLES_REHEARSAL_PROFILE="smartstock_receivables_rehearsal"),
+            "smartstock.quotes": SimpleNamespace(CUSTOMER="SmartStock Sales Customer"),
+        })
+
+    def test_exact_dates_and_links_survive_without_exposing_the_synthetic_ids(self):
+        fixture = self._load_fixture()
+
+        class Row(dict):
+            __getattr__ = dict.__getitem__
+
+        earlier, later = "2026-12-18", "2026-12-19"
+        original = Row(name="do-not-print-invoice", customer="do-not-print-customer", currency="EUR",
+                       posting_date=earlier, due_date=later, grand_total=80, outstanding_amount=45)
+        payment = Row(name="do-not-print-payment", reference_no="SYNTH-HTTPS-RECEIVABLES-35", posting_date=later)
+        advance = Row(name="do-not-print-advance", reference_no="SYNTH-HTTPS-RECEIVABLES-ADVANCE-25", posting_date=later)
+        credit = Row(name="do-not-print-credit", posting_date=later, grand_total=-20, outstanding_amount=-20)
+        journal = Row(name="do-not-print-journal", posting_date=later)
+
+        def ledger(kind, voucher, against_kind, against, amount, date):
+            return Row(voucher_type=kind, voucher_no=voucher, against_voucher_type=against_kind,
+                       against_voucher_no=against, posting_date=date, account="fixture-receivable",
+                       account_currency="EUR", amount_in_account_currency=amount)
+
+        rows = [
+            ledger("Sales Invoice", original.name, "Sales Invoice", original.name, 80, earlier),
+            ledger("Payment Entry", payment.name, "Sales Invoice", original.name, -35, later),
+            ledger("Payment Entry", advance.name, "Payment Entry", advance.name, -25, later),
+            ledger("Sales Invoice", credit.name, "Sales Invoice", credit.name, -20, later),
+            ledger("Journal Entry", journal.name, "Journal Entry", journal.name, 5, later),
+        ]
+
+        def simulate(entries):
+            get_value = Mock(side_effect=["Fixture Company A", "Synthetic HTTPS receivables test-only"])
+            get_all = Mock(side_effect=[[original], [payment, advance], [credit], [journal], entries])
+            with self._schema(), patch.object(fixture.frappe, "conf", {}, create=True), patch.object(
+                fixture.frappe, "db", Mock(get_value=get_value), create=True
+            ), patch.object(fixture.frappe, "get_all", get_all, create=True):
+                result = fixture._receivables_evidence()
+            self.assertEqual(get_all.call_args_list[-1].kwargs["filters"]["party"], original.customer)
+            return result
+
+        exact = simulate(rows)
+        self.assertEqual(exact, simulate(list(reversed(rows))))
+        self.assertEqual(exact["invoice"]["count"], 1)
+        self.assertEqual(exact["ledger"]["count"], 5)
+        self.assertTrue(exact["preview_disabled"])
+        self.assertNotIn("do-not-print", str(exact))
+        with self.assertRaisesRegex(ValueError, "amount, date, or source allocation"):
+            simulate([rows[0], Row(rows[1], against_voucher_no=credit.name), *rows[2:]])
+        with self.assertRaisesRegex(ValueError, "amount, date, or source allocation"):
+            simulate([rows[0], Row(rows[1], posting_date=earlier), *rows[2:]])
+        with self.assertRaisesRegex(ValueError, "mixed-currency"):
+            simulate([*rows[:2], Row(rows[2], account_currency="USD"), *rows[3:]])
+
+    def test_requires_the_preview_disabled_before_reading_fixture_records(self):
+        fixture = self._load_fixture()
+        db = Mock()
+        with self._schema(), patch.object(fixture.frappe, "conf", {"smartstock_receivables_rehearsal": {"fixture": True}}, create=True),                 patch.object(fixture.frappe, "db", db, create=True):
+            with self.assertRaisesRegex(ValueError, "must be disabled"):
+                fixture._receivables_evidence()
+        db.get_value.assert_not_called()

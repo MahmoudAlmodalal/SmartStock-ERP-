@@ -37,11 +37,20 @@ case "$1" in
             [[ -f putaway-seeded && -f tracked-seeded ]]
             linked_hash=original-links
             allocation_hash=original-allocation
+            receivable_hash=original-receivables
+            preview_disabled=true
             if [[ $site == restore-* ]]; then
                 linked_hash=${RESTORED_LINKS_HASH:-$linked_hash}
                 allocation_hash=${RESTORED_ALLOCATION_HASH:-$allocation_hash}
+                receivable_hash=${RESTORED_RECEIVABLE_HASH:-$receivable_hash}
+                preview_disabled=${RESTORED_PREVIEW_DISABLED:-$preview_disabled}
             fi
-            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}}\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash"
+            receivable=""
+            [[ $3 == --kwargs ]]
+            if [[ $4 == '{"include_receivables": true}' && ${INCLUDE_RECEIVABLE_EVIDENCE:-1} == 1 ]]; then
+                printf -v receivable ',"receivable_evidence":{"invoice":{"count":1},"ledger":{"count":4,"sha256":"%s"},"preview_disabled":%s}' "$receivable_hash" "$preview_disabled"
+            fi
+            printf '{"supplier_evidence":{"native_bill_lots":{"count":2},"price_proposals":{"count":1},"native_payment_allocations":{"count":1,"sha256":"%s"}},"putaway_evidence":{"count":%s},"tracked_evidence":{"count":%s,"sha256":"%s"}%s}\\n' "$allocation_hash" "${PUTAWAY_ROWS:-1}" "${TRACKED_ROWS:-2}" "$linked_hash" "$receivable"
         fi
         ;;
     backup)
@@ -61,7 +70,8 @@ esac
 ''')
             compose.chmod(0o700)
             bench.chmod(0o700)
-            completed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15)
+            completed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
+                                       env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1"})
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertIn("PASS restored site has an empty background queue", completed.stdout)
             self.assertIn("2 invoice lot links, 1 price proposal records", completed.stdout)
@@ -75,14 +85,27 @@ esac
             self.assertNotIn("PASS put-away evidence snapshot", empty.stdout)
 
             self.assertIn("PASS tracked evidence snapshot: 2 native serial–lot links verified", completed.stdout)
+            self.assertIn("PASS receivables restore preserves invoice and exact dated allocations while preview stays disabled", completed.stdout)
+            stock_only = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
+                                        env={**os.environ, "INCLUDE_RECEIVABLE_EVIDENCE": "0"})
+            self.assertEqual(stock_only.returncode, 0, stock_only.stderr)
+            self.assertIn("PASS restored site has an empty background queue", stock_only.stdout)
+            self.assertNotIn("PASS receivables restore", stock_only.stdout)
+            required = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True, text=True, timeout=15,
+                                      env={**os.environ, "INCLUDE_RECEIVABLE_EVIDENCE": "0", "SMARTSTOCK_REQUIRE_RECEIVABLES": "1"})
+            self.assertNotEqual(required.returncode, 0)
+            self.assertIn("Missing required native receivables restore evidence", required.stderr)
+            self.assertNotIn("PASS restored site has an empty background queue", required.stdout)
             for overrides, reason in (
                 ({"TRACKED_ROWS": "0"}, "Missing restored native serial–lot links"),
                 ({"RESTORED_LINKS_HASH": "different-links"}, "different-links"),
                 ({"RESTORED_ALLOCATION_HASH": "same-count-different-payment"}, "same-count-different-payment"),
+                ({"RESTORED_RECEIVABLE_HASH": "same-count-different-receivable"}, "same-count-different-receivable"),
+                ({"RESTORED_PREVIEW_DISABLED": "false"}, '"preview_disabled":false'),
             ):
                 with self.subTest(overrides=overrides):
                     failed = subprocess.run([str(fake / "verify-restore"), "ci"], capture_output=True,
-                                            text=True, timeout=15, env={**os.environ, **overrides})
+                                            text=True, timeout=15, env={**os.environ, "SMARTSTOCK_REQUIRE_RECEIVABLES": "1", **overrides})
                     self.assertNotEqual(failed.returncode, 0)
                     self.assertIn(reason, failed.stderr + failed.stdout)
                     self.assertNotIn("PASS tracked evidence snapshot", failed.stdout)

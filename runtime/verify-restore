@@ -6,10 +6,16 @@ if [[ $# != 1 || ! $1 =~ ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$ ]]; then
     echo 'Usage: runtime/verify-restore <fixture-run>' >&2
     exit 2
 fi
+require_receivables=${SMARTSTOCK_REQUIRE_RECEIVABLES:-0}
+if [[ $require_receivables != 0 && $require_receivables != 1 ]]; then
+    echo 'SMARTSTOCK_REQUIRE_RECEIVABLES must be 0 or 1' >&2
+    exit 2
+fi
 cd -- "$(dirname -- "$0")"
-exec ./compose run --rm -T bench bash -se -- "$1" <<'BENCH'
+exec ./compose run --rm -T bench bash -se -- "$1" "$require_receivables" <<'BENCH'
 set -euo pipefail
 run=$1
+require_receivables=$2
 src="fixture-$run-a.smartstock.localhost"
 scratch=$(mktemp -d)
 dst="restore-$run-${scratch##*.}.smartstock.localhost"
@@ -23,7 +29,9 @@ cleanup() {
 }
 trap cleanup EXIT
 snapshot() {
-    bench --site "$1" execute smartstock.restore_fixture.snapshot > "$2" || {
+    local include_receivables=false
+    if [[ $require_receivables == 1 ]]; then include_receivables=true; fi
+    bench --site "$1" execute smartstock.restore_fixture.snapshot --kwargs "{\"include_receivables\": $include_receivables}" > "$2" || {
         cat "$2" >&2
         return 1
     }
@@ -53,7 +61,7 @@ bench --site "$dst" migrate --skip-search-index
 snapshot "$dst" "$scratch/restored.json"
 diff -u "$scratch/source.json" "$scratch/restored.json"
 echo "PASS memberships, companies, stock ledger, audit, public and private attachments, and pending work match"
-python3 - "$scratch/restored.json" <<'PROCUREMENT'
+python3 - "$scratch/restored.json" "$require_receivables" <<'PROCUREMENT'
 import json
 import sys
 
@@ -69,6 +77,14 @@ print("PASS put-away evidence snapshot: 1 register record and original transfer 
 tracked = restored["tracked_evidence"]
 assert tracked["count"] == 2, "Missing restored native serial–lot links"
 print("PASS tracked evidence snapshot: 2 native serial–lot links verified")
+receivables = restored.get("receivable_evidence")
+if sys.argv[2] == "1":
+    assert receivables is not None, "Missing required native receivables restore evidence"
+if receivables is not None:
+    assert receivables["invoice"]["count"] == 1, "Missing exact restored receivables invoice"
+    assert receivables["ledger"]["count"] in (4, 5), "Missing restored receivables ledger rows"
+    assert receivables["preview_disabled"] is True, "Receivables preview was enabled during restore verification"
+    print("PASS receivables restore preserves invoice and exact dated allocations while preview stays disabled")
 PROCUREMENT
 echo "PASS restored site has an empty background queue"
 echo "Restore and verification took $((SECONDS - seconds_before)) seconds"

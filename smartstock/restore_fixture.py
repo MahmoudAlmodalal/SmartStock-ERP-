@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from decimal import Decimal
 
 import frappe
 from frappe.utils.background_jobs import get_jobs
@@ -9,7 +10,7 @@ from frappe.utils.file_manager import get_content_hash, save_file
 
 from smartstock.fixture_data import COMPANY_A
 from smartstock.restore_putaway_fixture import putaway_race_snapshot, putaway_snapshot
-from smartstock.restore_supplier_evidence import supplier_evidence_snapshot
+from smartstock.restore_supplier_evidence import fingerprint_rows, supplier_evidence_snapshot
 from smartstock.restore_tracked_fixture import tracked_snapshot
 
 ATTACHMENTS = {
@@ -75,7 +76,86 @@ def _attachment_filter(private, content):
     }
 
 
-def snapshot():
+def _receivables_evidence():
+    """Match only the known synthetic browser receivable and do not log voucher IDs."""
+    from smartstock.operations_report import RECEIVABLES_REHEARSAL_PROFILE
+    from smartstock.quotes import CUSTOMER
+
+    if frappe.conf.get(RECEIVABLES_REHEARSAL_PROFILE):
+        raise ValueError("The experimental receivables preview must be disabled for backup and restore verification.")
+    company = frappe.db.get_value("SmartStock Company", COMPANY_A, "company")
+    if company != "Fixture Company A":
+        raise ValueError("Receivables restore evidence requires the exact synthetic fixture company.")
+    invoices = frappe.get_all("Sales Invoice", filters={
+        "company": company, "remarks": "Synthetic HTTPS receivables rehearsal invoice",
+        "docstatus": 1, "is_return": 0, "update_stock": 0,
+    }, fields=["name", "customer", "currency", "posting_date", "due_date", "grand_total", "outstanding_amount"])
+    if not invoices:
+        # A dedicated restore run for stock-only evidence does not seed this browser invoice.
+        return None
+    if len(invoices) != 1:
+        raise ValueError("Expected one exact synthetic receivable in the mapped fixture company.")
+    invoice = invoices[0]
+    label = frappe.db.get_value(CUSTOMER, {"company": COMPANY_A, "erp_customer": invoice.customer}, "display_name")
+    if (not isinstance(label, str) or not label.startswith("Synthetic HTTPS receivables ")
+            or Decimal(str(invoice.grand_total)) != Decimal("80")
+            or Decimal(str(invoice.outstanding_amount)) != Decimal("45")):
+        raise ValueError("Unexpected customer, original amount, or remaining balance for the synthetic restore invoice.")
+
+    payments = frappe.get_all("Payment Entry", filters={
+        "company": company, "party_type": "Customer", "party": invoice.customer, "docstatus": 1,
+        "payment_type": "Receive", "reference_no": ["in", [
+            "SYNTH-HTTPS-RECEIVABLES-35", "SYNTH-HTTPS-RECEIVABLES-ADVANCE-25",
+        ]],
+    }, fields=["name", "reference_no", "posting_date"])
+    by_ref = {row.reference_no: row for row in payments}
+    if len(payments) != 2 or set(by_ref) != {"SYNTH-HTTPS-RECEIVABLES-35", "SYNTH-HTTPS-RECEIVABLES-ADVANCE-25"}:
+        raise ValueError("Both exact synthetic payment identities must remain after restore.")
+    payment, advance = (by_ref["SYNTH-HTTPS-RECEIVABLES-35"], by_ref["SYNTH-HTTPS-RECEIVABLES-ADVANCE-25"])
+    credits = frappe.get_all("Sales Invoice", filters={
+        "company": company, "customer": invoice.customer, "docstatus": 1, "is_return": 1,
+        "return_against": invoice.name, "update_stock": 0, "update_outstanding_for_self": 1,
+    }, fields=["name", "posting_date", "grand_total", "outstanding_amount"])
+    if (len(credits) != 1 or Decimal(str(credits[0].grand_total)) != Decimal("-20")
+            or Decimal(str(credits[0].outstanding_amount)) != Decimal("-20")):
+        raise ValueError("The exact independent unused credit must remain linked to the restore invoice.")
+    credit = credits[0]
+    if not all(str(row.posting_date) > str(invoice.posting_date) for row in (payment, advance, credit)):
+        raise ValueError("The synthetic payment, advance and credit must follow the original invoice date.")
+
+    # Keep the amounts, references, and dates per native voucher rather than netting the customer account.
+    expected = {
+        ("Sales Invoice", invoice.name, "Sales Invoice", invoice.name): (str(invoice.posting_date), Decimal("80")),
+        ("Payment Entry", payment.name, "Sales Invoice", invoice.name): (str(payment.posting_date), Decimal("-35")),
+        ("Payment Entry", advance.name, "Payment Entry", advance.name): (str(advance.posting_date), Decimal("-25")),
+        ("Sales Invoice", credit.name, "Sales Invoice", credit.name): (str(credit.posting_date), Decimal("-20")),
+    }
+    journals = frappe.get_all("Journal Entry", filters={
+        "company": company, "docstatus": 1, "user_remark": f"Synthetic receivables review only for {invoice.name}",
+    }, fields=["name", "posting_date"])
+    if len(journals) > 1:
+        raise ValueError("The synthetic review journal must not be duplicated.")
+    if journals:
+        entry = journals[0]
+        expected[("Journal Entry", entry.name, "Journal Entry", entry.name)] = (str(entry.posting_date), Decimal("5"))
+
+    ledger = frappe.get_all("Payment Ledger Entry", filters={
+        "company": company, "account_type": "Receivable", "party_type": "Customer", "party": invoice.customer,
+        "delinked": 0,
+    }, fields=["voucher_type", "voucher_no", "against_voucher_type", "against_voucher_no", "posting_date",
+               "account", "account_currency", "amount_in_account_currency"])
+    actual = {}
+    for row in ledger:
+        key = (row.voucher_type, row.voucher_no, row.against_voucher_type, row.against_voucher_no)
+        if key in actual or row.account_currency != invoice.currency:
+            raise ValueError("Duplicate or mixed-currency receivable in the isolated restore fixture.")
+        actual[key] = (str(row.posting_date), Decimal(str(row.amount_in_account_currency)))
+    if actual != expected:
+        raise ValueError("Restored receivable evidence differs in amount, date, or source allocation.")
+    return {"invoice": fingerprint_rows(invoices), "ledger": fingerprint_rows(ledger), "preview_disabled": True}
+
+
+def snapshot(include_receivables=False):
     if not re.fullmatch(f"{FIXTURE_SITE}|{RESTORE_SITE}", frappe.local.site):
         raise ValueError("Restore checks require a disposable site.")
     attachments = {}
@@ -113,6 +193,11 @@ def snapshot():
         "putaway_evidence": putaway_snapshot(),
         "tracked_evidence": tracked_snapshot(),
     }
+    if include_receivables is True:
+        receivables = _receivables_evidence()
+        if receivables is None:
+            raise ValueError("Missing required native receivables restore evidence.")
+        snapshot["receivable_evidence"] = receivables
     race = putaway_race_snapshot()
     if race is not None:
         snapshot["putaway_race_evidence"] = race
