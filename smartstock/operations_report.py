@@ -694,6 +694,150 @@ def _stocked_split_dispatch_cogs(company_id, order_id):
                 "missing_vouchers": (), "shipped_cogs_by_delivery": {key: format(v, "f") for key, v in by_delivery.items()}}
 
 
+def _restocked_installment_provenance(company_id, order_id, return_id):
+    """Find one inspected split return and its actual restock on an opted-in fixture."""
+    import json
+
+    from smartstock.invoice import QUARANTINE
+    from smartstock.profitability import (PostedRestockDetail, PostedReturnDetail, RegisteredRestockedReturn,
+                                          StockDispatchLine, match_restocked_return_scope)
+    from smartstock.shipment_returns import SHIPMENT_RETURN
+    from smartstock.shipments import SHIPMENT
+
+    access = _order_cost_rehearsal_access(company_id)
+    order_id = public_uuid(order_id, "order_id")
+    return_id = public_uuid(return_id, "return_id")
+    company = access.erpnext_company
+
+    def unverified():
+        return AccessError("return_cost_scope_unverified", 409, "Review the accepted return and restock before reading cost.")
+
+    order = frappe.db.get_value(ORDER, {"name": order_id, "company": access.company_id},
+                               ["status", "sales_order", "delivery_note", "delivery_return"], as_dict=True)
+    if not order:
+        raise AccessError("order_not_found", 404, "Choose an order from this company.")
+    if order.status != "dispatched" or not order.sales_order or order.delivery_note or order.delivery_return:
+        raise unverified()
+    source = frappe.db.get_value(SHIPMENT_RETURN, {"company": access.company_id, "order": order_id, "name": return_id},
+                                 ["name", "company", "order", "shipment", "delivery_return", "disposition",
+                                  "restock_location", "stock_entry", "request_json"], as_dict=True)
+    if (not source or source.disposition != "restock" or not source.shipment or not source.delivery_return
+            or not source.restock_location or not source.stock_entry):
+        raise unverified()
+    shipment = frappe.db.get_value(SHIPMENT, {"name": source.shipment, "company": access.company_id, "order": order_id},
+                                   ["delivery_note", "status"], as_dict=True)
+    if not shipment or not shipment.delivery_note or shipment.status not in ("partially_returned", "returned"):
+        raise unverified()
+    original, returned, restock = shipment.delivery_note, source.delivery_return, source.stock_entry
+    if frappe.db.exists("Delivery Note", {"company": company, "docstatus": 1, "is_return": 1,
+                                          "return_against": original, "name": ["!=", returned]}):
+        raise unverified()
+    if frappe.db.exists(SHIPMENT_RETURN, {"company": access.company_id, "order": order_id,
+                                         "shipment": source.shipment, "name": ["!=", return_id]}):
+        raise unverified()
+    currency = frappe.db.get_value("Company", company, "default_currency")
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        raise unverified()
+    customer = frappe.db.get_value("Sales Order", {"name": order.sales_order, "company": company,
+                                                    "currency": currency, "docstatus": 1}, "customer")
+    document_scope = {"company": company, "currency": currency, "customer": customer,
+                      "docstatus": 1, "is_internal_customer": 0}
+    if (not customer or not frappe.db.exists("Delivery Note", {**document_scope, "name": original, "is_return": 0})
+            or not frappe.db.exists("Delivery Note", {**document_scope, "name": returned, "is_return": 1,
+                                                     "return_against": original})
+            or frappe.db.exists("Packed Item", {"parenttype": "Delivery Note", "parent": ["in", [original, returned]]})
+            or not frappe.db.exists("Stock Entry", {"company": company, "name": restock, "docstatus": 1,
+                                                   "purpose": "Material Transfer", "stock_entry_type": "Material Transfer"})):
+        raise unverified()
+    quarantine = frappe.db.get_value("Warehouse", {"company": company, "warehouse_name": QUARANTINE, "is_group": 0,
+                                                    "disabled": 0}, "name")
+    location = frappe.db.get_value(LOCATION, source.restock_location, ["warehouse", "erpnext_warehouse"], as_dict=True)
+    location_ok = location and frappe.db.exists(WAREHOUSE, {"name": location.warehouse, "company": access.company_id})
+    target = location.erpnext_warehouse if location_ok else None
+    if (not quarantine or not target or quarantine == target
+            or frappe.db.exists(LOCATION, {"erpnext_warehouse": quarantine})
+            or not frappe.db.exists("Warehouse", {"name": target, "company": company, "is_group": 0, "disabled": 0})):
+        raise unverified()
+    try:
+        plan = json.loads(source.request_json)
+    except (ValueError, TypeError) as error:
+        raise unverified() from error
+    counts = plan.get("quantities") if isinstance(plan, dict) else None
+    if not isinstance(counts, dict) or not counts or plan.get("tracked") or any(type(q) is not int for q in counts.values()):
+        raise unverified()
+
+    def whole(value, factor):
+        try:
+            qty, units = Decimal(str(value)), Decimal(str(factor))
+        except (ValueError, InvalidOperation) as error:
+            raise unverified() from error
+        if not qty.is_finite() or not units.is_finite() or units != 1 or qty != qty.to_integral_value():
+            raise unverified()
+        return int(qty)
+
+    def delivery_lines(voucher):
+        rows = frappe.get_all("Delivery Note Item", {"parenttype": "Delivery Note", "parent": voucher, "docstatus": 1},
+                             ["name", "item_code", "warehouse", "against_sales_order", "dn_detail", "stock_qty",
+                              "conversion_factor", "serial_and_batch_bundle", "serial_no", "batch_no"],
+                             order_by="idx asc, name asc", limit_page_length=101)
+        if not 1 <= len(rows) <= 100 or any(
+            row.serial_and_batch_bundle or row.serial_no or row.batch_no for row in rows
+        ):
+            raise unverified()
+        return rows
+
+    initial = delivery_lines(original)
+    if any(row.against_sales_order != order.sales_order for row in initial):
+        raise unverified()
+    receipts = delivery_lines(returned)
+    entries = frappe.get_all("Stock Entry Detail", {"parenttype": "Stock Entry", "parent": restock, "docstatus": 1},
+                            ["name", "item_code", "s_warehouse", "t_warehouse", "transfer_qty", "conversion_factor",
+                             "serial_and_batch_bundle", "serial_no", "batch_no"],
+                            order_by="idx asc, name asc", limit_page_length=101)
+    if not 1 <= len(entries) <= 100 or any(row.serial_and_batch_bundle or row.serial_no or row.batch_no for row in entries):
+        raise unverified()
+    stock_items = {row.item_code for row in initial}
+    plain = frappe.get_all("Item", {"name": ["in", sorted(stock_items)], "is_stock_item": 1, "has_serial_no": 0,
+                                   "has_batch_no": 0}, pluck="name")
+    if set(plain) != stock_items:
+        raise unverified()
+
+    dispatches = {original: [StockDispatchLine(row.name, row.item_code, row.warehouse, str(whole(row.stock_qty, row.conversion_factor)))
+                             for row in initial]}
+    native_returns = [PostedReturnDetail(company, returned, original, row.name, row.dn_detail, row.item_code,
+                                         row.warehouse, str(whole(row.stock_qty, row.conversion_factor))) for row in receipts]
+    native_restock = [PostedRestockDetail(company, restock, row.name, row.item_code, row.s_warehouse, row.t_warehouse,
+                                         str(whole(row.transfer_qty, row.conversion_factor))) for row in entries]
+
+    try:
+        result = match_restocked_return_scope(
+            access.company_id, company, order_id, dispatches=dispatches, posted_returns=native_returns,
+            restock_rows=native_restock, returns=[RegisteredRestockedReturn(
+                source.company, source.order, return_id, original, returned, restock, quarantine, target,
+                tuple((item, str(qty)) for item, qty in counts.items()),
+            )],
+        )
+    except ValueError as error:
+        raise unverified() from error
+
+    def verify_moves(kind, voucher, expected):
+        rows = frappe.get_all("Stock Ledger Entry", {"company": company, "voucher_type": kind, "voucher_no": voucher,
+                                                     "is_cancelled": 0},
+                             ["voucher_detail_no", "item_code", "warehouse", "actual_qty"], limit_page_length=201)
+        actual = sorted((row.voucher_detail_no, row.item_code, row.warehouse, whole(row.actual_qty, 1)) for row in rows
+                        if row.voucher_detail_no and row.item_code and row.warehouse)
+        if len(rows) != len(actual) or actual != sorted(expected):
+            raise unverified()
+
+    verify_moves("Delivery Note", returned, [(row.detail, row.item, quarantine, -int(row.quantity)) for row in native_returns])
+    verify_moves("Stock Entry", restock, [
+        (row.detail, row.item, warehouse, sign * int(row.quantity))
+        for row in native_restock for warehouse, sign in ((quarantine, -1), (target, 1))
+    ])
+    return {"company_id": access.company_id, "order_id": order_id, "currency": currency, "return_id": return_id,
+            "return_to_original": result, "restock_entry": restock}
+
+
 def audit(company_id, page=None, page_size=None):
     access = _access(company_id)
     page, size, offset = page_window(page, page_size)

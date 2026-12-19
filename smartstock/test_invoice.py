@@ -363,6 +363,63 @@ class TestInvoice(IntegrationTestCase):
             self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
         print("PASS split native COGS reconciles 20 and 10, never publishing a partial total when one GL is missing", flush=True)
 
+    def test_internal_restock_scope_requires_the_exact_inspected_return_and_posted_transfer(self):
+        import re
+
+        from smartstock.operations_report import ORDER_COST_SCOPE_REHEARSAL_PROFILE, _restocked_installment_provenance
+        from smartstock.restore_fixture import FIXTURE_SITE
+
+        if not frappe.in_test or not re.fullmatch(FIXTURE_SITE, frappe.local.site):
+            self.skipTest("Accepted return evidence requires the disposable SmartStock fixture.")
+        with signed_in_as(ADMINISTRATOR):
+            seed = uuid4().hex[:10]
+            (order,) = reserved_orders(f"SYNTH-RESTOCK-SOURCE-{seed}\ti1\t2026-12-01\tRAM-001\t3")
+            params = {"company_id": COMPANY_A, "order_id": order}
+            confirm_pick(params)
+            (line,) = shipment_options(COMPANY_A, order)["lines"]
+            first = dispatch_order({**params, "operation_reference": str(uuid4()),
+                                    "lines": [{"item_code": line["item_code"], "quantity": 2}]})
+            dispatch_order({**params, "operation_reference": str(uuid4())})
+            shipment = {**params, "shipment_id": first["shipment_id"]}
+            issue_invoice({**shipment, "operation_reference": "restock-source-invoice"})
+            raw = return_shipment({**shipment, "operation_reference": "restock-source-return",
+                                   "lines": [{"item_code": line["item_code"], "quantity": 1}]})
+            def read():
+                return _restocked_installment_provenance(COMPANY_A, order, raw["return_id"])
+
+            with patch.dict(frappe.conf, {ORDER_COST_SCOPE_REHEARSAL_PROFILE: {COMPANY_A: True}}):
+                self.assertEqual(code(self, read), "return_cost_scope_unverified")
+                done = inspect_return({**shipment, "return_id": raw["return_id"], "operation_reference": "restock-source-inspect",
+                                       "disposition": "restock", "location_id": LOCATION_A1_A01})
+                stock_entry = frappe.db.get_value("SmartStock Shipment Return", raw["return_id"], "stock_entry")
+                self.assertTrue(stock_entry and done["credit_note"])
+                kinds = ("Delivery Note", "Stock Entry", "Stock Ledger Entry", "GL Entry")
+                before = tuple(frappe.db.count(kind) for kind in kinds)
+                real = frappe.get_all
+                def check_fields(doctype, *args, **kwargs):
+                    self.assertNotEqual(doctype, "GL Entry")
+                    if doctype == "Stock Ledger Entry":
+                        self.assertNotIn("stock_value_difference", args[1])
+                    return real(doctype, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=check_fields):
+                    selected = read()
+                self.assertEqual(selected, {"company_id": COMPANY_A, "order_id": order, "currency": "EUR",
+                                            "return_id": raw["return_id"], "restock_entry": stock_entry,
+                                            "return_to_original": {raw["delivery_return"]: first["delivery_note"]}})
+                with acting_as(VIEWER):
+                    self.assertEqual(code(self, read), "permission_denied")
+
+                def omit_restock(doctype, *args, **kwargs):
+                    if doctype == "Stock Ledger Entry" and args[0]["voucher_no"] == stock_entry:
+                        return []
+                    return real(doctype, *args, **kwargs)
+
+                with patch.object(frappe, "get_all", side_effect=omit_restock):
+                    self.assertEqual(code(self, read), "return_cost_scope_unverified")
+                self.assertEqual(tuple(frappe.db.count(kind) for kind in kinds), before)
+        print("PASS internal return verifies approved restock and exact posted return movements without reading value", flush=True)
+
     def test_native_split_delivery_and_physical_return_prove_cost_before_margin_display(self):
         """Reconcile fixture split-order cost and sales, leaving carrier costs provisional."""
         import re
