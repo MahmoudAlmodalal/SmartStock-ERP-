@@ -5992,6 +5992,10 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(snapshot.company_id, fixtureCompany);
       assert.equal(snapshot.customer_id, sample.customer_id);
       assert.equal(snapshot.as_of, sample.cutoff);
+      assert.equal(sample.posted_on, sample.earlier);
+      assert.equal(sample.due_on, sample.cutoff);
+      assert.ok(sample.posted_on < sample.due_on);
+      assert.deepEqual(snapshot.invoices.map(row => row.due_date), [sample.due_on]);
       assert.deepEqual(snapshot.unallocated_receipts, []);
       assert.deepEqual(snapshot.unallocated_credit_notes, []);
       assert.deepEqual(snapshot.invoices.map(row => [row.voucher, row.currency, Number(row.outstanding)]),
@@ -6064,13 +6068,12 @@ if (results.every(([, ok]) => ok)) {
         ]);
         assert.ok(response.ok());
         await shownInvoice.getByText(sample.invoice, { exact: true }).waitFor();
-        // The native document was due on the earlier site day. Later receipts must
-        // not change the calendar-day amount overdue at either selected cutoff.
-        const earlierDay = date === sample.earlier;
-        const group = financeTrial.locator(`[data-test="receivables-rehearsal-band"][data-band="${earlierDay ? "current" : "days1to30"}"]`);
+        // The invoice was posted before its due date. It must be current on
+        // both selected cutoffs, and the older posting date must not age it.
+        const group = financeTrial.locator('[data-test="receivables-rehearsal-band"][data-band="current"]');
         assert.equal(await group.locator('[data-test="receivables-rehearsal-invoice"]').count(), 1);
-        const age = await group.locator('[data-test="receivables-rehearsal-days-overdue"]').innerText();
-        assert.ok(earlierDay ? /\b0\b/.test(age) : /\b1\b/.test(age));
+        assert.equal(await group.getByText(sample.due_on, { exact: true }).count(), 1);
+        assert.match(await group.locator('[data-test="receivables-rehearsal-days-overdue"]').innerText(), /\b0\b/);
         return invoiceAmounts();
       };
       const earlierBefore = await readSnapshot(sample.earlier);
@@ -6087,6 +6090,7 @@ if (results.every(([, ok]) => ok)) {
       const earlierAfter = await readSnapshot(sample.earlier);
       assert.deepEqual(earlierAfter, earlierBefore);
       check(receivablesProof, true);
+      check("real: receivables age uses the exact native due date instead of the earlier posting date", true);
 
       receivablesProof = "real: an unallocated customer advance appears separately without reducing the invoice or changing the earlier cutoff";
       const unapplied = financeTrial.locator('[data-test="receivables-rehearsal-receipt"]');

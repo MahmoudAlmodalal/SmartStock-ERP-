@@ -357,7 +357,7 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
         with _as_erpnext():
             invoice = frappe.get_doc({
                 "doctype": "Sales Invoice", "company": company, "customer": customer, "currency": currency,
-                "posting_date": earlier, "due_date": earlier, "set_posting_time": 1, "update_stock": 0,
+                "posting_date": earlier, "due_date": cutoff, "set_posting_time": 1, "update_stock": 0,
                 "remarks": "Synthetic HTTPS receivables rehearsal invoice",
                 "items": [{"item_code": data.ITEM_A, "qty": 1, "rate": 80}],
             })
@@ -366,9 +366,12 @@ def configure_browser_receivables_rehearsal(mode: str) -> None:
             invoice.submit()
         if invoice.docstatus != 1 or invoice.update_stock or invoice.grand_total != 80:
             raise ValueError("The HTTPS fixture must be one posted non-stock invoice for 80.")
+        posted, due = frappe.db.get_value("Sales Invoice", invoice.name, ["posting_date", "due_date"])
+        if (str(posted), str(due)) != (earlier, cutoff):
+            raise ValueError("The synthetic invoice must have different posted and due dates.")
         frappe.db.commit()
         config[RECEIVABLES_REHEARSAL_PROFILE] = {data.COMPANY_A: True}
-        result = {"customer_id": customer_id, "cutoff": cutoff, "earlier": earlier,
+        result = {"customer_id": customer_id, "cutoff": cutoff, "earlier": earlier, "posted_on": str(posted), "due_on": str(due),
                   "invoice": invoice.name, "currency": currency}
     else:
         config.pop(RECEIVABLES_REHEARSAL_PROFILE, None)
