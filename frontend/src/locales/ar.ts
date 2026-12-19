@@ -509,6 +509,8 @@ const ar: typeof en = {
   manufacturingEmpty: "ما في أوامر تصنيع ضمن هالفترة.",
   manufacturingCapacity: "طاقة محطات العمل وحملها",
   manufacturingLoad: "مجدول {planned} من {capacity} دقيقة",
+  manufacturingOverDailyCapacity: "الشغل المجدول أكثر من طاقة المحطة اليومية.",
+  manufacturingNoDailyCapacity: "في شغل مجدول بدون طاقة يومية مسجّلة للمحطة.",
   manufacturingProduced: "أُنتج {actual} من {planned}",
   manufacturingScheduled: "الموعد المجدول",
   manufacturingCost: "التكلفة",

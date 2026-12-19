@@ -509,6 +509,8 @@ const de: typeof en = {
   manufacturingEmpty: "Keine Fertigungsaufträge in diesem Zeitraum.",
   manufacturingCapacity: "Arbeitsplatzkapazität und Auslastung",
   manufacturingLoad: "{planned} von {capacity} Minuten eingeplant",
+  manufacturingOverDailyCapacity: "Die eingeplante Arbeit überschreitet die Tageskapazität.",
+  manufacturingNoDailyCapacity: "Arbeit ist eingeplant, aber es ist keine Tageskapazität hinterlegt.",
   manufacturingProduced: "{actual} von {planned} gefertigt",
   manufacturingScheduled: "Geplant",
   manufacturingCost: "Kostenart",

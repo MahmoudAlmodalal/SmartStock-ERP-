@@ -2,6 +2,7 @@ import { createApp, nextTick, type App } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type ManufacturingOverview } from "./api";
 import Planning from "./ManufacturingPlan.vue";
+import { t } from "./i18n";
 
 const work = { work_order: "WO-FIXTURE", sku: "FIXTURE", status: "Not Started", quantity: "1",
   produced_quantity: "0", planned_start: "2027-01-16 10:00:00", planned_end: null,
@@ -25,6 +26,31 @@ describe("manufacturing planning", () => {
     app = createApp(Planning, { companyId: "company", userLogin: "fixture", businessDate: "2027-01-15", input: "", button: "" });
   });
   afterEach(() => { app.unmount(); host.remove(); sessionStorage.clear(); vi.restoreAllMocks(); });
+
+  it("indicates overloaded and zero-capacity workstation days without changing any work orders", async () => {
+    const capacity = [
+      ["Normal bench", "30", "480"],
+      ["Full bench", "480", "480"],
+      ["Overloaded bench", "481", "480"],
+      ["No-capacity bench", "30", "0"],
+      ["Unused bench", "0", "0"],
+    ].map(([workstation, scheduled_minutes, capacity_minutes]) => ({
+      workstation, date: "2027-01-15", scheduled_minutes, capacity_minutes,
+    }));
+    const overview = vi.spyOn(api, "manufacturingOverview").mockResolvedValue({ ...report, capacity });
+    const release = vi.spyOn(api, "scheduleBuild");
+    app.mount(host);
+    field("period-end").closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    const rows = [...host.querySelectorAll('[data-test="planning-capacity-row"]')];
+    expect(rows.map(row => row.querySelector('[data-test="planning-capacity-warning"]')?.textContent)).toEqual([
+      undefined, undefined, t("manufacturingOverDailyCapacity"), t("manufacturingNoDailyCapacity"), undefined,
+    ]);
+    expect(rows[2].textContent).toContain("Overloaded bench");
+    expect(rows[3].textContent).toContain("No-capacity bench");
+    expect(overview).toHaveBeenCalledExactlyOnceWith("company", "2027-01-01", "2027-01-15");
+    expect(release).not.toHaveBeenCalled();
+  });
 
   it("keeps the acknowledgement, requires the exact work order, and retries only the correct date read", async () => {
     vi.spyOn(api, "manufacturingBoms").mockResolvedValue({ boms: [{ name: "BOM-FIXTURE", item_name: "Synthetic assembly" }] });

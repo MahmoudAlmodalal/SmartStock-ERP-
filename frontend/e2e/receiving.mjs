@@ -4568,10 +4568,33 @@ const contrast = (page, selectors) => page.evaluate((sels) => {
   check("reloading a plan after confirmed release reads the same dates without releasing again",
     releasePosts === 1 && recoveredPeriod.get("period_start") === "2027-01-02"
     && recoveredPeriod.get("period_end") === "2027-01-02");
-  admin.off("request", countBuildPost);
   await planning.getByText(/30 of 480 minutes scheduled/).waitFor();
   await planning.getByText("JOB-MOCK-1", { exact: true }).waitFor();
   check("a scheduled build shows its work order, operating costs and workstation load", (await planning.getByRole("table").count()) === 1);
+
+  const planningOverview = url => url.pathname.endsWith(".manufacturing_overview");
+  await admin.route(planningOverview, async route => {
+    const original = await route.fetch();
+    const payload = await original.json();
+    const slots = [
+      { workstation: "Overloaded test bench", scheduled_minutes: "481", capacity_minutes: "480" },
+      { workstation: "No-capacity test bench", scheduled_minutes: "30", capacity_minutes: "0" },
+      { workstation: "Exactly full test bench", scheduled_minutes: "480", capacity_minutes: "480" },
+    ].map(slot => ({ ...slot, date: "2027-01-02" }));
+    await route.fulfill({ response: original, json: { ...payload, message: {
+      ...payload.message, capacity: [...payload.message.capacity, ...slots],
+    } } });
+  }, { times: 1 });
+  await planning.getByRole("button", { name: "Apply period", exact: true }).click();
+  const capacity = planning.locator('[data-test="planning-capacity-row"]');
+  const warn = name => capacity.filter({ hasText: name }).locator('[data-test="planning-capacity-warning"]');
+  await warn("Overloaded test bench").waitFor();
+  await warn("No-capacity test bench").waitFor();
+  check("manufacturing shows actionable capacity warnings without releasing another work order",
+    (await warn("Overloaded test bench").innerText()) === "Scheduled work exceeds daily capacity." &&
+    (await warn("No-capacity test bench").innerText()) === "Work is scheduled with no daily capacity recorded." &&
+    await warn("Exactly full test bench").count() === 0 && releasePosts === 1);
+  admin.off("request", countBuildPost);
 }
 
 // A large set of stored review rows is independently pageable.

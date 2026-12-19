@@ -507,6 +507,8 @@ export default {
   manufacturingEmpty: "No work orders in this period.",
   manufacturingCapacity: "Workstation capacity and load",
   manufacturingLoad: "{planned} of {capacity} minutes scheduled",
+  manufacturingOverDailyCapacity: "Scheduled work exceeds daily capacity.",
+  manufacturingNoDailyCapacity: "Work is scheduled with no daily capacity recorded.",
   manufacturingProduced: "{actual} of {planned} produced",
   manufacturingScheduled: "Scheduled",
   manufacturingCost: "Cost",

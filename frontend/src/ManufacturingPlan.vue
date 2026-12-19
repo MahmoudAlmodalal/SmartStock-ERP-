@@ -15,6 +15,13 @@ watch(() => props.businessDate, (day) => {
 }, { immediate: true });
 const displayed = ref<{ start: string; end: string; report: ManufacturingOverview } | null>(null);
 const report = computed(() => displayed.value?.report ?? null);
+const capacityRows = computed(() => (report.value?.capacity ?? []).map(slot => {
+  const scheduled = Number(slot.scheduled_minutes), available = Number(slot.capacity_minutes);
+  const warning = scheduled > available
+    ? (available === 0 ? "manufacturingNoDailyCapacity" : "manufacturingOverDailyCapacity")
+    : null;
+  return { ...slot, warning };
+}));
 const busy = ref(false);
 const error = ref<ApiError | null>(null);
 const selected = ref("");
@@ -284,11 +291,13 @@ function retryBuild() {
       {{ t("manufacturingDisplayedPeriod") }}: <bdi dir="ltr">{{ displayed.start }} – {{ displayed.end }}</bdi>
     </p>
     <p v-if="!releasedRefresh && report && !report.work_orders.length">{{ t("manufacturingEmpty") }}</p>
-    <template v-if="!releasedRefresh && report?.capacity.length">
+    <template v-if="!releasedRefresh && capacityRows.length">
       <h4 class="font-medium">{{ t("manufacturingCapacity") }}</h4>
       <ul class="space-y-1 text-sm">
-        <li v-for="slot in report.capacity" :key="slot.workstation + slot.date">
-          {{ slot.workstation }} · {{ slot.date }} · {{ t("manufacturingLoad", { planned: value(slot.scheduled_minutes), capacity: value(slot.capacity_minutes) }) }}
+        <li v-for="slot in capacityRows" :key="slot.workstation + slot.date" data-test="planning-capacity-row">
+          {{ slot.workstation }} · <bdi>{{ slot.date }}</bdi> · {{ t("manufacturingLoad", { planned: value(slot.scheduled_minutes), capacity: value(slot.capacity_minutes) }) }}
+          <span v-if="slot.warning" class="ms-1 font-medium text-amber-800 dark:text-amber-200"
+            data-test="planning-capacity-warning">{{ t(slot.warning) }}</span>
         </li>
       </ul>
     </template>
