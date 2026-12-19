@@ -6096,8 +6096,32 @@ if (results.every(([, ok]) => ok)) {
       assert.equal(await unapplied.count(), 1);
       const unused = (await unapplied.locator("bdi").nth(1).innerText()).trim().match(/^(\d+(?:\.\d+)?)\s+([A-Z]{3})$/);
       assert.ok(unused, "Expected the unused amount and original currency for the exact advance");
+      const creditRows = financeTrial.locator('[data-test="receivables-rehearsal-credit"]');
       assert.deepEqual([Number(unused[1]), unused[2]], [25, sample.currency]);
-      assert.equal(await financeTrial.locator('[data-test="receivables-rehearsal-credit"]').count(), 0);
+      assert.equal(await creditRows.count(), 0);
+      check(receivablesProof, true);
+
+      receivablesProof = "real: unused credit keeps its own invoice reference and does not consume the independent advance or invoice balance";
+      const creditMarker = "SMARTSTOCK_RECEIVABLES_CREDIT ";
+      const credited = execFileSync("../runtime/compose", ["exec", "-T", "backend", "bench", "--site", SITE, "execute",
+        "smartstock.fixtures.post_browser_receivables_fixture_credit", "--args", JSON.stringify([sample.invoice, sample.customer_id, advance])],
+        { encoding: "utf8", timeout: 60000 }).split(/\r?\n/).find(line => line.startsWith(creditMarker));
+      assert.ok(credited, "Expected the exact posted synthetic credit");
+      const { credit } = JSON.parse(credited.slice(creditMarker.length));
+      assert.ok(typeof credit === "string" && credit);
+      assert.deepEqual(await readSnapshot(sample.cutoff), today);
+      await creditRows.getByText(credit, { exact: true }).waitFor();
+      assert.equal(await creditRows.count(), 1);
+      const refs = (await creditRows.locator("bdi").allTextContents()).map(text => text.trim());
+      const creditAmount = refs[1]?.match(/^(\d+(?:\.\d+)?)\s+([A-Z]{3})$/);
+      assert.ok(creditAmount, "Expected the unused credit amount and original currency");
+      assert.deepEqual([refs[0], Number(creditAmount[1]), creditAmount[2], refs[2]], [credit, 20, sample.currency, sample.invoice]);
+      assert.equal(await unapplied.count(), 1);
+      assert.deepEqual((await unapplied.locator("bdi").allTextContents()).map(text => text.trim()),
+        [advance, unused[0]]);
+      assert.deepEqual(await readSnapshot(sample.earlier), earlierBefore);
+      assert.equal(await creditRows.count(), 0);
+      assert.equal(await unapplied.count(), 0);
       check(receivablesProof, true);
     } catch (error) {
       console.log("real receivables HTTPS fixture check failed:", String(error).slice(0, 350));

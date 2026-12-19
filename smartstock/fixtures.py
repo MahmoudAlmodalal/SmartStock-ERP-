@@ -440,6 +440,60 @@ def post_browser_receivables_fixture_payments(invoice_id: str, customer_id: str)
     print("SMARTSTOCK_RECEIVABLES_ADVANCE " + json.dumps({"advance": advance.name}), flush=True)
 
 
+
+def post_browser_receivables_fixture_credit(invoice_id: str, customer_id: str, advance_id: str) -> None:
+    """Seed a stand-alone credit only after the exact isolated invoice and advance have been verified."""
+    import json
+    from decimal import Decimal
+
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+    from smartstock.access import COMPANY, public_uuid
+    from smartstock.operations_report import _receivables_rehearsal_enabled
+    from smartstock.orders import _as_erpnext
+    from smartstock.quotes import CUSTOMER
+
+    _require_browser_fixture()
+    if not _receivables_rehearsal_enabled(data.COMPANY_A, frappe.local.site):
+        raise ValueError("Enable the disposable receivables fixture before seeding a credit.")
+    company = frappe.db.get_value(COMPANY, data.COMPANY_A, "company")
+    customer = frappe.db.get_value(CUSTOMER, {"name": public_uuid(customer_id, "customer_id"), "company": data.COMPANY_A}, "erp_customer")
+    if not customer or not all(isinstance(key, str) and key for key in (invoice_id, advance_id)):
+        raise ValueError("Expected one customer, invoice, and advance from the disposable fixture.")
+    with _as_erpnext():
+        invoice = frappe.get_doc("Sales Invoice", invoice_id)
+        advance = frappe.get_doc("Payment Entry", advance_id)
+        if (invoice.company != company or invoice.customer != customer or invoice.docstatus != 1
+                or invoice.update_stock or invoice.is_return or invoice.remarks != "Synthetic HTTPS receivables rehearsal invoice"
+                or Decimal(str(invoice.grand_total)) != Decimal(80)
+                or Decimal(str(invoice.outstanding_amount)) != Decimal(45)):
+            raise ValueError("Refusing to credit outside the exact partially paid synthetic invoice.")
+        if (advance.company != company or advance.party != customer or advance.party_type != "Customer"
+                or advance.payment_type != "Receive" or advance.docstatus != 1 or advance.references
+                or advance.reference_no != "SYNTH-HTTPS-RECEIVABLES-ADVANCE-25"
+                or Decimal(str(advance.unallocated_amount)) != Decimal(25)):
+            raise ValueError("The exact synthetic advance must still be independent and unallocated.")
+        if frappe.db.exists("Sales Invoice", {"company": company, "return_against": invoice.name, "docstatus": ["!=", 2]}):
+            raise ValueError("Do not create a second credit for this synthetic invoice.")
+
+        credit = make_sales_return(invoice.name)
+        credit.update({"posting_date": frappe.utils.nowdate(), "set_posting_time": 1, "update_stock": 0,
+                       "update_outstanding_for_self": 1, "ignore_pricing_rule": 1})
+        if len(credit.items) != 1 or credit.return_against != invoice.name:
+            raise ValueError("Expected one non-stock credit line linked to the fixture invoice.")
+        credit.items[0].rate = credit.items[0].price_list_rate = 20
+        credit.flags.ignore_permissions = True
+        credit.insert()
+        credit.submit()
+        if (credit.docstatus != 1 or credit.update_stock or Decimal(str(credit.grand_total)) != Decimal(-20)
+                or Decimal(str(frappe.db.get_value("Sales Invoice", credit.name, "outstanding_amount"))) != Decimal(-20)
+                or Decimal(str(frappe.db.get_value("Sales Invoice", invoice.name, "outstanding_amount"))) != Decimal(45)
+                or Decimal(str(frappe.db.get_value("Payment Entry", advance.name, "unallocated_amount"))) != Decimal(25)):
+            raise ValueError("The separate 20 credit must not alter the 45 invoice balance or the 25 advance.")
+    frappe.db.commit()
+    print("SMARTSTOCK_RECEIVABLES_CREDIT " + json.dumps({"credit": credit.name}), flush=True)
+
+
 def enable_browser_blind_count():
     """Enable the workspace and read-only reservation context on the isolated browser fixture."""
     import json
