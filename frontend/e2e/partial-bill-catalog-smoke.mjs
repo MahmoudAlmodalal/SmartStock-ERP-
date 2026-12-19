@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 
 const scenario = process.env.PARTIAL_CATALOG_CASE ?? "review";
-assert.ok(["review", "native-preview"].includes(scenario));
-const nativePreview = scenario === "native-preview";
+assert.ok(["review", "native-preview", "multi-rate-preview"].includes(scenario));
+const combined = scenario === "multi-rate-preview";
+const nativePreview = scenario !== "review";
+const subtotal = combined ? "64.00" : "40.00";
+const grandTotal = combined ? "70.40" : "44.00";
 const site = nativePreview ? "fixture-partial-bill-preview-ci-a.smartstock.localhost" : "fixture-partial-bill-ui-ci-a.smartstock.localhost";
 const company = "a0000000-0000-4000-8000-000000000001";
 const method = "/api/method/smartstock.api.v1.review_partial_supplier_bills";
@@ -42,7 +45,9 @@ async function session(login, expectedRole) {
       && !url.search && previewRequests.length === 0) {
       const body = request.postDataJSON();
       if (body.company_id === company && body.order_id === order && body.reference === previewReference
-        && body.lines?.length === 1 && body.lines[0].quantity === 4 && typeof body.lines[0].receipt_line_id === "string") {
+        && Array.isArray(body.lines) && body.lines.length === (combined ? 2 : 1)
+        && body.lines.every(line => typeof line.receipt_line_id === "string")
+        && body.lines.map(line => line.quantity).sort().join(",") === (combined ? "2,4" : "4")) {
         previewRequests.push(body);
         return route.continue();
       }
@@ -73,11 +78,17 @@ async function checkNativePreview(finance, viewer, panel, reviewResponse) {
   assert.equal(review.native_preview_available, true);
   assert.equal(review.invoices.length, 1);
   assert.equal(review.invoices[0].reference, "BROWSER-PREVIEW-PREVIOUS-BILL");
-  const [lot] = review.receipt_lines;
-  assert.deepEqual([lot.received_quantity, lot.billed_quantity, lot.unbilled_quantity], [6, 2, 4]);
-  const field = panel.locator('[data-test="partial-bill-native-qty"]');
+  const lot = review.receipt_lines.find(row => row.received_quantity === 6);
+  assert.ok(lot);
+  const later = review.receipt_lines.find(row => row.received_quantity === 2);
+  assert.equal(review.receipt_lines.length, combined ? 2 : 1);
+  assert.deepEqual([lot.billed_quantity, lot.unbilled_quantity], [2, 4]);
+  if (combined) assert.deepEqual([later.billed_quantity, later.unbilled_quantity], [0, 2]);
+  const field = panel.locator('[data-test="partial-bill-reviewed-lot"]').filter({ hasText: lot.stock_entry })
+    .locator('[data-test="partial-bill-native-qty"]');
   await field.waitFor();
-  assert.equal(await field.count(), 1);
+  if (combined) await panel.locator('[data-test="partial-bill-reviewed-lot"]').filter({ hasText: later.stock_entry })
+    .locator('[data-test="partial-bill-native-qty"]').fill("٢");
   await panel.locator('[data-test="partial-bill-native-reference"]').fill(previewReference);
   const previewButton = panel.locator('[data-test="partial-bill-native-preview"]');
   await field.fill("5");
@@ -93,23 +104,37 @@ async function checkNativePreview(finance, viewer, panel, reviewResponse) {
   assert.equal(response.status(), 200);
   const { message: preview } = await response.json();
   assert.equal(preview.posted, false);
-  assert.equal(preview.receipt_subtotal, "40.00");
-  assert.equal(preview.native_grand_total, "44.00");
+  assert.equal(preview.receipt_subtotal, subtotal);
+  assert.equal(preview.native_grand_total, grandTotal);
   assert.equal("confirmation" in preview, false);
-  assert.deepEqual(finance.previewRequests, [{ company_id: company, order_id: order, reference: previewReference,
-    lines: [{ receipt_line_id: lot.receipt_line_id, quantity: 4 }] }]);
+  const selected = [{ receipt_line_id: lot.receipt_line_id, quantity: 4 }];
+  if (combined) selected.push({ receipt_line_id: later.receipt_line_id, quantity: 2 });
+  assert.equal(finance.previewRequests.length, 1);
+  const request = finance.previewRequests[0];
+  assert.deepEqual({ ...request, lines: [...request.lines].sort((a, b) => a.quantity - b.quantity) },
+    { company_id: company, order_id: order, reference: previewReference, lines: selected.sort((a, b) => a.quantity - b.quantity) });
   const output = panel.locator('[data-test="partial-bill-native-result"]');
   await output.waitFor();
   const displayed = output.locator('[data-test="partial-bill-native-result-line"]');
-  assert.equal(await displayed.count(), 1);
-  const details = await displayed.innerText();
+  assert.equal(await displayed.count(), combined ? 2 : 1);
+  const details = await displayed.filter({ hasText: lot.stock_entry }).innerText();
   assert.ok(details.includes(lot.stock_entry), "The verified receipt movement must remain identifiable.");
   assert.ok(details.includes("SYNTH-NATIVE-BILL-PREVIEW"), "The selected item SKU must be visible.");
   assert.match(details, /Quantity:\s*4(?![0-9])/);
   assert.match(details, /Original unit rate:\s*10(?:\.0+)? EUR/);
   assert.match(details, /Line subtotal:\s*40\.00 EUR/);
   assert.doesNotMatch(details, /44\.00 EUR/);
-  assert.match(await output.innerText(), /Subtotal before tax and charges:.*40\.00 EUR.*ERPNext estimated total including tax:.*44\.00 EUR/s);
+  if (combined) {
+    const laterDetails = await displayed.filter({ hasText: later.stock_entry }).innerText();
+    assert.ok(laterDetails.includes("SYNTH-NATIVE-BILL-PREVIEW"));
+    assert.match(laterDetails, /Quantity:\s*2(?![0-9])/);
+    assert.match(laterDetails, /Original unit rate:\s*12(?:\.0+)? EUR/);
+    assert.match(laterDetails, /Line subtotal:\s*24\.00 EUR/);
+    assert.doesNotMatch(laterDetails, /70\.40 EUR/);
+  }
+  const totalText = (await output.innerText()).replace(/\s+/g, " ");
+  assert.ok(totalText.includes(`Subtotal before tax and charges: ${subtotal} EUR`));
+  assert.ok(totalText.includes(`ERPNext estimated total including tax: ${grandTotal} EUR`));
   assert.equal(await finance.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
   assert.equal(await viewer.page.locator('[data-test="partial-bill-native-controls"]').count(), 0);
@@ -125,6 +150,7 @@ async function checkNativePreview(finance, viewer, panel, reviewResponse) {
   assert.deepEqual([...finance.blocked, ...viewer.blocked], []);
   console.log("PASS dedicated Catalog shows exact native preview total only for authorized fixture Finance");
   console.log("PASS native Catalog preview shows exact receipt SKU quantity original rate and subtotal separately from tax");
+  if (combined) console.log("PASS browser shows two exact receipt lines at different original rates and the EUR 70.40 native estimate");
 }
 
 try {

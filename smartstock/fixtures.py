@@ -1060,7 +1060,7 @@ def verify_partial_bill_same_reference_concurrent_retry(order_id: str):
         print("PASS simultaneous exact partial bill retries share one native invoice with no payment or stock change", flush=True)
 
 
-def verify_native_partial_preview_distinct_lot_rates(order_id: str):
+def verify_native_partial_preview_distinct_lot_rates(order_id: str, verify_only: bool = False):
     """Verify a browser-facing preview over two differently priced synthetic posted lots."""
     from unittest.mock import patch
     from uuid import uuid4
@@ -1074,26 +1074,30 @@ def verify_native_partial_preview_distinct_lot_rates(order_id: str):
 
     if frappe.local.site != BROWSER_NATIVE_PREVIEW_SITE or frappe.conf.get("allow_tests") is not True:
         raise ValueError("Use only the dedicated native preview fixture with tests allowed.")
-    verify_partial_bill_native_preview_browser(order_id)
+    if not isinstance(verify_only, bool):
+        raise ValueError("verify_only must be a boolean.")
+    if not verify_only:
+        verify_partial_bill_native_preview_browser(order_id)
     scope = {"company_id": data.COMPANY_A, "order_id": order_id}
     product = frappe.db.get_value("SmartStock Company Product", {"company": data.COMPANY_A,
                                    "sku": "SYNTH-NATIVE-BILL-PREVIEW"}, "name")
     if not product:
         raise ValueError("Expected the exact fixture SKU.")
-    with patch.dict(frappe.conf, {PROPOSAL_PROFILE: {data.COMPANY_A: True}, APPROVED_PRICE_PROFILE: {data.COMPANY_A: True}}):
-        with acting_as(data.ADMINISTRATOR):
-            proposal = propose_outstanding_price({**scope, "product_id": product,
-                "operation_reference": str(uuid4()), "expected_open_units": 2, "expected_price_revision": 1,
-                "expected_currency": "EUR", "expected_unit_rate": "10", "proposed_unit_rate": "12",
-                "reason": "Synthetic two-rate native preview"})
-        with acting_as(data.OWNER):
-            result = approve_supplier_proposal({"company_id": data.COMPANY_A, "proposal_id": proposal["proposal_id"],
-                                               "review_reason": "Synthetic independent approval of the later two units"})
-            if result["status"] != "approved":
-                raise ValueError("Expected independent approval for the two units still open.")
-        with acting_as(data.ADMINISTRATOR):
-            receive_supplier_order({**scope, "location_id": data.LOCATION_A1_A01,
-                                    "reference": "SYNTHETIC-PREVIEW-LATER-RATE"})
+    if not verify_only:
+        with patch.dict(frappe.conf, {PROPOSAL_PROFILE: {data.COMPANY_A: True}, APPROVED_PRICE_PROFILE: {data.COMPANY_A: True}}):
+            with acting_as(data.ADMINISTRATOR):
+                proposal = propose_outstanding_price({**scope, "product_id": product,
+                    "operation_reference": str(uuid4()), "expected_open_units": 2, "expected_price_revision": 1,
+                    "expected_currency": "EUR", "expected_unit_rate": "10", "proposed_unit_rate": "12",
+                    "reason": "Synthetic two-rate native preview"})
+            with acting_as(data.OWNER):
+                result = approve_supplier_proposal({"company_id": data.COMPANY_A, "proposal_id": proposal["proposal_id"],
+                                                   "review_reason": "Synthetic independent approval of the later two units"})
+                if result["status"] != "approved":
+                    raise ValueError("Expected independent approval for the two units still open.")
+            with acting_as(data.ADMINISTRATOR):
+                receive_supplier_order({**scope, "location_id": data.LOCATION_A1_A01,
+                                        "reference": "SYNTHETIC-PREVIEW-LATER-RATE"})
     with acting_as(data.ADMINISTRATOR):
         before = review_partial_bill_fixture(data.COMPANY_A, order_id, browser_read=True)
         lots = {row["received_quantity"]: row for row in before["receipt_lines"]}
@@ -1124,4 +1128,8 @@ def verify_native_partial_preview_distinct_lot_rates(order_id: str):
                                                     "warehouse": warehouse, "is_cancelled": 0})
     if balance != 8 or moves != 2:
         raise ValueError("The two synthetic receipts must remain the only stock movement.")
+    if not verify_only:
+        frappe.db.commit()
     print("PASS native combined preview retains two posted rates and EUR 70.40 without changing the bill or stock", flush=True)
+    if verify_only:
+        print("PASS after browser multi-rate preview one existing invoice eight units and no payments stay unchanged", flush=True)

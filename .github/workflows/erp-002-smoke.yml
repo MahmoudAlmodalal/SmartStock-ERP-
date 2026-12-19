@@ -396,6 +396,18 @@ jobs:
           args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1]))}))' "$FIXTURE_ORDER")
           runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
             execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates --kwargs "$args"
+      - name: Check differently priced receipt lines in the native Catalog browser
+        if: ${{ success() && github.event_name == 'push' && github.ref_name == 'dot/smartstock-hardening' && contains(github.event.head_commit.message, '[partial-bill-native-preview-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-rate-ci]') && contains(github.event.head_commit.message, '[partial-bill-multi-browser-ci]') && !contains(github.event.head_commit.message, '[partial-bill-race-ci]') }}
+        timeout-minutes: 5
+        env:
+          PARTIAL_CATALOG_ORDER: ${{ steps.partial_bill_native_preview.outputs.order }}
+        run: |
+          export PARTIAL_CATALOG_PORT=$(runtime/compose port gateway 443 | sed 's/.*://')
+          export PARTIAL_CATALOG_PASSWORD_FILE=runtime/.local/tenant-fixtures/partial-bill-preview-ci/password
+          PARTIAL_CATALOG_CASE=multi-rate-preview node frontend/e2e/partial-bill-catalog-smoke.mjs
+          args=$(python3 -c 'import json,sys,uuid; print(json.dumps({"order_id":str(uuid.UUID(sys.argv[1])),"verify_only":True}))' "$PARTIAL_CATALOG_ORDER")
+          runtime/compose exec -T backend bench --site fixture-partial-bill-preview-ci-a.smartstock.localhost \
+            execute smartstock.fixtures.verify_native_partial_preview_distinct_lot_rates --kwargs "$args"
       - name: Collect logs on failure
         if: failure()
         run: |
